@@ -4,26 +4,36 @@
 
 ## 贵阳 R3 正式续跑
 
-这次迁移使用两个单节点 ModelArts 作业。每个作业申请 8 张物理板、16 颗逻辑芯片，各运行自己的 runq。维护分支中的 TIDE 控制器保管全批任务、尝试和科研结论。登记身份为 `tide-learning-lab-c1dd49b83311`。11 月 28 日提交时 maflow 在平台清单中写入了路径别名 `tide-learning-lab-eb9313f37e43`，两份原始清单与统一项目 ID 的对应关系已登记。两份作业的输入包按 SHA-256 冻结。[作业 ID、输入摘要与预算](evidence/pilot-r3-guiyang-production-20261128.json)
+本批已登记四份贵阳作业。每份申请一个节点、8 张物理板、16 颗逻辑芯片，启动命令为 `python3 -B -u tide_cloud_node.py serve`，各自运行独立的 runq。统一项目 ID 为 `tide-learning-lab-c1dd49b83311`。11 月 28 日两份初始作业的 maflow 清单还记录了原路径别名 `tide-learning-lab-eb9313f37e43`。11 月 29 日登记的两份作业绑定同一批次、镜像、runq 发行版和冻结输入。[初始作业与输入摘要](evidence/pilot-r3-guiyang-production-20261128.json) · [追加登记与上线核对](evidence/pilot-r3-rolling-formal-20261129.json)
 
-在本机从项目状态入口查看平台采样时间、Stage A 选方数、本机 CPU 进度和每个贵阳节点的队列计数。可按作业 ID 向贵阳重新采样。进入排队状态的作业在平台分配整节点后才开始计卡时。
+| 贵阳作业 | 平台 ID | 获配后最长运行时间 |
+|---|---|---|
+| tide-r3-20261128-1 | `c4a30523-cc7d-42c6-9b60-0ef3f4143ccc` | 365 小时 |
+| tide-r3-20261128-2 | `f0f47300-b53c-441e-95b4-91e245f0b5d0` | 365 小时 |
+| tide-r3-20261129-3 | `50c8a88a-46a9-4b5f-9847-6e381a71da40` | 181 小时 |
+| tide-r3-20261129-4 | `9837c629-d1e2-47ff-8d36-110432721d0b` | 181 小时 |
 
-```bash
-python scripts/status.py
-runq --json status
-maflow job show guiyang/c4a30523-cc7d-42c6-9b60-0ef3f4143ccc --json
-maflow job show guiyang/f0f47300-b53c-441e-95b4-91e245f0b5d0 --json
-maflow job queue status guiyang/tide-r3-20261128-1 --json
-maflow job queue status guiyang/tide-r3-20261128-2 --json
-```
+`python scripts/status.py` 同时显示平台采样时间、主体选方、B 正式训练授权、本机 CPU 和各节点队列。平台分配整节点后开始计物理卡时。用 `runq --json status` 查本机，用 `maflow job show guiyang/平台ID --json` 重新采样作业，用 `maflow job queue status guiyang/作业名 --json` 查已就绪的节点队列。
 
 2237 在贵阳 NPU 从第 1,312 步前进到 1,313 步，2907 在贵阳 CPU 从第 1,770 步前进到 1,771 步。两项均通过旧末态验证、有限更新、保存与模型及优化器重载。第一次完整验收的是 2733 的 NPU 容量测量，控制器已读回原始结果、更新记录和健康指标，贵阳与华东已分别校验其 21,904,367 字节的检查点。后继批次沿用各任务的种子、后端、配方、累计曝光和逐主体评估预约。[双后端真实恢复](evidence/pilot-r3-guiyang-first-updates-20261128.json) · [首次完整结果与跨区回传](evidence/pilot-r3-guiyang-first-result-20261128.json)
 
 客户端的用户服务为 `tide-r3-guiyang-controller-20261128.service`。控制器按任务 SHA 和尝试号在华东预约一次，并行发布已预约尝试的描述符和运行计划。它验证节点的 SSH、挂载及 runq 身份，将任务送入该节点的私有 SFS 队列。仅 OBS 可达的节点使用作业内置扫描器。每次尝试固定入口和任务键。挂载尚未显示的输入可用该文件专属的短时 GET 在节点取回，核对完整 SHA-256 与长度后进入私有缓存。队列终态的原始产物可恢复迟到的项目回执。提交控制器修订后运行 `bash scripts/tide_cloud_service.sh`，在途 worker 继续由其原贵阳作业或本机账户 runq 管理。[服务入口](../scripts/tide_cloud_service.sh) · [队列派发](../scripts/tide_cloud_submit.py) · [回执恢复](../scripts/tide_cloud_relay.py)
 
-控制器结合历史耗时、HBM 预约和阶段依赖排序，按两节点已分配的工作量选择目标。每节点给尚未开工的 NPU 任务预留一轮逻辑芯片宽度。本轮的 CPU 请求在本机账户 runq 排队，贵阳主机线程供各 NPU worker 使用。节点内 runq 为长时或大 HBM 任务保护一颗芯片的开工机会，其他任务按可用资源及预计结束时间补位。第二份作业获配后自行接单。卡时按获配的物理板与实际时间结算，同卡并发和 CPU 作业另列。每份作业的平台运行上限为 365 小时。[派发优先级](../scripts/tide_cloud_dispatch.py) · [跨节点分工及预算](../scripts/tide_cloud_controller.py)
+控制器按阶段交错提供 A 依赖和 B 正式训练，结合历史耗时、HBM 预约和已分配工作量选择节点。每个节点最多预排约一轮逻辑芯片宽度的 NPU 任务。节点内 runq 为长时或大 HBM 任务保留开工机会，其他任务按剩余容量补位。CPU 配方在本机账户 runq 执行，贵阳主机线程供 NPU worker 使用。[派发优先级](../scripts/tide_cloud_dispatch.py) · [跨节点分工](../scripts/tide_cloud_controller.py)
 
-华东权威前缀为 `east:/tide-learning-lab/production/r3-20261128/`。`control/rollout.json` 绑定两份平台作业，`control/status.json` 给出最近观察，`control/state.json` 记录已预约与已收的尝试。`dispatch/` 保存原任务字节和有序的断点历史，`attempts/` 保存原始结果、运行时计划和逐项产物凭证。热输入经 OMS 进入贵阳，每个节点按摘要取用。贵阳产出的待续检查点在区域内读取正文复核，再由 OMS 回传华东。本机的新检查点直接在华东读回校验。`science/current.json` 标识最近一次原生选方、评估报告和门禁快照。新客户端可以先取以下轻量文件。
+新增节点就绪后自动领取未分配任务。如果全局没有适合的未分配任务，控制器也可从旧节点取回尚在排队的任务。旧 runq 在同一写事务内核对任务键、队列 ID、代次和原命令，并确认没有开始记录、进程或尝试目录。如果原节点已开始启动，当前 worker 继续执行。只有原节点的终态和 SFS 证据均确认从未启动，控制器才在新节点登记下一次尝试并沿用原评估预约。多台获配时，额外空闲节点连续 10 分钟没有 NPU 工作可接即可释放，保留一台供后继任务使用。平台租期、实耗卡时和全批截止仍决定到期交接。[改派事务](../scripts/tide_cloud_submit.py) · [原节点证据](../scripts/tide_cloud_relay.py)
+
+控制器每轮读入已登记作业。追加入口和本次使用的作业名如下，登记完成后重放同名命令会核验并复用已有收据。
+
+```bash
+r3_maflow_dir=$(dirname "$(realpath "$(command -v maflow)")")
+.venv-pilot-r3/bin/python -B scripts/tide_cloud_allocation.py \
+  --control .local/modelarts-r3/control \
+  --runq-manifest "$r3_maflow_dir/vendor/runq/release.json" \
+  --add tide-r3-20261129-3 tide-r3-20261129-4
+```
+
+华东权威前缀为 `east:/tide-learning-lab/production/r3-20261128/`。`control/rollout.json` 保存两份初始作业，追加作业各自在 `allocations/作业名/registration.json` 绑定平台 ID、平台清单和生产输入摘要。`control/status.json` 给出最近观察，`control/state.json` 记录已预约与已收的尝试。`dispatch/` 保存原任务字节和有序的断点历史，`attempts/` 保存原始结果、运行时计划和逐项产物凭证。热输入经 OMS 进入贵阳，每个节点按摘要取用。贵阳产出的待续检查点在区域内读取正文复核，再由 OMS 回传华东。本机的新检查点直接在华东读回校验。`science/current.json` 标识最近一次原生选方、评估报告和门禁快照。新客户端可以先取以下轻量文件。
 
 ```bash
 maflow fs cp east:/tide-learning-lab/production/r3-20261128/control/rollout.json ./rollout.json --verify sha256
@@ -31,7 +41,30 @@ maflow fs cp east:/tide-learning-lab/production/r3-20261128/control/status.json 
 maflow fs cp east:/tide-learning-lab/production/r3-20261128/science/current.json ./tide-science.json --verify sha256
 ```
 
-Stage A 包含原 270 个主体、74 个早期主体及匹配对照。旧源沿用的 4 个配方保留原证据身份。控制器从冻结的 A1/A2/A3 轨迹逐步生成下一批。A 门禁还要核对来源、恢复链、初始化、匹配质量、活动量、评估预算和可用卡时。满足后进入 B 正式训练，再按原规则选 6 个主体及对应对照做多种子复跑，最后对列入清单的正式终态做独立确认评估。B 的 NPU 预约引用同来源、同形状的实测峰值，缺测的形状在有容量的芯片上先做有限的准备测量。准备任务沿用原有的 48 物理卡时和 64 Mi token 上限，其已用量跨迁移累计。[阶段推进](../pilotlab/cloud_campaign3.py) · [独立门禁](../pilotlab/gate3.py)
+恢复已追加的登记时，先恢复同一批初始 `payload/production.json` 和尝试账本，在恢复目录运行下列命令。控制器发现最后落盘的登记文件后会验证原批和各文件摘要。[登记验证](../scripts/tide_cloud_allocation.py)
+
+```bash
+R3_CONTROL=.local/modelarts-r3/control
+for job in tide-r3-20261129-3 tide-r3-20261129-4; do
+  src="east:/tide-learning-lab/production/r3-20261128/allocations/$job"
+  dst="$R3_CONTROL/allocations/$job"
+  mkdir -p "$dst/payload"
+  for receipt in submitted.json runtime-allocation.json; do
+    maflow fs cp "$src/$receipt" "$dst/$receipt" --verify sha256 || exit 1
+  done
+  maflow fs cp "$src/production.json" "$dst/payload/production.json" --verify sha256 || exit 1
+  maflow fs cp "$src/registration.json" "$dst/registration.part" --verify sha256 || exit 1
+  mv "$dst/registration.part" "$dst/registration.json"
+done
+```
+
+### 从 A 逐主体进入 B
+
+Stage A 包含原 270 个主体、74 个早期主体及匹配对照。4 个沿用旧选方的主体保留原证据身份。一个主体选定配方后，控制器立即核对其冻结来源、初始化、A1→A2→A3 的真实父子断点、固定种子、活动量及有限验证结果。通过的主体各有一份 `model-admissions/主体ID/formal.json`，绑定审计报告、清单和正式任务摘要。每项 B-formal 以新种子 `2026112011` 从头训练 12 Mi token。存在证据问题的主体出现在 `b_formal.review`，取得可验证证据后会重审。NPU 使用同来源、同形状的实测峰值，缺测项出现在 `waiting_hbm`，单独安排短测。准备测量沿用 48 物理卡时和 64 Mi token 的累计上限。[逐主体发放授权](../pilotlab/cloud_campaign3.py) · [审计依据](../pilotlab/gate3.py)
+
+只有一台获配时，这台就能接续 A 和 B。剩余工期和卡时预测写入 `forecast.json` 供调整优先级。已经消耗的评估 token、实际物理卡时、单节点租期与绝对截止继续记账。云端物理卡时耗尽时，本机 CPU 可以在全批实际截止前继续运行。完整匹配对照要用全体主体的 A3 活动量。正式训练结果齐备后，按既定排名和覆盖规则选 6 个主体与对应对照进行多种子 B-repeat，再对冻结清单中的每个正式与复跑终态做 B-confirmation。[完整比较和后续阶段](../pilotlab/cloud_campaign3.py)
+
+活动检查点按经过 180 秒后的下一个完整更新保存，长步会拉长实际间隔。首步验证、阶段结束及请求保存退出各有独立保存点。活动文件留在执行地点，终态检查点和结果按摘要归档。迁回后的抽样中，周期保存附近的步间额外停顿中位数为 NPU 约 0.25 秒、CPU 约 0.16 秒，按观测训练时间加权约占 0.24% 和 0.40%。本次又从活动或已归档的检查点代次核对了 118 个 NPU 和 120 个本机 CPU 样本，步间停顿中位数分别为 0.44 秒和 0.24 秒。该口径包含相邻步间的其余工作。[保存与重载入口](../pilotlab/worker3.py) · [上线记录](evidence/pilot-r3-rolling-formal-20261129.json)
 
 ## 本机 CPU 交接
 

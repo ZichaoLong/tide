@@ -1,0 +1,469 @@
+{
+  "allocations": {
+    "tide-r3-20261128-1": {
+      "boards_requested": 8,
+      "boards_seen": 8,
+      "chips_seen": 16,
+      "image_digest": "sha256:99442d9e494fd9b7c7dd0c666c2598bcd076cf3084429a5f0967d4b6b1472c7f",
+      "phase": "Running",
+      "platform_id": "c4a30523-cc7d-42c6-9b60-0ef3f4143ccc",
+      "platform_observed_at": "2026-11-29T00:45:36+08:00",
+      "queue_counts": {
+        "cancelled": 75,
+        "completed": 207,
+        "failed": 4,
+        "queued": 16,
+        "running": 66
+      },
+      "run_seconds": 1314000,
+      "runq_commit": "7f644c6ee65632df57f0a4532e3d3e5e5c9be8ee",
+      "secondary_phase": "Running"
+    },
+    "tide-r3-20261128-2": {
+      "boards_requested": 8,
+      "boards_seen": 0,
+      "chips_seen": 0,
+      "image_digest": "sha256:99442d9e494fd9b7c7dd0c666c2598bcd076cf3084429a5f0967d4b6b1472c7f",
+      "phase": "Pending",
+      "platform_id": "f0f47300-b53c-441e-95b4-91e245f0b5d0",
+      "platform_observed_at": "2026-11-29T00:45:36+08:00",
+      "queue_counts": {},
+      "run_seconds": 1314000,
+      "runq_commit": "7f644c6ee65632df57f0a4532e3d3e5e5c9be8ee",
+      "secondary_phase": "OSQueuing"
+    },
+    "tide-r3-20261129-3": {
+      "boards_requested": 8,
+      "boards_seen": 0,
+      "chips_seen": 0,
+      "image_digest": "sha256:99442d9e494fd9b7c7dd0c666c2598bcd076cf3084429a5f0967d4b6b1472c7f",
+      "phase": "Pending",
+      "platform_id": "50c8a88a-46a9-4b5f-9847-6e381a71da40",
+      "platform_observed_at": "2026-11-29T00:45:36+08:00",
+      "queue_counts": {},
+      "registration": {
+        "job_id": "50c8a88a-46a9-4b5f-9847-6e381a71da40",
+        "manifest_sha256": "f1d8ed86d5d9789c621d35aa29b75627c6f995f2c37dfd6521596d5adef5f120",
+        "name": "tide-r3-20261129-3",
+        "production_sha256": "d1f3c8fc0e2ec9dac307e84de3fb33f79d08a77a09a099823f14d02fd86fc8a7",
+        "release_sha256": "995efdb77ad86fd6a39ef6d0280d01ba5766bca486ce3adf2236b60b80d778af",
+        "run_seconds": 651600,
+        "schema": "tide-r3-allocation/v1"
+      },
+      "run_seconds": 651600,
+      "runq_commit": "7f644c6ee65632df57f0a4532e3d3e5e5c9be8ee",
+      "secondary_phase": "OSQueuing"
+    },
+    "tide-r3-20261129-4": {
+      "boards_requested": 8,
+      "boards_seen": 0,
+      "chips_seen": 0,
+      "image_digest": "sha256:99442d9e494fd9b7c7dd0c666c2598bcd076cf3084429a5f0967d4b6b1472c7f",
+      "phase": "Pending",
+      "platform_id": "9837c629-d1e2-47ff-8d36-110432721d0b",
+      "platform_observed_at": "2026-11-29T00:45:36+08:00",
+      "queue_counts": {},
+      "registration": {
+        "job_id": "9837c629-d1e2-47ff-8d36-110432721d0b",
+        "manifest_sha256": "2ce4d35afd67e9a105c348cffaf7c455fb54aedcc256820f1cbdfb148aa9480e",
+        "name": "tide-r3-20261129-4",
+        "production_sha256": "d1f3c8fc0e2ec9dac307e84de3fb33f79d08a77a09a099823f14d02fd86fc8a7",
+        "release_sha256": "39606b0ce3121620468ad440b6c61f9bf1fc9cb0e2209bc4fd9fd3a70ba57c8b",
+        "run_seconds": 651600,
+        "schema": "tide-r3-allocation/v1"
+      },
+      "run_seconds": 651600,
+      "runq_commit": "7f644c6ee65632df57f0a4532e3d3e5e5c9be8ee",
+      "secondary_phase": "OSQueuing"
+    }
+  },
+  "controller_revision": "3bdffcc66b0d0019bfe86aeb1165e000b1ac759e",
+  "controller_unit": "tide-r3-guiyang-controller-20261128.service",
+  "cutover": {
+    "b_claims_before": 0,
+    "before_observed_at": "2026-11-29T00:36:52+08:00",
+    "cpu_manual_first_formal": {
+      "automatic_limit": 40,
+      "reason": "Run one already granted local formal task in free host resources alongside the existing deep A queue.",
+      "runq_id": 131,
+      "threads": 4
+    },
+    "subjects_before": 278,
+    "workers": {
+      "tide-r3-20261128-1": {
+        "before": 70,
+        "completed": [
+          {
+            "attempt": "r3-36576e5d6db2bc8c07a9c1093c8d380cf9f7682f9cb057ba4cc469fc1438eb7e-1",
+            "finished_at": "2026-11-29T00:41:58+08:00",
+            "queue_id": 282,
+            "task": "lattice-d64-s-ffn2-0e362d7071-a3-2026112001-r2"
+          },
+          {
+            "attempt": "r3-3d0dec4990f9f7ca9927db613549d76345989c7b874749e09a0cbe001839db52-1",
+            "finished_at": "2026-11-29T00:37:29+08:00",
+            "queue_id": 342,
+            "task": "fc-d128-k-depth3-ee10761a61-a1-2026112002-r5"
+          },
+          {
+            "attempt": "r3-459dbb04edee3a24845efc77a541d1da2457050abb95bb8cd93638f8560f1fc6-1",
+            "finished_at": "2026-11-29T00:41:41+08:00",
+            "queue_id": 248,
+            "task": "lattice-d64-k-receive128-f163ef6985-a3-2026112002-r2"
+          },
+          {
+            "attempt": "r3-6122fa9ed837cc1df72f2b4a9eec7cfbc7d7cb09f40e739ad4a343c1d2d81cd1-1",
+            "finished_at": "2026-11-29T00:37:23+08:00",
+            "queue_id": 341,
+            "task": "fc-d128-k-depth3-ee10761a61-a1-2026112002-r4"
+          },
+          {
+            "attempt": "r3-8ec3f854c7f08161f3f8df0b2af00590e9b6d2f42620f5753daad90f8cedf171-1",
+            "finished_at": "2026-11-29T00:45:13+08:00",
+            "queue_id": 303,
+            "task": "fc-d64-s-ffn1-ab57ed5c39-a3-2026112001-r2"
+          },
+          {
+            "attempt": "r3-b20f5da78830dbefa533309daef3ac2f200304772f839595172d6f193a107e75-1",
+            "finished_at": "2026-11-29T00:40:13+08:00",
+            "queue_id": 308,
+            "task": "fc-d64-s-base-30a947a88a-a3-2026112002-r2"
+          },
+          {
+            "attempt": "r3-b7367dcc4f4fbf6a1bf93dec535ef40a9c2970598af13d00829a4247afcfa898-1",
+            "finished_at": "2026-11-29T00:39:27+08:00",
+            "queue_id": 199,
+            "task": "lattice-d64-k-depth2-417579f46f-a3-2026112001-r2"
+          },
+          {
+            "attempt": "r3-b7930e416b9ee78d8c60842fda610e8e78d89173fabf00d33e85b188755ca7af-1",
+            "finished_at": "2026-11-29T00:42:14+08:00",
+            "queue_id": 195,
+            "task": "lattice-d64-s-depth2-5f26693f30-a2-2026112001-r2"
+          },
+          {
+            "attempt": "r3-b8cfdb15eabf40c45ea60d57605f4dcff48904066a5d5fd4fc101f6fec030515-1",
+            "finished_at": "2026-11-29T00:42:38+08:00",
+            "queue_id": 197,
+            "task": "lattice-d64-s-depth2-5f26693f30-a2-2026112002-r2"
+          },
+          {
+            "attempt": "r3-c4c287005c71731e5e41ab1558fd63076a78689475425d67d8f6be4e7b2ab218-1",
+            "finished_at": "2026-11-29T00:37:14+08:00",
+            "queue_id": 338,
+            "task": "fc-d128-k-depth3-ee10761a61-a1-2026112002-r3"
+          },
+          {
+            "attempt": "r3-cfec9d93cd0c23d7736e19b8a7a41657eed5b7eaab2b3fc56336352776a4dea6-1",
+            "finished_at": "2026-11-29T00:37:02+08:00",
+            "queue_id": 206,
+            "task": "multiscale_timed-d64-x_reverse-singleton7-53aad4746e-a1-2026112002-r3"
+          },
+          {
+            "attempt": "r3-d99496b4e2713e772974b4853cbf2b4babdd394079f9a5a207ec54398baa397a-1",
+            "finished_at": "2026-11-29T00:36:56+08:00",
+            "queue_id": 333,
+            "task": "exchange-d64-x_reverse-narrowwide-5ca5e938b1-a1-2026112002-r3"
+          },
+          {
+            "attempt": "r3-e11074e63783f6f93006960827b36f20338269a035878ff5309aa7a4ad632b55-1",
+            "finished_at": "2026-11-29T00:40:39+08:00",
+            "queue_id": 307,
+            "task": "fc-d64-s-ffn1-ab57ed5c39-a3-2026112002-r2"
+          },
+          {
+            "attempt": "r3-f81558ba7a43eaeb91528d8c55a25ad2dd7b456fbe2e7909fa9ed4754b17fbaa-1",
+            "finished_at": "2026-11-29T00:42:16+08:00",
+            "queue_id": 309,
+            "task": "fc-d64-s-base-30a947a88a-a3-2026112001-r2"
+          }
+        ],
+        "naturally_completed_and_accepted": 14,
+        "same_key_pid_ticks": 56,
+        "stable_identities_sha256": "55ba55d4cd13d4dab57ca9329677863482d09bf2b0754cb55854b6f8bbff77ba"
+      },
+      "tide-r3-local-cpu": {
+        "before": 43,
+        "completed": [
+          {
+            "attempt": "r3-71298a395ea3c1544ebaa0b9fd56f9ad7c270ea8e613e314a2e6613860123a9d-2",
+            "finished_at": "2026-11-29T00:44:16+08:00",
+            "queue_id": 52,
+            "task": "exchange-d64-s-independent-9bdefe8e73-a2-2026112001-r1"
+          }
+        ],
+        "naturally_completed_and_accepted": 1,
+        "same_key_pid_ticks": 42,
+        "stable_identities_sha256": "26dce0334486ea9078cd40050002f206aacbb3c826620c6bbaec43cda301c3a3"
+      }
+    }
+  },
+  "east_readback": {
+    "allocation_objects": [
+      {
+        "file": "registration.json",
+        "job": "tide-r3-20261129-3",
+        "sha256": "eeb20fe8b6a02b83b6b3f294f57496cf0f3d8baeada9e651b7aece98b70c4215"
+      },
+      {
+        "file": "production.json",
+        "job": "tide-r3-20261129-3",
+        "sha256": "995efdb77ad86fd6a39ef6d0280d01ba5766bca486ce3adf2236b60b80d778af"
+      },
+      {
+        "file": "runtime-allocation.json",
+        "job": "tide-r3-20261129-3",
+        "sha256": "f1d8ed86d5d9789c621d35aa29b75627c6f995f2c37dfd6521596d5adef5f120"
+      },
+      {
+        "file": "submitted.json",
+        "job": "tide-r3-20261129-3",
+        "sha256": "84a8d50e1d66f16de102a7e3eee8ec78b32a218af1303c9bda04e37551a83584"
+      },
+      {
+        "file": "registration.json",
+        "job": "tide-r3-20261129-4",
+        "sha256": "b41fe474e70f39a6a0168a72ac9ff2b13c36c246539f00610ce3021d645c09ec"
+      },
+      {
+        "file": "production.json",
+        "job": "tide-r3-20261129-4",
+        "sha256": "39606b0ce3121620468ad440b6c61f9bf1fc9cb0e2209bc4fd9fd3a70ba57c8b"
+      },
+      {
+        "file": "runtime-allocation.json",
+        "job": "tide-r3-20261129-4",
+        "sha256": "2ce4d35afd67e9a105c348cffaf7c455fb54aedcc256820f1cbdfb148aa9480e"
+      },
+      {
+        "file": "submitted.json",
+        "job": "tide-r3-20261129-4",
+        "sha256": "8ccf1b5d7fe68c8a1638419036e45226c3a33f8bb11a7a33433c67c49dfa5355"
+      }
+    ],
+    "at": 1795884147.4302795,
+    "science_archive_sha256": "f15ecaf851d524819eba6e617d9309cc6b20a232a49c66d4a0638885ec75c72d",
+    "science_grants": 230,
+    "science_revision": "607bc67e65dd700e46c3ecbcc680aac9167e447301b1ccc797ded16bfb79de3b"
+  },
+  "maflow_revision": "2c1050eacc0cd84701c1f2705e27aade2143605d",
+  "observed_at": "2026-11-29T00:45:39+08:00",
+  "original_production_sha256": "d1f3c8fc0e2ec9dac307e84de3fb33f79d08a77a09a099823f14d02fd86fc8a7",
+  "periodic_checkpoint_measurement": {
+    "configured_seconds": 180,
+    "method": "Read current/previous saved step IDs from attempt checkpoint.json and the following complete step from steps.jsonl. Exclude the first step and terminal saves. Elapsed time between the two completed updates minus the measured compute seconds for the following update includes save and other interstep work. Cloud samples are archived NPU attempts; local samples include live or completed CPU attempts.",
+    "observed_unix": 1795884322.810901,
+    "previous_window": {
+      "guiyang_npu": {
+        "count": 134,
+        "median_interstep_seconds": 0.25,
+        "weighted_percent": 0.24
+      },
+      "local_cpu": {
+        "count": 88,
+        "median_interstep_seconds": 0.16,
+        "weighted_percent": 0.4
+      }
+    },
+    "sample": {
+      "guiyang_npu": {
+        "count": 118,
+        "max_seconds": 2.695,
+        "median_interstep_seconds": 0.441,
+        "p95_seconds": 0.676,
+        "sample_sha256": "b56378add950bac1999fb9054e93d24e3e8a4e8f0b807dac4e400971d7bda498"
+      },
+      "local_cpu": {
+        "count": 120,
+        "max_seconds": 5.94,
+        "median_interstep_seconds": 0.243,
+        "p95_seconds": 2.515,
+        "sample_sha256": "15ab768ea733aa06ea50f4d8d847405d59a50ba710e88679fa11789c01c717f4"
+      }
+    }
+  },
+  "pool_resources": {
+    "pool-lingxi": {
+      "available": 0,
+      "capacity": 256,
+      "observed_at": 1795884289
+    },
+    "pool-robot": {
+      "available": null,
+      "capacity": null,
+      "observed_at": 1795884290
+    }
+  },
+  "resources": {
+    "deadline": "2026-12-20T00:48:33+08:00",
+    "observed_physical_boards": 8,
+    "physical_board_hours_remaining": 5812.14,
+    "preparation_board_hours_remaining": 35.99,
+    "running_nodes": 1,
+    "whole_campaign_forecast_fits": false,
+    "whole_campaign_forecast_is_advisory": true
+  },
+  "schema": "pilot-r3-rolling-formal-rollout-v1",
+  "status": {
+    "budget_blockers": {},
+    "controller_errors": {},
+    "duplicate_live_task_fingerprints": 0,
+    "formal_audited": 280,
+    "formal_completed": 0,
+    "formal_granted": 231,
+    "formal_model_review": {},
+    "formal_queue_counts": {
+      "cpu": {
+        "running": 1
+      },
+      "npu": {
+        "running": 2
+      }
+    },
+    "formal_waiting_hbm": 49,
+    "gate_blockers": [],
+    "local_auto_slots": 40,
+    "local_cpu_all": {
+      "completed": 43,
+      "queued": 40,
+      "running": 44
+    },
+    "selected_controls": 0,
+    "selected_subjects": 280,
+    "subject_catalog": 344
+  },
+  "training": {
+    "tide-r3-20261128-1": [
+      {
+        "attempt": "r3-72aa300a9bf9dac990645bf2fcd12499ccea7a4068fd207857bafd26a4150036-1",
+        "audit_sha256": "1f07d127212f2dcc20e49d65e301d3572ddd9995291dde884eeeb10213b28767",
+        "checkpoint": {
+          "sha256": "ef5430c7778efafea80d4c200483ef0eb828b8da1fc15175b01f72b745b941c9",
+          "steps": 1,
+          "tokens": 256
+        },
+        "chip": {
+          "board": 1,
+          "chip": 1,
+          "logic": 3,
+          "physical": 3
+        },
+        "first": {
+          "grad_norm": 2.646533489227295,
+          "loss": 9.035780906677246,
+          "step": 1,
+          "time_unix": 1795884199.0253847,
+          "tokens": 256
+        },
+        "first_row_sha256": "8d9f552fee76c61566f973aecf72674e33c2daa01418093e33f081cbed8fbbf7",
+        "gate_sha256": "a103c6d812f40dcab2374eafa9d8fd4bf7868495f08e26f9d944fe71ed6029aa",
+        "id": "multiscale_timed-d128-x-mixed9-ae4ffdec56-b-2026112011",
+        "latest": {
+          "steps": 11,
+          "tokens": 2816,
+          "updated_unix": 1795884290.5301938
+        },
+        "manifest_sha256": "9b0cbae17fcbe143a9142ec73d914b42fcf6a029792635d8e838508e9240fd0b",
+        "physical_board": 1,
+        "queue_pid": 1601697,
+        "queue_ticks": 640913221,
+        "runq_id": 357,
+        "target_tokens": 12582912,
+        "task_sha256": "72aa300a9bf9dac990645bf2fcd12499ccea7a4068fd207857bafd26a4150036"
+      },
+      {
+        "attempt": "r3-b78db8841359b039e435fb45aeae7b31e223194142e40fb57defe492314bf372-1",
+        "audit_sha256": "bc7ee402968263438197e342085366efa7536b2290630947bc4c3210b35691cf",
+        "checkpoint": {
+          "sha256": "6b5dde0f976d5fe8dc73324888f9453d659753e1579e7e36bf61752226b8373d",
+          "steps": 1,
+          "tokens": 256
+        },
+        "chip": {
+          "board": 2,
+          "chip": 1,
+          "logic": 5,
+          "physical": 5
+        },
+        "first": {
+          "grad_norm": 6.490288257598877,
+          "loss": 9.029073715209961,
+          "step": 1,
+          "time_unix": 1795884270.3397443,
+          "tokens": 256
+        },
+        "first_row_sha256": "fed129ce2a5bd2724b6972951b977917f85a40779d16bead518075dd86ae84e2",
+        "gate_sha256": "a501a9f7b6047c5c8e99b8656dfd39cd14eafe16f55be9067e75b2ff73e6a5b3",
+        "id": "multiscale_timed-d128-s-mixed9-542e33dbf6-b-2026112011",
+        "latest": {
+          "steps": 3,
+          "tokens": 768,
+          "updated_unix": 1795884291.5973423
+        },
+        "manifest_sha256": "5bba28bb441d6bcc7ab7487b656eb752a3e44f5c0d7c17ee9866aba1416bed72",
+        "physical_board": 2,
+        "queue_pid": 1601701,
+        "queue_ticks": 640913251,
+        "runq_id": 361,
+        "target_tokens": 12582912,
+        "task_sha256": "b78db8841359b039e435fb45aeae7b31e223194142e40fb57defe492314bf372"
+      }
+    ],
+    "tide-r3-local-cpu": [
+      {
+        "attempt": "r3-84fcda379ac3bccefa695c0d27ee896630761f17f4a9b1fe53c33d703fb39586-1",
+        "audit_sha256": "5929ee8f7f846a8a5dec82c17965e4f355a528eacd033b5c8c141bb0e7da643a",
+        "checkpoint_sha256": "b934b14e515ec40620e5179af44d8fd292b5712c514666a8ef9a382ab67d915d",
+        "first": {
+          "checkpoint_load": {
+            "scope": "file/state digest and fresh host model/optimizer owners; not numerical trajectory",
+            "state_sha256": "32daa9ed5aaefda8c8abab5677120ee280e6996589c5b5ce4e362f45ee1e55a9",
+            "status": "exact",
+            "steps": 1,
+            "tokens": 512
+          },
+          "grad_norm": 3.359964370727539,
+          "loss": 9.030762672424316,
+          "steps": 1,
+          "tokens": 512
+        },
+        "first_update_sha256": "dd9b332d392a55bbe7649396ce8bfb2ee4b01b40e36012326a1d49e1497b7ff5",
+        "gate_sha256": "2f103aa23479f2868a249c169d998d47da93da1484bdb3c9be0f44342b2e8069",
+        "id": "low-activity-multiscale_timed-checkerboard-n16-d128-k2-7e9e9f80f5-b-2026112011",
+        "latest": {
+          "steps": 9,
+          "tokens": 4608,
+          "updated_unix": 1795884277.0216286
+        },
+        "manifest_sha256": "4c419e49aecc7e22f1ee01695f4b51381af5cac0e6099ce4e7b0ab7850d9b487",
+        "queue_pid": 3927255,
+        "queue_ticks": 2347007864,
+        "runq_id": 131,
+        "target_tokens": 12582912,
+        "task_sha256": "84fcda379ac3bccefa695c0d27ee896630761f17f4a9b1fe53c33d703fb39586"
+      }
+    ]
+  },
+  "training_observed_at": "2026-11-29T00:44:51+08:00",
+  "verification": {
+    "regression_tests_passed": 105,
+    "scenarios": [
+      "partial early formal admission with forecast=false and one separately failing audit; later repeat and confirmation",
+      "two independent model policy errors isolated in a read-only copy of the real catalog",
+      "pinned runq SQLite write race retains the concurrent launch, rejects stale generation",
+      "new allocation uses unclaimed work first; unstarted transfer reuses the original reservation",
+      "live allocated node accepted empty withdrawal inspection; four simultaneous serving allocations await platform scheduling"
+    ],
+    "test_scope": [
+      "test_cloud_campaign3",
+      "test_tide_cloud_dispatch",
+      "test_tide_cloud_submit",
+      "test_tide_cloud_relay",
+      "test_tide_regional_inputs",
+      "test_pilot_chain_receipt3",
+      "test_pilot_gate3",
+      "test_pilot_resource_placement3",
+      "test_hbm_profile3"
+    ]
+  }
+}

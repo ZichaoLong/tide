@@ -1,6 +1,6 @@
 # 实验仓导航
 
-贵阳 R3 正式续跑沿用本机冻结的任务、配方和检查点。两份 8 卡作业分别运行 runq，作业编号、继续派发与阶段门禁见云端交接。[贵阳 R3 正式续跑](portable-execution.md#贵阳-r3-正式续跑)
+贵阳 R3 正式续跑沿用本机冻结的任务、配方和检查点。每份获配的 8 卡作业运行独立的 runq，统一的项目账本负责派发和逐主体 B 训练授权。[贵阳 R3 正式续跑](portable-execution.md#贵阳-r3-正式续跑)
 
 ## 查状态
 
@@ -8,16 +8,16 @@
 
 | 采样结果 | 可以读出什么 |
 |---|---|
-| `modelarts_snapshot` | 控制器最近一次读取的贵阳平台阶段、runq 计数、已选主体和真实首步回执。结合平台采样时间和本机控制器 unit 判断时效。可通过两个作业 ID 直接核实分配状态。[贵阳作业入口](portable-execution.md#贵阳-r3-正式续跑) |
+| `modelarts_snapshot` | 控制器最近一次读取的贵阳平台阶段、runq 计数、已选主体和真实首步回执。结合平台采样时间和本机控制器 unit 判断时效。可用各行的平台作业 ID 核实分配状态。[贵阳作业入口](portable-execution.md#贵阳-r3-正式续跑) |
 | `live` | 调度控制器的 PID 和启动标识与本机活进程吻合，PID 同时匹配 systemd 主进程并属于其控制组。指针登记了 InvocationID 时也须吻合。runq 作业另外核对独立 worker 服务名、PID 和启动时钟，按物理卡列出与驱动 PID 的交集。 |
 | `snapshot_only` | 有调度记录。服务、进程身份或采样期间的指针变化未能把它绑定到当前作业。查看 systemd 的实际状态、控制组和观测错误。 |
 | `unavailable` | 这份检出缺少可用的启动指针或调度记录。最近一次已审阅的采样在交接中，并附时间与证据。 |
 
-原本机启动指针登记了 44 个主体的检查点接续和 74 个早期主体的源码复核。本机适配器的 `runtime.queue_additions` 对应这两组历史作业。贵阳适配器返回两份作业各自的 `running_by_backend` 与 `queue_observed_unix`。已选出配方的主体数和对照数分别见 `runtime.selected_subjects` 与 `runtime.selected_controls`。单项复核报告为 `comparison.json`，沿原计划可找到已复用观测的哈希及新尝试。[当前交接](STATUS.md)
+原本机启动指针登记了 44 个主体的检查点接续和 74 个早期主体的源码复核。本机适配器的 `runtime.queue_additions` 对应这两组历史作业。贵阳适配器返回各登记作业的 `running_by_backend` 与 `queue_observed_unix`。已选出配方的主体数和对照数分别见 `runtime.selected_subjects` 与 `runtime.selected_controls`。B 正式训练的审计、授权、待测显存、待复核和验收数见 `runtime.b_formal`。单项复核报告为 `comparison.json`，沿原计划可找到已复用观测的哈希及新尝试。[当前交接](STATUS.md)
 
 ## 接续同一批
 
-当前 R3 从贵阳两份作业、华东的尝试账本和科学快照接续。冻结计划、两套 worker 源码、各尝试的断点历史、累计预算和原绝对截止都随该批保留。原本机 `.local/pilot-r3/launch.json` 可定位迁移前使用的计划、预算和审阅记录。在新目录验收实现变更后，将采用记录绑定到后续作业。[贵阳 R3 正式续跑](portable-execution.md#贵阳-r3-正式续跑) · [当前交接](STATUS.md) · [待办](ROADMAP.md)
+当前 R3 从已登记的贵阳作业、本机 CPU 队列、华东的尝试账本和科学快照接续。冻结计划、两套 worker 源码、各尝试的断点历史、累计预算和原绝对截止都随该批保留。原本机 `.local/pilot-r3/launch.json` 可定位迁移前使用的计划、预算和审阅记录。在新目录验收实现变更后，将采用记录绑定到后续作业。[贵阳 R3 正式续跑](portable-execution.md#贵阳-r3-正式续跑) · [当前交接](STATUS.md) · [待办](ROADMAP.md)
 
 干净检出可以定位当时采用的源码、计划摘要、检查点哈希和首步。r26 正式采样的 `plan` 指向整批调度计划，四项首步核验的 `plan` 指向抽查计划。两份记录通过同一 `launch.sha256` 和 `unit` 对接，再按任务 ID 核对检查点哈希与首个后继步。运行中的账本、数据、完整检查点、冻结安装与日志在原工作树。可按交接给出的路径和哈希找回这些输入，再按当次授权恢复。同一批内保留已消费预算和原截止。[r26 正式采样](evidence/pilot-r3-main-r26-handoff.json) · [四项首步核验](evidence/pilot-r3-r26-resume-first-steps.json)
 
