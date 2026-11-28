@@ -70,7 +70,11 @@ def observe_cloud(root):
             result["summary"] += f' · 本机 CPU {local["counts"]} · 本机首步 {snapshot.get("local_first_updates",0)}'
         if snapshot.get("b_formal"):
             b = snapshot["b_formal"]
-            result["summary"] += f' · B-formal 已准入 {b["granted"]}，已完成 {b["completed"]}，待对齐 {len(b["review"])}'
+            result["summary"] += (f' · B-formal 已准入 {b["granted"]}，已完成 {b["completed"]}，'
+                                  f'待测显存 {len(b.get("waiting_hbm", []))}，待对齐 {len(b["review"])}')
+            if b.get("queues"):
+                q = b["queues"]
+                result["summary"] += f'，运行中 CPU {q["cpu"].get("running", 0)} / NPU {q["npu"].get("running", 0)}'
     return result
 
 

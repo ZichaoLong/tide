@@ -60,30 +60,31 @@ def stage_source_contract(manifest, selected, *, selection_errors=None):
                                    for m in active.values()),
                     repairs={tid: read_bound(ref) for tid, ref in primary.get("qualified_attempts", {}).items()})
     for mid, declared in active.items():
-        if subjects[mid]["model"] != declared["model"] or subjects[mid]["effective_key"] != declared["model_key"]:
-            raise ValueError("primary model differs from frozen policy: " + mid)
-        if (mid in contract["original_choices"] and mid in selected and mid not in fresh_ids
-                and selected[mid] != contract["original_choices"][mid]):
-            if selection_errors is None:
+        try:
+            if subjects[mid]["model"] != declared["model"] or subjects[mid]["effective_key"] != declared["model_key"]:
+                raise ValueError("primary model differs from frozen policy: " + mid)
+            if (mid in contract["original_choices"] and mid in selected and mid not in fresh_ids
+                    and selected[mid] != contract["original_choices"][mid]):
                 raise ValueError("frozen primary selection changed: " + mid)
-            selection_errors[mid] = "frozen primary selection changed"
+        except (ValueError, KeyError, TypeError) as exc:
+            if selection_errors is None:
+                raise
+            selection_errors[mid] = str(exc)
     sources = {arm: read_bound(meta["identity"]) for arm, meta in review["sources"].items()}
     if sources["reference"] != baseline:
         raise ValueError("review baseline differs from the primary source")
     for mid, row in rows.items():
-        old = catalog[mid]
-        model = old["model"]
-        target = {**model, "config": {**model["config"], **row["model_policy"]}}
-        if (old["model_key"] != row["historical_model_key"] or subjects[mid]["effective_key"] != old["model_key"]
-                or row["target_arm"] not in sources or models[mid]["b_model"] != subjects[mid]["model"]
-                or subjects[mid]["model"] != target):
-            raise ValueError("reviewed subject model, key or target arm changed: " + mid)
-        item = models[mid]
-        item.update(a_model=target, a_source=sources[row["target_arm"]], b_source=sources[row["target_arm"]])
-        if mid not in selected:
-            continue
         try:
-            _review_choice(mid, row, selected[mid], historic, original, manifest, model, contract)
+            old = catalog[mid]
+            model = old["model"]
+            target = {**model, "config": {**model["config"], **row["model_policy"]}}
+            if (old["model_key"] != row["historical_model_key"] or subjects[mid]["effective_key"] != old["model_key"]
+                    or row["target_arm"] not in sources or models[mid]["b_model"] != subjects[mid]["model"]
+                    or subjects[mid]["model"] != target):
+                raise ValueError("reviewed subject model, key or target arm changed: " + mid)
+            models[mid].update(a_model=target, a_source=sources[row["target_arm"]], b_source=sources[row["target_arm"]])
+            if mid in selected:
+                _review_choice(mid, row, selected[mid], historic, original, manifest, model, contract)
         except (ValueError, KeyError, OSError, TypeError) as exc:
             if selection_errors is None:
                 raise

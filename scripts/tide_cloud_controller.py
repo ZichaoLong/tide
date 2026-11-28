@@ -41,6 +41,20 @@ def mix_stages(rows):
     return [r for pair in zip_longest(stage_a, stage_b) for r in pair if r is not None]
 
 
+def formal_queue_counts(claims, nodes, local):
+    queues = {name: [(q["key"], q["state"]) for q in (node.get("queue") or {}).get("tasks", [])]
+              for name, node in nodes.items() if node["ready"]}
+    if local:
+        queues[local_cpu.LOCAL_CPU] = [(j["job_key"], j["state"]) for j in local["jobs"]]
+    counts = {"cpu": Counter(), "npu": Counter()}
+    for owner, rows in queues.items():
+        for key, state in rows:
+            claim = claims.get(key)
+            if state in local_cpu.LIVE and claim and claim["job"] == owner and claim["row"]["phase"] == "b":
+                counts[claim["backend"]][state] += 1
+    return {backend: dict(values) for backend, values in counts.items()}
+
+
 def surplus_allocations(nodes, rows, state, now):
     """Give back extra idle nodes after a sustained lack of NPU work; retain one for successors."""
     since = state.setdefault("surplus_idle_since", {})
@@ -1049,6 +1063,9 @@ class Controller:
                     "errors":self.state.get("errors",{}), "drained":self.state["drained"]}
         if self.local_policy:
             snapshot.update(local_cpu=self.local_snapshot, local_first_updates=len(self.state.get("local_first_updates",{})))
+        if snapshot["b_formal"]:
+            snapshot["b_formal"] = {**snapshot["b_formal"], "queues":formal_queue_counts(
+                self.state["attempts"], nodes, self.local_snapshot)}
         write(self.area / "state.json", self.state)
         write(self.area / "status.json", snapshot)
         for name in ("state", "status"):

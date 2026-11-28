@@ -44,6 +44,48 @@ def test_releasing_surplus_keeps_a_serving_node_and_resets_when_new_work_arrives
     assert surplus_allocations(nodes, [], state, 604) == set()
     assert surplus_allocations(nodes, [], state, 1210) == {"a","c"}
 
+
+def test_late_allocation_claims_new_work_first_and_only_recovers_unstarted_reservations(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import tide_cloud_submit
+    from tide_cloud_controller import Controller, formal_queue_counts
+    from tide_local_cpu import LOCAL_CPU
+
+    ctl = Controller.__new__(Controller)
+    ctl.area, ctl.withdrawals = tmp_path, {}
+    tasks, claims = [], {}
+    for idx, (key, state) in enumerate((("wait", "queued"), ("live", "running"), ("launch", "starting")), 1):
+        row = {"id":key, "fingerprint":key, "phase":"b", "backend":"npu", "hbm_mib":32768}
+        claims[key] = {"row":row, "backend":"npu", "job":"old", "task":key, "attempt":key,
+                       "digest":"a"*64, "fingerprint":key, "status":"dispatched", "reserved_evaluation_tokens":32}
+        tasks.append({"id":idx, "generation":0, "key":key, "state":state})
+    worker = {"cards":{"0":{"chips":{"0":{"health":"OK", "total":64*2**30, "used":0}}}}}
+    nodes = {k:{"name":k, "ready":True, "queue":{"workers":[worker], "tasks":tasks if k == "old" else []}}
+             for k in ("old", "new")}
+    ctl.state = {"attempts":claims, "drained":{}, "errors":{}, "retries":{}}
+    requests = []
+    def remote(node, _claims, *, files):
+        requests.append((node["name"], files))
+    monkeypatch.setattr(tide_cloud_submit, "remote_call", remote)
+    with ThreadPoolExecutor(1) as ctl.background:
+        ctl.balance_queued(nodes, [{"backend":"npu", "hbm_mib":1024}])
+        assert ctl.withdrawals == {}
+        ctl.balance_queued(nodes, [])
+        ctl.withdrawals["old"].result()
+    name, request = requests[0]
+    assert name == "old" and request["action"] == "withdraw_queued"
+    assert [(r["attempt"],r["id"]) for r in request["items"]] == [("wait",1)]
+    assert ctl.state["retries"] == {} and claims["wait"]["status"] == "dispatched"
+    ctl.record_reconciliation(claims["wait"], nodes["old"], {"status":"never_started"})
+    retry = ctl.state["retries"]["wait"]
+    assert retry["preferred_job"] == "new" and retry["reserved_evaluation_tokens"] == 32
+    assert claims["live"]["status"] == "dispatched" and "rebalance_to" not in claims["launch"]
+    nodes["old"]["queue"]["tasks"][0]["state"] = "cancelled"
+    claims["cpu"] = {"row":{"phase":"b"}, "backend":"cpu", "job":LOCAL_CPU}
+    assert formal_queue_counts(claims, nodes, {"jobs":[{"job_key":"cpu","state":"running"}]}) == {
+        "npu":{"running":1, "starting":1}, "cpu":{"running":1}}
+
+
 def test_handoff_uses_the_earliest_real_ceiling_and_observed_close_cost(tmp_path):
     if not shutil.which("maflow") and not (Path.home() / ".local/bin/maflow").is_file():
         pytest.skip("maflow account client")
