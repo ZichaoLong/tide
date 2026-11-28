@@ -784,12 +784,17 @@ class Controller:
         candidates = [(c["row"],c["attempt"]) for c in local if c["status"] == "claimed"]
         # The four already profiled A2 attempts gate the longest live subject chain.
         priority_ids = {2197,2198,2199,2200}
+        returning = {c["fingerprint"] for c in self.state["attempts"].values() if c.get("initial_handoff")}
+        def urgent(r):
+            return r.get("legacy_id") in priority_ids or r["fingerprint"] in returning
         ready = sorted((r for r in rows if r["backend"] == "cpu"), key=lambda r:(
-                       r.get("legacy_id") not in priority_ids, r["phase"] != "preflight", -priority(r), r["id"]))
+                       not urgent(r), r["phase"] != "preflight", -priority(r), r["id"]))
         window = max(2,2*slots)
         if len(self.state.get("local_first_updates",{})) < 2:
             window = min(window, 4)
-        candidates.extend((r,None) for r in ready[:max(0,window-len(local))])
+        for index, r in enumerate(ready):
+            if index < max(0,window-len(local)) or (urgent(r) and len(self.state.get("local_first_updates",{})) >= 2):
+                candidates.append((r,None))
         for row,existing in candidates:
             if len(self.publications) >= PUBLISHERS:
                 break
