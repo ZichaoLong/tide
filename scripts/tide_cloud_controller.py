@@ -785,15 +785,19 @@ class Controller:
         # The four already profiled A2 attempts gate the longest live subject chain.
         priority_ids = {2197,2198,2199,2200}
         returning = {c["fingerprint"] for c in self.state["attempts"].values() if c.get("initial_handoff")}
+        transferred = {c["fingerprint"] for c in self.local_policy["attempts"].values()}
         def urgent(r):
             return r.get("legacy_id") in priority_ids or r["fingerprint"] in returning
         ready = sorted((r for r in rows if r["backend"] == "cpu"), key=lambda r:(
                        not urgent(r), r["phase"] != "preflight", -priority(r), r["id"]))
         window = max(2,2*slots)
-        if len(self.state.get("local_first_updates",{})) < 2:
+        qualified = len(self.state.get("local_first_updates",{})) >= 2
+        if not qualified:
             window = min(window, 4)
         for index, r in enumerate(ready):
-            if index < max(0,window-len(local)) or (urgent(r) and len(self.state.get("local_first_updates",{})) >= 2):
+            # Every retired cloud CPU request already has a fixed destination.
+            # Expose the entire transferred cohort to runq's priority order.
+            if index < max(0,window-len(local)) or (qualified and r["fingerprint"] in transferred):
                 candidates.append((r,None))
         for row,existing in candidates:
             if len(self.publications) >= PUBLISHERS:

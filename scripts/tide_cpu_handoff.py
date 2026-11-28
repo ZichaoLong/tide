@@ -69,9 +69,8 @@ def remote(name, cutoff, claimed, executable):
             assert hb["task_id"] == task
             if hb["status"] in ("saving_checkpoint","finished","completed"):
                 continue
-            # A fresh A1 also has a preservable state before the first update.
-            # The controller archives that state's native checkpoint and accounts
-            # for every initial-evaluation token before submitting its successor.
+            # A fresh A1 can restart from its seed. Preserve the native count of
+            # partially read validation tokens even when its optimizer never ran.
             if not cutoff.get(key) and hb["status"] not in ("initial_checks","training"):
                 continue
             pid = hb["pid"]

@@ -11,7 +11,7 @@ import time
 from tide_cloud_allocation import PREFIX, PROJECT, wire
 from tide_cloud_dispatch import object_key
 from tide_portable import read, require, sha, write
-from pilotlab.runtime_migration3 import TARGET, build_runtime_plan, valid_allocation, verify_result, history_for
+from pilotlab.runtime_migration3 import TARGET, valid_allocation, verify_result, history_for
 
 
 def canary(area, state, region, prefix, claim):
@@ -104,7 +104,7 @@ def ingest(area, cache, region, east, prefix, claim, state):
     intent = read(handoff)["attempts"].get(a) if handoff.exists() else None
     anchor = intent.get("east_checkpoint") if intent else None
     discard = False
-    if anchor and rec["status"] in {"interrupted","failed"} and "result.json" in rec["artifacts"]:
+    if intent and rec["status"] in {"interrupted","failed"} and "result.json" in rec["artifacts"]:
         require(intent["job"] == claim["job"] and intent["fingerprint"] == fp and claim["backend"] == "cpu",
                 "CPU rollback owner differs")
         ref = rec["artifacts"]["result.json"]
@@ -113,7 +113,8 @@ def ingest(area, cache, region, east, prefix, claim, state):
         import json
         raw = json.loads(body)
         discard = (raw.get("task_sha256") == fp and raw.get("stop_reason") == "signal" and
-                   not raw.get("failure_class") and raw.get("status") == "budget_exhausted")
+                   not raw.get("failure_class") and raw.get("status") == "budget_exhausted" and
+                   (anchor is not None or (raw.get("phase") == "a1" and raw["training"]["steps"] == 0)))
     results = {}
     for name, artifact in rec["artifacts"].items():
         key = prefix + "/" + artifact["path"]
@@ -154,9 +155,26 @@ def ingest(area, cache, region, east, prefix, claim, state):
         old=claim["row"]
         task=read(old["path"])
         original=(old.get("resume") or {}).get("sha256") or task.get("resume_checkpoint_sha256")
-        require(anchor["sha256"] == original and native["id"] == claim["task"] and
+        require((anchor or {}).get("sha256") == original and native["id"] == claim["task"] and
                 native["execution_runtime"]["adapter_sha256"] == frozen["files"]["runtime_migration3.py"],
                 "retired CPU attempt does not match the verified East origin")
+        if not anchor:
+            # A fresh A1 has no optimizer work to migrate. Charge validation that
+            # already happened and allow runq to start again at the frozen seed.
+            plan_path = out / "runtime-plan.json"
+            plan = read(plan_path)
+            verdict = read(results["project-verdict.json"])
+            signals = read(area / "cpu-handoff" / (claim["job"]+"-signals.json"))
+            require(signals[a]["requested"] == "save_and_exit" and signals[a]["pid"] == verdict["worker_pid"]
+                    and not plan["prior_results"] and not old.get("resume") and not task.get("resume_checkpoint")
+                    and task["phase"] == "a1" and verdict["status"] == rec["status"] and verdict["task"] == task["id"]
+                    and verdict["fingerprint"] == fp and verdict["execution_runtime"] == native["execution_runtime"]
+                    and all(native["training"].get(k) == 0 for k in
+                            ("from_steps","from_tokens","steps","tokens","segment_steps","segment_tokens"))
+                    and not (set(native["health"]["blocking_reasons"]) - {"declared_training_exposure_not_reached",
+                            "evaluation_incomplete","checkpoint_load_not_verified","causality_not_verified"}),
+                    "unverified pre-update CPU handoff")
+            verify_result(task, native, plan, [], sha(plan_path))
         observed=native["evaluation"]["tokens"]
         require(type(observed) is int and 0 <= observed <= read(out/"runtime-plan.json")["evaluation"]["future_upper_bound"],
                 "invalid discarded attempt exposure")
@@ -167,45 +185,13 @@ def ingest(area, cache, region, east, prefix, claim, state):
         proof={"attempt":a,"fingerprint":fp,"result_sha256":sha(results["result.json"]),"receipt_sha256":sha(receipt),
                "east_checkpoint":anchor,"discarded_train_tokens":native["training"]["segment_tokens"],
                "observed_evaluation_tokens":observed,"carried_reservation":credit}
+        if not anchor:
+            proof.update(restart_origin="frozen_seed", seed=task["seed"], signal=signals[a])
         write(out/"rollback.json",proof)
         east.put_file(PREFIX+"/attempts/"+a+"/rollback.json",out/"rollback.json")
         claim.update(status="interrupted",rollback=proof,finished=rec["finished"])
         state["retries"][fp]={**old,"reserved_evaluation_tokens":credit}
         return
-    if (intent and not anchor and rec["status"] == "failed"
-            and {"result.json","project-verdict.json","checkpoint.pt"} <= results.keys()):
-        # The frozen wrapper classifies every zero-token close as failed. Keep
-        # that original verdict and qualify only a verified pre-update handoff.
-        native = read(results["result.json"])
-        task = read(claim["row"]["path"])
-        if (task["phase"] == "a1" and native.get("stop_reason") == "signal"
-                and native.get("training", {}).get("steps") == 0):
-            signals = read(area / "cpu-handoff" / (claim["job"]+"-signals.json"))
-            plan_path = out / "runtime-plan.json"
-            plan = read(plan_path)
-            verdict = read(results["project-verdict.json"])
-            cp = native["checkpoint"]
-            require(intent["job"] == claim["job"] and intent["fingerprint"] == fp and claim["backend"] == "cpu"
-                    and signals[a]["requested"] == "save_and_exit" and signals[a]["pid"] == verdict["worker_pid"]
-                    and not claim["row"].get("resume") and not task.get("resume_checkpoint") and not plan["prior_results"]
-                    and verdict["status"] == "failed" and verdict["task"] == task["id"] and verdict["fingerprint"] == fp
-                    and verdict["execution_runtime"] == native["execution_runtime"] and verdict["checkpoint"] == cp
-                    and native["execution_runtime"]["adapter_sha256"] == frozen["files"]["runtime_migration3.py"]
-                    and cp["tokens"] == cp["steps"] == 0 and cp["sha256"] == Path(results["checkpoint.pt"]).name,
-                    "unverified pre-update CPU handoff")
-            verify_result(task, native, plan, [], sha(plan_path))
-            # This checks the signal-only health reasons, checkpoint, initial
-            # exposure, causality, observed validation and the next reservation.
-            build_runtime_plan(claim["row"]["path"], prior_results=[results["result.json"]], local_cpu=True)
-            proof = {"attempt":a, "fingerprint":fp, "receipt_sha256":sha(receipt), "signal":signals[a],
-                     "result_sha256":sha(results["result.json"]), "checkpoint_sha256":cp["sha256"],
-                     "steps":0, "observed_evaluation_tokens":native["evaluation"]["tokens"]}
-            write(out / "initial-handoff.json", proof)
-            east.put_file(PREFIX+"/attempts/"+a+"/initial-handoff.json", out / "initial-handoff.json")
-            claim["initial_handoff"] = proof
-            record_interruption(claim, state, native, results["result.json"])
-            claim["finished"] = rec["finished"]
-            return
     admit_result(claim, state, results, rec, receipt, location_suffix, frozen["files"]["runtime_migration3.py"])
 
 
