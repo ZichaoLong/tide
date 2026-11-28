@@ -1,6 +1,9 @@
 """Migration preserves the original learning segment and exact predecessor state."""
 import hashlib
 import json
+from pathlib import Path
+import shutil
+import sys
 
 import pytest
 
@@ -62,9 +65,9 @@ def test_migrated_attempt_reopens_with_its_original_stage_parent(tmp_path):
         read_evidence({k: v for k, v in entry.items() if k != "runtime_plan"})
 
 
-def test_preupdate_cpu_handoff_preserves_the_checkpoint_and_charges_partial_validation(tmp_path):
+def zero_step_inputs(tmp_path):
     task, _, _, before, current = inputs(tmp_path)
-    task.update(id="one-a1", phase="a1", evaluation_start_tokens=0)
+    task.update(id="one-a1", phase="a1", seed=7, evaluation_start_tokens=0)
     del task["resume_checkpoint"], task["resume_checkpoint_sha256"]
     fp = write(tmp_path / "task", task)
     original_plan = build_runtime_plan(tmp_path / "task")
@@ -74,7 +77,14 @@ def test_preupdate_cpu_handoff_preserves_the_checkpoint_and_charges_partial_vali
            "checkpoint": {**before["checkpoint"], "tokens":0, "steps":0},
            "validation_initial":{"status":"budget_exhausted","tokens":4,"requested_tokens":8},
            "evaluation":{"tokens":4,"prior_attempt_tokens":0,"cumulative_task_observed_tokens":4},
-           "execution_runtime":{**current["execution_runtime"],"runtime_plan_sha256":plan_sha,"prior_result_hashes":[]}}
+           "execution_runtime":{**current["execution_runtime"],"runtime_plan_sha256":plan_sha,
+                                "adapter_sha256":"a"*64,"prior_result_hashes":[]}}
+    return task, original_plan, raw
+
+
+def test_preupdate_cpu_handoff_preserves_the_checkpoint_and_charges_partial_validation(tmp_path):
+    task, original_plan, raw = zero_step_inputs(tmp_path)
+    plan_sha = raw["execution_runtime"]["runtime_plan_sha256"]
     write(tmp_path / "cloud-start", raw)
     verify_result(task, raw, original_plan, [], plan_sha)
     local = build_runtime_plan(tmp_path / "task", prior_results=[tmp_path / "cloud-start"], local_cpu=True,
@@ -86,6 +96,46 @@ def test_preupdate_cpu_handoff_preserves_the_checkpoint_and_charges_partial_vali
     write(tmp_path / "cloud-start", raw)
     with pytest.raises(ValueError, match="signal-only"):
         build_runtime_plan(tmp_path / "task", prior_results=[tmp_path / "cloud-start"], local_cpu=True)
+
+
+def test_fresh_zero_step_dispatch_works_without_a_checkpoint_transfer(tmp_path):
+    if not shutil.which("maflow") and not (Path.home()/".local/bin/maflow").is_file():
+        pytest.skip("maflow account client")
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+    from tide_cloud_results import ingest
+    task, plan, raw = zero_step_inputs(tmp_path)
+    a = tmp_path/"attempts"/"old"
+    a.mkdir(parents=True)
+    (tmp_path/"payload").mkdir()
+    (tmp_path/"cpu-handoff").mkdir()
+    fp = raw["task_sha256"]
+    write(a/"runtime-plan.json",plan)
+    write(tmp_path/"payload/production.json",{"runq_commit":"release","files":{"runtime_migration3.py":"a"*64}})
+    write(tmp_path/"cpu-handoff/plan.json",{"attempts":{"old":{"job":"allocated-job","fingerprint":fp,"east_checkpoint":None}}})
+    write(tmp_path/"cpu-handoff/allocated-job-signals.json",{"old":{"pid":7,"requested":"save_and_exit"}})
+    verdict = {"status":"failed","task":task["id"],"fingerprint":fp,"worker_pid":7,"execution_runtime":raw["execution_runtime"]}
+    products = {}
+    for name, body in (("result.json",raw),("project-verdict.json",verdict)):
+        h = write(a/name,body)
+        products[name] = {"path":"products/attempts/old/"+name,"sha256":h,"size":(a/name).stat().st_size}
+    products["checkpoint.pt"] = {"path":"products/attempts/old/checkpoint.pt","sha256":"a"*64,"size":20}
+    common = {"attempt":"old","job":"allocated-job","task":task["id"],"fingerprint":fp}
+    write(a/"receipt.json",{**common,"descriptor_sha256":"d","runq":"release","status":"failed","finished":9,"artifacts":products})
+    class MetadataOnly:
+        def get_bytes(self, key, *, expected):
+            assert key.endswith("/result.json") and expected == products["result.json"]["sha256"]
+            return (a/"result.json").read_bytes()
+        def put_file(self, key, source, **kwargs):
+            assert not key.endswith(".pt")
+    claim = {**common,"digest":"d","backend":"cpu","reserved_evaluation_tokens":100,
+             "row":{"path":str(tmp_path/"task"),"prior_results":[]}}
+    state = {"retries":{},"accepted":{}}
+    ingest(tmp_path,tmp_path/"cache",MetadataOnly(),MetadataOnly(),"regional",claim,state)
+    assert claim["rollback"]["restart_origin"] == "frozen_seed" and claim["rollback"]["seed"] == task["seed"]
+    retry = state["retries"][fp]
+    assert retry["prior_results"] == [] and not retry.get("resume")
+    assert retry["reserved_evaluation_tokens"] == 100-4-32
+    assert not (tmp_path/"regional-objects").exists()
 
 
 def test_migration_rejects_changed_bytes_state_image_and_repeated_evaluation(tmp_path):
