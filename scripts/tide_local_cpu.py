@@ -73,7 +73,11 @@ def launch(area, east, claim, d):
             "invalid CPU dispatch")
     rawplan = base64.b64decode(d["runtime_plan_bytes"], validate=True)
     require(hashlib.sha256(rawplan).hexdigest() == d["runtime_plan_sha256"], "invalid local plan digest")
-    (at / "runtime-plan.json").write_bytes(rawplan)
+    path = at / "runtime-plan.json"
+    if path.exists():
+        require(path.read_bytes() == rawplan, "previously installed CPU plan differs")
+    else:
+        path.write_bytes(rawplan)
     east.put_bytes(PREFIX + "/dispatch/" + attempt + ".json", wire(d))
     east.put_bytes(PREFIX + "/attempts/" + attempt + "/runtime-plan.json", rawplan)
     east.put_bytes(PREFIX + "/attempts/" + attempt + "/task.json", base64.b64decode(d["task_bytes"], validate=True))
@@ -110,7 +114,12 @@ def launch(area, east, claim, d):
     task = read(claim["row"]["path"])
     if task["target_tokens"] > d["start_tokens"]:
         cmd.append("--check-first-save")
-    job = subprocess.run([*opts, "--", *cmd], cwd=REPO, check=True, capture_output=True, timeout=60)
+    # runq includes its forwarded PATH in the immutable submission. A controller
+    # upgrade must replay the environment of this attempt's frozen release.
+    env = {**os.environ, "PATH":str(release.parent / "maflow-tool") + ":/usr/local/bin:/usr/bin:/bin"}
+    job = subprocess.run([*opts, "--", *cmd], cwd=REPO, env=env, capture_output=True, timeout=60)
+    if job.returncode:
+        raise RuntimeError("account runq submission: " + (job.stderr or job.stdout).decode(errors="replace")[-500:])
     record = json.loads(job.stdout)
     return {"status":"dispatched", "local_runq_id":record["id"], "submitted":time.time()}
 
