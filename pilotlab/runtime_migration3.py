@@ -18,6 +18,7 @@ TARGET = {"python": "3.12.3", "torch": "2.10.0", "torch-npu": "2.10.0.post4", "n
 IMAGE = "swr.cn-southwest-2.myhuaweicloud.com/lingxi_blue/zlong-ascend-dev:torch2.10-cann9.1-r1"
 IMAGE_DIGEST = "sha256:99442d9e494fd9b7c7dd0c666c2598bcd076cf3084429a5f0967d4b6b1472c7f"
 REGION = "cn-southwest-2"
+LOCAL_CPU = "tide-r3-local-cpu"
 
 
 def require(value, message):
@@ -41,7 +42,7 @@ def valid_allocation(manifest, name):
     return allocation
 
 
-def build_runtime_plan(task_path, *, prior_results=(), reserved_evaluation_tokens=0):
+def build_runtime_plan(task_path, *, prior_results=(), reserved_evaluation_tokens=0, local_cpu=False):
     """Freeze one task and its ordered signal interruptions, oldest first.
 
     prior_results accepts result.json paths or {path,sha256} receipts. Its bytes
@@ -61,6 +62,8 @@ def build_runtime_plan(task_path, *, prior_results=(), reserved_evaluation_token
             "backend": task["device"].split(":")[0], "source_runtime": source_runtime(task),
             "target_runtime": dict(TARGET), "image": IMAGE, "image_digest": IMAGE_DIGEST,
             "prior_results": parents, "reserved_evaluation_tokens": reserved_evaluation_tokens}
+    if local_cpu:
+        plan.update(site=LOCAL_CPU, target_runtime=dict(SOURCE), image=None, image_digest=None)
     history = history_for(plan, task, plan["fingerprint"])
     plan["evaluation"] = evaluation_plan(task, history, reserved_evaluation_tokens)
     return plan
@@ -96,10 +99,13 @@ def original_stage_start(task, result):
 
 
 def history_for(plan, task, fingerprint):
+    local = plan.get("site") == LOCAL_CPU
+    require(plan.get("site") in (None, LOCAL_CPU) and (not local or plan["backend"] == "cpu"),
+            "unapproved execution site or local backend")
     require(plan["schema"] == "tide-runtime-migration/v1" and (plan["task"], plan["fingerprint"]) == (task["id"], fingerprint)
             and plan["backend"] == task["device"].split(":")[0] and plan["backend"] in ("cpu", "npu")
-            and plan["source_runtime"] == source_runtime(task) == SOURCE and plan["target_runtime"] == TARGET
-            and (plan["image"], plan["image_digest"]) == (IMAGE, IMAGE_DIGEST), "unapproved runtime plan or task identity")
+            and plan["source_runtime"] == source_runtime(task) == SOURCE and plan["target_runtime"] == (SOURCE if local else TARGET)
+            and (plan["image"], plan["image_digest"]) == ((None, None) if local else (IMAGE, IMAGE_DIGEST)), "unapproved runtime plan or task identity")
     require(type(plan["reserved_evaluation_tokens"]) is int and plan["reserved_evaluation_tokens"] >= 0,
             "invalid original evaluation reservation")
     history, seen = [], set()
@@ -130,7 +136,7 @@ def history_for(plan, task, fingerprint):
         else:
             original_stage_start(task, rec)
         if "execution_runtime" in rec:
-            verify_execution(rec, plan, previous_hashes)
+            verify_execution(rec, plan, previous_hashes, predecessor=True)
             prior = sum(item["evaluation"]["tokens"] for item in history)
             require(rec["evaluation"]["prior_attempt_tokens"] == prior and
                     rec["evaluation"]["cumulative_task_observed_tokens"] == prior + rec["evaluation"]["tokens"],
@@ -190,12 +196,21 @@ def inherited_evaluation(plan, task):
                                "task_id": task["id"], "exposure": task.get("evaluation_start_tokens", 0)}}
 
 
-def verify_execution(result, plan, prior_hashes):
+def verify_execution(result, plan, prior_hashes, *, predecessor=False):
     runtime = result["execution_runtime"]
+    local = runtime["run"] == LOCAL_CPU
+    if not predecessor:
+        require(local == (plan.get("site") == LOCAL_CPU), "attempt ran at a different site")
     require(runtime["schema"] == "tide-runtime-attempt/v1" and runtime["prior_result_hashes"] == prior_hashes
-            and runtime["observed"] == plan["target_runtime"] and runtime["declared"] == plan["source_runtime"]
+            and runtime["observed"] == (SOURCE if local else TARGET) and runtime["declared"] == plan["source_runtime"]
             and result["device"].split(":")[0] == plan["backend"], "runtime execution receipt differs from plan")
-    valid_allocation(runtime["allocation"], runtime["run"])
+    if local:
+        allocation = runtime["allocation"]
+        require(plan["backend"] == "cpu" and allocation.get("name") == LOCAL_CPU and allocation.get("backend") == "cpu"
+                and allocation.get("host") and allocation.get("boot_id") and str(allocation.get("runq_id", "")).isdigit(),
+                "local CPU attempt lacks its runq allocation")
+    else:
+        valid_allocation(runtime["allocation"], runtime["run"])
 
 
 def verify_result(task, result, plan, history, plan_sha):

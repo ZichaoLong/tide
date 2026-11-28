@@ -41,8 +41,8 @@ def deliver(path, obs, name):
                 raise
 
 
-def hydrate(area, obs, descriptor):
-    base = relative(ROOT / "bases", descriptor["source"])
+def hydrate(area, obs, descriptor, *, bases=None, resolve_blob=None):
+    base = relative(bases or ROOT / "bases", descriptor["source"])
     supplied = descriptor.get("base_manifest")
     manifest = supplied if supplied is not None else read(base / "base.json")
     require(manifest["identity"] == descriptor["source"], "frozen base identity differs")
@@ -55,6 +55,8 @@ def hydrate(area, obs, descriptor):
     cache.mkdir(parents=True, exist_ok=True)
 
     def blob(record):
+        if resolve_blob is not None:
+            return resolve_blob(record)
         h = record["sha256"]
         require(len(h) == 64 and all(c in "0123456789abcdef" for c in h), "invalid object digest")
         dest = cache / h

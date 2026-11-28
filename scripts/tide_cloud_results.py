@@ -100,6 +100,20 @@ def ingest(area, cache, region, east, prefix, claim, state):
     east.put_file(PREFIX + "/attempts/" + a + "/" + receipt.name, receipt)
     platform = area / "allocations" / claim["job"] / "submitted.json"
     node = {"id":read(platform)["id"], "name":claim["job"]} if platform.is_file() else None
+    handoff = area / "cpu-handoff/plan.json"
+    intent = read(handoff)["attempts"].get(a) if handoff.exists() else None
+    anchor = intent.get("east_checkpoint") if intent else None
+    discard = False
+    if anchor and rec["status"] in {"interrupted","failed"} and "result.json" in rec["artifacts"]:
+        require(intent["job"] == claim["job"] and intent["fingerprint"] == fp and claim["backend"] == "cpu",
+                "CPU rollback owner differs")
+        ref = rec["artifacts"]["result.json"]
+        require(ref["path"] == "products/attempts/" + a + "/result.json", "invalid retirement evidence scope")
+        body = region.get_bytes(prefix + "/" + ref["path"], expected=ref["sha256"])
+        import json
+        raw = json.loads(body)
+        discard = (raw.get("task_sha256") == fp and raw.get("stop_reason") == "signal" and
+                   not raw.get("failure_class") and raw.get("status") == "budget_exhausted")
     results = {}
     for name, artifact in rec["artifacts"].items():
         key = prefix + "/" + artifact["path"]
@@ -107,6 +121,8 @@ def ingest(area, cache, region, east, prefix, claim, state):
                 "attempt published an artifact outside its scope")
         h, size = artifact["sha256"], artifact["size"]
         require(len(h) == 64 and all(c in "0123456789abcdef" for c in h), "invalid output digest")
+        if discard and name == "checkpoint.pt":
+            continue
         if name.endswith(".pt"):
             target = object_key(h)
             path = cache / h
@@ -133,6 +149,34 @@ def ingest(area, cache, region, east, prefix, claim, state):
             require(sha(path) == h, "native evidence changed")
             east.put_file(PREFIX + "/attempts/" + a + "/" + name, path, sha256=h)
         results[name] = str(path)
+    if discard:
+        native=read(results["result.json"])
+        old=claim["row"]
+        task=read(old["path"])
+        original=(old.get("resume") or {}).get("sha256") or task.get("resume_checkpoint_sha256")
+        require(anchor["sha256"] == original and native["id"] == claim["task"] and
+                native["execution_runtime"]["adapter_sha256"] == frozen["files"]["runtime_migration3.py"],
+                "retired CPU attempt does not match the verified East origin")
+        observed=native["evaluation"]["tokens"]
+        require(type(observed) is int and 0 <= observed <= read(out/"runtime-plan.json")["evaluation"]["future_upper_bound"],
+                "invalid discarded attempt exposure")
+        # Keep the cost of its evaluated tokens and its causality check. Only the
+        # unspent part of the existing reservation can cover the new attempt.
+        reserved=old.get("reserved_evaluation_tokens",0)+claim["reserved_evaluation_tokens"]
+        credit=max(0,reserved-observed-32)
+        proof={"attempt":a,"fingerprint":fp,"result_sha256":sha(results["result.json"]),"receipt_sha256":sha(receipt),
+               "east_checkpoint":anchor,"discarded_train_tokens":native["training"]["segment_tokens"],
+               "observed_evaluation_tokens":observed,"carried_reservation":credit}
+        write(out/"rollback.json",proof)
+        east.put_file(PREFIX+"/attempts/"+a+"/rollback.json",out/"rollback.json")
+        claim.update(status="interrupted",rollback=proof,finished=rec["finished"])
+        state["retries"][fp]={**old,"reserved_evaluation_tokens":credit}
+        return
+    admit_result(claim, state, results, rec, receipt, location_suffix, frozen["files"]["runtime_migration3.py"])
+
+
+def admit_result(claim, state, results, rec, receipt, location_suffix, adapter_sha):
+    out, fp = receipt.parent, claim["fingerprint"]
     status = rec["status"]
     require(status in ("completed", "interrupted", "failed"), "unrecognized project verdict")
     if "project-verdict.json" in results:
@@ -144,7 +188,7 @@ def ingest(area, cache, region, east, prefix, claim, state):
                      reason=rec.get("error") or "worker exited without a native result")
         return
     native = read(results["result.json"])
-    require(native["execution_runtime"]["adapter_sha256"] == frozen["files"]["runtime_migration3.py"],
+    require(native["execution_runtime"]["adapter_sha256"] == adapter_sha,
             "result was produced by a different runtime adapter")
     path = out / "runtime-plan.json"
     task = read(claim["row"]["path"])

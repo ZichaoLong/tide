@@ -76,3 +76,34 @@ def test_migration_rejects_changed_bytes_state_image_and_repeated_evaluation(tmp
     old_ref["json"] += "\n"
     with pytest.raises(ValueError, match="predecessor"):
         read_plan(tmp_path / "plan", write(tmp_path / "plan", plan), task, actual["task_sha256"])
+
+
+def test_account_cpu_requires_local_allocation_and_preserves_original_initial_eval(tmp_path):
+    from pilotlab.runtime_migration3 import LOCAL_CPU
+    task, _, _, before, current = inputs(tmp_path)
+    local = build_runtime_plan(tmp_path / "task", prior_results=[tmp_path / "before"], local_cpu=True)
+    checksum = write(tmp_path / "local-plan", local)
+    owner = dict(name=LOCAL_CPU, backend="cpu", host="host", boot_id="boot", runq_id=12)
+    rt = dict(current["execution_runtime"], runtime_plan_sha256=checksum, observed=SOURCE, run=LOCAL_CPU, allocation=owner)
+    result = {**current, "execution_runtime":rt}
+    verify_result(task, result, local, [before], checksum)
+    with pytest.raises(ValueError):
+        verify_result(task, {**result, "execution_runtime":{**rt,"observed":TARGET}}, local, [before], checksum)
+    cloud = build_runtime_plan(tmp_path / "task", prior_results=[tmp_path / "before"])
+    with pytest.raises(ValueError, match="different site"):
+        verify_result(task, result, cloud, [before], checksum)
+    write(tmp_path / "npu", {**task, "device":"npu:0"})
+    with pytest.raises(ValueError, match="backend"):
+        build_runtime_plan(tmp_path / "npu", local_cpu=True)
+
+
+def test_local_cpu_can_consume_a_qualified_cloud_interruption(tmp_path):
+    from pilotlab.runtime_migration3 import history_for
+    task, plan, checksum, before, current = inputs(tmp_path)
+    middle = {**current, "status":"budget_exhausted","stop_reason":"signal",
+              "training":dict(tokens=96,steps=6,from_tokens=64,from_steps=4,segment_steps=2,segment_tokens=32),
+              "checkpoint":{**before["checkpoint"],"steps":6,"tokens":96}}
+    write(tmp_path/"middle", middle)
+    back = build_runtime_plan(tmp_path/"task",prior_results=[tmp_path/"before",tmp_path/"middle"],local_cpu=True)
+    assert history_for(back,task,plan["fingerprint"])[-1]["execution_runtime"]["observed"] == TARGET
+    assert back["evaluation"]["initial"] == before["validation_initial"]

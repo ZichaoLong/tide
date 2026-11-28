@@ -563,7 +563,7 @@ def cloud_samples(accepted):
     return by_shape, by_node
 
 
-def measured_parallelism(nodes, by_node, cpu_request):
+def measured_parallelism(nodes, by_node, cpu_request, local_cpu=None):
     widths = {b: [0., 0.] for b in ("cpu", "npu")}
     evidence = {}
     for name, node in nodes.items():
@@ -573,7 +573,7 @@ def measured_parallelism(nodes, by_node, cpu_request):
         boards = [card for w in workers for card in w.get("cards", {}).values()]
         chips = sum(len(c.get("chips") or {}) for c in boards)
         evidence[name] = dict(threads=threads, boards=len(boards), logical_chips=chips, backends={})
-        for backend, capacity in (("cpu", threads // cpu_request), ("npu", chips)):
+        for backend, capacity in (("cpu", 0 if local_cpu is not None else threads // cpu_request), ("npu", chips)):
             rows = by_node.get((name, backend), [])
             if not capacity:
                 continue
@@ -608,6 +608,18 @@ def measured_parallelism(nodes, by_node, cpu_request):
                 training_worker_seconds=train, observed_concurrent_workers=realized,
                 observed_chips=len(devices) if backend == "npu" else None,
                 conservative_parallelism=conservative, optimistic_parallelism=optimistic)
+    if local_cpu is not None:
+        from .runtime_migration3 import LOCAL_CPU
+        slots = min(local_cpu["cpu_slots"], local_cpu["threads"] // cpu_request)
+        rows = by_node.get((LOCAL_CPU,"cpu"), [])
+        measured = None
+        if rows:
+            span = max(r[1] for r in rows) - min(r[0] for r in rows)
+            measured = sum(r[2] for r in rows) / span if span > 0 else 0
+        widths["cpu"] = [min(slots,measured) if measured is not None else slots,slots]
+        evidence[LOCAL_CPU] = {"threads":local_cpu["threads"],"boards":0,"logical_chips":0,
+                               "backends":{"cpu":{"workers":len(rows),"observed_concurrent_workers":measured,
+                                                  "admitted_slots":slots}}}
     return widths, evidence
 
 
@@ -620,7 +632,13 @@ def cloud_forecast(selected, resources, unselected=None, accepted=None):
     nodes = {k: n for k, n in resources.get("node_capacity", {}).items() if n.get("phase", "").lower() == "running"}
     if not boards or not nodes:
         return {"fits": False, "reasons": ["cloud allocation has no measured board or CPU capacity"]}
-    by_shape, by_node = cloud_samples(accepted or {})
+    local_capacity = resources.get("local_cpu")
+    samples = accepted or {}
+    if local_capacity is not None:
+        from .runtime_migration3 import LOCAL_CPU
+        samples = {fp:e for fp,e in samples.items() if read(e["task_path"])["device"].split(":")[0] != "cpu"
+                   or read(e["receipt_path"])["job"] == LOCAL_CPU}
+    by_shape, by_node = cloud_samples(samples)
     rates, ratios = {}, defaultdict(list)
     threads = 1
     for mid, choice in selected.items():
@@ -657,7 +675,7 @@ def cloud_forecast(selected, resources, unselected=None, accepted=None):
             ratio = ratio_range.get(value["backend"], {"low": 1., "high": 1.})
             value["slow_rate"] = value["reference_rate"] * min(1., ratio["low"])
             value["fast_rate"] = value["reference_rate"] * max(1., ratio["high"])
-    widths, node_evidence = measured_parallelism(nodes, by_node, threads)
+    widths, node_evidence = measured_parallelism(nodes, by_node, threads, local_capacity)
     if sum(n["boards"] for n in node_evidence.values()) != boards or len(nodes) != resources.get("active_nodes"):
         reasons.append("fresh runq chip maps and physical allocation counts disagree")
     def duration(index, rate):

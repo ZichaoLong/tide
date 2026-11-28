@@ -235,9 +235,17 @@ def run_worker(args):
         migration = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(migration)
         plan, history = migration.read_plan(args.runtime_plan, args.runtime_plan_sha, task, args.fingerprint)
-        name = os.environ.get("MAFLOW_RUN")
-        manifest = read(Path(os.environ["MAFLOW_OBS"]) / "inputs/runtime-allocation.json")
-        allocation = migration.valid_allocation(manifest.get("manifest", manifest), name)
+        if plan.get("site") == migration.LOCAL_CPU:
+            name = migration.LOCAL_CPU
+            require(args.device == os.environ.get("RUNQ_DEVICE") == "cpu" and os.environ["RUNQ_JOB_ID"].isdigit(),
+                    "local plan requires an account runq CPU allocation")
+            allocation = {"name": name, "backend": "cpu", "host": os.uname().nodename,
+                          "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+                          "runq_id": int(os.environ["RUNQ_JOB_ID"])}
+        else:
+            name = os.environ.get("MAFLOW_RUN")
+            manifest = read(Path(os.environ["MAFLOW_OBS"]) / "inputs/runtime-allocation.json")
+            allocation = migration.valid_allocation(manifest.get("manifest", manifest), name)
         observed = observed_runtime()
         require(observed == plan["target_runtime"], f"observed runtime differs from the approved target: {observed}")
         runtime = {"schema": "tide-runtime-attempt/v1", "declared": plan["source_runtime"],

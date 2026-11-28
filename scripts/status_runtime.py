@@ -56,7 +56,7 @@ def observe_cloud(root):
                       physical_budget=snapshot["physical_budget"], gate_blockers=snapshot["gate_blockers"],
                       budget_blockers=snapshot["budget_blockers"], errors=snapshot["errors"])
         for field in ("selected_controls", "initial_known_tasks", "original_signals", "native_ready_tasks", "pending_candidates",
-                      "preparation_budget", "drained", "finished"):
+                      "preparation_budget", "drained", "finished", "local_cpu", "local_first_updates"):
             if field in snapshot:
                 result[field] = snapshot[field]
         phases = "、".join(n["secondary_phase"] or n["phase"] or "未知" for n in result["records"])
@@ -64,6 +64,9 @@ def observe_cloud(root):
         result["summary"] = (f'贵阳 {snapshot["phase"]} · 已选主体 {snapshot.get("selected_subjects")}/344{controls}'
                              f' · 作业 {phases} · 首步恢复 {len(snapshot["canaries"])}/2'
                              f' · 平台数据采于 {result["snapshot_observed_at"]}')
+        if snapshot.get("local_cpu"):
+            local = snapshot["local_cpu"]
+            result["summary"] += f' · 本机 CPU {local["counts"]} · 本机首步 {snapshot.get("local_first_updates",0)}'
     return result
 
 

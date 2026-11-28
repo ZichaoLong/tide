@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 import traceback
+import tide_local_cpu as local_cpu
 
 from tide_cloud_allocation import BOARDS, MAFLOW, PREFIX, PROJECT, REPO, Store, target_context, wire
 from tide_cloud_evidence import preparation_budget, snapshot_campaign
@@ -146,7 +147,7 @@ def observe_allocations(area, spec, region):
         return {name:row for name,row in pool.map(observe, spec["jobs"]) if row is not None}
 
 
-def stage_resource_report(area, spec, nodes):
+def stage_resource_report(area, spec, nodes, local=None):
     spent = sum(n["elapsed_seconds"] * BOARDS for n in nodes.values())
     active = sum(n["ready"] for n in nodes.values())
     allocated = sum(bool(n["platform"].get("started")) and not n["terminal"] for n in nodes.values())
@@ -157,6 +158,8 @@ def stage_resource_report(area, spec, nodes):
             "local_budget": str(REPO / ".local/pilot-r3/budget.json"),
             "node_capacity": {k:{"job": v["id"], "phase": v["platform"]["phase"], "workers": (v["queue"] or {}).get("workers", [])}
                               for k,v in nodes.items()}}
+    if local is not None:
+        data["local_cpu"] = {k:v for k,v in local.items() if k != "jobs"}
     write(area / "campaign/resources.json", data)
     return data
 
@@ -270,6 +273,19 @@ class Controller:
         self.dag = {"phase": "stage-a-subjects", "finished":False, "blocked": [], "tasks": [], "selected_subjects":262}
         self.dag_version = None
         self.state.setdefault("drained", {})
+        policy = area / "cpu-handoff/plan.json"
+        if not policy.exists():
+            archived = snapshot(self.east, PREFIX + "/control/cpu-handoff.json")
+            if archived:
+                write(policy, archived)
+        self.local_policy = read(policy) if policy.exists() else None
+        if self.local_policy:
+            require(self.local_policy["production_sha256"] == binding, "CPU handoff is for a different campaign")
+        self.local_snapshot = None
+        self.handoff_future = None
+        self.handoff_after = 0.
+        self.handoff_pool = ThreadPoolExecutor(max_workers=1)
+
 
     def receipts(self, nodes):
         state, area = self.state, self.area
@@ -281,14 +297,17 @@ class Controller:
                 updated, evidence = future.result()
             except Exception as exc:
                 self.log_error("collect:" + attempt, exc)
-                if isinstance(exc, (KeyError, FileNotFoundError, ValueError)):
+                if state["attempts"][attempt]["job"] != local_cpu.LOCAL_CPU and isinstance(exc, (KeyError, FileNotFoundError, ValueError)):
                     state["attempts"][attempt]["needs_relay"] = True
                 continue
             state["attempts"][attempt] = updated
             state["accepted"].update(evidence["accepted"])
             state["retries"].update(evidence["retries"])
             state.get("errors", {}).pop("collect:" + attempt, None)
+            state.get("errors", {}).pop("local:" + attempt,None)
             write(area / "state.json", state)
+            if updated["job"] == local_cpu.LOCAL_CPU and updated["status"] in {"accepted","interrupted"}:
+                local_cpu.cleanup(area, updated)
 
         for attempt, future in list(self.relay_work.items()):
             if future.done():
@@ -636,7 +655,7 @@ class Controller:
             return
         next_observation = time.monotonic() + 40
         for a,c in list(self.state["attempts"].items()):
-            if c["status"] == "claimed" and c["job"] in ready:
+            if c["status"] == "claimed" and c["job"] in ready and not (self.local_policy and c["backend"] == "cpu"):
                 self.send(c["row"], ready[c["job"]], available, a)
         counts, loads = Counter(), Counter()
         running, npu_threads = Counter(), Counter()
@@ -655,6 +674,8 @@ class Controller:
                 counts[slot] += 1
                 loads[slot] += self.cost(c["row"])
         for row in rows:
+            if self.local_policy and row["backend"] == "cpu":
+                continue
             if time.monotonic() >= next_observation:
                 break
             backend = row["backend"]
@@ -680,9 +701,78 @@ class Controller:
         fraction = max(1/16, row.get("hbm_mib", 0)/(64*1024)) if row["backend"]=="npu" else row["threads"]
         return (row.get("estimated_seconds") or 1800) * fraction
 
+    def observe_local(self):
+        raw = local_cpu.queue()
+        self.local_snapshot = local_cpu.summary(raw, self.state["attempts"])
+        jobs = {j["job_key"]:j for j in raw["jobs"]}
+        markers = self.state.setdefault("local_first_updates", {})
+        for key,c in list(self.state["attempts"].items()):
+            if c["job"] != local_cpu.LOCAL_CPU or c["status"] != "dispatched" or key not in jobs:
+                continue
+            job = jobs[key]
+            try:
+                if key not in markers:
+                    proof = local_cpu.first_update(self.area,self.east,c,job)
+                    if proof:
+                        markers[key] = proof
+                if job["state"] not in local_cpu.LIVE and key not in self.collections and len(self.collections)<12:
+                    self.collections[key] = self.collect_pool.submit(local_cpu.collect,self.area,self.cache,
+                                                                    self.east,dict(c),dict(job))
+            except (OSError,ValueError,RuntimeError,KeyError) as exc:
+                self.log_error("local:"+key,exc)
+        if self.handoff_future and self.handoff_future.done():
+            try:
+                self.handoff_future.result()
+                self.state["errors"].pop("cpu-handoff",None)
+            except Exception as exc:
+                self.log_error("cpu-handoff",exc)
+            self.handoff_future = None
+        active = [a for a in self.local_policy["attempts"] if self.state["attempts"][a]["status"] in ACTIVE]
+        if active and self.handoff_future is None and time.monotonic() >= self.handoff_after:
+            from tide_cpu_handoff import apply
+            self.handoff_future = self.handoff_pool.submit(apply,self.area,self.local_policy,running=len(markers)>=2)
+            self.handoff_after = time.monotonic()+90
+
+    def dispatch_local(self, rows):
+        slots = self.local_snapshot["cpu_slots"]
+        if slots == 0:
+            return
+        local = [c for c in self.state["attempts"].values() if c["job"] == local_cpu.LOCAL_CPU and c["status"] in ACTIVE]
+        candidates = [(c["row"],c["attempt"]) for c in local if c["status"] == "claimed"]
+        # The four already profiled A2 attempts gate the longest live subject chain.
+        priority_ids = {2197,2198,2199,2200}
+        ready = sorted((r for r in rows if r["backend"] == "cpu"), key=lambda r:(
+                       r.get("legacy_id") not in priority_ids, r["phase"] != "preflight", -priority(r), r["id"]))
+        window = max(2,2*slots)
+        if len(self.state.get("local_first_updates",{})) < 2:
+            window = min(window, 4)
+        candidates.extend((r,None) for r in ready[:max(0,window-len(local))])
+        for row,existing in candidates:
+            if len(self.publications) >= PUBLISHERS:
+                break
+            if existing and existing in self.publications:
+                continue
+            try:
+                c,d = local_cpu.local_claim(self,row,existing)
+                a = c["attempt"]
+                self.publications[a] = self.publication_pool.submit(local_cpu.launch,self.area,self.east,dict(c),d)
+            except (OSError,ValueError,RuntimeError,KeyError) as exc:
+                if str(exc).startswith(("evaluation_token_limit","preparation_token_limit")):
+                    self.state["blocked"][row["fingerprint"]] = str(exc)
+                else:
+                    self.log_error("local-dispatch:"+row["fingerprint"],exc)
+
     def tick(self):
         nodes = observe_allocations(self.area, self.spec, self.region)
-        resources = stage_resource_report(self.area, self.spec, nodes)
+        if self.local_policy:
+            try:
+                self.observe_local()
+                self.state["errors"].pop("local-runq", None)
+            except (ValueError,OSError,subprocess.SubprocessError) as exc:
+                self.local_snapshot = {"site":local_cpu.LOCAL_CPU,"cpu_slots":0,"threads":0,"counts":{},"jobs":[],
+                                       "observed_unix":time.time(),"error":str(exc)}
+                self.log_error("local-runq",exc)
+        resources = stage_resource_report(self.area, self.spec, nodes, self.local_snapshot)
         self.receipts(nodes)
         self.deliver(nodes)
         if self.archive_future is None or self.archive_future.done():
@@ -725,6 +815,8 @@ class Controller:
         exhausted = deadline <= 360 or resources["remaining_device_seconds"] <= 0
         if not exhausted and not self.dag["finished"]:
             self.dispatch(nodes, rows)
+            if self.local_policy:
+                self.dispatch_local(rows)
         counts = Counter(c["status"] for c in self.state["attempts"].values())
         terminal = not any(counts[k] for k in ACTIVE)
         reason = "completed" if self.dag["finished"] else "budget" if exhausted else None
@@ -752,6 +844,8 @@ class Controller:
                     "pending_candidates":len(rows), "initial_known_tasks":len(self.initial),
                     "native_ready_tasks":len(self.dag["tasks"]), "original_signals":sum(bool(r["resume"]) for r in self.initial), "gate_blockers": self.dag["blocked"], "budget_blockers":self.state["blocked"],
                     "preparation_budget":prep, "errors":self.state.get("errors",{}), "drained":self.state["drained"]}
+        if self.local_policy:
+            snapshot.update(local_cpu=self.local_snapshot, local_first_updates=len(self.state.get("local_first_updates",{})))
         write(self.area / "state.json", self.state)
         write(self.area / "status.json", snapshot)
         for name in ("state", "status"):
