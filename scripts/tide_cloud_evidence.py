@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from functools import lru_cache
 import gzip
 import hashlib
 import io
@@ -13,6 +14,34 @@ import time
 
 from tide_cloud_allocation import PREFIX, REPO, wire
 from tide_portable import read, write
+
+
+@lru_cache(maxsize=8192)
+def longest_saved_step(path):
+    with path.open("rb") as stream:
+        return max((float(json.loads(line)["seconds"]) for line in stream if line.strip()), default=0.)
+
+
+def handoff_measurements(area, state):
+    """Time with a live allocation required for an update, a close and publication on the job's OBS."""
+    longest_step = longest_close = 0.
+    observed = 0
+    for path in [*(area/"cpu-handoff").glob("*-signals.json"), *(area/"allocation-handoffs").glob("*-signals.json")]:
+        for key, signal in read(path).items():
+            claim = state["attempts"].get(key, {})
+            if claim.get("finished"):
+                longest_close = max(longest_close, claim["finished"] - signal["at"])
+                observed += 1
+    for key, claim in state["attempts"].items():
+        if claim["backend"] == "npu" and claim["status"] in {"accepted","interrupted","failed"}:
+            path = area/"attempts"/key/"steps.jsonl"
+            if path.is_file():
+                longest_step = max(longest_step, longest_saved_step(path))
+    # One full measured update and close, plus a controller observation and
+    # ingress retry. The frozen wrapper already uses a six-minute grace.
+    lead = max(360., longest_step + longest_close + 150.)
+    return {"longest_npu_update_seconds":longest_step, "longest_signal_to_receipt_seconds":longest_close,
+            "measured_closes":observed, "lead_seconds":lead}
 
 
 def snapshot_campaign(area, east):

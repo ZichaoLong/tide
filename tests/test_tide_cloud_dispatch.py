@@ -12,6 +12,27 @@ from tide_cloud_node import hydrate
 from tide_portable import Frozen, sha, write
 
 
+def test_handoff_uses_the_earliest_real_ceiling_and_observed_close_cost(tmp_path):
+    if not shutil.which("maflow") and not (Path.home() / ".local/bin/maflow").is_file():
+        pytest.skip("maflow account client")
+    from tide_cloud_controller import allocation_until
+    from tide_cloud_evidence import handoff_measurements
+    now = 1795880800
+    node = {"platform":{"started":(now-60)*1000},"terminal":False,"queue":{"deadline":now+800}}
+    spec = {"run_seconds":1000,"deadline_unix":now+1300}
+    assert allocation_until(node,spec,{"remaining_device_seconds":6400,"allocated_physical_boards":16},now) == now+400
+    assert allocation_until(node,spec,{"remaining_device_seconds":6400,"allocated_physical_boards":8},now) == now+800
+    node["terminal"] = True
+    assert allocation_until(node,spec,{},now) is None
+    write(tmp_path/"cpu-handoff/node-signals.json", {"signal":{"at":now-900}})
+    steps = tmp_path/"attempts/long/steps.jsonl"
+    steps.parent.mkdir(parents=True)
+    steps.write_text('{"seconds":15}\n{"seconds":180}\n')
+    times = handoff_measurements(tmp_path, {"attempts":{"signal":{"backend":"cpu","finished":now-100},
+                                                       "long":{"backend":"npu","status":"accepted"}}})
+    assert times["lead_seconds"] == 800+180+150
+
+
 def test_node_hydrates_a_sha_bound_original_parent_and_distinct_signal_endpoint(tmp_path, monkeypatch):
     import tide_cloud_node
     root = tmp_path / "payload"

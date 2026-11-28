@@ -20,7 +20,7 @@ import traceback
 import tide_local_cpu as local_cpu
 
 from tide_cloud_allocation import BOARDS, MAFLOW, PREFIX, PROJECT, REPO, Store, target_context, wire
-from tide_cloud_evidence import preparation_budget, snapshot_campaign
+from tide_cloud_evidence import handoff_measurements, preparation_budget, snapshot_campaign
 from tide_cloud_dispatch import (CANARIES, descriptor, known_objects, object_key, objects_needed, priority,
                                  publish_claim_files, reserve_claim, stage_objects, starting_budget)
 from tide_cloud_results import archive_outputs, canary, ingest
@@ -145,6 +145,18 @@ def observe_allocations(area, spec, region):
                                            for w in queue["workers"]))}
     with ThreadPoolExecutor(max_workers=len(spec["jobs"])) as pool:
         return {name:row for name,row in pool.map(observe, spec["jobs"]) if row is not None}
+
+
+def allocation_until(node, spec, budget, now):
+    starts = stamp(node["platform"].get("started"))
+    if not starts or node["terminal"]:
+        return None
+    bounds = [starts + spec["run_seconds"], spec["deadline_unix"]]
+    if (node.get("queue") or {}).get("deadline"):
+        bounds.append(node["queue"]["deadline"])
+    if budget["allocated_physical_boards"]:
+        bounds.append(now + budget["remaining_device_seconds"] / budget["allocated_physical_boards"])
+    return min(bounds)
 
 
 def stage_resource_report(area, spec, nodes, local=None):
@@ -286,6 +298,10 @@ class Controller:
         self.handoff_future = None
         self.handoff_after = 0.
         self.handoff_pool = ThreadPoolExecutor(max_workers=1)
+        self.expiry_futures = {}
+        self.expiry_next = {}
+        self.closing_times = None
+        self.refresh_closing_times = 0.
 
 
     def receipts(self, nodes):
@@ -387,7 +403,8 @@ class Controller:
         for key,c in claims.items():
             q = by_key.get(key, {})
             evidence = c.get("reconciliation", {})
-            if (key in self.local_policy["attempts"] and c["status"] in ACTIVE and key not in self.relay_work
+            if ((key in self.local_policy["attempts"] or name in self.state.get("expiring_allocations", {}))
+                    and c["status"] in ACTIVE and key not in self.relay_work
                     and key not in published and q.get("state") == "cancelled" and not q.get("started")
                     and not q.get("pid") and not evidence.get("tries")):
                 entries.append((dict(c), q))
@@ -700,6 +717,7 @@ class Controller:
         for a,c in list(self.state["attempts"].items()):
             if c["status"] == "claimed" and c["job"] in ready and not (self.local_policy and c["backend"] == "cpu"):
                 self.send(c["row"], ready[c["job"]], available, a)
+        ready = {k:v for k,v in ready.items() if k not in self.state.get("expiring_allocations", {})}
         counts, loads = Counter(), Counter()
         running, npu_threads = Counter(), Counter()
         for name,node in ready.items():
@@ -814,6 +832,41 @@ class Controller:
                 else:
                     self.log_error("local-dispatch:"+row["fingerprint"],exc)
 
+    def allocation_handoffs(self, nodes, resources):
+        from tide_cpu_handoff import request_exit
+        now = time.time()
+        if self.closing_times is None or now >= self.refresh_closing_times:
+            self.closing_times = handoff_measurements(self.area, self.state)
+            self.refresh_closing_times = now + 600
+        retiring = self.state.setdefault("expiring_allocations", {})
+        windows = {}
+        for name,node in nodes.items():
+            end = allocation_until(node, self.spec, resources, now)
+            if end is None:
+                continue
+            windows[name] = {"hard_stop_unix":end, "handoff_at":end-self.closing_times["lead_seconds"]}
+            if now >= windows[name]["handoff_at"]:
+                retiring.setdefault(name,{"job_id":node["id"], "started_handoff":now, **windows[name]})
+            if name not in retiring or not node["ready"]:
+                continue
+            future = self.expiry_futures.get(name)
+            if future:
+                if not future.done():
+                    continue
+                del self.expiry_futures[name]
+                try:
+                    future.result()
+                    self.state.get("errors",{}).pop("expiry:"+name,None)
+                except Exception as exc:
+                    self.log_error("expiry:"+name,exc)
+            jobs = {k:[c["task"],c["fingerprint"],c["backend"]] for k,c in self.state["attempts"].items()
+                    if c["job"] == name and c["status"] in ACTIVE}
+            if jobs and now >= self.expiry_next.get(name,0):
+                self.expiry_futures[name] = self.handoff_pool.submit(request_exit, self.area/"allocation-handoffs",
+                    node,jobs,dict.fromkeys(jobs,True),closing=True)
+                self.expiry_next[name] = now+30
+        return {"allocations":windows, "retiring":retiring, "measurements":self.closing_times}
+
     def tick(self):
         nodes = observe_allocations(self.area, self.spec, self.region)
         if self.local_policy:
@@ -825,6 +878,7 @@ class Controller:
                                        "observed_unix":time.time(),"error":str(exc)}
                 self.log_error("local-runq",exc)
         resources = stage_resource_report(self.area, self.spec, nodes, self.local_snapshot)
+        handoffs = self.allocation_handoffs(nodes, resources)
         self.receipts(nodes)
         self.deliver(nodes)
         if self.archive_future is None or self.archive_future.done():
@@ -882,12 +936,16 @@ class Controller:
                     and counts["dispatched"] > 0 and not any(
                         c["job"] == k and (c["status"] in ACTIVE | {"unconfirmed"} or c.get("needs_relay"))
                         for c in self.state["attempts"].values()))
-            if reason or tail:
-                self.region.put_bytes(n["prefix"]+"/control/drain-tide.json", wire({"reason":reason or "confirmation_tail"}))
+            retired = k in handoffs["retiring"] and not any(
+                c["job"] == k and (c["status"] in ACTIVE | {"unconfirmed"} or c.get("needs_relay"))
+                for c in self.state["attempts"].values())
+            if reason or tail or retired:
+                cause = reason or ("allocation_limit_handoff" if retired else "confirmation_tail")
+                self.region.put_bytes(n["prefix"]+"/control/drain-tide.json", wire({"reason":cause}))
                 if n["platform"]["phase"].lower() in {"pending", "waiting", "queuing"}:
                     with target_context("guiyang"):
                         stop_ref(n["id"])
-                self.state["drained"][k]=reason or "confirmation_tail"
+                self.state["drained"][k]=cause
         samples = [n["platform_observed_unix"] for n in nodes.values() if n["platform_observed_unix"]]
         snapshot = {"observed_unix":min(samples, default=time.time()), "published_unix":time.time(),
                     "phase":self.dag["phase"], "finished": self.dag["finished"],
@@ -895,7 +953,8 @@ class Controller:
                     "nodes": nodes, "physical_budget": resources, "counts":dict(counts), "canaries":self.state["canaries"],
                     "pending_candidates":len(rows), "initial_known_tasks":len(self.initial),
                     "native_ready_tasks":len(self.dag["tasks"]), "original_signals":sum(bool(r["resume"]) for r in self.initial), "gate_blockers": self.dag["blocked"], "budget_blockers":self.state["blocked"],
-                    "preparation_budget":prep, "errors":self.state.get("errors",{}), "drained":self.state["drained"]}
+                    "preparation_budget":prep, "allocation_handoffs":handoffs,
+                    "errors":self.state.get("errors",{}), "drained":self.state["drained"]}
         if self.local_policy:
             snapshot.update(local_cpu=self.local_snapshot, local_first_updates=len(self.state.get("local_first_updates",{})))
         write(self.area / "state.json", self.state)
