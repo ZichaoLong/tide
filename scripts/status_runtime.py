@@ -33,7 +33,7 @@ def observe_cloud(root):
     if not spec:
         result["summary"] = "贵阳冻结清单无法校验"
         return result
-    for name in spec["jobs"]:
+    for name in dict.fromkeys([*spec["jobs"], *(snapshot or {}).get("nodes", {})]):
         admission, _ = json_observation(directory / "allocations" / name / "submitted.json")
         n = (snapshot or {}).get("nodes", {}).get(name, {})
         platform, q = n.get("platform", {}), n.get("queue") or {}
@@ -56,7 +56,8 @@ def observe_cloud(root):
                       physical_budget=snapshot["physical_budget"], gate_blockers=snapshot["gate_blockers"],
                       budget_blockers=snapshot["budget_blockers"], errors=snapshot["errors"])
         for field in ("selected_controls", "initial_known_tasks", "original_signals", "native_ready_tasks", "pending_candidates",
-                      "preparation_budget", "allocation_handoffs", "drained", "finished", "local_cpu", "local_first_updates"):
+                      "preparation_budget", "allocation_handoffs", "drained", "finished", "local_cpu", "local_first_updates",
+                      "b_formal"):
             if field in snapshot:
                 result[field] = snapshot[field]
         phases = "、".join(n["secondary_phase"] or n["phase"] or "未知" for n in result["records"])
@@ -67,6 +68,9 @@ def observe_cloud(root):
         if snapshot.get("local_cpu"):
             local = snapshot["local_cpu"]
             result["summary"] += f' · 本机 CPU {local["counts"]} · 本机首步 {snapshot.get("local_first_updates",0)}'
+        if snapshot.get("b_formal"):
+            b = snapshot["b_formal"]
+            result["summary"] += f' · B-formal 已准入 {b["granted"]}，已完成 {b["completed"]}，待对齐 {len(b["review"])}'
     return result
 
 

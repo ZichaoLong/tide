@@ -278,6 +278,38 @@ def read_on_node(node, request, work, obs, shared, *, mount_check=os.path.ismoun
     return {"sha256": h, "size": blobs.read_signed(request["url"], h, size)}
 
 
+def withdraw_queued(node, items, work, obs, shared):
+    """Use the pinned runq transaction so a simultaneous launch wins intact."""
+    native, code, *_ = verified_queue(node, work, obs, shared)
+    sys.path.insert(0, str(relay.member(work, "tools/runq")))
+    from runqlib.runtime import change
+    from runqlib.store import connect, lookup, write
+    root = relay.member(work, "tide-runq-state")
+    relay.require((root / "queue.sqlite3").is_file(), "live queue database is absent")
+    db = connect(root)
+    result = {}
+    try:
+        with write(db):
+            for item in items:
+                relay.check_identity(item)
+                key = item["attempt"]
+                relay.require(item["job"] == node["name"], "withdrawal is for another allocation")
+                row = lookup(db, key)
+                argv = json.loads(row["spec"])["command"]["argv"]
+                relay.require(row["job_key"] == key and row["id"] == item["id"] and
+                              argv[-4:-2] == [str(code / "tide_cloud_node.py"), "worker"] and argv[-1] == item["digest"],
+                              "withdrawal differs from the original runq request")
+                if (row["state"] != "queued" or row["generation"] != item["generation"] or
+                        any(row[k] is not None for k in ("started", "pid", "ticks")) or (native/"attempts"/key).exists()):
+                    result[key] = "retained"
+                    continue
+                change(db, row["id"], "cancelled", "withdrawn before start for another allocation", finished=time.time())
+                result[key] = "withdrawn"
+    finally:
+        db.close()
+    return result
+
+
 def pinned_ssh(node):
     """Reuse the job-ID-specific host key materialized by maflow for this client."""
     if not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", node["id"]):
@@ -306,6 +338,7 @@ def remote_call(node, claims, *, probe=False, files=None, refresh=False):
         "p={'__name__':'tide_cloud_submit'};exec(v['submit'],p);"
         "c=v['node'];paths=m.runtime_paths(c['name'],c['id']);"
         "s=({'ready':bool(p['verified_queue'](c,*paths))} if v['probe'] else "
+        "p['withdraw_queued'](c,v['files']['items'],*paths) if (v['files'] or {}).get('action')=='withdraw_queued' else "
         "(p['read_on_node'](c,v['files'],*paths) if v['files'] else p['remote_batch'](c,v['claims'],*paths,refresh=v['refresh'])));"
         "print(json.dumps(s,ensure_ascii=False))"
     )

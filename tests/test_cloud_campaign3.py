@@ -83,7 +83,13 @@ def test_portable_frontier_reaches_all_native_phases(simulation, monkeypatch):
     c.fresh, c.review, c.records, c.original_tasks = set(), {"subjects": {}}, {}, {}
     c.initial, c.accepted, c.peaks, c.entries, c.hbm_evidence = {}, {}, {}, {}, {}
     monkeypatch.setattr(c, "manifest", lambda: round3.Campaign.manifest(c))
-    monkeypatch.setattr(c, "forecast", lambda resources: {"fits": True, "reasons": []})
+    monkeypatch.setattr(c, "forecast", lambda resources: {"fits": False, "reasons": ["short lease"]})
+    match = c.controls
+    def indexed_controls():
+        controls = match()
+        freeze_json(c.output / "control-catalog.json", {"models": controls, "matches": c.matches})
+        return controls
+    monkeypatch.setattr(c, "controls", indexed_controls)
     monkeypatch.setattr(cloud, "audit_stage_a", round3.audit_stage_a)
     def grant(path, **kwargs):
         report = read(kwargs["report_path"])
@@ -92,15 +98,29 @@ def test_portable_frontier_reaches_all_native_phases(simulation, monkeypatch):
                "report_sha256": gate3.sha256(kwargs["report_path"]),
                "task_sha256": {read(f)["id"]: gate3.sha256(f) for f in kwargs["task_paths"]}})
     monkeypatch.setattr(cloud, "create_gate", grant)
+    audit = cloud.audit_model_chain
+    held = c.subjects[0]["id"]
+    partial_grant = None
+    def isolated_audit(model, *args):
+        if model["id"] == held and partial_grant is None:
+            return {"reasons": ["awaiting corrected evidence"]}
+        return audit(model, *args)
+    monkeypatch.setattr(cloud, "audit_model_chain", isolated_audit)
     phases = []
     for _ in range(32):
         c.models, c.pending, c.blocked = list(c.subjects), {}, []
         out = c.stages({})
         assert not out["blocked"], out
+        if held in out["b_formal"]["review"] and out["b_formal"]["granted"]:
+            running = next(row for row in out["tasks"] if row["phase"] == "b")
+            task = read(running["path"])
+            assert task["model_id"] != held
+            partial_grant = (task["gate_file"], gate3.sha256(task["gate_file"]))
+            worker3.validate_gate(task, running["fingerprint"])
         phases.append(out["phase"])
         if out["finished"]:
             break
-        assert out["tasks"]
+        assert out["tasks"], out
         wave = [read(row["task_path"]) for row in out["tasks"]]
         answers = c.supervisor.run(out["phase"], wave)
         for task in wave:
@@ -115,6 +135,8 @@ def test_portable_frontier_reaches_all_native_phases(simulation, monkeypatch):
                            "stage-b-formal", "stage-b-repeat", "stage-b-confirmation", "completed"}
     final = read(c.output / "report.json")
     assert final["formal"] == 9 and final["repeats"] == 18 and final["confirmed"] == 27
+    assert partial_grant and gate3.sha256(partial_grant[0]) == partial_grant[1]
+    assert read(c.output/"forecast.json")["fits"] is False
 
 
 def test_unseen_formal_shape_profiles_the_whole_idle_chip_before_formal(tmp_path):
@@ -231,3 +253,15 @@ def test_control_matching_waits_for_real_subject_activity_before_catalog_generat
     with pytest.raises(Blocked, match="1 missing"):
         c.controls()
     assert not (tmp_path / "control-catalog.json").exists()
+
+
+def test_busy_dedicated_chip_can_reserve_a_measurement_without_displacing_workers():
+    now = time.time()
+    chip = {"health":"OK", "total":64*2**30, "used":19*2**30,
+            "processes":[{"unit":"runq-job", "bytes":16*2**30}]}
+    board = {"scope":"allocation", "process_table_observed":True, "chips":{"0":chip}}
+    nodes = {"live":{"phase":"Running", "workers":[{"state":"serving","at":now,"cards":{"0":board}}]}}
+    resources = {"observed_unix":now, "node_capacity":nodes}
+    assert cloud.idle_chip_envelope(resources)["hbm_mib"] == 61*1024
+    chip["processes"][0]["unit"] = None
+    assert cloud.idle_chip_envelope(resources) is None

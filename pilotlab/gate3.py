@@ -248,6 +248,103 @@ def catalog_limits(manifest):
     return expected["subject_count_limit"], expected["control_count_limit"]
 
 
+def audit_model_chain(model, choice, contract, expected_seeds, expected_diag):
+    """Verify one selected trajectory using the same evidence required in the final comparison."""
+    model_id = model["id"]
+    transferred = set(contract["transfer"]["model_ids"]) if contract["transfer"] else set()
+    chain_receipt, retired_count, activity, evidence = None, 0, None, []
+    local = []
+    retired_checkpoints = {}
+    if "chain_receipt" in choice:
+        try:
+            if model_id in transferred:
+                raise ValueError("transferred old stage-A checkpoints must remain available")
+            from .chain_receipt3 import verify_model_chain_receipt
+            receipt_model, receipt_source = chain_model(contract, model, choice)
+            receipt = verify_model_chain_receipt(choice["chain_receipt"], model=receipt_model, choice=choice,
+                source_identity=receipt_source, tuning_seeds=expected_seeds, diagnostic_seeds=expected_diag)
+            retired_checkpoints = receipt["authorized_retirements"]
+            chain_receipt = receipt["receipt"]
+            retired_count = len(receipt["retired_checkpoints"])
+        except (KeyError, ValueError, OSError, TypeError) as exc:
+            local.append(f"chain_receipt_evidence_error:{type(exc).__name__}:{exc}")
+    elif "parent_checkpoint_retirement" in choice:
+        local.append("checkpoint_retirement_without_bound_chain_receipt")
+    observed_seeds = []
+    activity_rows = []
+    parents = {}
+    for field, phase, target in (("selection_a1", "a1", MI//4), ("selection_a2", "a2", MI)):
+        group = {}
+        for entry in choice.get(field, []):
+            try:
+                task, result, item = read_evidence(entry, checkpoint=True, retired_checkpoints=retired_checkpoints)
+                if (task["model_id"] != model_id or task["phase"] != phase or task["target_tokens"] != target
+                        or not matches_stage_source(contract, task, item)
+                        or task["init_recipe"] != choice["init_recipe"]
+                        or task["recipe_id"] != choice["recipe_id"]):
+                    local.append("invalid_selected_learning_chain")
+                local.extend(eligible(task, result, require_resume=phase == "a2"))
+                if task["seed"] in group:
+                    local.append("duplicate_selected_chain_seed")
+                if phase == "a2":
+                    previous = parents.get("a1", {}).get(task["seed"])
+                    if previous is None or not continuation_matches(previous, task, result, mixed=model_id in contract["mixed_ids"]):
+                        local.append("a2_not_from_selected_a1_checkpoint")
+                group[task["seed"]] = (task, result)
+                evidence.append(item)
+            except (KeyError, ValueError, OSError, TypeError) as exc:
+                local.append(f"learning_chain_evidence_error:{type(exc).__name__}:{exc}")
+        if sorted(group) != expected_seeds:
+            local.append(f"incomplete_selected_{phase}_seed_group")
+        parents[phase] = group
+    for entry in choice.get("confirmation", []):
+        try:
+            task, result, item = read_evidence(entry, checkpoint=True)
+            if task["model_id"] != model_id or task["phase"] != "a3" or task["target_tokens"] != 2*MI:
+                local.append("invalid_confirmation_task")
+            if (not matches_stage_source(contract, task, item) or task["recipe_id"] != choice["recipe_id"]
+                    or task["init_recipe"] != choice["init_recipe"]):
+                local.append("confirmation_identity_mismatch")
+            local.extend(eligible(task, result, require_resume=True))
+            previous = parents.get("a2", {}).get(task["seed"])
+            if previous is None or not continuation_matches(previous, task, result, mixed=model_id in contract["mixed_ids"]):
+                local.append("a3_not_from_selected_a2_checkpoint")
+            observed_seeds.append(task["seed"])
+            activity_rows.append(last_activity(result, task))
+            evidence.append(item)
+        except (KeyError, ValueError, OSError, TypeError) as exc:
+            local.append(f"confirmation_evidence_error:{type(exc).__name__}:{exc}")
+    if sorted(observed_seeds) != expected_seeds:
+        local.append("incomplete_confirmation_seed_group")
+    observed_diag = []
+    for entry in choice.get("diagnostics", []):
+        try:
+            task, result, item = read_evidence(entry)
+            # Successful initialization payloads have no continuation
+            # consumer and may already be retired by the existing policy.
+            # Any still-present payload is checked; A1/A2/A3 stay mandatory.
+            if (result.get("checkpoint") or {}).get("path") and Path(result["checkpoint"]["path"]).exists():
+                task, result, item = read_evidence(entry, checkpoint=True)
+            if task["model_id"] != model_id or task["phase"] != "init" or task["init_recipe"] != choice["init_recipe"]:
+                local.append("invalid_initialization_diagnostic")
+            if not matches_stage_source(contract, task, item):
+                local.append("diagnostic_identity_mismatch")
+            local.extend(eligible(task, result))
+            observed_diag.append(task["seed"])
+            evidence.append(item)
+        except (KeyError, ValueError, OSError, TypeError) as exc:
+            local.append(f"diagnostic_evidence_error:{type(exc).__name__}:{exc}")
+    if sorted(observed_diag) != expected_diag:
+        local.append("incomplete_initialization_seed_group")
+    try:
+        activity = combine_activity(activity_rows)
+        verify_activity_sources(choice, activity)
+    except ValueError as exc:
+        local.append(str(exc))
+    return dict(reasons=sorted(set(local)), evidence=evidence, activity=activity,
+                chain_receipt=chain_receipt, retired_checkpoint_count=retired_count)
+
+
 def audit_stage_a(manifest, selected, matches, *, remaining_resources_ok):
     """Re-read decisive artifacts; summaries and exit codes are not sufficient."""
     with checkpoint_reads(manifest.get("checkpoint_archives", [])):
@@ -296,94 +393,14 @@ def _audit_stage_a(manifest, selected, matches, *, remaining_resources_ok):
         choice = selected.get(model_id)
         if choice is None or model_id not in contract["models"]:
             continue
-        local = []
-        retired_checkpoints = {}
-        if "chain_receipt" in choice:
-            try:
-                if model_id in transferred:
-                    raise ValueError("transferred old stage-A checkpoints must remain available")
-                from .chain_receipt3 import verify_model_chain_receipt
-                receipt_model, receipt_source = chain_model(contract, model_by_id[model_id], choice)
-                receipt = verify_model_chain_receipt(choice["chain_receipt"], model=receipt_model, choice=choice,
-                    source_identity=receipt_source, tuning_seeds=expected_seeds, diagnostic_seeds=expected_diag)
-                retired_checkpoints = receipt["authorized_retirements"]
-                chain_receipts[model_id] = receipt["receipt"]
-                retired_checkpoint_count += len(receipt["retired_checkpoints"])
-            except (KeyError, ValueError, OSError, TypeError) as exc:
-                local.append(f"chain_receipt_evidence_error:{type(exc).__name__}:{exc}")
-        elif "parent_checkpoint_retirement" in choice:
-            local.append("checkpoint_retirement_without_bound_chain_receipt")
-        observed_seeds = []
-        activity_rows = []
-        parents = {}
-        for field, phase, target in (("selection_a1", "a1", MI//4), ("selection_a2", "a2", MI)):
-            group = {}
-            for entry in choice.get(field, []):
-                try:
-                    task, result, item = read_evidence(entry, checkpoint=True, retired_checkpoints=retired_checkpoints)
-                    if (task["model_id"] != model_id or task["phase"] != phase or task["target_tokens"] != target
-                            or not matches_stage_source(contract, task, item)
-                            or task["init_recipe"] != choice["init_recipe"]
-                            or task["recipe_id"] != choice["recipe_id"]):
-                        local.append("invalid_selected_learning_chain")
-                    local.extend(eligible(task, result, require_resume=phase == "a2"))
-                    if task["seed"] in group:
-                        local.append("duplicate_selected_chain_seed")
-                    if phase == "a2":
-                        previous = parents.get("a1", {}).get(task["seed"])
-                        if previous is None or not continuation_matches(previous, task, result, mixed=model_id in contract["mixed_ids"]):
-                            local.append("a2_not_from_selected_a1_checkpoint")
-                    group[task["seed"]] = (task, result)
-                    evidence.append(item)
-                except (KeyError, ValueError, OSError, TypeError) as exc:
-                    local.append(f"learning_chain_evidence_error:{type(exc).__name__}:{exc}")
-            if sorted(group) != expected_seeds:
-                local.append(f"incomplete_selected_{phase}_seed_group")
-            parents[phase] = group
-        for entry in choice.get("confirmation", []):
-            try:
-                task, result, item = read_evidence(entry, checkpoint=True)
-                if task["model_id"] != model_id or task["phase"] != "a3" or task["target_tokens"] != 2*MI:
-                    local.append("invalid_confirmation_task")
-                if (not matches_stage_source(contract, task, item) or task["recipe_id"] != choice["recipe_id"]
-                        or task["init_recipe"] != choice["init_recipe"]):
-                    local.append("confirmation_identity_mismatch")
-                local.extend(eligible(task, result, require_resume=True))
-                previous = parents.get("a2", {}).get(task["seed"])
-                if previous is None or not continuation_matches(previous, task, result, mixed=model_id in contract["mixed_ids"]):
-                    local.append("a3_not_from_selected_a2_checkpoint")
-                observed_seeds.append(task["seed"])
-                activity_rows.append(last_activity(result, task))
-                evidence.append(item)
-            except (KeyError, ValueError, OSError, TypeError) as exc:
-                local.append(f"confirmation_evidence_error:{type(exc).__name__}:{exc}")
-        if sorted(observed_seeds) != expected_seeds:
-            local.append("incomplete_confirmation_seed_group")
-        observed_diag = []
-        for entry in choice.get("diagnostics", []):
-            try:
-                task, result, item = read_evidence(entry)
-                # Successful initialization payloads have no continuation
-                # consumer and may already be retired by the existing policy.
-                # Any still-present payload is checked; A1/A2/A3 stay mandatory.
-                if (result.get("checkpoint") or {}).get("path") and Path(result["checkpoint"]["path"]).exists():
-                    task, result, item = read_evidence(entry, checkpoint=True)
-                if task["model_id"] != model_id or task["phase"] != "init" or task["init_recipe"] != choice["init_recipe"]:
-                    local.append("invalid_initialization_diagnostic")
-                if not matches_stage_source(contract, task, item):
-                    local.append("diagnostic_identity_mismatch")
-                local.extend(eligible(task, result))
-                observed_diag.append(task["seed"])
-                evidence.append(item)
-            except (KeyError, ValueError, OSError, TypeError) as exc:
-                local.append(f"diagnostic_evidence_error:{type(exc).__name__}:{exc}")
-        if sorted(observed_diag) != expected_diag:
-            local.append("incomplete_initialization_seed_group")
-        try:
-            measured_activity[model_id] = combine_activity(activity_rows)
-            verify_activity_sources(choice, measured_activity[model_id])
-        except ValueError as exc:
-            local.append(str(exc))
+        model_audit = audit_model_chain(model_by_id[model_id], choice, contract, expected_seeds, expected_diag)
+        evidence.extend(model_audit["evidence"])
+        if model_audit["activity"] is not None:
+            measured_activity[model_id] = model_audit["activity"]
+        if model_audit["chain_receipt"]:
+            chain_receipts[model_id] = model_audit["chain_receipt"]
+        retired_checkpoint_count += model_audit["retired_checkpoint_count"]
+        local = model_audit["reasons"]
         if local:
             blockers.append({"model_id": model_id, "reasons": sorted(set(local))})
         else:
@@ -450,7 +467,7 @@ def _audit_stage_a(manifest, selected, matches, *, remaining_resources_ok):
             blockers.append(f"measured_control_ratio_out_of_tolerance:{key}")
     if match_keys != {(s, k) for s in subjects for k in ("dense_total", "dense_active", "moe_joint")}:
         blockers.append("incomplete_control_matching")
-    if not remaining_resources_ok:
+    if remaining_resources_ok is False:
         blockers.append("insufficient_remaining_resources")
     return {"schema": "pilot-r3-stage-a-audit-v1", "status": "passed" if not blockers else "blocked",
             "blocking_reasons": blockers, "source_identity": identity, "eligible_models": eligible_models,
@@ -483,6 +500,30 @@ def continuation_matches(parent, task, result, *, mixed=False):
             and resume.get("path") == task.get("resume_checkpoint")
             and resume.get("sha256") == checkpoint.get("sha256")
             and resume.get("from_tokens") == previous_task["target_tokens"])
+
+
+def validate_b_recipe(task, target, choice, manifest, gate_kind):
+    if task["source_identity"] != target["b_source"] or task["target_tokens"] != 12*MI:
+        raise ValueError("stage B source or token contract differs")
+    if not choice or not choice.get("confirmation"):
+        raise ValueError("stage B lacks selected recipe evidence")
+    selected_task = load(choice["confirmation"][0]["task_path"])
+    if (task.get("model") != target["b_model"]
+            or any(task.get(key) != selected_task.get(key) for key in RECIPE_FIELDS if key != "model")):
+        raise ValueError("stage B changed the selected model or training recipe")
+    if gate_kind == "formal":
+        if (task["phase"] != "b" or task["seed"] != manifest.get("formal_seed")
+                or task["seed"] in manifest["diagnostic_seeds"] or task.get("resume_checkpoint")
+                or task.get("allow_confirmation")):
+            raise ValueError("formal run must start fresh with the predeclared unseen seed")
+    elif gate_kind == "repeat":
+        if task["phase"] != "b_repeat" or task["seed"] not in manifest.get("repeat_seeds", []) or task.get("allow_confirmation"):
+            raise ValueError("invalid repeat seed or premature confirmation")
+    elif gate_kind == "confirmation":
+        if task["phase"] != "b_confirmation" or not task.get("resume_checkpoint") or not task.get("allow_confirmation"):
+            raise ValueError("confirmation requires a completed formal checkpoint")
+    else:
+        raise ValueError("unknown gate kind")
 
 
 def create_gate(path, *, manifest_path, report_path, task_paths, gate_kind="formal"):
@@ -570,35 +611,14 @@ def _create_gate(path, *, manifest_path, report_path, task_paths, gate_kind):
         if task["id"] in hashes or not task["phase"].startswith("b"):
             raise ValueError("invalid or duplicate stage B task")
         target = contract["models"][task["model_id"]]
-        if task["source_identity"] != target["b_source"] or task["target_tokens"] != 12*MI:
-            raise ValueError("stage B source or token contract differs")
         if task["model_id"] not in report["eligible_models"]:
             raise ValueError("stage B contains an unqualified model")
-        choice = report.get("selected", {}).get(task["model_id"])
-        if not choice or not choice.get("confirmation"):
-            raise ValueError("stage B lacks selected recipe evidence")
-        selected_task = load(choice["confirmation"][0]["task_path"])
-        if (task.get("model") != target["b_model"]
-                or any(task.get(key) != selected_task.get(key) for key in RECIPE_FIELDS if key != "model")):
-            raise ValueError("stage B changed the selected model or training recipe")
+        validate_b_recipe(task, target, report["selected"][task["model_id"]], manifest, gate_kind)
         pair = (task["model_id"], task["seed"])
         if pair in pairs:
             raise ValueError("duplicated model/seed in stage B")
         pairs.add(pair)
         actual_models.append(task["model_id"])
-        if gate_kind == "formal":
-            if (task["phase"] != "b" or task["seed"] != manifest.get("formal_seed")
-                    or task["seed"] in manifest["diagnostic_seeds"] or task.get("resume_checkpoint")
-                    or task.get("allow_confirmation")):
-                raise ValueError("formal run must start fresh with the predeclared unseen seed")
-        elif gate_kind == "repeat":
-            if task["phase"] != "b_repeat" or task["seed"] not in manifest.get("repeat_seeds", []) or task.get("allow_confirmation"):
-                raise ValueError("invalid repeat seed or premature confirmation")
-        elif gate_kind == "confirmation":
-            if task["phase"] != "b_confirmation" or not task.get("resume_checkpoint") or not task.get("allow_confirmation"):
-                raise ValueError("confirmation requires a completed formal checkpoint")
-        else:
-            raise ValueError("unknown gate kind")
         hashes[task["id"]] = sha256(task_path)
         group_path = gate_path_for_source(path, target["b_source"], manifest["source_identity"])
         if group_path != Path(path) and Path(task.get("gate_file") or task.get("stage_b_gate") or "").resolve() != group_path.resolve():

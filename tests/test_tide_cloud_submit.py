@@ -3,9 +3,13 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
+import tarfile
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -112,6 +116,51 @@ def test_remote_batch_caches_exact_authority_and_reuses_the_frozen_argv(allocati
         else:
             assert "--hbm-mib" not in argv and "--reserve-chip" not in argv
     assert not (a.obs / "inputs/dispatch").exists()
+
+
+def test_withdrawal_serializes_with_a_launch_and_retains_its_process(allocation, monkeypatch):
+    a = allocation
+    client = shutil.which("maflow") or str(Path.home() / ".local/bin/maflow")
+    vendor = Path(client).resolve().parent / "vendor/runq"
+    if not (vendor / "release.json").is_file():
+        pytest.skip("requires the frozen ModelArts runq release")
+    release = json.loads((vendor / "release.json").read_text())
+    archive = vendor / release["file"]
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == release["sha256"]
+    with tarfile.open(archive) as package:
+        package.extractall(a.work / "tools", filter="data")
+    monkeypatch.syspath_prepend(str(a.work / "tools/runq"))
+    from runqlib.actions import submit as enqueue
+    from runqlib.runtime import change
+    from runqlib.store import connect, lookup, write
+
+    root = a.work / "tide-runq-state"
+    db = connect(root)
+    items = []
+    for key in ("waiting", "launching", "stale"):
+        claim = a.entry("npu", key)
+        argv = [str(a.python), "-B", str(a.work / "payload/tide_cloud_node.py"), "worker", key, claim["digest"]]
+        ident = enqueue(db, root, {"allowed":["npu"], "command":{"argv":argv}}, "auto", key)
+        items.append({**claim, "id":ident, "generation":int(key == "stale")})
+
+    entered = threading.Event()
+    def verify(*_args):
+        entered.set()
+        return a.native, a.work / "payload"
+    monkeypatch.setattr(submit, "verified_queue", verify)
+    try:
+        with ThreadPoolExecutor(1) as pool:
+            with write(db):
+                change(db, items[1]["id"], "starting", "launch", started=1700, pid=789, ticks=456)
+                future = pool.submit(submit.withdraw_queued, a.node, items, a.work, a.obs, a.shared)
+                assert entered.wait(5)
+            assert future.result(timeout=10) == {"waiting":"withdrawn", "launching":"retained", "stale":"retained"}
+        assert lookup(db, "waiting")["state"] == "cancelled"
+        assert lookup(db, "stale")["state"] == "queued"
+        launched = lookup(db, "launching")
+        assert (launched["state"], launched["pid"], launched["ticks"]) == ("starting", 789, 456)
+    finally:
+        db.close()
 
 
 def test_mount_lag_invalid_resources_and_rejections_are_isolated(allocation, monkeypatch):

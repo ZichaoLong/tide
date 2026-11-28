@@ -15,8 +15,8 @@ from pathlib import Path
 import statistics
 import time
 
-from .gate3 import (MI, audit_stage_a, create_gate, eligible, gate_path_for_source,
-                    manifest_digest, read_evidence, stage_source_contract)
+from .gate3 import (MI, audit_model_chain, audit_stage_a, create_gate, eligible, gate_path_for_source,
+                    manifest_digest, read_evidence, stage_source_contract, validate_b_recipe)
 from .checkpoint_archive3 import archive_proofs, checkpoint_reads
 from .hbm_profile3 import DEFAULT_POLICY, HbmProfile, hbm_shape, reservation
 from .io import atomic_json, sha256
@@ -338,7 +338,8 @@ class CloudCampaign(Campaign):
         mids = {m["id"] for m in self.subjects}
         return {"phase": phase, "finished": phase == "completed", "blocked": self.blocked,
                 "selected_subjects": len(mids.intersection(self.selected)),
-                "selected_controls": len(set(self.selected) - mids), "tasks": list(self.pending.values())}
+                "selected_controls": len(set(self.selected) - mids), "tasks": list(self.pending.values()),
+                "b_formal": getattr(self, "b_progress", {})}
 
     def formal_tasks(self, models, seeds, phase, gate, contract):
         tasks = []
@@ -355,8 +356,8 @@ class CloudCampaign(Campaign):
                 tasks.append(task)
         return tasks
 
-    def formal_hbm(self, tasks, resources, label):
-        """Warm a target shape on an idle logical chip when its measured peak is missing."""
+    def formal_hbm(self, tasks, resources, label, *, catalog=None):
+        """Reserve room on one chip for a short measurement of an unobserved shape."""
         missing = False
         reservations = {}
         for task in tasks:
@@ -389,7 +390,7 @@ class CloudCampaign(Campaign):
                     continue
                 if result is None:
                     self.pending[probe["id"]].update(hbm_mib=placement["hbm_mib"], reserve_chip=True,
-                        hbm_basis="measured idle single-chip capacity for unprofiled Stage B shape")
+                        hbm_basis=placement["scope"])
                     missing = True
                     continue
                 if eligible(probe, result) or shape not in self.hbm_evidence:
@@ -400,12 +401,14 @@ class CloudCampaign(Campaign):
             original = read(self.output / "tasks" / task["id"] / "task.json")
             if original is None:
                 task["reserved_hbm_bytes"] = max(task.get("reserved_hbm_bytes", 0), measurement["reservation_bytes"])
-            else:
+            elif "reserved_hbm_bytes" in original:
                 task["reserved_hbm_bytes"] = original["reserved_hbm_bytes"]
-            reservations[task["id"]] = {**measurement, "frozen_request_bytes": task["reserved_hbm_bytes"],
+            else:
+                task.pop("reserved_hbm_bytes", None)
+            reservations[task["id"]] = {**measurement, "frozen_request_bytes": task.get("reserved_hbm_bytes"),
                                         "source_sha256": manifest_digest(task["source_identity"])}
         if not missing:
-            catalog = self.output / ("stage-b-" + label + "-hbm.json")
+            catalog = catalog or self.output / ("stage-b-" + label + "-hbm.json")
             if not catalog.exists():
                 freeze_json(catalog, {"scope": "per-target-source, shape and backend; CPU tasks have no HBM request",
                                       "reservations": reservations})
@@ -423,57 +426,132 @@ class CloudCampaign(Campaign):
                 and stored["report_sha256"] == sha256(report_path), "frozen B grant or task list changed")
 
     def forecast(self, resources):
-        unselected = {m["id"]: self.resources[m["id"]] for m in self.models if m["id"] not in self.selected}
+        unselected = {m["id"]: self.resources[m["id"]] for m in self.models
+                      if m["id"] not in self.selected and m["id"] in self.resources}
         return cloud_forecast(self.selected, resources, unselected, self.accepted)
+
+    def report_forecast(self, resources):
+        path = self.output / "forecast.json"
+        previous = read(path, {})
+        if time.time() - previous.get("observed_unix", 0) < 300:
+            return
+        try:
+            prediction = self.forecast(resources)
+        except (ValueError, OSError, KeyError, TypeError, ZeroDivisionError) as exc:
+            prediction = {"fits": None, "reasons": [str(exc)]}
+        atomic_json(path, {**prediction, "observed_unix": time.time(), "advisory": True,
+                           "selected_models": len(self.selected), "catalog_models": len(self.models)})
+
+    def rolling_formal(self, resources, manifest):
+        """Admit each selected model before its unrelated peers or matched controls finish."""
+        reviews = {}
+        contract = stage_source_contract(manifest, self.selected, selection_errors=reviews)
+        progress = self.b_progress = {"audited": 0, "granted": 0, "completed": 0, "waiting_hbm": [], "review": reviews}
+        subjects = {m["id"] for m in manifest["subjects"]}
+        tasks, results = [], {}
+        for model in self.models:
+            mid = model["id"]
+            if mid not in self.selected or mid in reviews:
+                continue
+            choice = self.selected[mid]
+            directory = self.output / "model-admissions" / mid
+            target = contract["models"][mid]
+            try:
+                gate = directory / "formal.json"
+                model_spec = {"schema": "pilot-r3-model-training-manifest/v1", "model_id": mid,
+                              "target": target, "selection_sha256": manifest_digest(choice),
+                              "formal_seed": manifest["formal_seed"], "formal_tokens": manifest["formal_tokens"],
+                              "diagnostic_seeds": manifest["diagnostic_seeds"], "tuning_seeds": manifest["tuning_seeds"],
+                              "inputs": {k: manifest[k] for k in ("stage_a_dispositions", "fresh_shannon",
+                                                                   "stage_a_transfer") if k in manifest}}
+                if mid not in subjects:
+                    model_spec["control_catalog"] = reference(self.output / "control-catalog.json")
+                manifest_path, report_path = directory / "manifest.json", directory / "audit.json"
+                prior = read(gate)
+                if prior:
+                    require(read(manifest_path) == model_spec and prior["manifest_sha256"] == sha256(manifest_path)
+                            and prior["report_sha256"] == sha256(report_path), "frozen individual admission changed")
+                else:
+                    audit = audit_model_chain(model, choice, contract, sorted(manifest["tuning_seeds"]),
+                                              sorted(manifest["diagnostic_seeds"]))
+                    if audit["reasons"]:
+                        reviews[mid] = audit["reasons"]
+                        continue
+                    freeze_json(manifest_path, model_spec)
+                    freeze_json(report_path, {**audit, "schema":"pilot-r3-model-training-audit/v1",
+                                              "model_id":mid, "status":"passed", "manifest_sha256":sha256(manifest_path)})
+                progress["audited"] += 1
+                # One worker grant per model permits the scientific catalog to grow without changing active task bytes.
+                task, = self.formal_tasks([model], [FORMAL_SEED], "b", gate, contract)
+                task["gate_file"] = str(gate)
+                validate_b_recipe(task, target, choice, manifest, "formal")
+                if not self.formal_hbm([task], resources, "formal", catalog=directory / "hbm.json"):
+                    progress["waiting_hbm"].append(mid)
+                    continue
+                path = freeze_json(self.output / "tasks" / task["id"] / "task.json", task)
+                freeze_json(gate, {"schema":"pilot-stage-b-gate-v1", "status":"passed", "gate_kind":"formal",
+                                  "source_identity":target["b_source"], "allowed_task_ids":[task["id"]],
+                                  "task_sha256":{task["id"]:sha256(path)}, "manifest_path":str(manifest_path),
+                                  "manifest_sha256":sha256(manifest_path), "report_path":str(report_path),
+                                  "report_sha256":sha256(report_path)})
+                progress["granted"] += 1
+                tasks.append(task)
+                results.update(self.run_all([task]))
+            except (Blocked, KeyError, ValueError, TypeError, OSError) as exc:
+                reviews[mid] = str(exc)
+        progress["completed"] = len(results)
+        return tasks, results
+
+    def run_granted(self, tasks, resources, label):
+        """A missing measured shape waits independently of all other authorized tasks."""
+        results = {}
+        for task in tasks:
+            catalog = self.output / "model-admissions" / task["model_id"] / (task["id"] + "-hbm.json")
+            if self.formal_hbm([task], resources, label, catalog=catalog):
+                results.update(self.run_all([task]))
+                row = self.pending.get(task["id"])
+                if row and task["device"].startswith("npu"):
+                    measured = self.hbm_evidence[hbm_shape(task)]["reservation_bytes"]
+                    row["hbm_mib"] = max(row["hbm_mib"], math.ceil(measured / MIB))
+        return results
 
     def stages(self, resources):
         for model in self.subjects:
             self.run_flow(model)
-        if any(m["id"] not in self.selected for m in self.subjects):
-            return self.response("stage-a-subjects")
-        controls = self.controls()
-        self.models.extend(controls)
-        for model in controls:
-            self.run_flow(model, profile_only=True)
-        if any(m["id"] not in self.resources for m in controls):
-            return self.response("stage-a-control-capacity")
-        forecast_path = self.output / "control-resource-forecast.json"
-        if not forecast_path.exists():
-            estimate = self.forecast(resources)
-            if not estimate["fits"]:
-                atomic_json(self.output / "forecast.json", estimate)
-                self.blocked.extend(estimate["reasons"])
-                return self.response("stage-a-control-budget")
-            freeze_json(forecast_path, estimate)
-        for model in controls:
-            self.run_flow(model)
-        if any(m["id"] not in self.selected for m in controls):
-            return self.response("stage-a-controls")
+        phase = "stage-a-subjects"
+        if all(m["id"] in self.selected for m in self.subjects):
+            try:
+                controls = self.controls()
+            except (Blocked, ValueError, KeyError, OSError) as exc:
+                controls = []
+                self.blocked.append(str(exc))
+                phase = "stage-a-control-matching"
+            else:
+                self.models.extend(controls)
+                phase = "stage-a-controls"
+                for model in controls:
+                    self.run_flow(model, profile_only=True)
+                    if model["id"] in self.resources:
+                        self.run_flow(model)
+                    else:
+                        phase = "stage-a-control-capacity"
+        self.report_forecast(resources)
         manifest = self.manifest()
+        formal, first = self.rolling_formal(resources, manifest)
+        if phase != "stage-a-controls" or any(m["id"] not in self.selected for m in self.models):
+            return self.response(phase)
         manifest_path = freeze_json(self.output / "model-manifest.json", manifest)
         report_path = self.output / "stage-a-report.json"
         if not report_path.exists():
-            estimate = self.forecast(resources)
-            atomic_json(self.output / "forecast.json", estimate)
-            if not estimate["fits"]:
-                self.blocked.extend(estimate["reasons"])
-                return self.response("stage-a-gate")
-            report = audit_stage_a(manifest, self.selected, self.matches, remaining_resources_ok=True)
+            report = audit_stage_a(manifest, self.selected, self.matches, remaining_resources_ok=None)
             if report["status"] != "passed":
                 atomic_json(self.output / "stage-a-audit-blocked.json", report)
                 self.blocked.extend(str(v) for v in report["blocking_reasons"])
                 return self.response("stage-a-gate")
-            freeze_json(self.output / "gate-resource-forecast.json", estimate)
             freeze_json(report_path, report)
-        contract = stage_source_contract(manifest, self.selected)
-        gate = self.output / "stage-b-gate.json"
-        formal = self.formal_tasks(self.models, [FORMAL_SEED], "b", gate, contract)
-        if not self.formal_hbm(formal, resources, "formal"):
-            return self.response("stage-b-capacity")
-        self.permit(gate, "formal", formal, manifest_path, report_path)
-        first = self.run_all(formal)
-        if len(first) < len(formal):
+        if len(first) < len(self.models):
             return self.response("stage-b-formal")
+        contract = stage_source_contract(manifest, self.selected)
         reps = repeat_representatives(self.subjects, first)
         repeated_ids = set(reps) | {m["control_id"] for m in self.matches if m["subject_id"] in reps}
         repeat_gate = self.output / "stage-b-repeat-gate.json"
@@ -482,10 +560,8 @@ class CloudCampaign(Campaign):
         selection = freeze_json(self.output / "repeat-selection.json", {"representatives": reps,
             "model_ids": sorted(repeated_ids), "task_ids": [t["id"] for t in repeated], "coverage_slots": REPEAT_SLOTS,
             "formal_evidence": {t["id"]: self.evidence(t) for t in formal}})
-        if not self.formal_hbm(repeated, resources, "repeat"):
-            return self.response("stage-b-capacity")
         self.permit(repeat_gate, "repeat", repeated, manifest_path, report_path)
-        second = self.run_all(repeated)
+        second = self.run_granted(repeated, resources, "repeat")
         if len(second) < len(repeated):
             return self.response("stage-b-repeat")
         parents = formal + repeated
@@ -501,10 +577,8 @@ class CloudCampaign(Campaign):
                 "gate_file": str(path), "allow_confirmation": True, "confirmation_tokens": 131072,
                 "eval_tokens": 256, "evaluation_start_tokens": 12*MI, "resume_checkpoint": cp["path"],
                 "resume_checkpoint_sha256": cp["sha256"], "confirmation_authorization": auth})
-        if not self.formal_hbm(confirmed, resources, "confirmation"):
-            return self.response("stage-b-capacity")
         self.permit(gate, "confirmation", confirmed, manifest_path, report_path)
-        final = self.run_all(confirmed)
+        final = self.run_granted(confirmed, resources, "confirmation")
         if len(final) < len(confirmed):
             return self.response("stage-b-confirmation")
         freeze_json(self.output / "report.json", dict(schema="pilot-r3-cloud-final-v1", status="completed",
@@ -517,7 +591,7 @@ class CloudCampaign(Campaign):
 def idle_chip_envelope(resources):
     if not resources or time.time() - resources.get("observed_unix", 0) > 180:
         return None
-    choices = []
+    choices, after_release = [], []
     for job, node in resources.get("node_capacity", {}).items():
         if node.get("phase", "").lower() != "running":
             continue
@@ -528,15 +602,25 @@ def idle_chip_envelope(resources):
                 if not card.get("process_table_observed"):
                     continue
                 for chip, info in card.get("chips", {}).items():
-                    if info.get("health") == "OK" and info.get("processes") == []:
-                        free = max(0, (info["total"] - info["used"]) // MIB)
-                        if free:
-                            choices.append((free, job, board, chip))
-    if not choices:
+                    if info.get("health") != "OK" or not isinstance(info.get("processes"), list):
+                        continue
+                    free = (info["total"] - info["used"]) // MIB
+                    procs = info["processes"]
+                    if not procs and free > 0:
+                        choices.append((free, job, board, chip))
+                    elif (card.get("scope") == "allocation" and procs
+                          and all(p.get("unit") and p.get("bytes", 0) > 0 for p in procs)):
+                        # Current driver use minus attributed workers is the observed resident overhead.
+                        # Round down for variable context use. runq will wait for the actual headroom.
+                        released = min(info["total"] // MIB, free + sum(p["bytes"] for p in procs) // MIB)
+                        if released >= 1024:
+                            after_release.append((released // 1024 * 1024, job, board, chip))
+    if not choices and not after_release:
         return None
-    free, job, board, chip = max(choices)
+    free, job, board, chip = max(choices or after_release)
     return dict(hbm_mib=free, observed_on_job=job, physical_board=board, logical_chip=chip,
-                observed_unix=resources["observed_unix"], scope="whole observed idle chip; sizing probe only")
+                observed_unix=resources["observed_unix"], scope=("observed idle chip for capacity measurement" if choices
+                    else "exclusive allocation chip after attributed workers finish, admission on live headroom"))
 
 
 def cloud_samples(accepted):

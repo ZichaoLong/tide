@@ -51,6 +51,7 @@ def snapshot_campaign(area, east):
     # Native task JSON and per-attempt runtime plans are already individually bound by each dispatch.
     paths = sorted(p for directory in (source, source / "decisions", source / "matches", source / "stage-b-capacity")
                    for p in directory.glob("*.json"))
+    paths.extend(sorted((source / "model-admissions").glob("*/*.json")))
     bodies = {p.relative_to(source).as_posix():p.read_bytes() for p in paths}
     hashes = {k:hashlib.sha256(v).hexdigest() for k,v in bodies.items()}
     revision = hashlib.sha256(wire(hashes)).hexdigest()
@@ -58,7 +59,7 @@ def snapshot_campaign(area, east):
     if pointer.exists() and read(pointer)["revision"] == revision:
         return
     out = io.BytesIO()
-    with gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as compressed:
+    with gzip.GzipFile(fileobj=out, mode="wb", compresslevel=3, mtime=0) as compressed:
         with tarfile.open(fileobj=compressed, mode="w|") as archive:
             for name, content in bodies.items():
                 info = tarfile.TarInfo(name)

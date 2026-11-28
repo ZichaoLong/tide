@@ -302,7 +302,8 @@ def reconcile(claim, work, obs, shared, mount_check=os.path.ismount):
     if not area.is_dir():
         require(not area.exists(), "unexpected SFS attempt path")
         prelaunch = {"cancelled before assignment", "cancelled before admission", "deadline before assignment",
-                     "cancelled by user", "worker outside allocation", "dependency failed"}
+                     "cancelled by user", "worker outside allocation", "dependency failed",
+                     "withdrawn before start for another allocation"}
         absent = (queue["state"] in {"cancelled", "failed", "blocked"} and queue.get("reason") in prelaunch
                   and all(queue.get(k) is None for k in ("started", "pid", "ticks")))
         return {"status": "never_started" if absent else "incomplete", "reason": "SFS attempt path absent on the verified mount",

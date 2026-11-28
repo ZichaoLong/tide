@@ -1,4 +1,4 @@
-"""Coordinate two independent ModelArts runq instances with one durable R3 task authority."""
+"""Coordinate registered ModelArts runq instances with one durable R3 task authority."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
 from datetime import datetime
+from itertools import zip_longest
 import fcntl
 import hashlib
 import http.client
@@ -19,7 +20,7 @@ import time
 import traceback
 import tide_local_cpu as local_cpu
 
-from tide_cloud_allocation import BOARDS, MAFLOW, PREFIX, PROJECT, REPO, Store, target_context, wire
+from tide_cloud_allocation import BOARDS, MAFLOW, PREFIX, PROJECT, REPO, Store, registered_jobs, target_context, wire
 from tide_cloud_evidence import handoff_measurements, preparation_budget, snapshot_campaign
 from tide_cloud_dispatch import (CANARIES, descriptor, known_objects, object_key, objects_needed, priority,
                                  publish_claim_files, reserve_claim, stage_objects, starting_budget)
@@ -31,6 +32,32 @@ import ma_oms
 
 ACTIVE = {"claimed", "awaiting_submission", "dispatched"}
 PUBLISHERS = 8
+
+
+def mix_stages(rows):
+    """Expose pending A dependencies and formal trajectories together, preserving priority within each."""
+    stage_a = [r for r in rows if not r["phase"].startswith("b")]
+    stage_b = [r for r in rows if r["phase"].startswith("b")]
+    return [r for pair in zip_longest(stage_a, stage_b) for r in pair if r is not None]
+
+
+def surplus_allocations(nodes, rows, state, now):
+    """Give back extra idle nodes after a sustained lack of NPU work; retain one for successors."""
+    since = state.setdefault("surplus_idle_since", {})
+    ready = {k:n for k,n in nodes.items() if n["ready"] and k not in state["drained"]
+             and k not in state.get("expiring_allocations", {})}
+    if len(ready) < 2 or any(r["backend"] == "npu" for r in rows):
+        since.clear()
+        return set()
+    owners = {c["job"] for c in state["attempts"].values() if c["backend"] == "npu"
+              and (c["status"] in ACTIVE | {"unconfirmed"} or c.get("needs_relay"))}
+    keep = min(ready, key=lambda k:(k not in owners, ready[k]["platform"].get("started") or now, k))
+    idle = {k for k,n in ready.items() if k != keep and k not in owners and not n.get("observation_error") and
+            all(q["state"] in {"completed","failed","blocked","cancelled"} for q in n["queue"]["tasks"])}
+    for k in list(since):
+        if k not in idle:
+            del since[k]
+    return {k for k in idle if now - since.setdefault(k, now) >= 600}
 
 
 def stamp(value):
@@ -137,6 +164,7 @@ def observe_allocations(area, spec, region):
         if started and not terminal:
             elapsed = max(elapsed, now - started)
         return name, {"name": name, "id": receipt["id"], "prefix": m["prefix"], "platform": platform,
+                      "run_seconds": m["run_seconds"],
                       "platform_observed_unix":platform_seen,
                       "platform_project": m["project"], "queue": queue, "queue_source":queue_source, "elapsed_seconds": elapsed,
                       "observation_error":error, "terminal": terminal,
@@ -151,7 +179,7 @@ def allocation_until(node, spec, budget, now):
     starts = stamp(node["platform"].get("started"))
     if not starts or node["terminal"]:
         return None
-    bounds = [starts + spec["run_seconds"], spec["deadline_unix"]]
+    bounds = [starts + node.get("run_seconds", spec["run_seconds"]), spec["deadline_unix"]]
     if (node.get("queue") or {}).get("deadline"):
         bounds.append(node["queue"]["deadline"])
     if budget["allocated_physical_boards"]:
@@ -299,6 +327,7 @@ class Controller:
         self.handoff_after = 0.
         self.handoff_pool = ThreadPoolExecutor(max_workers=1)
         self.expiry_futures = {}
+        self.withdrawals = {}
         self.expiry_next = {}
         self.closing_times = None
         self.refresh_closing_times = 0.
@@ -403,7 +432,7 @@ class Controller:
         for key,c in claims.items():
             q = by_key.get(key, {})
             evidence = c.get("reconciliation", {})
-            if ((key in self.local_policy["attempts"] or name in self.state.get("expiring_allocations", {}))
+            if ((key in self.local_policy["attempts"] or c.get("rebalance_to") or name in self.state.get("expiring_allocations", {}))
                     and c["status"] in ACTIVE and key not in self.relay_work
                     and key not in published and q.get("state") == "cancelled" and not q.get("started")
                     and not q.get("pid") and not evidence.get("tries")):
@@ -457,6 +486,8 @@ class Controller:
             self.state["retries"][row["fingerprint"]] = {
                 **row, "reserved_evaluation_tokens":row.get("reserved_evaluation_tokens", 0) + claim["reserved_evaluation_tokens"],
                 "preparation_already_reserved":True, "unstarted_on":[*prior, node["name"]]}
+            if claim.get("rebalance_to"):
+                self.state["retries"][row["fingerprint"]]["preferred_job"] = claim["rebalance_to"]
         elif status == "incomplete" or (status == "unavailable" and evidence["tries"] >= 3):
             claim.update(status="unconfirmed", reason="native attempt requires evidence reconciliation")
             self.log_error("relay:" + claim["attempt"], RuntimeError(str(result)))
@@ -489,7 +520,7 @@ class Controller:
             rows = {k:r for k,r in rows.items() if r.get("legacy_id") in CANARIES}
         skip = {c["fingerprint"] for c in self.state["attempts"].values() if c["status"] not in {"interrupted","not_started"}}
         skip.update(self.state["blocked"])
-        return sorted([r for k,r in rows.items() if k not in skip], key=lambda r: (-priority(r),r["id"]))
+        return mix_stages(sorted((r for k,r in rows.items() if k not in skip), key=lambda r: (-priority(r),r["id"])))
 
     def reconcile_staging_errors(self, rows, nodes):
         # An input can finish staging while its target node has no dispatch window.
@@ -747,6 +778,8 @@ class Controller:
             if not usable:
                 continue
             usable = [k for k in usable if k not in row.get("unstarted_on", ())] or usable
+            if row.get("preferred_job") in usable:
+                usable = [row["preferred_job"]]
             if len(self.state["canaries"]) < len(CANARIES):
                 started = [c["job"] for c in self.state["attempts"].values() if c["row"].get("legacy_id") in CANARIES]
                 chosen = started[0] if started and started[0] in usable else min(usable, key=lambda k:nodes[k]["platform"].get("started") or 0)
@@ -756,6 +789,55 @@ class Controller:
                 counts[chosen,backend] += 1
                 loads[chosen,backend] += self.cost(row)
                 self.deliver(nodes)
+
+    def balance_queued(self, nodes, rows):
+        from tide_cloud_submit import remote_call
+        for name, pending in list(self.withdrawals.items()):
+            if pending.done():
+                del self.withdrawals[name]
+                try:
+                    pending.result()
+                except Exception as exc:
+                    self.log_error("withdraw:" + name, exc)
+                else:
+                    self.state["errors"].pop("withdraw:" + name, None)
+        ready = {k:n for k,n in nodes.items() if n["ready"] and k not in self.state["drained"]
+                 and k not in self.state.get("expiring_allocations", {})}
+        if len(ready) < 2:
+            return
+        claims = self.state["attempts"]
+        counts = Counter(c["job"] for c in claims.values() if c["backend"] == "npu" and c["status"] in ACTIVE)
+        for dest, node in ready.items():
+            if counts[dest]:
+                continue
+            free = max(((chip["total"] - chip["used"]) // 2**20 for w in node["queue"]["workers"]
+                        for card in w["cards"].values() for chip in card.get("chips", {}).values()
+                        if chip["health"] == "OK"), default=0)
+            if any(r["backend"] == "npu" and r["hbm_mib"] <= free for r in rows):
+                continue
+            for name in sorted(ready, key=lambda k:-counts[k]):
+                if name == dest or name in self.withdrawals or not counts[name]:
+                    continue
+                waiting = []
+                for q in ready[name]["queue"]["tasks"]:
+                    c = claims.get(q["key"], {})
+                    if (q["state"] != "queued" or q.get("id") is None or q.get("started") or q.get("pid")
+                            or c.get("status") != "dispatched" or c["backend"] != "npu" or c["job"] != name
+                            or c["row"]["hbm_mib"] > free or dest in c["row"].get("unstarted_on", ())):
+                        continue
+                    waiting.append((c, q))
+                if not waiting:
+                    continue
+                waiting.sort(key=lambda pair:-priority(pair[0]["row"]))
+                batch = []
+                for c, q in waiting[:min(queued_window(node, "npu", 0), (counts[name]+1)//2)]:
+                    c["rebalance_to"] = dest
+                    item = {k:c[k] for k in ("job","attempt","task","fingerprint","digest")}
+                    batch.append({**item, "id":q["id"], "generation":q["generation"]})
+                write(self.area / "state.json", self.state)
+                self.withdrawals[name] = self.background.submit(remote_call, ready[name], [],
+                    files={"action":"withdraw_queued", "items":batch})
+                break
 
     @staticmethod
     def cost(row):
@@ -808,6 +890,9 @@ class Controller:
             return r.get("legacy_id") in priority_ids or r["fingerprint"] in returning
         ready = sorted((r for r in rows if r["backend"] == "cpu"), key=lambda r:(
                        not urgent(r), r["phase"] != "preflight", -priority(r), r["id"]))
+        ready = [r for r in ready if urgent(r)] + mix_stages([r for r in ready if not urgent(r)])
+        first_formal = next((r["id"] for r in ready if r["phase"] == "b"), None) if not any(
+            c["row"]["phase"] == "b" for c in local) else None
         window = max(2,2*slots)
         qualified = len(self.state.get("local_first_updates",{})) >= 2
         if not qualified:
@@ -815,7 +900,7 @@ class Controller:
         for index, r in enumerate(ready):
             # Every retired cloud CPU request already has a fixed destination.
             # Expose the entire transferred cohort to runq's priority order.
-            if index < max(0,window-len(local)) or (qualified and r["fingerprint"] in transferred):
+            if index < max(0,window-len(local)) or r["id"] == first_formal or (qualified and r["fingerprint"] in transferred):
                 candidates.append((r,None))
         for row,existing in candidates:
             if len(self.publications) >= PUBLISHERS:
@@ -868,6 +953,7 @@ class Controller:
         return {"allocations":windows, "retiring":retiring, "measurements":self.closing_times}
 
     def tick(self):
+        self.spec["jobs"] = registered_jobs(self.area, read(self.area / "payload/production.json"))
         nodes = observe_allocations(self.area, self.spec, self.region)
         if self.local_policy:
             try:
@@ -918,16 +1004,20 @@ class Controller:
                 if result.returncode == 0:
                     self.state["preparation_stops"][key] = time.time()
         deadline = resources["deadline_unix"] - time.time()
-        exhausted = deadline <= 360 or resources["remaining_device_seconds"] <= 0
-        if not exhausted and not self.dag["finished"]:
-            self.dispatch(nodes, rows)
+        cloud_exhausted = resources["remaining_device_seconds"] <= 0
+        if deadline > 360 and not self.dag["finished"]:
+            if not cloud_exhausted:
+                self.dispatch(nodes, rows)
+                self.balance_queued(nodes, rows)
             if self.local_policy:
                 self.dispatch_local(rows)
         counts = Counter(c["status"] for c in self.state["attempts"].values())
         terminal = not any(counts[k] for k in ACTIVE)
-        reason = "completed" if self.dag["finished"] else "budget" if exhausted else None
+        reason = ("completed" if self.dag["finished"] else "campaign_deadline" if deadline <= 360
+                  else "physical_board_budget" if cloud_exhausted else None)
         if not reason and terminal and not rows and not self.relay_work and not self.collections:
             reason = idle_review_reason(self.dag, self.state, nodes, len(self.spec["jobs"]))
+        surplus = surplus_allocations(nodes, rows, self.state, time.time())
         for k,n in nodes.items():
             if n["terminal"] or k in self.state["drained"]:
                 continue
@@ -939,8 +1029,9 @@ class Controller:
             retired = k in handoffs["retiring"] and not any(
                 c["job"] == k and (c["status"] in ACTIVE | {"unconfirmed"} or c.get("needs_relay"))
                 for c in self.state["attempts"].values())
-            if reason or tail or retired:
-                cause = reason or ("allocation_limit_handoff" if retired else "confirmation_tail")
+            if reason or tail or retired or k in surplus:
+                cause = reason or ("allocation_limit_handoff" if retired else
+                                   "confirmation_tail" if tail else "surplus_idle_capacity")
                 self.region.put_bytes(n["prefix"]+"/control/drain-tide.json", wire({"reason":cause}))
                 if n["platform"]["phase"].lower() in {"pending", "waiting", "queuing"}:
                     with target_context("guiyang"):
@@ -950,6 +1041,7 @@ class Controller:
         snapshot = {"observed_unix":min(samples, default=time.time()), "published_unix":time.time(),
                     "phase":self.dag["phase"], "finished": self.dag["finished"],
                     "selected_subjects":self.dag.get("selected_subjects"), "selected_controls":self.dag.get("selected_controls"),
+                    "b_formal":self.dag.get("b_formal", {}),
                     "nodes": nodes, "physical_budget": resources, "counts":dict(counts), "canaries":self.state["canaries"],
                     "pending_candidates":len(rows), "initial_known_tasks":len(self.initial),
                     "native_ready_tasks":len(self.dag["tasks"]), "original_signals":sum(bool(r["resume"]) for r in self.initial), "gate_blockers": self.dag["blocked"], "budget_blockers":self.state["blocked"],
@@ -961,7 +1053,8 @@ class Controller:
         write(self.area / "status.json", snapshot)
         for name in ("state", "status"):
             self.east.put_file(PREFIX + "/control/" + name + ".json", self.area / (name + ".json"), overwrite=True)
-        settled = (len(nodes) == len(self.spec["jobs"]) and all(n["terminal"] for n in nodes.values()) and
+        settled = ((self.dag["finished"] or deadline <= 360) and
+                   len(nodes) == len(self.spec["jobs"]) and all(n["terminal"] for n in nodes.values()) and
                    terminal and not self.collections and not self.relay_work and
                    all((self.area / "east-objects" / p.name).exists() for p in (self.area / "regional-objects").glob("*.json")))
         if settled:

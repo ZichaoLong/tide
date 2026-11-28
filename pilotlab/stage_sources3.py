@@ -8,7 +8,7 @@ from .io import sha256
 from .source_migration3 import read_bound, revised_model
 
 
-def stage_source_contract(manifest, selected):
+def stage_source_contract(manifest, selected, *, selection_errors=None):
     """Resolve A evidence and B execution sources independently from the registered plans."""
     baseline = manifest["source_identity"]
     models = {m["id"]: {"a_source": baseline, "b_source": baseline, "a_model": m["model"], "b_model": m["model"]}
@@ -64,7 +64,9 @@ def stage_source_contract(manifest, selected):
             raise ValueError("primary model differs from frozen policy: " + mid)
         if (mid in contract["original_choices"] and mid in selected and mid not in fresh_ids
                 and selected[mid] != contract["original_choices"][mid]):
-            raise ValueError("frozen primary selection changed: " + mid)
+            if selection_errors is None:
+                raise ValueError("frozen primary selection changed: " + mid)
+            selection_errors[mid] = "frozen primary selection changed"
     sources = {arm: read_bound(meta["identity"]) for arm, meta in review["sources"].items()}
     if sources["reference"] != baseline:
         raise ValueError("review baseline differs from the primary source")
@@ -80,27 +82,36 @@ def stage_source_contract(manifest, selected):
         item.update(a_model=target, a_source=sources[row["target_arm"]], b_source=sources[row["target_arm"]])
         if mid not in selected:
             continue
-        choice = selected[mid]
-        if choice["recipe_id"] not in row["recipes"]:
-            raise ValueError("the selected recipe was not admitted by the reviewed shortlist: " + mid)
-        if row["mode"] != "carry_recipe":
-            continue
-        if (choice != historic[mid] or [choice["recipe_id"]] != row["recipes"]
-                or choice["recipe_id"] != row["old_recipe"]):
-            raise ValueError("carried winner differs from its original selection: " + mid)
-        observed = {}
-        for entry in choice["confirmation"]:
-            task_path, result_path = entry["task_path"], entry["result_path"]
-            from .gate3 import load
-            task, result = load(task_path), load(result_path)
-            observed[task["seed"]] = (sha256(task_path), sha256(result_path), result["checkpoint"]["sha256"])
-        expected = {r["seed"]: (r["task"]["sha256"], r["result"]["sha256"], r["checkpoint"]["sha256"])
-                    for r in row["old_a3"]}
-        if observed != expected or sorted(expected) != sorted(manifest["tuning_seeds"]):
-            raise ValueError("old A3 seeds or artifacts differ from the frozen disposition: " + mid)
-        item.update(a_model=model, a_source=original["source_identity"])
-        contract["carry"].add(mid)
+        try:
+            _review_choice(mid, row, selected[mid], historic, original, manifest, model, contract)
+        except (ValueError, KeyError, OSError, TypeError) as exc:
+            if selection_errors is None:
+                raise
+            selection_errors[mid] = str(exc)
     return contract
+
+
+def _review_choice(mid, row, choice, historic, original, manifest, model, contract):
+    item = contract["models"][mid]
+    if choice["recipe_id"] not in row["recipes"]:
+        raise ValueError("the selected recipe was not admitted by the reviewed shortlist: " + mid)
+    if row["mode"] != "carry_recipe":
+        return
+    if (choice != historic[mid] or [choice["recipe_id"]] != row["recipes"]
+            or choice["recipe_id"] != row["old_recipe"]):
+        raise ValueError("carried winner differs from its original selection: " + mid)
+    observed = {}
+    for entry in choice["confirmation"]:
+        task_path, result_path = entry["task_path"], entry["result_path"]
+        from .gate3 import load
+        task, result = load(task_path), load(result_path)
+        observed[task["seed"]] = (sha256(task_path), sha256(result_path), result["checkpoint"]["sha256"])
+    expected = {r["seed"]: (r["task"]["sha256"], r["result"]["sha256"], r["checkpoint"]["sha256"])
+                for r in row["old_a3"]}
+    if observed != expected or sorted(expected) != sorted(manifest["tuning_seeds"]):
+        raise ValueError("old A3 seeds or artifacts differ from the frozen disposition: " + mid)
+    item.update(a_model=model, a_source=original["source_identity"])
+    contract["carry"].add(mid)
 
 
 def matches_primary_evidence(contract, task, evidence):

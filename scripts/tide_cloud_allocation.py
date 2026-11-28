@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -63,14 +65,14 @@ def freeze(area, runq_manifest):
     return spec
 
 
-def allocation(area, spec, release, name):
+def allocation(area, spec, release, name, payload=None):
     path = area / "allocations" / name
     path.mkdir(parents=True, exist_ok=True)
     with target_context("guiyang"):
         store, east = Store.named("guiyang"), Store.named("east")
         opts = [sys.executable, "-B", str(MAFLOW), "job", "submit", "--json", "--target", "guiyang", "--spec", spec["spec"],
                 "--nodes", "1", "--name", name, "--for", str(spec["run_seconds"]), "--queue", str(spec["queue_seconds"]),
-                "--runq-manifest", str(release), "--payload", str(area / "payload")]
+                "--runq-manifest", str(release), "--payload", str(payload or area / "payload")]
         program = ["--", "python3", "-B", "-u", "tide_cloud_node.py", "serve"]
         def run(options):
             c = subprocess.run(opts + options + program, capture_output=True, text=True)
@@ -91,9 +93,70 @@ def allocation(area, spec, release, name):
                 "unexpected platform allocation")
         write(path / "runtime-allocation.json", m)
         store.put_file(job_prefix(name) + "/inputs/runtime-allocation.json", path / "runtime-allocation.json")
-        for p in path.glob("*.json"):
+        for p in (path / "preview.json", submitted, path / "runtime-allocation.json"):
             east.put_file(PREFIX + "/allocations/" + name + "/" + p.name, p)
-        print(name, json.dumps(read(submitted), ensure_ascii=False), flush=True)
+        return read(submitted)["id"], m
+
+
+def registered_jobs(area, original):
+    """Publish the local registration last. A partially submitted node cannot take work."""
+    names = list(original["jobs"])
+    binding = sha(area / "payload/production.json")
+    for path in sorted((area / "allocations").glob("*/registration.json")):
+        rec = read(path)
+        require(rec["name"] == path.parent.name and rec["production_sha256"] == binding
+                and rec["job_id"] == read(path.parent / "submitted.json")["id"]
+                and rec["manifest_sha256"] == sha(path.parent / "runtime-allocation.json")
+                and rec["release_sha256"] == sha(path.parent / "payload/production.json")
+                and rec["name"] not in names, "invalid allocation registration: " + str(path))
+        names.append(rec["name"])
+    return names
+
+
+def add_allocations(area, release, names):
+    original = freeze(area, release)
+    require(len(names) == len(set(names)) and all(re.fullmatch(r"tide-r3-[a-z0-9-]{1,52}", n)
+            and n not in original["jobs"] for n in names), "invalid or repeated extension name")
+    with (area / "allocations/register.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        roster = registered_jobs(area, original)
+        budget = read(area / "status.json")["physical_budget"]
+        reference_job = read(area / "allocations" / original["jobs"][0] / "runtime-allocation.json")
+        hours = int(min(budget["remaining_device_seconds"] / (BOARDS * len(set(roster) | set(names))),
+                        original["deadline_unix"] - time.time()) // 3600)
+        def submit(name):
+            folder = area / "allocations" / name
+            payload = folder / "payload"
+            marker = folder / "registration.json"
+            if marker.is_file():
+                return read(marker)
+            if not (payload / "production.json").is_file():
+                require(hours > 0, "no remaining whole platform hour")
+                shutil.copytree(area / "payload", payload, dirs_exist_ok=True,
+                                ignore=shutil.ignore_patterns("production.json"))
+                spec = {**original, "jobs":[name], "parent_production_sha256":sha(area / "payload/production.json"),
+                        "run_seconds":hours * 3600, "queue_seconds":max(1, int(original["deadline_unix"]-time.time()))}
+                write(payload / "production.json", spec)
+            spec = read(payload / "production.json")
+            require(spec["parent_production_sha256"] == sha(area / "payload/production.json")
+                    and spec["jobs"] == [name] and spec["files"] == original["files"]
+                    and all(sha(payload / file) == digest for file, digest in spec["files"].items()),
+                    "extension has different scientific inputs")
+            jid, manifest = allocation(area, spec, release, name, payload)
+            require(all(manifest[k] == reference_job[k] for k in ("image_digest", "region", "workspace", "queue_mode"))
+                    and manifest["run_seconds"] == spec["run_seconds"], "allocation image, region or lease differs")
+            rec = {"schema":"tide-r3-allocation/v1", "name":name, "job_id":jid,
+                   "production_sha256":spec["parent_production_sha256"], "release_sha256":sha(payload / "production.json"),
+                   "manifest_sha256":sha(folder / "runtime-allocation.json"), "run_seconds":spec["run_seconds"]}
+            east = Store.named("east")
+            prefix = PREFIX + "/allocations/" + name + "/"
+            east.put_file(prefix + "production.json", payload / "production.json")
+            east.put_bytes(prefix + "registration.json", wire(rec))
+            write(marker, rec)
+            return rec
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(names)) as pool:
+            for rec in pool.map(submit, names):
+                print(json.dumps(rec), flush=True)
 
 
 def provision(area, release):
@@ -127,8 +190,11 @@ if __name__ == "__main__":
     cli.add_argument("--control", required=True, type=Path)
     cli.add_argument("--runq-manifest", required=True, type=Path)
     cli.add_argument("--freeze-only", action="store_true")
+    cli.add_argument("--add", nargs="+", metavar="JOB", help="Register additional independent eight-board allocations")
     args = cli.parse_args()
-    if args.freeze_only:
+    if args.add:
+        add_allocations(args.control.resolve(), args.runq_manifest.resolve(), args.add)
+    elif args.freeze_only:
         print(json.dumps(freeze(args.control.resolve(), args.runq_manifest.resolve()), ensure_ascii=False))
     else:
         provision(args.control.resolve(), args.runq_manifest.resolve())

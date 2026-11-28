@@ -12,6 +12,38 @@ from tide_cloud_node import hydrate
 from tide_portable import Frozen, sha, write
 
 
+def test_late_node_joins_only_after_its_bound_receipt_and_uses_its_own_lease(tmp_path):
+    from tide_cloud_allocation import registered_jobs
+    from tide_cloud_controller import allocation_until
+    spec = {"jobs":["first"], "deadline_unix":20000, "run_seconds":8000}
+    root = tmp_path / "allocations" / "late"
+    write(tmp_path/"payload/production.json", spec)
+    write(root/"submitted.json", {"id":"new-platform-id"})
+    assert registered_jobs(tmp_path, spec) == ["first"]
+    write(root/"runtime-allocation.json", {"name":"late"})
+    write(root/"payload/production.json", {"jobs":["late"]})
+    rec = dict(name="late", job_id="new-platform-id", production_sha256=sha(tmp_path/"payload/production.json"),
+               manifest_sha256=sha(root/"runtime-allocation.json"), release_sha256=sha(root/"payload/production.json"))
+    write(root/"registration.json", rec)
+    assert registered_jobs(tmp_path, spec) == ["first","late"]
+    node = {"platform":{"started":1000}, "terminal":False, "run_seconds":500}
+    assert allocation_until(node,spec,{"allocated_physical_boards":0},1100) == 1500
+    write(root/"submitted.json", {"id":"different"})
+    with pytest.raises(ValueError, match="registration"):
+        registered_jobs(tmp_path, spec)
+
+
+def test_releasing_surplus_keeps_a_serving_node_and_resets_when_new_work_arrives():
+    from tide_cloud_controller import surplus_allocations
+    nodes = {k:{"ready":True,"platform":{"started":i}, "queue":{"tasks":[]}} for i,k in enumerate(("a","b","c"),1)}
+    state = {"drained":{}, "attempts":{}}
+    assert surplus_allocations(nodes, [], state, 1) == set()
+    assert surplus_allocations(nodes, [], state, 602) == {"b","c"}
+    assert surplus_allocations(nodes, [{"backend":"npu"}], state, 603) == set()
+    state["attempts"]["old"] = {"backend":"npu","job":"b","status":"unconfirmed"}
+    assert surplus_allocations(nodes, [], state, 604) == set()
+    assert surplus_allocations(nodes, [], state, 1210) == {"a","c"}
+
 def test_handoff_uses_the_earliest_real_ceiling_and_observed_close_cost(tmp_path):
     if not shutil.which("maflow") and not (Path.home() / ".local/bin/maflow").is_file():
         pytest.skip("maflow account client")
