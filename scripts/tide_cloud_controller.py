@@ -264,6 +264,7 @@ class Controller:
         self.collect_pool = ThreadPoolExecutor(max_workers=6)
         self.collections = {}
         self.relay_work = {}
+        self.prestart_batches = {}
         self.science_future = None
         self.transport_cache = {}
         self.publication_pool = ThreadPoolExecutor(max_workers=PUBLISHERS)
@@ -351,11 +352,12 @@ class Controller:
         published = {Path(o["key"]).stem for o in self.region.list(prefix + "/products/receipts/") if o["size"]}
         recovered = {Path(o["key"]).stem for o in self.region.list(prefix + "/products/reconciled/") if o["size"]}
         by_key = {t["key"]:t for t in (node["queue"] or {}).get("tasks", [])}
+        prestart = self.reconcile_cancelled_cpu(node, claims, by_key, published | recovered)
         for attempt,c in claims.items():
             recovery = "products/reconciled/" + attempt + ".json"
             if attempt in recovered and c.get("receipt_key") != recovery and c["status"] not in {"accepted","interrupted","not_started"}:
                 c.update(receipt_key=recovery, status="dispatched", needs_relay=False)
-            if attempt in self.collections:
+            if attempt in self.collections or attempt in prestart:
                 continue
             if attempt in published | recovered and not c.get("needs_relay"):
                 if c["status"] in ACTIVE | {"unconfirmed"} and len(self.collections) < 12:
@@ -366,6 +368,34 @@ class Controller:
                 self.reconcile(attempt, node, c, q)
             elif node["terminal"] and c["status"] in ACTIVE:
                 c.update(status="unconfirmed", reason="platform terminal without verified native receipt")
+
+    def reconcile_cancelled_cpu(self, node, claims, by_key, published):
+        if not self.local_policy or not node["ready"]:
+            return set()
+        from tide_cloud_relay import recover_batch
+        name = node["name"]
+        batch = self.prestart_batches.get(name)
+        if batch is not None:
+            ids, future = batch
+            if not future.done():
+                return set(ids)
+            del self.prestart_batches[name]
+            for key, result in future.result().items():
+                if claims[key]["status"] in ACTIVE:
+                    self.record_reconciliation(claims[key], node, result)
+        entries = []
+        for key,c in claims.items():
+            q = by_key.get(key, {})
+            evidence = c.get("reconciliation", {})
+            if (key in self.local_policy["attempts"] and c["status"] in ACTIVE and key not in self.relay_work
+                    and key not in published and q.get("state") == "cancelled" and not q.get("started")
+                    and not q.get("pid") and not evidence.get("tries")):
+                entries.append((dict(c), q))
+        entries = entries[:32]
+        ids = {c["attempt"] for c,_ in entries}
+        if ids:
+            self.prestart_batches[name] = (ids, self.background.submit(recover_batch, node, entries))
+        return ids
 
     def reconcile(self, attempt, node, claim, queue_task=None):
         if claim["status"] in {"accepted", "interrupted", "not_started"}:
@@ -388,6 +418,11 @@ class Controller:
             result = future.result()
         except Exception as exc:
             result = {"status":"unavailable", "reason":str(exc)}
+        self.record_reconciliation(claim, node, result)
+
+    def record_reconciliation(self, claim, node, result):
+        now = time.time()
+        evidence = claim.setdefault("reconciliation", {"first_terminal":now, "tries":0})
         evidence.update(tries=evidence["tries"] + 1, last=result, at=now)
         evidence["check_after"] = now + min(600, 30 * evidence["tries"])
         status = result["status"]
@@ -407,7 +442,7 @@ class Controller:
                 "preparation_already_reserved":True, "unstarted_on":[*prior, node["name"]]}
         elif status == "incomplete" or (status == "unavailable" and evidence["tries"] >= 3):
             claim.update(status="unconfirmed", reason="native attempt requires evidence reconciliation")
-            self.log_error("relay:" + attempt, RuntimeError(str(result)))
+            self.log_error("relay:" + claim["attempt"], RuntimeError(str(result)))
 
     def log_error(self, key, exc):
         message = f"{type(exc).__name__}: {exc}"
@@ -444,6 +479,14 @@ class Controller:
         errors = self.state.get("errors", {})
         for key in tuple(errors):
             kind, _, location = key.partition(":")
+            if kind == "input":
+                proof = self.area / "other-inputs" / (location + ".json")
+                if proof.is_file():
+                    info = read(proof)
+                    if (info.get("sha256") == location and info.get("key") == object_key(location)
+                            and info.get("size", 0) > 0 and info.get("etag")):
+                        del errors[key]
+                continue
             if kind != "staging":
                 continue
             name, _, fp = location.partition(":")

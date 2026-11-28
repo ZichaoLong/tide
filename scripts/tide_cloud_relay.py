@@ -318,32 +318,45 @@ def reconcile(claim, work, obs, shared, mount_check=os.path.ismount):
         return relay_locked(area, obs, d, queue, identity)
 
 
-def recover(node, claim, queue_task):
-    """Return a single bounded SSH observation for this job and attempt."""
+def recover_batch(node, entries):
+    """Verify every attempt independently on the same mounted allocation in one SSH session."""
     from tide_cloud_allocation import MAFLOW
     try:
-        keys = {k: claim[k] for k in ("job", "task", "attempt", "fingerprint", "digest")}
-        require(keys["job"] == node["name"], "claim belongs to a different ModelArts job")
-        keys.update(job_id=node["id"], queue_task={k: (queue_task or {})[k] for k in QUEUE_FIELDS if k in (queue_task or {})})
+        items = []
+        for claim, queue_task in entries:
+            keys = {k: claim[k] for k in ("job", "task", "attempt", "fingerprint", "digest")}
+            require(keys["job"] == node["name"], "claim belongs to a different ModelArts job")
+            keys.update(job_id=node["id"], queue_task={k:v for k,v in (queue_task or {}).items() if k in QUEUE_FIELDS})
+            items.append(keys)
         cmd = [sys.executable, "-B", str(MAFLOW), "job", "exec", "--json", "--node", "0", "guiyang/" + node["id"], "--",
-               "python3", "-I", "-B", "-c", Path(__file__).read_text(), json.dumps(keys)]
+               "python3", "-I", "-B", "-c", Path(__file__).read_text(), json.dumps(items)]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
         require(r.returncode == 0, "ModelArts SSH command unavailable: " + r.stderr[-400:])
         answer = json.loads(r.stdout)
         require(answer["job_id"] == node["id"] and answer["exit_code"] == 0, "verified job execution did not complete")
         value = json.loads(answer["stdout"])
-        require(value["status"] in {"published", "never_started", "incomplete", "busy", "unavailable"}, "unexpected relay reply")
+        require(set(value) == {c["attempt"] for c, _ in entries} and all(
+            v["status"] in {"published", "never_started", "incomplete", "busy", "unavailable"} for v in value.values()),
+                "unexpected relay reply")
         return value
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+        return {c["attempt"]: {"status": "unavailable", "reason": str(exc)} for c, _ in entries}
+
+
+def recover(node, claim, queue_task):
+    return recover_batch(node, [(claim, queue_task)])[claim["attempt"]]
+
+
+def inspect_attempt(claim):
+    try:
+        return reconcile(claim, *runtime_paths(claim["job"], claim["job_id"]))
+    except (ValueError, TypeError, KeyError) as exc:
+        return {"status": "incomplete", "reason": str(exc)}
+    except (OSError, IndexError) as exc:
         return {"status": "unavailable", "reason": str(exc)}
 
 
 if __name__ == "__main__":
-    try:
-        claim = json.loads(sys.argv[1])
-        result = reconcile(claim, *runtime_paths(claim["job"], claim["job_id"]))
-    except (ValueError, TypeError, KeyError) as exc:
-        result = {"status": "incomplete", "reason": str(exc)}
-    except (OSError, IndexError) as exc:
-        result = {"status": "unavailable", "reason": str(exc)}
+    items = json.loads(sys.argv[1])
+    result = {c["attempt"]:inspect_attempt(c) for c in items} if isinstance(items,list) else inspect_attempt(items)
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))

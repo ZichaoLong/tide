@@ -28,6 +28,30 @@ def remote(name, cutoff, claimed, executable):
              "--","limits","--cpu","0"])
         return {"holding":True}
     assert limit.get("returncode",limit.get("rc",0)) == 0 and limit.get("ok",True)
+    def stop_worker(pid, expected):
+        # The Ascend conda build omits Python's pidfd wrappers. Linux also accepts
+        # an open /proc/PID directory as the handle for pidfd_send_signal(2).
+        with_path = "/proc/%d" % pid
+        fd = os.open(with_path, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            with open("/proc/self/fd/%d/cmdline" % fd, "rb") as f:
+                argv = f.read().split(b"\0")[:-1]
+            if argv != [a.encode() for a in expected]:
+                return False
+            if hasattr(signal, "pidfd_send_signal"):
+                signal.pidfd_send_signal(fd, signal.SIGTERM)
+            else:
+                import ctypes
+                if os.uname().machine not in ("aarch64", "x86_64"):
+                    raise RuntimeError("unknown pidfd_send_signal syscall ABI")
+                libc = ctypes.CDLL(None, use_errno=True)
+                if libc.syscall(424, fd, int(signal.SIGTERM), None, 0) == -1:
+                    err = ctypes.get_errno()
+                    raise OSError(err, os.strerror(err))
+            return True
+        finally:
+            os.close(fd)
+
     answer = {}
     for j in status["tasks"]:
         key = j["key"]
@@ -55,13 +79,8 @@ def remote(name, cutoff, claimed, executable):
                 if not args:continue
                 assert args[args.index("--task")+1] == task and args[args.index("--fingerprint")+1] == fp
                 assert args[args.index("--device")+1] == "cpu" and Path(args[args.index("--output")+1]) == root
-                fd = os.pidfd_open(pid)
-                try:
-                    if Path("/proc/%d/cmdline"%pid).read_bytes().split(b"\0")[:-1] == [a.encode() for a in args]:
-                        signal.pidfd_send_signal(fd,signal.SIGTERM)
-                finally:
-                    os.close(fd)
-                answer[key] = {"requested":"save_and_exit","pid":pid,"step":hb["steps"],"tokens":hb["tokens"]}
+                if stop_worker(pid, args):
+                    answer[key] = {"requested":"save_and_exit","pid":pid,"step":hb["steps"],"tokens":hb["tokens"]}
             except (FileNotFoundError,ProcessLookupError):
                 pass
     return answer
@@ -117,9 +136,18 @@ def apply(area, plan, *, running):
         scope=({k:bool(plan["attempts"][k]["east_checkpoint"]) for k in jobs} if running else {})
         code = ("import json,os,signal,subprocess,sys\nfrom pathlib import Path\n"+inspect.getsource(remote)+
                 "\nprint(json.dumps(remote(sys.argv[1],json.loads(sys.argv[2]),json.loads(sys.argv[3]),os.environ['MAFLOW_RUNQ'])))")
-        raw=subprocess.check_output([sys.executable,str(MAFLOW),"job","exec","guiyang/"+n["id"],"--","python3","-c",
-                                     code,name,json.dumps(scope),json.dumps(jobs)],timeout=150)
-        values=json.loads(raw)
+        proc=subprocess.run([sys.executable,str(MAFLOW),"job","exec","guiyang/"+n["id"],"--","python3","-c",
+                             code,name,json.dumps(scope),json.dumps(jobs)],capture_output=True,timeout=150)
+        if proc.returncode:
+            raise RuntimeError("CPU handoff on "+name+": "+proc.stderr.decode(errors="replace")[-500:])
+        values=json.loads(proc.stdout)
+        recorded=area/"cpu-handoff"/(name+"-signals.json")
+        signals=read(recorded) if recorded.exists() else {}
+        for key,v in values.items():
+            if isinstance(v,dict) and v.get("requested") == "save_and_exit":
+                signals.setdefault(key,{**v,"at":time.time()})
+        if signals:
+            write(recorded,signals)
         write(area/"cpu-handoff"/(name+"-last-action.json"),{"at":time.time(),"actions":values})
         print(name,len(values),"CPU handoff actions",flush=True)
 
