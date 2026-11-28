@@ -11,7 +11,7 @@ import time
 from tide_cloud_allocation import PREFIX, PROJECT, wire
 from tide_cloud_dispatch import object_key
 from tide_portable import read, require, sha, write
-from pilotlab.runtime_migration3 import TARGET, valid_allocation, verify_result, history_for
+from pilotlab.runtime_migration3 import TARGET, build_runtime_plan, valid_allocation, verify_result, history_for
 
 
 def canary(area, state, region, prefix, claim):
@@ -172,6 +172,40 @@ def ingest(area, cache, region, east, prefix, claim, state):
         claim.update(status="interrupted",rollback=proof,finished=rec["finished"])
         state["retries"][fp]={**old,"reserved_evaluation_tokens":credit}
         return
+    if (intent and not anchor and rec["status"] == "failed"
+            and {"result.json","project-verdict.json","checkpoint.pt"} <= results.keys()):
+        # The frozen wrapper classifies every zero-token close as failed. Keep
+        # that original verdict and qualify only a verified pre-update handoff.
+        native = read(results["result.json"])
+        task = read(claim["row"]["path"])
+        if (task["phase"] == "a1" and native.get("stop_reason") == "signal"
+                and native.get("training", {}).get("steps") == 0):
+            signals = read(area / "cpu-handoff" / (claim["job"]+"-signals.json"))
+            plan_path = out / "runtime-plan.json"
+            plan = read(plan_path)
+            verdict = read(results["project-verdict.json"])
+            cp = native["checkpoint"]
+            require(intent["job"] == claim["job"] and intent["fingerprint"] == fp and claim["backend"] == "cpu"
+                    and signals[a]["requested"] == "save_and_exit" and signals[a]["pid"] == verdict["worker_pid"]
+                    and not claim["row"].get("resume") and not task.get("resume_checkpoint") and not plan["prior_results"]
+                    and verdict["status"] == "failed" and verdict["task"] == task["id"] and verdict["fingerprint"] == fp
+                    and verdict["execution_runtime"] == native["execution_runtime"] and verdict["checkpoint"] == cp
+                    and native["execution_runtime"]["adapter_sha256"] == frozen["files"]["runtime_migration3.py"]
+                    and cp["tokens"] == cp["steps"] == 0 and cp["sha256"] == Path(results["checkpoint.pt"]).name,
+                    "unverified pre-update CPU handoff")
+            verify_result(task, native, plan, [], sha(plan_path))
+            # This checks the signal-only health reasons, checkpoint, initial
+            # exposure, causality, observed validation and the next reservation.
+            build_runtime_plan(claim["row"]["path"], prior_results=[results["result.json"]], local_cpu=True)
+            proof = {"attempt":a, "fingerprint":fp, "receipt_sha256":sha(receipt), "signal":signals[a],
+                     "result_sha256":sha(results["result.json"]), "checkpoint_sha256":cp["sha256"],
+                     "steps":0, "observed_evaluation_tokens":native["evaluation"]["tokens"]}
+            write(out / "initial-handoff.json", proof)
+            east.put_file(PREFIX+"/attempts/"+a+"/initial-handoff.json", out / "initial-handoff.json")
+            claim["initial_handoff"] = proof
+            record_interruption(claim, state, native, results["result.json"])
+            claim["finished"] = rec["finished"]
+            return
     admit_result(claim, state, results, rec, receipt, location_suffix, frozen["files"]["runtime_migration3.py"])
 
 
@@ -204,13 +238,7 @@ def admit_result(claim, state, results, rec, receipt, location_suffix, adapter_s
         location = out / ("checkpoint.pt" + location_suffix)
         evidence["checkpoint_receipt"] = {"path": str(location), "sha256": sha(location)}
     if status == "interrupted":
-        claim["status"] = "interrupted"
-        old = claim["row"]
-        new = {**old, "prior_results": [*old["prior_results"], evidence["result_path"]],
-               "reserved_evaluation_tokens": old.get("reserved_evaluation_tokens", 0) + claim["reserved_evaluation_tokens"],
-               "resume": {"sha256": native["checkpoint"]["sha256"], "size": native["checkpoint"]["size_bytes"],
-                          "steps": native["checkpoint"]["steps"]}}
-        state["retries"][fp] = new
+        record_interruption(claim, state, native, evidence["result_path"])
     else:
         # The native campaign can consume qualified negative recipe/capacity observations too.
         state["accepted"][fp] = evidence
@@ -218,6 +246,16 @@ def admit_result(claim, state, results, rec, receipt, location_suffix, adapter_s
         if status == "failed":
             claim["reason"] = native.get("failure_class") or native.get("stop_reason") or "failed native verdict"
     claim["finished"] = rec.get("finished")
+
+
+def record_interruption(claim, state, native, result_path):
+    claim["status"] = "interrupted"
+    old = claim["row"]
+    cp = native["checkpoint"]
+    state["retries"][claim["fingerprint"]] = {
+        **old, "prior_results":[*old["prior_results"], result_path],
+        "reserved_evaluation_tokens":old.get("reserved_evaluation_tokens", 0) + claim["reserved_evaluation_tokens"],
+        "resume":{"sha256":cp["sha256"], "size":cp["size_bytes"], "steps":cp["steps"]}}
 
 
 def archive_outputs(area, east):

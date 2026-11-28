@@ -62,6 +62,32 @@ def test_migrated_attempt_reopens_with_its_original_stage_parent(tmp_path):
         read_evidence({k: v for k, v in entry.items() if k != "runtime_plan"})
 
 
+def test_preupdate_cpu_handoff_preserves_the_checkpoint_and_charges_partial_validation(tmp_path):
+    task, _, _, before, current = inputs(tmp_path)
+    task.update(id="one-a1", phase="a1", evaluation_start_tokens=0)
+    del task["resume_checkpoint"], task["resume_checkpoint_sha256"]
+    fp = write(tmp_path / "task", task)
+    original_plan = build_runtime_plan(tmp_path / "task")
+    plan_sha = write(tmp_path / "original-plan", original_plan)
+    raw = {**before, "id": task["id"], "phase":"a1", "task_sha256": fp, "resume": None,
+           "training": dict.fromkeys(("tokens","steps","from_tokens","from_steps","segment_tokens","segment_steps"),0),
+           "checkpoint": {**before["checkpoint"], "tokens":0, "steps":0},
+           "validation_initial":{"status":"budget_exhausted","tokens":4,"requested_tokens":8},
+           "evaluation":{"tokens":4,"prior_attempt_tokens":0,"cumulative_task_observed_tokens":4},
+           "execution_runtime":{**current["execution_runtime"],"runtime_plan_sha256":plan_sha,"prior_result_hashes":[]}}
+    write(tmp_path / "cloud-start", raw)
+    verify_result(task, raw, original_plan, [], plan_sha)
+    local = build_runtime_plan(tmp_path / "task", prior_results=[tmp_path / "cloud-start"], local_cpu=True,
+                               reserved_evaluation_tokens=original_plan["evaluation"]["future_upper_bound"])
+    assert local["evaluation"]["initial"] is None
+    assert local["evaluation"]["prior_observed_tokens"] == 4
+    assert local["evaluation"]["additional_reservation"] == 4 + 32
+    raw["failure_class"] = "capacity_error"
+    write(tmp_path / "cloud-start", raw)
+    with pytest.raises(ValueError, match="signal-only"):
+        build_runtime_plan(tmp_path / "task", prior_results=[tmp_path / "cloud-start"], local_cpu=True)
+
+
 def test_migration_rejects_changed_bytes_state_image_and_repeated_evaluation(tmp_path):
     task, plan, checksum, before, actual = inputs(tmp_path)
     for changed in ({"resume": {**actual["resume"], "state_sha256": "changed"}},
