@@ -272,8 +272,44 @@ def submit_native(node, claims, region):
     return result
 
 
+def cpu_pin_room(data):
+    limits=data["limits"]
+    threads=min(limits["threads"],len(os.sched_getaffinity(0)))-data["requested_threads"]
+    ram=data["available_ram_bytes"]
+    if limits["ram"] is not None:
+        ram=min(ram,limits["ram"]-data["committed_ram_bytes"])
+    for j in data["jobs"]:
+        if j["state"]=="queued":
+            req=j["request"]
+            threads-=max(req["threads"][backend] for backend in req["allowed"])
+            ram-=max(req["ram"][backend] for backend in req["allowed"])
+    return limits["cpu"]>0 and threads>=0 and ram>=0
+
+
+def pin_cpu_resume(native, work, exe, item):
+    d=relay.check_descriptor(relay.member(native,"envelopes/"+item["attempt"]+".json").read_bytes(),item)
+    relay.require(d["backend"]=="cpu" and d["canary"] and d["resume"] and d["cpu_thread_policy"]==item["policy"],
+                  "CPU pin must belong to a verified checkpoint restart")
+    cmd=[str(exe),"--root",str(relay.member(work,"tide-runq-state")),"--json"]
+    data=json.loads(subprocess.check_output([*cmd,"status"],timeout=15))
+    j=next((j for j in data["jobs"] if j["id"]==item["id"] and j["job_key"]==item["attempt"]),None)
+    relay.require(j and j["request"]["allowed"]==["cpu"],"CPU restart queue identity changed")
+    if j["state"]!="queued" or j["target"]=="cpu":
+        return {"action":"retained","id":j["id"],"state":j["state"]}
+    if not cpu_pin_room(data):
+        return {"action":"waiting_for_host","id":j["id"]}
+    run=subprocess.run([*cmd,"pin",str(j["id"]),"cpu"],capture_output=True,text=True,timeout=20)
+    if run.returncode:
+        current=json.loads(subprocess.check_output([*cmd,"show",str(j["id"])],timeout=15))
+        relay.require(current["job_key"]==item["attempt"] and current["state"]!="queued", "CPU restart pin failed")
+        return {"action":"retained","id":j["id"],"state":current["state"]}
+    return {"action":"pinned","id":j["id"]}
+
+
 def read_on_node(node, request, work, obs, shared, *, mount_check=os.path.ismount):
-    native, *_ = verified_queue(node, work, obs, shared, mount_check)
+    native, _, exe, *_ = verified_queue(node, work, obs, shared, mount_check)
+    if request["action"]=="pin_cpu_resume":
+        return pin_cpu_resume(native,work,exe,request)
     if request["action"] == "cache":
         return blobs.ensure_inputs(native, obs, request["objects"], request.get("grants", {}))
     relay.require(request["action"] in {"verify", "verify_many"}, "unsupported private input operation")

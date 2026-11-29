@@ -130,6 +130,8 @@ class CloudCpuRollout:
                     changes[source].update(successor=value["first_update"]["attempt"], proof=value["first_update"],
                                            observed_speedup=value["observed_speedup"], verified_at=time.time())
                     write(ctl.area/"state.json", ctl.state)
+                elif action == "pin" and value.get("action") == "pinned":
+                    changes[source]["pinned_cpu_id"]=value["id"]
                 ctl.state["errors"].pop("cpu-threads:"+name, None)
             except Exception as exc:
                 ctl.log_error("cpu-threads:"+name, exc)
@@ -142,14 +144,19 @@ class CloudCpuRollout:
                 continue
             active = {q["key"] for q in node["queue"]["tasks"] if q["state"]=="running"}
             moves = [(key, m) for key, m in changes.items() if m["job"] == name]
-            if any(m.get("observed_speedup", 2) < 1.5 for _, m in moves):
-                continue
-            pending = [(key,m) for key,m in moves if "verified_at" not in m and
-                       m["fingerprint"] not in ctl.state["accepted"]]
+            slow_shapes=set()
+            for key, move in moves:
+                if move.get("observed_speedup",2)<1.5:
+                    task=read(claims[key]["row"]["path"])
+                    slow_shapes.add((task["model_id"],task["batch_size"]))
+            # A producer that completed naturally needs no replacement. Once it
+            # stopped, only this node's verified successor clears the slot.
+            pending = [(key,m) for key,m in moves if "verified_at" not in m and claims[key]["status"]!="accepted"]
             if pending:
                 source, move = pending[0]
             else:
-                row = next((r for r in candidates if r["attempt"] in active and r["attempt"] not in changes), None)
+                row = next((r for r in candidates if r["attempt"] in active and r["attempt"] not in changes
+                            and (r["model"],r["batch"]) not in slow_shapes), None)
                 if not row:
                     continue
                 source = row["attempt"]
@@ -174,6 +181,21 @@ class CloudCpuRollout:
                 successor = next((claims[k] for k in active if k in claims and
                                   claims[k]["row"].get("thread_restart_from") == source), None)
                 if not successor:
+                    queued=next((q for q in node["queue"]["tasks"] if q["state"]=="queued" and
+                                 claims.get(q["key"],{}).get("row",{}).get("thread_restart_from")==source),None)
+                    if queued:
+                        from tide_cloud_submit import remote_call
+                        child=claims[queued["key"]]
+                        item={k:child[k] for k in ("attempt","job","task","fingerprint","digest")}
+                        item.update(action="pin_cpu_resume",id=queued["id"],policy=self.policy)
+                        work=ctl.background.submit(remote_call,node,[],files=item)
+                        self.pending[name]=source,"pin",work
+                        self.after[name]=now+30
+                        continue
+                    ended=next((other for other in claims.values() if other["row"].get("thread_restart_from")==source and
+                                other["status"] in {"failed","unconfirmed","accepted","interrupted"}),None)
+                    if ended:
+                        ctl.log_error("cpu-threads:"+name,ValueError("successor "+ended["attempt"]+" ended before verified process evidence"))
                     continue
                 work = ctl.background.submit(verify_successor, ctl.area, ctl.east, ctl.region, node, dict(successor), dict(move))
                 self.pending[name] = source, "verify", work

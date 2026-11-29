@@ -86,6 +86,14 @@ def cpu_routes(rows, nodes, placements, retired, room=None, advice=None, local_o
     # A pre-existing directed trial can still be delivered with an OBS-only heartbeat.
     room = room or {}
     advice = advice or {}
+    # Hold an automatic CPU opening until the interrupted producer's canonical
+    # successor is claimed. A receipt may arrive after runq frees its slot.
+    if restarts:
+        successors={c["row"].get("thread_restart_from") for c in attempts.values() if c["status"] in ACTIVE}
+        for source, move in restarts.items():
+            if (move["job"] in room and not move.get("verified_at") and source not in successors and
+                    attempts[source]["status"] in ACTIVE | {"interrupted"}):
+                room[move["job"]][0]-=1
     for row in rows:
         if row['backend'] != 'cpu':
             cloud.append(row)
