@@ -20,7 +20,7 @@ import time
 import traceback
 import tide_local_cpu as local_cpu
 
-from tide_cloud_allocation import BOARDS, MAFLOW, PREFIX, PROJECT, REPO, Store, registered_jobs, target_context, wire
+from tide_cloud_allocation import BOARDS, FLAVORS, MAFLOW, PREFIX, PROJECT, REPO, Store, allocation_boards, registered_jobs, target_context, wire
 from tide_cloud_evidence import handoff_measurements, preparation_budget, snapshot_campaign
 from tide_cloud_dispatch import (CANARIES, descriptor, evaluation_budget_summary, known_objects, object_key,
                                  objects_needed, priority, publish_claim_files, reopen_b_evaluation_blocks,
@@ -144,6 +144,7 @@ def observe_allocations(area, spec, region):
         if not manifest.exists():
             return name, None
         m, receipt = read(manifest), read(directory / "submitted.json")
+        boards = allocation_boards(area, name, spec)
         previous = directory / "last-platform.json"
         error = None
         platform_seen = None
@@ -151,8 +152,9 @@ def observe_allocations(area, spec, region):
         try:
             with target_context("guiyang"):
                 platform = status_ref(receipt["id"])
-            require(platform["name"] == name and platform["nodes"] == 1
-                    and platform["flavor"] == "modelarts.pool.visual.16xlarge", "allocation identity differs")
+            require(platform["id"] == receipt["id"] and platform["name"] == name and platform["nodes"] == 1
+                    and platform["flavor"] == FLAVORS[boards] and platform["accelerators"] == 2 * boards,
+                    "allocation identity differs")
             platform_seen = time.time()
             write(previous, platform)
         except (ValueError, OSError, RuntimeError, KeyError, http.client.HTTPException) as exc:
@@ -179,7 +181,7 @@ def observe_allocations(area, spec, region):
         if started and not terminal:
             elapsed = max(elapsed, now - started)
         return name, {"name": name, "id": receipt["id"], "prefix": m["prefix"], "platform": platform,
-                      "run_seconds": m["run_seconds"],
+                      "run_seconds": m["run_seconds"], "physical_boards": boards,
                       "platform_observed_unix":platform_seen,
                       "platform_project": m["project"], "queue": queue, "queue_source":queue_source, "elapsed_seconds": elapsed,
                       "observation_error":error, "terminal": terminal,
@@ -203,13 +205,15 @@ def allocation_until(node, spec, budget, now):
 
 
 def stage_resource_report(area, spec, nodes, local=None):
-    spent = sum(n["elapsed_seconds"] * BOARDS for n in nodes.values())
+    sizes = {k:n.get("physical_boards", spec.get("boards_per_job", BOARDS)) for k,n in nodes.items()}
+    spent = sum(n["elapsed_seconds"] * sizes[k] for k,n in nodes.items())
     active = sum(n["ready"] for n in nodes.values())
-    allocated = sum(bool(n["platform"].get("started")) and not n["terminal"] for n in nodes.values())
+    allocated = sum(sizes[k] for k,n in nodes.items() if n["platform"].get("started") and not n["terminal"])
     data = {"schema": "tide-cloud-physical-budget/v1", "observed_unix": time.time(),
             "remaining_device_seconds": max(0, spec["remaining_device_seconds"] - spent),
-            "cloud_device_seconds": spent, "physical_boards_per_node": BOARDS,
-            "deadline_unix": spec["deadline_unix"], "active_nodes": active, "allocated_physical_boards": allocated*BOARDS,
+            "cloud_device_seconds": spent, "physical_boards_by_job":sizes,
+            "physical_boards_per_node": next(iter(sizes.values())) if sizes and len(set(sizes.values())) == 1 else None,
+            "deadline_unix": spec["deadline_unix"], "active_nodes": active, "allocated_physical_boards": allocated,
             "local_budget": str(REPO / ".local/pilot-r3/budget.json"),
             "node_capacity": {k:{"job": v["id"], "phase": v["platform"]["phase"], "workers": (v["queue"] or {}).get("workers", [])}
                               for k,v in nodes.items()}}

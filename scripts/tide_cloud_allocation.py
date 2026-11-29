@@ -1,4 +1,4 @@
-"""Freeze the R3 worker bundle and allocate the two independently schedulable Guiyang nodes."""
+"""Freeze the R3 worker bundle and register independently schedulable Guiyang allocations."""
 
 from __future__ import annotations
 
@@ -22,12 +22,19 @@ sys.path.insert(0, str(MAFLOW.parent))
 from ma_locations import target_context
 from ma_obs import Store
 import job_registry
-from ma_jobs import job_prefix
+from ma_jobs import detail, job_prefix
+from ma_job_cli import specs
 
 PREFIX = "tide-learning-lab/production/r3-20261128"
 PROJECT = "tide-learning-lab-c1dd49b83311"
 NAMES = ["tide-r3-20261128-1", "tide-r3-20261128-2"]
 BOARDS = 8
+FLAVORS = {boards: f"modelarts.pool.visual.{2 * boards}xlarge" for boards in (1, 2, 4, 8)}
+
+
+def allocation_boards(area, name, original):
+    release = area / "allocations" / name / "payload/production.json"
+    return (read(release) if release.is_file() else original)["boards_per_job"]
 
 
 def wire(value):
@@ -81,11 +88,21 @@ def allocation(area, spec, release, name, payload=None):
             return json.loads(c.stdout)
         if not (path / "preview.json").exists():
             write(path / "preview.json", run(["--dry-run"]))
+        preview = read(path / "preview.json")
+        require(preview["spec"] == spec["spec"] and preview["nodes"] == 1
+                and preview["flavor_id"] == FLAVORS[spec["boards_per_job"]]
+                and preview["pool_id"] == spec.get("pool_id", preview["pool_id"]),
+                "allocation preview differs from the frozen pool or board count")
         submitted = path / "submitted.json"
         if not submitted.exists():
             receipt = run([])
             require(receipt.get("id") or receipt.get("job_id") or receipt.get("submitted"), str(receipt))
             write(submitted, receipt)
+        response = read(submitted)
+        resource = detail(response["id"], name)["spec"]["resource"]
+        require(resource["flavor_id"] == preview["flavor_id"] and resource["pool_id"] == preview["pool_id"]
+                and resource["total_accelerator_num"] == 2 * spec["boards_per_job"] and resource["node_count"] == 1,
+                "platform granted a different allocation")
         prepared = job_registry.prepared(name, store)
         require(prepared is not None, "platform receipt missing its frozen job manifest")
         m = prepared["manifest"]
@@ -113,31 +130,50 @@ def registered_jobs(area, original):
     return names
 
 
-def add_allocations(area, release, names):
+def add_allocations(area, release, names, spec_name=None, boards=None):
     original = freeze(area, release)
     require(len(names) == len(set(names)) and all(re.fullmatch(r"tide-r3-[a-z0-9-]{1,52}", n)
             and n not in original["jobs"] for n in names), "invalid or repeated extension name")
     with (area / "allocations/register.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         roster = registered_jobs(area, original)
-        budget = read(area / "status.json")["physical_budget"]
+        snapshot = read(area / "status.json")
+        budget = snapshot["physical_budget"]
         reference_job = read(area / "allocations" / original["jobs"][0] / "runtime-allocation.json")
-        hours = int(min(budget["remaining_device_seconds"] / (BOARDS * len(set(roster) | set(names))),
+        alias = spec_name or original["spec"]
+        available, _ = specs("guiyang")
+        require(alias in available, "unknown Guiyang allocation spec: " + alias)
+        flavor = available[alias]["flavor_id"]
+        width = next((n for n, f in FLAVORS.items() if f == flavor), None)
+        require(width and (boards is None or width == boards), "flavor differs from requested board count")
+        pool_id = available[alias]["pool_id"]
+        active_width = sum(allocation_boards(area, name, original) for name in roster
+                           if not snapshot["nodes"].get(name, {}).get("terminal"))
+        total_width = active_width + width * len(set(names) - set(roster))
+        hours = int(min(budget["remaining_device_seconds"] / max(1, total_width),
                         original["deadline_unix"] - time.time()) // 3600)
         def submit(name):
             folder = area / "allocations" / name
             payload = folder / "payload"
             marker = folder / "registration.json"
             if marker.is_file():
+                if spec_name or boards:
+                    previous = read(payload / "production.json")
+                    require(previous["spec"] == alias and previous["boards_per_job"] == width,
+                            "name already registered for another allocation shape")
                 return read(marker)
             if not (payload / "production.json").is_file():
                 require(hours > 0, "no remaining whole platform hour")
                 shutil.copytree(area / "payload", payload, dirs_exist_ok=True,
                                 ignore=shutil.ignore_patterns("production.json"))
                 spec = {**original, "jobs":[name], "parent_production_sha256":sha(area / "payload/production.json"),
+                        "spec":alias, "boards_per_job":width, "platform_flavor":flavor, "pool_id":pool_id,
                         "run_seconds":hours * 3600, "queue_seconds":max(1, int(original["deadline_unix"]-time.time()))}
                 write(payload / "production.json", spec)
             spec = read(payload / "production.json")
+            if spec_name or boards:
+                require(spec["spec"] == alias and spec["boards_per_job"] == width,
+                        "pending release has a different allocation shape")
             require(spec["parent_production_sha256"] == sha(area / "payload/production.json")
                     and spec["jobs"] == [name] and spec["files"] == original["files"]
                     and all(sha(payload / file) == digest for file, digest in spec["files"].items()),
@@ -190,10 +226,12 @@ if __name__ == "__main__":
     cli.add_argument("--control", required=True, type=Path)
     cli.add_argument("--runq-manifest", required=True, type=Path)
     cli.add_argument("--freeze-only", action="store_true")
-    cli.add_argument("--add", nargs="+", metavar="JOB", help="Register additional independent eight-board allocations")
+    cli.add_argument("--add", nargs="+", metavar="JOB", help="Register additional independent allocations")
+    cli.add_argument("--spec", help="Guiyang maflow spec for additional allocations")
+    cli.add_argument("--boards", type=int, choices=sorted(FLAVORS), help="Check physical boards per additional job")
     args = cli.parse_args()
     if args.add:
-        add_allocations(args.control.resolve(), args.runq_manifest.resolve(), args.add)
+        add_allocations(args.control.resolve(), args.runq_manifest.resolve(), args.add, args.spec, args.boards)
     elif args.freeze_only:
         print(json.dumps(freeze(args.control.resolve(), args.runq_manifest.resolve()), ensure_ascii=False))
     else:

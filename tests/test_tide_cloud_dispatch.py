@@ -45,6 +45,23 @@ def test_releasing_surplus_keeps_a_serving_node_and_resets_when_new_work_arrives
     assert surplus_allocations(nodes, [], state, 1210) == {"a","c"}
 
 
+def test_fragment_billing_uses_granted_width_for_active_and_finished_allocations(tmp_path):
+    from tide_cloud_controller import stage_resource_report
+
+    nodes = {}
+    for name, boards, elapsed, started, terminal in [
+        ("whole", 8, 100, 1000, False), ("fragment", 4, 50, 1050, False),
+        ("released", 1, 20, 1010, True), ("pending", 2, 0, 0, False)
+    ]:
+        nodes[name] = dict(id=name, physical_boards=boards, elapsed_seconds=elapsed, terminal=terminal,
+                           platform=dict(phase="Running" if started and not terminal else "Pending", started=started),
+                           ready=bool(started and not terminal), queue=None)
+    data = stage_resource_report(tmp_path, dict(remaining_device_seconds=2000, deadline_unix=2000), nodes)
+    assert data["cloud_device_seconds"] == 1020 and data["remaining_device_seconds"] == 980
+    assert data["active_nodes"] == 2 and data["allocated_physical_boards"] == 12
+    assert data["physical_boards_per_node"] is None and data["physical_boards_by_job"]["fragment"] == 4
+
+
 def test_late_allocation_claims_new_work_first_and_only_recovers_unstarted_reservations(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     import tide_cloud_submit
