@@ -1,0 +1,221 @@
+{
+  "accounting": {
+    "after": {
+      "stage_a_reserved_tokens": 224492320,
+      "stage_b": {
+        "b": {
+          "reserved_tokens": 19385184,
+          "retry_overhead_tokens": 0,
+          "tasks": 91
+        },
+        "b_confirmation": {
+          "reserved_tokens": 0,
+          "retry_overhead_tokens": 0,
+          "tasks": 0
+        },
+        "b_repeat": {
+          "reserved_tokens": 0,
+          "retry_overhead_tokens": 0,
+          "tasks": 0
+        }
+      }
+    },
+    "duplicate_live_fingerprints": 0,
+    "historical_attempts_identical": 733,
+    "local_preparation_and_other_budget_fields_identical": true,
+    "original_reserved_tokens": 243877504
+  },
+  "authority_readback": {
+    "budget_sha256": "5a6d3c0d9375b5bbf6d5ebfee60e40dc3e08f556740a4ec8336c82e15c95ae78",
+    "location": "east:/tide-learning-lab/production/r3-20261128/control/",
+    "published_at": "2026-11-29T10:24:39+08:00",
+    "state_matches_local": true,
+    "status_matches_local": true
+  },
+  "b_formal_queue_states": {
+    "cpu": {
+      "queued": 3,
+      "running": 25
+    },
+    "npu": {
+      "queued": 1,
+      "running": 62
+    }
+  },
+  "campaign": {
+    "audited": 316,
+    "local_queue_counts": {
+      "completed": 162,
+      "queued": 39,
+      "running": 41
+    },
+    "nodes": {
+      "tide-r3-20261128-1": {
+        "phase": "Running",
+        "queue_counts": {
+          "cancelled": 75,
+          "completed": 321,
+          "failed": 4,
+          "queued": 16,
+          "running": 75
+        },
+        "ready": true
+      },
+      "tide-r3-20261128-2": {
+        "phase": "Pending",
+        "queue_counts": null,
+        "ready": false
+      },
+      "tide-r3-20261129-3": {
+        "phase": "Pending",
+        "queue_counts": null,
+        "ready": false
+      },
+      "tide-r3-20261129-4": {
+        "phase": "Pending",
+        "queue_counts": null,
+        "ready": false
+      }
+    },
+    "physical_hours_remaining": 5734.96693747892,
+    "selected_controls": 0,
+    "selected_subjects": 316,
+    "waiting_hbm": 9
+  },
+  "capture": {
+    "after": "2026-11-29T10:24:39+08:00",
+    "before": "2026-11-29T10:24:07+08:00",
+    "directory": "/mi/data2T/zlong/home/llm/tide-learning-lab/.local/r3-evaluation-20261129-yUE1VH",
+    "files": {
+      "after-state.json": "b6d07da9a0dd8a52014e659f0bf2bdd050177da3163f4d792192667b9b85b32c",
+      "after-status.json": "9dd0b9007e29fdbc7dae4fc44959fec8f81ce157392a83cfd579977be5fe0fdc",
+      "controller-after.txt": "e0fe7703764b9d28e74aaf51ecd1e6c737f931036ec732031298524750c5a95a",
+      "controller-before.txt": "426879210913436849f81f721b8d375a13f5d9794cb7b7a32654387216c18864",
+      "cutover-state.json": "c8057f881060e50184d8f9f2a6966bca9c6332d789061d504ae6f6f903e94c9a",
+      "cutover-status.json": "b45fb7d379a88a3ffe9684d755d07449c3203f3bb9a9e1df1a3ba12f7fc2938f",
+      "dry-run.json": "bd67aa97ff5056c0e10d7ae15a187e0e101673cdff1e07e21a41f5ba53d2c858",
+      "live-grants.json": "920f6d31babc55bcd809e793856b27f63ba6dc2ebf4b39646cd1a00e42d2d8b4"
+    }
+  },
+  "current_errors": {},
+  "formal_grants": {
+    "already_reserved": 91,
+    "checked": 307,
+    "old_shortfall_by_model": {
+      "exchange-d256-s-base-05c8908295": 18944,
+      "exchange-d256-s-independent-c47e3ed498": 84544,
+      "exchange-d256-s-pool-c419779d1a": 150144,
+      "exchange-d256-s-shannon-2b8b292dbc": 150208,
+      "exchange-d64-k-base-8e5f1d5288": 151840,
+      "exchange-d64-k-narrowwide-fdc0f72367": 92672,
+      "exchange-d64-k-shannon-615836a776": 151840,
+      "exchange-d64-s-base-f9310d4300": 86432,
+      "exchange-d64-s-capacity-71f21161e3": 151840,
+      "exchange-d64-s-independent-9bdefe8e73": 119072,
+      "exchange-d64-s-narrowwide-b198eda51d": 86112,
+      "exchange-d64-s-pool-822470137c": 86400,
+      "exchange-d64-s-shannon-e8ace058ca": 86496,
+      "exchange-d64-x-base-82bbce7a91": 86112,
+      "exchange-d64-x-capacity-8d690f89fd": 86112,
+      "exchange-d64-x-independent-c149ce99df": 86112,
+      "exchange-d64-x-narrowwide-124d6d5007": 86304,
+      "exchange-d64-x-shannon-6e8bf3fa7f": 86112,
+      "exchange-d64-x_reverse-pool-30533972e6": 20512,
+      "exchange-d64-x_reverse-shannon-67324c396e": 20512,
+      "fc-d64-k-base-6a381e00da": 86112,
+      "fc-d64-k-depth3-82a8ff2b30": 86112,
+      "fc-d64-k-ffn1-ac09385120": 86112,
+      "fc-d64-k-shared-6c8fbd0874": 86112,
+      "fc-d64-s-base-30a947a88a": 86112,
+      "fc-d64-s-depth3-960007ce16": 86112,
+      "fc-d64-s-ffn1-ab57ed5c39": 86112,
+      "fc-d64-s-shared-7239f57e95": 86112,
+      "lattice-d64-k-base-23c0a95fd0": 86112,
+      "lattice-d64-k-depth2-417579f46f": 86112,
+      "lattice-d64-k-ffn2-f4ae630b9b": 86112,
+      "lattice-d64-k-layershared-f07cadf26f": 86112,
+      "lattice-d64-k-memoryshared-f296b03e23": 86144,
+      "lattice-d64-k-nodes4-1e06d38bdb": 86112,
+      "lattice-d64-k-receive128-f163ef6985": 86112,
+      "lattice-d64-k-receive64-3c1639c9b9": 86112,
+      "lattice-d64-s-base-0895c1ce27": 86112,
+      "lattice-d64-s-depth2-5f26693f30": 86112,
+      "lattice-d64-s-ffn2-0e362d7071": 86112,
+      "lattice-d64-s-layershared-351ff0ef53": 86112,
+      "lattice-d64-s-memoryshared-16897885fd": 86112,
+      "lattice-d64-s-nodes4-3b597e8e65": 86112,
+      "lattice-d64-s-receive128-623981f84d": 86112,
+      "lattice-d64-s-receive64-8a0fbc01ad": 86112,
+      "multiscale_settle-d64-k-group5-4eb83f52ae": 86368,
+      "multiscale_settle-d64-s-group5-6e6cec4898": 118976,
+      "multiscale_settle-d64-s-mixed9-9bee809995": 20576,
+      "multiscale_settle-d64-s-singleton7-bf731dfdae": 86112,
+      "multiscale_settle-d64-x-mixed9-e264e1f819": 20512,
+      "multiscale_settle-d64-x-singleton7-f8b23253cc": 20512,
+      "multiscale_timed-d64-k-group5-716f8264e2": 39104,
+      "multiscale_timed-d64-x-group5-60bcff17bd": 20608
+    },
+    "previous_rule_would_block": 52,
+    "task_and_gate_binding_sha256": "a3e35b6c573f6f7b10424a28b9cdb685c9edcc3dff844d9bda5fa42c7b510702",
+    "waiting_all_fit": 216
+  },
+  "observed_at": "2026-11-29T10:24:39+08:00",
+  "policy": {
+    "b_confirmation_tokens_per_task": 131616,
+    "b_formal_tokens_per_task": 213024,
+    "b_ownership": "one immutable task and seed per reservation, including separate final confirmation",
+    "b_repeat_tokens_per_task": 106528,
+    "retry": "reuse the carried reservation; charge additional exposure from a reconciled interruption or rollback to that task",
+    "stage_a": "per original configuration, including prior tuning attempts and retries"
+  },
+  "production_candidates": {
+    "after": 221,
+    "before": 217,
+    "budget_blockers": {},
+    "returned_to_global_queue": {
+      "03fb42af2b5cbd74cf4933838fb53cb6f941257cd99d5cad1a1fcbecdbcc6eb0": {
+        "eligible_with_new_rule": true,
+        "now_booked": false,
+        "old_reason": "evaluation_token_limit:multiscale_settle-d64-s-mixed9-9bee809995",
+        "task": "multiscale_settle-d64-s-mixed9-9bee809995-b-2026112011"
+      },
+      "07e2e1799436e0b89de906302d17900f48ebdbe72d26816bebd14de13eff4e9b": {
+        "eligible_with_new_rule": true,
+        "now_booked": false,
+        "old_reason": "evaluation_token_limit:multiscale_timed-d64-x-group5-60bcff17bd",
+        "task": "multiscale_timed-d64-x-group5-60bcff17bd-b-2026112011"
+      },
+      "21e68270974858a27d54ba2a6b0c0b47351cf0bf6d3794fe568bced984d0ff9c": {
+        "eligible_with_new_rule": true,
+        "now_booked": false,
+        "old_reason": "evaluation_token_limit:exchange-d256-s-base-05c8908295",
+        "task": "exchange-d256-s-base-05c8908295-b-2026112011"
+      },
+      "c558b3d8ee033ca272db0f23ecd4ff2530b6784d29c15e7c98a6479b8f4448f8": {
+        "eligible_with_new_rule": true,
+        "now_booked": false,
+        "old_reason": "evaluation_token_limit:exchange-d256-s-independent-c47e3ed498",
+        "task": "exchange-d256-s-independent-c47e3ed498-b-2026112011"
+      }
+    }
+  },
+  "production_controller_revision": "aa1174cc0f48d927a4418bdc17b2e09e0672ac28",
+  "production_spec_sha256": "d1f3c8fc0e2ec9dac307e84de3fb33f79d08a77a09a099823f14d02fd86fc8a7",
+  "schema": "tide-r3-stage-b-evaluation-rollout/v1",
+  "verification": {
+    "scope": "307 real frozen task/gate hashes and the production admission calculation on all 216 remaining tasks. Repeat and confirmation exercised by regression tests; their live scientific dependencies have not yet finished.",
+    "tests": "95 passed in 54.11s"
+  },
+  "workers": {
+    "local_cpu": {
+      "running_before": 41,
+      "same_id_pid_start_ticks_after": 41,
+      "worker_identity_sha256": "ba4b0e71148cee972c4d2bc3535a81d4b8bf6b9e8c81b8e1c8c57bfac06c41d4"
+    },
+    "tide-r3-20261128-1": {
+      "running_before": 75,
+      "same_id_pid_start_ticks_after": 75,
+      "worker_identity_sha256": "494140cbc7269c53e6fc50ca4d84897be3984a872286a2f8309f0a0aa24bd008"
+    }
+  }
+}
