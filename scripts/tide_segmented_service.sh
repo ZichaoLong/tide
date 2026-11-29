@@ -8,7 +8,7 @@ mkdir -p "$area/releases"
 if [[ ! -d $release ]]; then
     tmp=$(mktemp -d "$area/releases/.install-XXXXXXXX")
     trap 'rm -rf -- "$tmp"' EXIT
-    git -C "$repo" archive "$rev" scripts | tar -x -C "$tmp"
+    git -C "$repo" archive "$rev" scripts pilotlab | tar -x -C "$tmp"
     mv -T "$tmp" "$release"
     trap - EXIT
 fi

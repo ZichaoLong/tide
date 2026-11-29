@@ -1,0 +1,89 @@
+from pathlib import Path
+import sys
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+from tide_completion_plan import LOCAL, cpu_times, resources_by_site, timeline
+
+
+def test_calendar_keeps_active_owners_and_prices_faster_site_after_wait():
+    def row(name,h,site=None,deps=()):
+        return dict(id=name,model=name,phase='b',backend='cpu',state='running' if site else 'ready',
+                    site=site,hours=h,depends_on=list(deps))
+    a=row('local_running',2,LOCAL)
+    b=row('remote_running',1,'cloud')
+    c=row('long',30)
+    c['site_hours']={LOCAL:4,'cloud':30}
+    d=row('needs_long',1,deps=['long'])
+    unknown=row('confirmation',2,deps=['ranked_repeat'])
+    result=timeline([a,b,c,d,unknown],{(LOCAL,'cpu'):1,('cloud','cpu'):1})
+    assert c['schedule_site']==LOCAL and c['wait_hours']==2 and c['finish_hours']==6
+    assert d['wait_hours']==6 and d['finish_hours']==7
+    assert result['unplaced']==['confirmation'] and result['makespan_hours']==7
+
+
+def test_native_cpu_speed_uses_same_batch_and_observed_cloud_cost():
+    def row(mid,shape,site,speed):
+        return dict(id=mid,model=mid,phase='b',site=site,batch=shape,backend='cpu',speed_source='live_attempt_wall',
+                    tokens_per_second=speed,remaining_tokens=360000,last_window={'cumulative_wall_seconds':300})
+    a=row('a',2,'cloud',5)
+    b=row('b',4,LOCAL,100)
+    rows=[a,b]
+    ratios=cpu_times(rows,{'a':(0,0,[(2,100)]),'b':(0,0,[(2,100)])},{(LOCAL,'cpu'):1,('cloud','cpu'):2})
+    assert a['site_hours']=={'cloud':20.,LOCAL:1.}
+    assert 'site_hours' not in b and ratios['cloud']['matched_rows']==1
+
+
+def test_cloud_slots_include_host_cpu_and_exclude_unowned_npu_trials():
+    queue={'workers':[{'state':'serving','cards':{'0':{'chips':{'0':{},'1':{}}}}}],
+           'tasks':[{'key':k,'state':'running','physical_card':0,'chip':{'physical':0}} for k in ('own','trial')],
+           'host_admission':{'free_threads':12,'free_cpu_slots':40}}
+    pools=resources_by_site({'nodes':{'n':{'ready':True,'queue':queue}},'local_cpu':{'threads':12,'cpu_slots':2}},
+                            {'own':{'backend':'npu'}})
+    assert pools=={('n','npu'):2,('n','cpu'):3,(LOCAL,'cpu'):2}
+
+
+def test_manual_stage_a_pins_deduct_waiting_npu_and_leave_other_work_alone(monkeypatch):
+    import tide_local_cpu as host
+    from types import SimpleNamespace
+    monkeypatch.setattr(host.os,'sched_getaffinity',lambda _:set(range(20)))
+    def job(i,backend,phase='a1',target='auto'):
+        return dict(id=i,job_key=str(i),target=target,state='queued',priority=100,
+                    request=dict(allowed=[backend],ram={backend:2**30},threads={backend:4}))
+    data=dict(limits=dict(cpu=1,threads=20,ram=20*2**30),requested_threads=8,available_ram_bytes=8*2**30,
+              committed_ram_bytes=10*2**30,jobs=[job(1,'npu'),job(2,'cpu',target='cpu'),job(3,'cpu'),job(4,'cpu'),job(5,'cpu')])
+    claims={str(i):dict(job=LOCAL,local_runq_id=i,row={'phase':phase},fingerprint=str(i),status='dispatched')
+            for i,phase in ((3,'b'),(4,'a1'),(5,'a3'))}
+    pinned=[]
+    def run(argv,**opts):
+        pinned.append(argv[-2]); return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(host.subprocess,'run',run)
+    assert host.pin_dependencies(data,claims,{})==[5] and pinned==['5']
+    data['limits']['cpu']=0
+    assert host.pin_dependencies(data,claims,{})==[]
+
+
+def test_slow_cpu_handoff_moves_only_one_established_worker_and_keeps_full_nodes(tmp_path,monkeypatch):
+    import tide_cloud_controller as ctl
+    import tide_cpu_handoff
+    from types import SimpleNamespace
+    c=ctl.Controller.__new__(ctl.Controller)
+    c.area=tmp_path
+    c.cpu_move_future=None
+    c.next_cpu_move=0
+    c.local_snapshot=dict(cpu_slots=40,available_threads=8,extra_ram_bytes=10*2**30,available_ram_bytes=10*2**30)
+    c.east=SimpleNamespace(put_file=lambda *args,**opts:None)
+    invoked=[]
+    c.handoff_pool=SimpleNamespace(submit=lambda f,*args,**opts:invoked.append((args,opts)))
+    claims={k:dict(job='cloud',status='dispatched',task=k,backend='cpu',fingerprint=k,row=dict(phase='b',threads=4,ram_mib=4096))
+            for k in ('slow','second')}
+    c.state=dict(attempts=claims,accepted={})
+    node=dict(ready=True,name='cloud',queue=dict(tasks=[dict(key=k,state='running') for k in claims]))
+    report=dict(at=100,local_next_uncommitted_slot_hours=20,cpu_checkpoint_candidates=[dict(attempt=k) for k in claims])
+    c.cpu_performance_handoff({'cloud':node},report)
+    assert list(c.state['cpu_performance_handoffs'])==['slow']
+    assert invoked[0][1]=={'closing':False,'relocate':True}
+    assert set(invoked[0][0][2])=={'slow'}
+    c.next_cpu_move=0
+    claims['slow']['status']='interrupted'
+    c.cpu_performance_handoff({'cloud':node},report)
+    assert len(invoked)==1

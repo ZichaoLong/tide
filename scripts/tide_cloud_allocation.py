@@ -33,6 +33,10 @@ BOARDS = 8
 FLAVORS = {boards: f"modelarts.pool.visual.{2 * boards}xlarge" for boards in (1, 2, 4, 8)}
 
 
+def object_key(digest):
+    return PREFIX + "/objects/sha256/" + digest
+
+
 def allocation_boards(area, name, original):
     release = area / "allocations" / name / "payload/production.json"
     return (read(release) if release.is_file() else original)["boards_per_job"]

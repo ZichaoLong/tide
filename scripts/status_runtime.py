@@ -98,6 +98,28 @@ def observe_cloud(root):
             result["time_to_completion_trials"] = local_pilots(timing)
         except (OSError, KeyError, TypeError, ValueError) as exc:
             result["time_to_completion_trials"] = {"error":str(exc)}
+    schedule=directory/"completion-plan.json"
+    if schedule.is_file():
+        report,_=json_observation(schedule)
+        if report and report.get("schema")=="tide-r3-completion-plan/v1":
+            result["completion_plan"]={"path":str(schedule),"at":report["at"],"observed_unix":report["queue_observed"],
+                "summary":report["summary"],"sample_errors":report["site_sample_errors"],
+                "local_next_uncommitted_slot_hours":report.get("local_next_uncommitted_slot_hours"),
+                "cpu_checkpoint_candidates":len(report.get("cpu_checkpoint_candidates",[]))}
+            result["sources"].append(str(schedule))
+    segment=root/".local/r3-segmented-20261129"
+    if (segment/"status.json").is_file():
+        study,_=json_observation(segment/"status.json")
+        if study:
+            result["sources"].append(str(segment/"status.json"))
+            summary=dict(study)
+            for field,name in (("recovery_archive","recovery-archive"),("formal_endpoint","formal-comparison"),
+                               ("closed","closed")):
+                if (segment/(name+".json")).is_file():
+                    summary[field],_=json_observation(segment/(name+".json"))
+            result["segmented_batch"]=summary
+            pairs=sum(len(v["pairs"]) for v in study["comparisons"].values())
+            result["summary"]+=f' · 分段 batch 已配对 {pairs} 个端点'
     return result
 
 

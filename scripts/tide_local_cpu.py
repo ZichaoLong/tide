@@ -35,10 +35,65 @@ def queue():
 def summary(data, attempts):
     jobs = [j for j in data["jobs"] if (attempts.get(j["job_key"]) or {}).get("job") == LOCAL_CPU]
     limits = data["limits"]
+    room = extra_room(data)
     return {"site": LOCAL_CPU, "observed_unix": data["observed_at"], "counts": dict(Counter(j["state"] for j in jobs)),
             "cpu_slots": limits["cpu"], "threads": min(len(os.sched_getaffinity(0)), limits["threads"]),
+            "available_threads":room[0],"extra_ram_bytes":room[1],
             "available_ram_bytes": data["available_ram_bytes"], "jobs": [{k:j[k] for k in
             ("id","job_key","state","pid","ticks","started","finished","generation")} for j in jobs]}
+
+
+def extra_room(data):
+    limits=data["limits"]
+    threads=min(len(os.sched_getaffinity(0)),limits["threads"])-data["requested_threads"]
+    ram=data["available_ram_bytes"]
+    if limits["ram"] is not None:
+        ram=min(ram,limits["ram"]-data["committed_ram_bytes"])
+    for j in data["jobs"]:
+        if j["state"]!="queued":
+            continue
+        req=j["request"]
+        # Honor waiting NPU ranks and any previously pinned CPU owner ahead of new manual placements.
+        backend="npu" if "npu" in req["allowed"] else "cpu" if j["target"]=="cpu" else None
+        if backend:
+            threads-=req["threads"][backend]
+            ram-=req["ram"][backend]
+    return threads,ram
+
+
+def pin_dependencies(data,claims,moves):
+    if data["limits"]["cpu"]<=0:
+        return []
+    threads,ram=extra_room(data)
+    transferred={c["fingerprint"] for c in moves.values()}
+    candidates=[]
+    for j in data["jobs"]:
+        c=claims.get(j["job_key"])
+        if (not c or c["job"]!=LOCAL_CPU or c["status"]!="dispatched" or c.get("local_runq_id")!=j["id"]
+                or j["state"]!="queued" or j["target"]!="auto" or j["request"]["allowed"]!=["cpu"]):
+            continue
+        phase=c["row"]["phase"]
+        if phase.startswith("b") and c["fingerprint"] not in transferred:
+            continue
+        candidates.append((phase.startswith("b"),phase!="a3",-j["priority"],j["id"],j))
+    pinned=[]
+    for *_,j in sorted(candidates,key=lambda item:item[:-1]):
+        need=j["request"]
+        t,b=need["threads"]["cpu"],need["ram"]["cpu"]
+        if t>threads or b>ram:
+            continue
+        reply=subprocess.run([str(RUNQ),"--json","pin",str(j["id"]),"cpu"],capture_output=True,timeout=15)
+        if reply.returncode:
+            # A race with automatic start preserves the live worker.
+            latest=json.loads(subprocess.check_output([str(RUNQ),"--json","show",str(j["id"])],timeout=15))
+            current=latest.get("job",latest)
+            if current.get("state")=="queued":
+                raise RuntimeError("CPU pin failed for "+str(j["id"])+": "+reply.stderr.decode(errors="replace")[-300:])
+            continue
+        threads-=t
+        ram-=b
+        pinned.append(j["id"])
+    return pinned
 
 
 def local_claim(ctl, row, existing=None):

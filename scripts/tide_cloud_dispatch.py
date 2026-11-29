@@ -12,7 +12,7 @@ from pathlib import Path
 import sys
 import time
 
-from tide_cloud_allocation import PREFIX, PROJECT, REPO, wire
+from tide_cloud_allocation import PREFIX, PROJECT, REPO, object_key, wire
 from tide_cloud_inputs import data_files, digest, make_base, reference_file
 from tide_portable import read, require, sha, write
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -167,10 +167,6 @@ def known_objects(area, verified):
     return {**service, **verified, **{p.stem: read(p) for p in single.glob("*.json")},
             **{p.stem: read(p) for p in (area / "other-inputs").glob("*.json")},
             **{p.stem: read(p) for p in (area / "regional-objects").glob("*.json")}}
-
-
-def object_key(digest):
-    return PREFIX + "/objects/sha256/" + digest
 
 
 @lru_cache(maxsize=4)

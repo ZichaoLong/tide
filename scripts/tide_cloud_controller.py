@@ -79,11 +79,12 @@ def cpu_room(nodes, claims):
     return room
 
 
-def cpu_routes(rows, nodes, placements, retired, room=None):
+def cpu_routes(rows, nodes, placements, retired, room=None, advice=None, local_open=0):
     cloud, local = [], []
     # The caller supplies one fresh, mutable resource balance per allocation.
     # A pre-existing directed trial can still be delivered with an OBS-only heartbeat.
     room = room or {}
+    advice = advice or {}
     for row in rows:
         if row['backend'] != 'cpu':
             cloud.append(row)
@@ -94,11 +95,14 @@ def cpu_routes(rows, nodes, placements, retired, room=None):
         if (row['phase']=='b' and not row.get('resume') and not row.get('prior_results')
                 and row['fingerprint'] not in retired and node.get('ready') and node['id']==placement.get('id')):
             chosen = placement['job']
+        elif advice.get(row['fingerprint'])==local_cpu.LOCAL_CPU and local_open>0:
+            local_open-=1
         elif row['fingerprint'] not in retired:
             fits = [k for k,(slots,threads,ram) in room.items() if slots > 0 and
                     threads >= row['threads'] and ram >= row['ram_mib']]
             if fits:
-                chosen = max(fits, key=lambda k:(min(room[k][0], room[k][1]//row['threads']), room[k][2], k))
+                chosen = max(fits, key=lambda k:(advice.get(row['fingerprint'])==k,
+                    min(room[k][0], room[k][1]//row['threads']), room[k][2], k))
         if chosen:
             cloud.append({**row,'cpu_pilot_job':chosen})
             if chosen in room:
@@ -476,6 +480,10 @@ class Controller:
         self.closing_times = None
         self.refresh_closing_times = 0.
         self.next_work_inventory = 0.
+        self.completion_future = None
+        self.next_completion = 0.
+        self.cpu_move_future = None
+        self.next_cpu_move = 0.
 
 
     def receipts(self, nodes):
@@ -675,7 +683,18 @@ class Controller:
             rows = {k:r for k,r in rows.items() if r.get("legacy_id") in CANARIES}
         skip = {c["fingerprint"] for c in self.state["attempts"].values() if c["status"] not in {"interrupted","not_started"}}
         skip.update(self.state["blocked"])
-        return mix_stages(sorted((r for k,r in rows.items() if k not in skip), key=lambda r: (-priority(r),r["id"])))
+        moves=self.state.get("cpu_performance_handoffs",{})
+        local_bound={m["fingerprint"] for m in moves.values()}
+        ready=[r for k,r in rows.items() if k not in skip]
+        for i,r in enumerate(ready):
+            if r["fingerprint"] in local_bound:
+                # Wait for East verification of the stopped prefix before admitting its local successor.
+                cp=(r.get("resume") or {}).get("sha256")
+                if cp and not (self.area/"east-objects"/(cp+".json")).exists():
+                    ready[i]=None
+                else:
+                    ready[i]={**r,"priority":max(priority(r),950000)}
+        return mix_stages(sorted((r for r in ready if r), key=lambda r: (-priority(r),r["id"])))
 
     def reconcile_staging_errors(self, rows, nodes):
         # An input can finish staging while its target node has no dispatch window.
@@ -1010,6 +1029,10 @@ class Controller:
     def observe_local(self):
         raw = local_cpu.queue()
         self.local_snapshot = local_cpu.summary(raw, self.state["attempts"])
+        pins=local_cpu.pin_dependencies(raw,self.state["attempts"],self.state.get("cpu_performance_handoffs",{}))
+        if pins:
+            self.state.setdefault("local_dependency_pins",{}).update({str(k):time.time() for k in pins})
+            self.local_snapshot=local_cpu.summary(local_cpu.queue(),self.state["attempts"])
         jobs = {j["job_key"]:j for j in raw["jobs"]}
         markers = self.state.setdefault("local_first_updates", {})
         for key,c in list(self.state["attempts"].items()):
@@ -1049,6 +1072,7 @@ class Controller:
         priority_ids = {2197,2198,2199,2200}
         returning = {c["fingerprint"] for c in self.state["attempts"].values() if c.get("initial_handoff")}
         transferred = {c["fingerprint"] for c in self.local_policy["attempts"].values()}
+        transferred.update(c["fingerprint"] for c in self.state.get("cpu_performance_handoffs",{}).values())
         def urgent(r):
             return r.get("legacy_id") in priority_ids or r["fingerprint"] in returning
         ready = sorted((r for r in rows if r["backend"] == "cpu"), key=lambda r:(
@@ -1135,6 +1159,88 @@ class Controller:
                    and not n["terminal"] and name not in self.state["drained"]}
         return {"source": "east:/" + RETENTION_KEY, "verified": verified, "policy": policy, "held": matched}
 
+    def update_completion(self):
+        if self.completion_future and self.completion_future.done():
+            try:
+                self.completion_future.result()
+                self.state["errors"].pop("completion-plan",None)
+            except Exception as exc:
+                self.log_error("completion-plan",exc)
+            self.completion_future=None
+        if self.completion_future is None and time.monotonic()>=self.next_completion:
+            self.next_completion=time.monotonic()+600
+            def refresh():
+                from tide_completion_plan import refresh as completion_plan
+                completion_plan(self.area)
+                self.east.put_file(PREFIX+"/control/completion-plan.json",self.area/"completion-plan.json",overwrite=True)
+                area=REPO/".local/r3-segmented-20261129"
+                if (area/"dispatch.json").exists():
+                    # Load the experiment's torch modules in a fresh process for the 12 Mi comparison.
+                    verifier=Path(__file__).with_name("tide_segmented_formal.py")
+                    subprocess.run([sys.executable,"-B",str(verifier),"--area",str(area),"--control",str(self.area)],
+                                   check=True,timeout=600)
+                    binding=sha(area/"plan.json")
+                    self.east.put_file(PREFIX+"/segmented/20261129/"+binding+"/formal-comparison.json",
+                                       area/"formal-comparison.json",overwrite=True)
+            self.completion_future=self.background.submit(refresh)
+
+    def cpu_performance_handoff(self, nodes, report):
+        """Move one proved slow CPU trajectory only when a faster local slot is imminent."""
+        if self.cpu_move_future:
+            if not self.cpu_move_future.done():
+                return
+            try:
+                self.cpu_move_future.result()
+            except Exception as exc:
+                self.log_error("performance-handoff",exc)
+            else:
+                self.state["errors"].pop("performance-handoff",None)
+            self.cpu_move_future=None
+        moves=self.state.setdefault("cpu_performance_handoffs",{})
+        destination=self.local_snapshot or {}
+        if (time.monotonic()<self.next_cpu_move or not destination.get("cpu_slots")
+                or destination.get("error") or not report):
+            return
+        claims=self.state["attempts"]
+        for key,move in moves.items():
+            if claims[key]["status"] in ACTIVE:
+                source=key
+                break
+            # A completed result, or the local worker's verified first update, settles the transfer.
+            fp=move["fingerprint"]
+            if fp not in self.state["accepted"] and not any(claims[a]["fingerprint"]==fp
+                    for a in self.state.get("local_first_updates",{}) if a in claims):
+                return
+        else:
+            wait=report.get("local_next_uncommitted_slot_hours")
+            source=next((r["attempt"] for r in report.get("cpu_checkpoint_candidates",[])
+                         if r["attempt"] not in moves and claims.get(r["attempt"],{}).get("status")=="dispatched"),None)
+            if source:
+                row=claims[source]["row"]
+                room=(destination.get("available_threads",0)>=row["threads"] and
+                      destination.get("extra_ram_bytes",0)>=row["ram_mib"]*2**20)
+                if not room and (wait is None or wait>0.5):
+                    return
+        if not source:
+            return
+        c=claims[source]
+        n=nodes.get(c["job"],{})
+        if (c["backend"]!="cpu" or c["row"]["phase"]!="b" or not n.get("ready") or
+                not any(j["key"]==source and j["state"]=="running" for j in n["queue"]["tasks"]) or
+                destination.get("available_ram_bytes",0)<c["row"]["ram_mib"]*2**20):
+            return
+        if source not in moves:
+            moves[source]={"fingerprint":c["fingerprint"],"from":c["job"],"to":local_cpu.LOCAL_CPU,
+                           "at":time.time(),"forecast_at":report["at"]}
+            write(self.area/"state.json",self.state)
+            self.east.put_file(PREFIX+"/control/state.json",self.area/"state.json",overwrite=True)
+        from tide_cpu_handoff import request_exit
+        folder=self.area/"cpu-performance-handoffs"
+        folder.mkdir(mode=0o700,exist_ok=True)
+        self.next_cpu_move=time.monotonic()+180
+        self.cpu_move_future=self.handoff_pool.submit(request_exit,folder,n,{source:[c["task"],c["fingerprint"],"cpu"]},
+                                                     {source:True},closing=False,relocate=True)
+
     def tick(self):
         self.spec["jobs"] = registered_jobs(self.area, read(self.area / "payload/production.json"))
         nodes = observe_allocations(self.area, self.spec, self.region)
@@ -1194,6 +1300,13 @@ class Controller:
                 eligible_nodes = {k:n for k,n in nodes.items() if k not in self.state['drained']
                                   and k not in self.state.get('expiring_allocations',{})}
                 retired = {c['fingerprint'] for c in self.local_policy['attempts'].values()}
+                retired.update(c["fingerprint"] for c in self.state.get("cpu_performance_handoffs",{}).values())
+                forecast=self.area/"completion-plan.json"
+                report=read(forecast) if forecast.exists() else {}
+                if (report.get("production_sha256")!=self.state["production_sha256"] or
+                        not 0 <= time.time()-report.get("queue_observed",0) <= 1200):
+                    report={}
+                self.cpu_performance_handoff(nodes,report)
                 # Submit NPU claims first so unpublished NPU requests also consume their host threads and RAM.
                 if not cloud_exhausted:
                     self.dispatch(nodes, [r for r in rows if r["backend"] == "npu"])
@@ -1204,8 +1317,10 @@ class Controller:
                     if name in room and fp in pending_npu:
                         room[name][1] -= pending_npu[fp]["threads"]
                         room[name][2] -= pending_npu[fp]["ram_mib"]
+                local_open=2*self.local_snapshot["cpu_slots"]-sum(c["job"]==local_cpu.LOCAL_CPU and c["status"] in ACTIVE
+                                                                 for c in self.state["attempts"].values())
                 cloud_rows, local_rows = cpu_routes([r for r in rows if r["backend"] == "cpu"], available_nodes,
-                    self.fresh_cloud_cpu, retired, room)
+                    self.fresh_cloud_cpu, retired, room, report.get("cpu_routes"), local_open)
             if not cloud_exhausted:
                 self.dispatch(nodes, cloud_rows)
                 self.balance_queued(nodes, rows)
@@ -1253,11 +1368,14 @@ class Controller:
                     "errors":self.state.get("errors",{}), "drained":self.state["drained"]}
         if self.local_policy:
             snapshot.update(local_cpu=self.local_snapshot, local_first_updates=len(self.state.get("local_first_updates",{})))
+            snapshot.update(local_dependency_pins=self.state.get("local_dependency_pins",{}),
+                            cpu_performance_handoffs=self.state.get("cpu_performance_handoffs",{}))
         if snapshot["b_formal"]:
             snapshot["b_formal"] = {**snapshot["b_formal"], "queues":formal_queue_counts(
                 self.state["attempts"], nodes, self.local_snapshot)}
         write(self.area / "state.json", self.state)
         write(self.area / "status.json", snapshot)
+        self.update_completion()
         for name in ("state", "status"):
             self.east.put_file(PREFIX + "/control/" + name + ".json", self.area / (name + ".json"), overwrite=True)
         settled = ((self.dag["finished"] or deadline <= 360) and

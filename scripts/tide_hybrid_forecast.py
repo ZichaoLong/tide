@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import inspect
 from itertools import islice
 import json
@@ -64,6 +65,13 @@ def sample_files(root, jobs, before=None):
                 log = out/"steps.jsonl"
                 window = recent_window(log)
                 if window:
+                    with log.open("rb") as stream:
+                        start = json.loads(stream.readline())
+                    seconds = window["until"] - start["time_unix"]
+                    work = window["total_tokens"] - start["tokens"]
+                    if seconds > 0 and work > 0:
+                        window["cumulative_tokens_per_second"] = work / seconds
+                        window["cumulative_wall_seconds"] = seconds
                     if before and key in before:
                         from collections import deque
                         earlier = deque(maxlen=33)
@@ -139,6 +147,34 @@ def chip_overlap(window, chip, tasks):
     return total / (end-start)
 
 
+def production_windows(area, status, claims):
+    """Sample all running production backends with a single read per serving site."""
+    owners, states, windows, errors = {}, {}, {}, {}
+    def jobs(name, rows, key):
+        running = {}
+        for row in rows:
+            attempt = row.get(key)
+            c = claims.get(attempt)
+            if c and c["job"] == name:
+                owners[attempt], states[attempt] = name, row["state"]
+                if row["state"] == "running":
+                    running[attempt] = c["task"]
+        return running
+    local = jobs(LOCAL, status.get("local_cpu", {}).get("jobs", []), "job_key")
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futures = {pool.submit(sample_files, area/"local-work/attempts", local): LOCAL}
+        for name, node in status["nodes"].items():
+            if node["ready"]:
+                running = jobs(name, node["queue"]["tasks"], "key")
+                futures[pool.submit(sample_cloud, node, running, {})] = name
+        for future in as_completed(futures):
+            try:
+                windows.update(future.result())
+            except (ValueError, RuntimeError, OSError, KeyError, subprocess.SubprocessError) as exc:
+                errors[futures[future]] = str(exc)
+    return states, windows, errors
+
+
 def report(area):
     status, state = read(area/"status.json"), read(area/"state.json")
     claims = state["attempts"]
@@ -150,9 +186,11 @@ def report(area):
     for name, node in status["nodes"].items():
         if not node["ready"]:
             continue
-        running = [j for j in node["queue"]["tasks"] if j["state"] == "running" and j.get("backend") == "npu"]
-        chips = Counter((j["physical_card"],j["chip"]["physical"]) for j in running)
+        running = [j for j in node["queue"]["tasks"] if j["state"] == "running"]
+        chips = Counter((j["physical_card"],j["chip"]["physical"]) for j in running if j.get("backend") == "npu")
         for j in running:
+            if j.get("backend") != "npu":
+                continue
             loc = (j["physical_card"],j["chip"]["physical"])
             locations[j["key"]] = (name,*loc)
             sharing[j["key"]] = chips[loc]
@@ -163,7 +201,7 @@ def report(area):
             observed = sample_cloud(node, {j["key"]:claims[j["key"]]["task"] for j in running if j["key"] in claims}, cutoffs)
             for key, window in observed.items():
                 for period in (window, window.get("before_handoff")):
-                    if period:
+                    if period and key in locations:
                         period["mean_workers_on_chip"] = chip_overlap(period,locations[key][1:],node["queue"]["tasks"])
             windows.update(observed)
         except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
