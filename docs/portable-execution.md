@@ -25,9 +25,9 @@
 
 新增节点就绪后自动领取未分配任务。如果全局没有适合的未分配任务，控制器也可从旧节点取回尚在排队的任务。旧 runq 在同一写事务内核对任务键、队列 ID、代次和原命令，并确认没有开始记录、进程或尝试目录。如果原节点已开始启动，当前 worker 继续执行。只有原节点的终态和 SFS 证据均确认从未启动，控制器才在新节点登记下一次尝试并沿用原评估预约。[改派事务](../scripts/tide_cloud_submit.py) · [原节点证据](../scripts/tide_cloud_relay.py)
 
-**正式作业保留。** 上表四个作业 ID 由用户指定保留。队列空闲、待审阅、确认阶段收尾或全批完成时，控制器都让这些节点的项目 runq 继续服务，后续可以热追加任务。保留持续到用户解除。平台租期、runq 截止、项目物理板时和全批截止决定最晚交接时间。其余正式节点按原规则在连续空闲 10 分钟后缩减；一台就绪的保留节点即可承担后继派发。独立测量作业使用各自的收尾策略。[释放判定](../scripts/tide_cloud_controller.py)
+**正式作业保留。** 上表四个作业 ID 由用户指定保留。队列空闲、待审阅、确认阶段收尾或全批完成时，控制器都让这些节点的项目 runq 继续服务，后续可以热追加任务。保留持续到用户解除。平台租期、runq 截止、项目物理板时和全批截止决定最晚交接时间。其余正式节点按原规则在连续空闲 10 分钟后缩减，一台就绪的保留节点即可承担后继派发。独立测量作业使用各自的收尾策略。[释放判定](../scripts/tide_cloud_controller.py)
 
-保留清单绑定本批生产清单摘要、作业名和平台 ID。控制器每轮读取华东 `control/allocation-retention.json`。`python scripts/status.py --json` 的 `runtime.allocation_retention` 给出来源、最近一次回读是否成功及实际匹配的作业。读取失败时继续派发，在重新核实配置前暂缓主动释放。更新名单可运行 `.venv-pilot-r3/bin/python scripts/tide_cloud_allocation.py --control .local/modelarts-r3/control --retain-only 平台ID1 平台ID2`，列出本次要保留的全部 ID。用户明确解除全部保留时，同一命令使用 `--clear-retention`。配置在下轮生效。在 `maflow job queue status` 中，`mode=project` 的项目经自己的控制器向节点 runq 提交；`accepting` 描述 maflow 的公共追加入口。[保留配置入口](../scripts/tide_cloud_allocation.py) · [项目热派发](../scripts/tide_cloud_submit.py)
+保留清单绑定本批生产清单摘要、作业名和平台 ID。控制器每轮读取华东 `control/allocation-retention.json`。`python scripts/status.py --json` 的 `runtime.allocation_retention` 给出来源、最近一次回读是否成功及实际匹配的作业。读取失败时继续派发，在重新核实配置前暂缓主动释放。更新名单可运行 `.venv-pilot-r3/bin/python scripts/tide_cloud_allocation.py --control .local/modelarts-r3/control --retain-only 平台ID1 平台ID2`，列出本次要保留的全部 ID。用户明确解除全部保留时，同一命令使用 `--clear-retention`。配置在下轮生效。在 `maflow job queue status` 中，`mode=project` 的项目经自己的控制器向节点 runq 提交，`accepting` 描述 maflow 的公共追加入口。[保留配置入口](../scripts/tide_cloud_allocation.py) · [项目热派发](../scripts/tide_cloud_submit.py)
 
 控制器每轮读取作业登记。用 `maflow job pools --target guiyang` 查看父池逐主机空闲芯片数，用 `maflow job show guiyang/平台ID --json` 核对逻辑池和获配结果。贵阳 `pool-car` 已登记一、二、四、八板规格。追加时核对预览、平台实际规格与分配芯片数。需要新增四板正式作业时，将 `R3_NEW_JOB` 设为以 `tide-r3-` 开头的新作业名。新节点已有少量 worker 时也可取回其他节点上从未开工的任务，按各节点的逻辑芯片数均衡分配。[追加登记入口](../scripts/tide_cloud_allocation.py)
 
