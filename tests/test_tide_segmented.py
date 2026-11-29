@@ -10,7 +10,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 import tide_segmented_study as study
 from tide_portable import sha, write
 from tide_segmented_archive import STUDIES, archive_endpoint, archive_inputs, restore_endpoint
-from tide_segmented_worker import block_chain, switch_tokens
+from tide_segmented_worker import block_chain, segmented_steps, switch_tokens
 
 
 class MemoryStore:
@@ -44,18 +44,30 @@ def test_switch_is_at_natural_reset_and_keeps_replica_independent_coverage():
     origin='00'*32
     assert block_chain(origin,data)==block_chain(block_chain(origin,data[:2]),data[2:])
     assert block_chain(origin,data)!=block_chain(origin,data[::-1])
+    task=dict(batch_size=2,sequence_length=128,stream_chunks=4)
+    case=dict(start=2**20,batch=4,target=2**21)
+    assert segmented_steps(task,case,2**21)==4096+2048
+    with pytest.raises(ValueError):
+        segmented_steps(task,case,2**20+128)
 
 
 def rank_files(area):
     key='m388-s1-candidate'
-    case=dict(task='m388-s1',kind='candidate',family='388',target=study.MI*2,batch=4,ranks=2,eval_tokens=16384)
-    write(area/'frozen/freeze.json',{'files':{}})
-    plan=dict(cases={key:case},inputs={},freeze_sha256=sha(area/'frozen/freeze.json'))
+    case=dict(task='m388-s1',kind='candidate',family='388',start=study.MI,target=study.MI*2,batch=4,ranks=2,
+              eval_tokens=16384,parent={'sha256':'p'})
+    (area/'objects').mkdir(parents=True)
+    (area/'objects/p.pt').write_bytes(b'p')
+    case['parent']['sha256']=sha(area/'objects/p.pt')
+    (area/'objects/p.pt').rename(area/'objects'/(case['parent']['sha256']+'.pt'))
+    task=area/'frozen/tasks/m388-s1.json'
+    write(task,dict(seed=1,batch_size=1,sequence_length=128,stream_chunks=4))
+    write(area/'frozen/freeze.json',{'files':{'tasks/m388-s1.json':{'sha256':sha(task)}}})
+    plan=dict(cases={key:case},tasks={'m388-s1':sha(task)},inputs={},freeze_sha256=sha(area/'frozen/freeze.json'))
     write(area/'plan.json',plan)
     digest=sha(area/'plan.json')
     out=area/'out'/key
     (out/'checkpoints').mkdir(parents=True)
-    base=dict(plan=digest,case=key,parent='p',coverage='blocks',tokens=case['target'],steps=10240,
+    base=dict(plan=digest,case=key,parent=case['parent']['sha256'],coverage='blocks',tokens=case['target'],steps=10240,
               seed=1,world=2,batch=4)
     parts=[]
     for i in range(2):
@@ -160,3 +172,22 @@ def test_substantial_saving_uses_fastest_real_baseline_and_remaining_study_budge
     packed=dict(m388=dict(status='quality_pass_speed_below_target',pairs=pairs),c388=dict(status='passed'))
     check=lambda live,now: all(r['qualifies'] for r in study.substantial_savings(plan,packed,policy,live,now)[family])
     assert check({},0) and not check({family:40.},0) and not check({},40*3600)
+
+
+def test_formal_comparison_waits_for_native_endpoint_and_rejects_wrong_production(tmp_path):
+    from tide_segmented_formal import status
+    area,control=tmp_path/'fork',tmp_path/'prod'
+    case='m388-s11-full'
+    write(area/'plan.json',dict(production_sha256='prod',families={'388':{'formal_sha256':'fp'}},
+                                cases={case:dict(family='388',kind='full',ranks=2)}))
+    write(area/'dispatch.json',dict(full_family='388'))
+    assert status(area,control)['state']=='awaiting_full_fork'
+    for i in range(2):
+        write(area/'out'/case/f'done-{i}.json',{})
+    assert status(area,control)['state']=='awaiting_runq_wall'
+    write(area/'out'/case/'runq-timing.json',{})
+    write(control/'state.json',dict(production_sha256='prod',accepted={}))
+    assert status(area,control)['state']=='awaiting_original_formal'
+    write(control/'state.json',dict(production_sha256='wrong',accepted={}))
+    with pytest.raises(ValueError,match='production'):
+        status(area,control)

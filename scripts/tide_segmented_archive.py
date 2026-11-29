@@ -2,6 +2,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 
 from tide_cloud_allocation import PREFIX, Store, object_key, wire
@@ -76,16 +77,20 @@ def archive_endpoint(area,plan,case_id,store,remote):
     return index
 
 
-def fetch_files(root,files,store):
+def fetch_files(root,files,store,reuse=None):
     for name,digest in files.items():
         dest=relative(root,name)
         if not dest.exists():
             dest.parent.mkdir(parents=True,exist_ok=True)
-            store.download(object_key(digest),dest,sha256=digest)
+            cached=relative(reuse,name) if reuse else None
+            if cached and cached.is_file() and sha(cached)==digest and cached.stat().st_dev==dest.parent.stat().st_dev:
+                os.link(cached,dest)
+            else:
+                store.download(object_key(digest),dest,sha256=digest)
         require(sha(dest)==digest, 'restored bytes differ: '+name)
 
 
-def restore_endpoint(area,binding,case_id,store):
+def restore_endpoint(area,binding,case_id,store,reuse_inputs=None):
     import re
     require(re.fullmatch('[0-9a-f]{64}',binding) is not None,'invalid study digest')
     remote=STUDIES+'/'+binding
@@ -95,7 +100,7 @@ def restore_endpoint(area,binding,case_id,store):
     require(entry['plan']==inputs['plan']==binding and entry['case']==case_id
             and inputs['files']['plan.json']==binding,'restore target differs')
     area.mkdir(parents=True,exist_ok=True)
-    fetch_files(area,inputs['files'],store)
+    fetch_files(area,inputs['files'],store,reuse=reuse_inputs)
     plan=read(area/'plan.json')
     require(entry['tokens']==plan['cases'][case_id]['target'],'wrong endpoint exposure')
     # Preserve the original hashed receipts separately. Local path views can be rebuilt in any directory.
@@ -122,6 +127,7 @@ if __name__=='__main__':
     p.add_argument('--restore',required=True,metavar='CASE')
     p.add_argument('--plan',required=True)
     p.add_argument('--to',type=Path,required=True)
+    p.add_argument('--reuse-inputs',type=Path,help='reuse verified local input files; endpoint bytes come from OBS')
     args=p.parse_args()
     require(not args.to.exists() or not any(args.to.iterdir()), 'restore into an empty directory')
-    print(json.dumps(restore_endpoint(args.to.resolve(),args.plan,args.restore,Store.named('east'))))
+    print(json.dumps(restore_endpoint(args.to.resolve(),args.plan,args.restore,Store.named('east'),args.reuse_inputs)))

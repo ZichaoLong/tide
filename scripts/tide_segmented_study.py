@@ -12,6 +12,7 @@ import time
 from tide_cloud_allocation import PREFIX, REPO, Store
 from tide_portable import read, require, sha, write
 from tide_segmented_archive import archive_endpoint, archive_inputs
+from tide_segmented_worker import segmented_steps
 
 MI=2**20
 LIVE={'queued','reserved','starting','running','stopping'}
@@ -38,8 +39,15 @@ def result(area,plan,case_id,tokens):
         return None
     r=read(path)
     seed=int(case['task'].split('-s')[-1])
+    task_path=area/'frozen/tasks'/(case['task']+'.json')
+    require(sha(task_path)==plan['tasks'][case['task']], 'changed fork request')
+    task=read(task_path)
+    parent=case.get('parent')
+    if case.get('prefix_case'):
+        parent=read(area/'out'/case['prefix_case']/'prefix.json')['checkpoint']
     require(r['plan']==sha(area/'plan.json') and r['case']==case_id and r['rank']==0 and r['tokens']==tokens
-            and r['seed']==seed and r['world']==case['ranks'] and r['batch']==case['batch'],
+            and r['seed']==seed==task['seed'] and r['world']==case['ranks'] and r['batch']==case['batch']
+            and r['steps']==segmented_steps(task,case,tokens) and r['parent']==(parent or {}).get('sha256'),
             'selection result has another identity')
     ev=r['selection']
     count=case['eval_tokens'] if tokens==case['target'] and case['kind']!='short' else 4096

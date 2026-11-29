@@ -8,6 +8,7 @@ import time
 from tide_cloud_allocation import REPO
 from tide_hybrid_forecast import LOCAL, MI, production_windows
 from tide_portable import read, require, sha, write
+from pilotlab.cloud_campaign3 import qualified_formal_result
 
 ROLES = ("dense_total", "dense_active", "moe_joint")
 FORMAL = 12 * MI
@@ -90,6 +91,9 @@ def cpu_times(rows, refs, pools):
         if row.get("speed_source")=="live_attempt_wall":
             speeds[row["site"]]=row["tokens_per_second"]
         row["site_hours"]={site:round(row["remaining_tokens"]/rate/3600,4) for site,rate in speeds.items()}
+        if row["site"] in speeds and row.get("speed_source")!="live_attempt_wall":
+            row.update(tokens_per_second=speeds[row["site"]], hours=row["site_hours"][row["site"]],
+                       speed_source="matched_native_A3_adjusted_to_site")
         row["cpu_comparison_basis"]="same selected model/batch native A3, adjusted by measured live site ratios"
     return {k:{"median_ratio_to_local_A3":v,"matched_rows":len(samples[k])} for k,v in ratios.items()}
 
@@ -105,7 +109,7 @@ def timeline(work, pools):
         duration = row.get("site_hours", {}).get(owner[0], row["hours"])
         end = start + duration
         row.update(schedule_site=owner[0], wait_hours=round(start, 3), finish_hours=round(end, 3),
-                   scheduled_run_hours=round(duration,3))
+                   schedule_slot=slot,scheduled_run_hours=round(duration,3))
         clocks[owner][slot] = end
         ends[row["id"]] = end
     # Do not put an unmeasured live owner or its dependants at time zero.
@@ -205,6 +209,8 @@ def build(area, status, state, inventory, queue_states, windows, sample_errors):
         state_name = ("completed" if fp in accepted else "blocked" if fp in state.get("blocked",{}) else
                       "unconfirmed" if c.get("status")=="unconfirmed" else
                       qstate if qstate in ("running","queued","reserved","starting") else c.get("status","ready"))
+        if fp in accepted and not qualified_formal_result(task,read(accepted[fp]["result_path"])):
+            state_name="blocked"
         w = windows.get(key) or {}
         good = w.get("finite") and -5 <= now - w["until"] < 900
         target = HELD_OUT if phase=="b_confirmation" else task["target_tokens"]
@@ -387,8 +393,41 @@ def refresh(area):
                                   cloud_hours=current,local_hours=local,time_saved_hours=current-local-wait))
     report.update(local_next_uncommitted_slot_hours=wait,
                   cpu_checkpoint_candidates=sorted(moves,key=lambda r:-r["time_saved_hours"]))
+    report["subject_formal_cpu_move_scenario"]=move_scenario(report,local_width)
     write(area/"completion-plan.json", report)
     return report
+
+
+def move_scenario(report,width):
+    """Price a finite alternative using real local slots after the already scheduled work on each."""
+    lanes=[0.] * width
+    ends={}
+    for row in report["tasks"]:
+        if row["phase"]=="b" and report["models"][row["model"]]["group"]!="control" and row.get("finish_hours") is not None:
+            ends[row["model"]]=row["finish_hours"]
+        if row.get("schedule_site")==LOCAL and row.get("schedule_slot") is not None:
+            i=row["schedule_slot"]
+            lanes[i]=max(lanes[i],row["finish_hours"])
+    original=max(ends.values(),default=None)
+    cases={r.get("attempt"):r for r in report["tasks"] if r.get("attempt")}
+    transfers=[]
+    for candidate in report["cpu_checkpoint_candidates"]:
+        if not lanes:
+            break
+        i=lanes.index(min(lanes))
+        wait=lanes[i]
+        row=cases[candidate["attempt"]]
+        if row["model"] not in ends:
+            continue
+        # While waiting the original owner still trains at the sampled rate.
+        fraction=max(0.,1-wait/candidate["cloud_hours"])
+        finish=wait+fraction*candidate["local_hours"]
+        if finish<candidate["cloud_hours"]:
+            ends[row["model"]]=lanes[i]=finish
+            transfers.append(dict(model=row["model"],move_after_hours=round(wait,2),finish_hours=round(finish,2)))
+    return dict(priced_subjects=len(ends),current_placement_hours=original,
+                projected_latest_hours=round(max(ends.values()),2) if ends else None,transfers=transfers,
+                scope="subject formal endpoints only; current sustained speeds, local slots after known assignments, excluding transfer latency")
 
 
 if __name__=="__main__":

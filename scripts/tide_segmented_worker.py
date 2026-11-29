@@ -26,6 +26,15 @@ def switch_tokens(tokens, small_batch, large_batch, length, chunks):
     return ((tokens + quantum - 1) // quantum) * quantum
 
 
+def segmented_steps(task, case, tokens):
+    small,large=task['batch_size'],case['batch']
+    length=task['sequence_length']
+    boundary=switch_tokens(case['start'],small,large,length,task['stream_chunks'])
+    require(boundary<=tokens<=case['target'] and (tokens-boundary)%(large*length)==0,
+            'segmented endpoint is not a completed optimizer step')
+    return boundary//(small*length)+(tokens-boundary)//(large*length)
+
+
 def run(args, area, plan, case, out):
     import torch
     import torch.distributed as dist
@@ -81,14 +90,16 @@ def run(args, area, plan, case, out):
         cp = w._read_checkpoint(Path(part['path']), part['sha256'])
         tokens, steps = cp['tokens'], cp['steps']
         require(cp['contract'] == w.contract(model_task, str(dev)) and cp['source_identity'] == task['source_identity']
-                and cp['task_id'] == key and tokens == rec['tokens'] and steps >= prefix_steps
-                and tokens == prefix + (steps-prefix_steps)*large*length, 'segmented exposure or recipe differs')
+                and cp['task_id'] == key and tokens == rec['tokens'] and steps==segmented_steps(task,case,tokens),
+                'segmented exposure or recipe differs')
         state, stream = w.restore_owners(cp, model, opt, store, model_task, dev)
         init, chain, prior_wall = cp['initialization'], rec['coverage'], rec['elapsed_seconds']
         del cp
     else:
         if parent:
             ref = Path(parent['path'])
+            if not ref.is_file() and not case.get('prefix_case'):
+                ref=area/'objects'/(parent['sha256']+'.pt')
             cp = w._read_checkpoint(ref, parent['sha256'])
             w.validate_checkpoint(cp, {**task,'target_tokens':task['schedule_tokens']}, dev)
             require(cp['task_id'] == parent['task_id'] and cp['tokens'] == case['start'],

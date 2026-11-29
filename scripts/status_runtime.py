@@ -57,7 +57,7 @@ def observe_cloud(root):
                       budget_blockers=snapshot["budget_blockers"], errors=snapshot["errors"])
         for field in ("selected_controls", "initial_known_tasks", "original_signals", "native_ready_tasks", "pending_candidates",
                       "preparation_budget", "allocation_handoffs", "allocation_retention", "drained", "finished", "local_cpu", "local_first_updates",
-                      "b_formal", "evaluation_budget"):
+                      "b_formal", "evaluation_budget", "local_dependency_pins", "cpu_performance_handoffs"):
             if field in snapshot:
                 result[field] = snapshot[field]
         phases = "、".join(n["secondary_phase"] or n["phase"] or "未知" for n in result["records"])
@@ -105,7 +105,9 @@ def observe_cloud(root):
             result["completion_plan"]={"path":str(schedule),"at":report["at"],"observed_unix":report["queue_observed"],
                 "summary":report["summary"],"sample_errors":report["site_sample_errors"],
                 "local_next_uncommitted_slot_hours":report.get("local_next_uncommitted_slot_hours"),
-                "cpu_checkpoint_candidates":len(report.get("cpu_checkpoint_candidates",[]))}
+                "cpu_checkpoint_candidates":len(report.get("cpu_checkpoint_candidates",[])),
+                "subject_formal_cpu_move_scenario":{k:v for k,v in report.get("subject_formal_cpu_move_scenario",{}).items()
+                    if k!="transfers"}}
             result["sources"].append(str(schedule))
     segment=root/".local/r3-segmented-20261129"
     if (segment/"status.json").is_file():

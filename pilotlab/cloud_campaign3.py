@@ -62,6 +62,17 @@ def fixed(ref):
     return bound(str(REPO / ref["path"]), ref["sha256"])
 
 
+def qualified_formal_result(task, result):
+    if eligible(task,result):
+        return False
+    if task["phase"]!="b_confirmation":
+        return True
+    ev=result.get("confirmation_final",{})
+    return (ev.get("status")=="completed" and ev.get("split")=="confirmation"
+            and ev.get("tokens")==task["confirmation_tokens"] and math.isfinite(ev.get("nll",math.nan))
+            and ev["nll"]>=0 and result["training"].get("segment_tokens")==0)
+
+
 def terms(original, resources, rows, legacy):
     """Original and cloud resource reservations remain separate from task bytes."""
     task, ram, hbm = original, original.get("reserved_rss_bytes", 0), original.get("reserved_hbm_bytes", 0)
@@ -323,12 +334,7 @@ class CloudCampaign(Campaign):
                 self.blocked.append(f"{task['id']}: {exc}")
                 continue
             if result is not None:
-                confirmation = result.get("confirmation_final", {})
-                if eligible(task, result) or (task["phase"] == "b_confirmation" and
-                        (confirmation.get("status") != "completed" or confirmation.get("split") != "confirmation"
-                         or confirmation.get("tokens") != task["confirmation_tokens"]
-                         or not math.isfinite(confirmation.get("nll", math.nan)) or confirmation["nll"] < 0
-                         or result["training"].get("segment_tokens") != 0)):
+                if not qualified_formal_result(task,result):
                     self.blocked.append("unqualified " + task["phase"] + " evidence for " + task["id"])
                 else:
                     results[task["id"]] = result

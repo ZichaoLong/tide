@@ -7,7 +7,7 @@ import sys
 
 from tide_cloud_allocation import Store, object_key
 from tide_portable import Frozen, module_binding, read, require, sha, write
-from tide_segmented_worker import block_chain, switch_tokens
+from tide_segmented_worker import block_chain, segmented_steps
 
 
 def verify(area,control,plan,case_id,evidence,state):
@@ -39,8 +39,7 @@ def verify(area,control,plan,case_id,evidence,state):
             and trial_task['source_identity']==t['source_identity'],'different frozen recipe or evaluation code')
     rank0=read(area/'out'/case_id/'resume.json')['ranks'][0]
     switched_cp=w._read_checkpoint(Path(rank0['path']),rank0['sha256'])
-    boundary=switch_tokens(case['start'],t['batch_size'],case['batch'],t['sequence_length'],t['stream_chunks'])
-    steps=boundary//(t['batch_size']*t['sequence_length'])+(case['target']-boundary)//(case['batch']*t['sequence_length'])
+    steps=segmented_steps(t,case,case['target'])
     require(switched_cp['task_id']==case['task'] and switched_cp['tokens']==case['target']
             and switched_cp['steps']==steps==measured['steps']
             and switched_cp['contract']==w.contract({**t,'batch_size':case['batch']},'npu')
@@ -95,7 +94,7 @@ def nearby_formals(state,paired,task,margin):
     close=[]
     for entry in state['accepted'].values():
         other=Path(entry['task_path'])
-        if '-b-' not in other.parent.name or entry['runq_status']!='completed':
+        if entry['runq_status']!='completed':
             continue
         model=read(other)
         if model['phase']!='b' or model['model_id']==task['model_id'] or model['seed']!=task['seed']:

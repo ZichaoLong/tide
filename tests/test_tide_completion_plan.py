@@ -87,3 +87,14 @@ def test_slow_cpu_handoff_moves_only_one_established_worker_and_keeps_full_nodes
     claims['slow']['status']='interrupted'
     c.cpu_performance_handoff({'cloud':node},report)
     assert len(invoked)==1
+
+
+def test_conditional_move_uses_each_local_lane_once_and_credit_for_cloud_progress():
+    from tide_completion_plan import move_scenario
+    report={'models':{'m':{'group':'primary'},'k':{'group':'deferred'}},
+            'tasks':[dict(model='m',phase='b',finish_hours=200,schedule_site='cloud',attempt='r'),
+                     dict(model='k',phase='b',finish_hours=10,schedule_site=LOCAL,schedule_slot=0)],
+            'cpu_checkpoint_candidates':[dict(attempt='r',cloud_hours=200,local_hours=20)]}
+    outcome=move_scenario(report,1)
+    assert outcome['priced_subjects']==2 and outcome['current_placement_hours']==200
+    assert outcome['projected_latest_hours']==29 and outcome['transfers'][0]['move_after_hours']==10
