@@ -1,0 +1,845 @@
+{
+  "cloud_runq_id": 475,
+  "commands": {
+    "allocation_script": "#!/usr/bin/env bash\nset -e\ntrial_dir=$1\nsource /usr/share/Modules/init/bash\nmodule purge\nmodule load ascend/dev-workspace-9.2.0\nsource \"$PWD/.venv-pilot-r3/bin/activate\"\nbase=\"$PWD/.local/modelarts-r3/control/payload/bases/fb82cd0676f05e2aed1ae54d38aa2c6d3b1f3a70ac3cc508f56f1108641efebb\"\nexport PYTHONPATH=\"$base/source:$base/foundation/src${PYTHONPATH:+:$PYTHONPATH}\"\nexport PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=4\nexec python \"$HOME/.agents/skills/use-local-ascend/scripts/run_on_free_npu.py\" --job-id \"$(basename \"$trial_dir\")\" --project tide-learning-lab --npu-count 2 --max-wait-seconds 35 --poll-seconds 4 --max-hbm-mib 8192 --state-file \"$trial_dir/queue.json\" -- /bin/bash \"$trial_dir/compare.sh\" \"$trial_dir\"\n",
+    "inspection": "systemctl --user status r3-data-parallel-20261129-0Ok6hN.service",
+    "measurement_script": "#!/usr/bin/env bash\nset -e\ntrial_dir=$1\nfor mode in independent cooperative\ndo\n  python -u -m torch.distributed.run --standalone --nproc-per-node=2 \"$trial_dir/benchmark.py\" \"$mode\" --task \"$trial_dir/task.json\" --data \"$PWD/.local/pilot-r3/data\" --output \"$trial_dir\" --warmup 4 --steps 4\ndone\n",
+    "program": "scripts/benchmark_tide_data_parallel.py was frozen as benchmark.py",
+    "raw_directory": "/mi/data2T/zlong/home/llm/tide-learning-lab/.local/r3-data-parallel-20261129-0Ok6hN",
+    "replay": "Create a fresh output directory. Copy the benchmark and frozen task into it, load the recorded module and venv and launch via the recorded device allocator. Reserved physical IDs depend on current availability.",
+    "stop": "systemctl --user stop r3-data-parallel-20261129-0Ok6hN.service",
+    "systemd_argv": [
+      "systemd-run",
+      "--user",
+      "--unit=r3-data-parallel-20261129-0Ok6hN",
+      "--service-type=exec",
+      "--slice=background.slice",
+      "--working-directory=/mi/data2T/zlong/home/llm/tide-learning-lab",
+      "--property=KillMode=control-group",
+      "--property=RuntimeMaxSec=1500",
+      "--property=TimeoutStopSec=30",
+      "--property=CPUQuota=2000%",
+      "--property=MemoryMax=96G",
+      "--property=StandardOutput=append:/mi/data2T/zlong/home/llm/tide-learning-lab/.local/r3-data-parallel-20261129-0Ok6hN/run.log",
+      "--property=StandardError=append:/mi/data2T/zlong/home/llm/tide-learning-lab/.local/r3-data-parallel-20261129-0Ok6hN/run.log",
+      "/bin/bash",
+      "/mi/data2T/zlong/home/llm/tide-learning-lab/.local/r3-data-parallel-20261129-0Ok6hN/launch.sh",
+      "/mi/data2T/zlong/home/llm/tide-learning-lab/.local/r3-data-parallel-20261129-0Ok6hN"
+    ],
+    "task": "/mi/data2T/zlong/home/llm/tide-learning-lab/.local/modelarts-r3/control/campaign/campaign/tasks/multiscale_timed-d256-x-mixed9-c39d1fad91-b-2026112011/task.json",
+    "workdir": "/mi/data2T/zlong/home/llm/tide-learning-lab"
+  },
+  "device_snapshots": [
+    {
+      "cards": [
+        {
+          "aicore_percent": 0,
+          "aicpu_percent": 22,
+          "other_process_count": 0,
+          "physical_id": 4,
+          "unix": 1795916343.1617913,
+          "used_bytes": 16398680064,
+          "worker_hbm_bytes": 12919504896
+        },
+        {
+          "aicore_percent": 0,
+          "aicpu_percent": 23,
+          "other_process_count": 0,
+          "physical_id": 9,
+          "unix": 1795916343.1087463,
+          "used_bytes": 15880683520,
+          "worker_hbm_bytes": 12919504896
+        }
+      ],
+      "phase_or_transition": "independent"
+    },
+    {
+      "cards": [
+        {
+          "aicore_percent": 0,
+          "aicpu_percent": 38,
+          "other_process_count": 0,
+          "physical_id": 4,
+          "unix": 1795916362.1948664,
+          "used_bytes": 16400777216,
+          "worker_hbm_bytes": 12921602048
+        },
+        {
+          "aicore_percent": 0,
+          "aicpu_percent": 38,
+          "other_process_count": 0,
+          "physical_id": 9,
+          "unix": 1795916362.1151903,
+          "used_bytes": 15884877824,
+          "worker_hbm_bytes": 12923699200
+        }
+      ],
+      "phase_or_transition": "independent"
+    },
+    {
+      "cards": [
+        {
+          "aicore_percent": 0,
+          "aicpu_percent": 0,
+          "other_process_count": 0,
+          "physical_id": 4,
+          "unix": 1795916381.1559095,
+          "used_bytes": 7268728832,
+          "worker_hbm_bytes": 3790602240
+        },
+        {
+          "aicore_percent": 0,
+          "aicpu_percent": 0,
+          "other_process_count": 0,
+          "physical_id": 9,
+          "unix": 1795916381.2112303,
+          "used_bytes": 6753878016,
+          "worker_hbm_bytes": 3792699392
+        }
+      ],
+      "phase_or_transition": "cooperative"
+    },
+    {
+      "cards": [
+        {
+          "aicore_percent": 0,
+          "aicpu_percent": 0,
+          "other_process_count": 0,
+          "physical_id": 4,
+          "unix": 1795916400.636201,
+          "used_bytes": 3591372800,
+          "worker_hbm_bytes": 101711872
+        },
+        {
+          "aicore_percent": 0,
+          "aicpu_percent": 0,
+          "other_process_count": 0,
+          "physical_id": 9,
+          "unix": 1795916400.70305,
+          "used_bytes": 3078619136,
+          "worker_hbm_bytes": 105906176
+        }
+      ],
+      "phase_or_transition": "cooperative"
+    },
+    {
+      "cards": [
+        {
+          "aicore_percent": 0,
+          "aicpu_percent": 8,
+          "other_process_count": 0,
+          "physical_id": 4,
+          "unix": 1795916419.8463855,
+          "used_bytes": 9743368192,
+          "worker_hbm_bytes": 6273630208
+        },
+        {
+          "aicore_percent": 1,
+          "aicpu_percent": 27,
+          "other_process_count": 0,
+          "physical_id": 9,
+          "unix": 1795916419.9116268,
+          "used_bytes": 10110369792,
+          "worker_hbm_bytes": 7156531200
+        }
+      ],
+      "phase_or_transition": "cooperative"
+    },
+    {
+      "cards": [
+        {
+          "aicore_percent": 0,
+          "aicpu_percent": 38,
+          "other_process_count": 0,
+          "physical_id": 4,
+          "unix": 1795916438.9384477,
+          "used_bytes": 10675552256,
+          "worker_hbm_bytes": 7204765696
+        },
+        {
+          "aicore_percent": 1,
+          "aicpu_percent": 34,
+          "other_process_count": 0,
+          "physical_id": 9,
+          "unix": 1795916438.9910877,
+          "used_bytes": 10414456832,
+          "worker_hbm_bytes": 7460618240
+        }
+      ],
+      "phase_or_transition": "cooperative"
+    },
+    {
+      "cards": [
+        {
+          "aicore_percent": 0,
+          "aicpu_percent": 24,
+          "other_process_count": 0,
+          "physical_id": 4,
+          "unix": 1795916457.9864936,
+          "used_bytes": 10730078208,
+          "worker_hbm_bytes": 7259291648
+        },
+        {
+          "aicore_percent": 0,
+          "aicpu_percent": 27,
+          "other_process_count": 0,
+          "physical_id": 9,
+          "unix": 1795916458.055707,
+          "used_bytes": 10471079936,
+          "worker_hbm_bytes": 7517241344
+        }
+      ],
+      "phase_or_transition": "cooperative"
+    },
+    {
+      "cards": [
+        {
+          "aicore_percent": 1,
+          "aicpu_percent": 0,
+          "other_process_count": 0,
+          "physical_id": 4,
+          "unix": 1795916476.9463813,
+          "used_bytes": 10730078208,
+          "worker_hbm_bytes": 7259291648
+        },
+        {
+          "aicore_percent": 0,
+          "aicpu_percent": 4,
+          "other_process_count": 0,
+          "physical_id": 9,
+          "unix": 1795916477.0069962,
+          "used_bytes": 10471079936,
+          "worker_hbm_bytes": 7517241344
+        }
+      ],
+      "phase_or_transition": "cooperative"
+    }
+  ],
+  "environment": {
+    "cann": "9.2.0",
+    "chip": "Ascend910",
+    "cooperative_backend": "HCCL DDP",
+    "cpu_quota_service_percent": 2000,
+    "cpu_threads_per_rank": 4,
+    "interconnect": "HCCS_SW",
+    "memory_max_service_gib": 96,
+    "module": "ascend/dev-workspace-9.2.0",
+    "physical_ids": [
+      4,
+      9
+    ],
+    "precision": "fp32",
+    "python": "3.12.13",
+    "single_backend": "gloo host rendezvous, independent NPU updates",
+    "single_worker_hbm_reservation_bytes_in_task": 20401094656,
+    "torch": "2.12.0+cpu",
+    "torch_npu": "2.12.0.post3",
+    "venv": ".venv-pilot-r3"
+  },
+  "first_update_reference": {
+    "bytes": 127645400,
+    "sha256": "ad6867dded0238ad7af597fbb61942382ad469ab90ea1d4f7ddfea9afb4072bf",
+    "storage": "Regenerated by the independent phase. Original scratch tensors were discarded after the cooperative comparison."
+  },
+  "lifecycle": {
+    "evaluation_tokens": 0,
+    "physical_boards": 2,
+    "preparation_accounting": "6,144 training tokens and 477.00583 physical board-seconds recorded in the local preparation ledger.",
+    "preparation_board_seconds": 477.00583,
+    "preparation_training_tokens": 6144,
+    "queue_state": {
+      "elapsed_seconds": 245.6683722883463,
+      "job_id": "r3-data-parallel-20261129-0Ok6hN",
+      "logical_devices": [
+        "npu:0",
+        "npu:1"
+      ],
+      "npu_count": 2,
+      "physical_ids": [
+        4,
+        9
+      ],
+      "priority": 0,
+      "project": "tide-learning-lab",
+      "return_code": 0,
+      "schema_version": 1,
+      "status": "completed",
+      "timestamp": "2026-11-29T01:41:23.667346+00:00"
+    },
+    "released": "2026-11-29T01:41:23.667346+00:00",
+    "seconds_from_allocated_to_terminal": 238.502915,
+    "started": "2026-11-29T01:37:25.164431+00:00",
+    "terminal_verification": {
+      "both_cooperative_locks_available": true,
+      "control_group": "",
+      "cooperative_manifest_removed": true,
+      "main_pid": 0,
+      "trial_processes_on_driver": 0,
+      "unit_active": false
+    },
+    "unit": "r3-data-parallel-20261129-0Ok6hN.service"
+  },
+  "limits": [
+    "One sample of four consecutive measured updates for one FP32 recipe on the local runtime. Cross-machine, checkpoint, and validation performance are unmeasured.",
+    "This DDP configuration searches the autograd graph for unused parameters because the train graph can be dynamic. The first forward triggered the DDP no-unused-parameters warning.",
+    "The local runtime emitted base-format / padding and watchdog logging advisories."
+  ],
+  "method": {
+    "allocation": "device queue checked two process-free samples and locked both devices for both phases",
+    "consecutive_chunks": 4,
+    "excluded": "process launch, initialization, first-step tensor comparisons, validation, health sampling, checkpoint and production task handoff",
+    "includes": "train sampling, H2D, forward, loss, backward, DDP gradient averaging where enabled, clipping, AdamW, detached recurrent state",
+    "initialization": "from frozen seed",
+    "measured_updates": 4,
+    "per_job_global_batch": 2,
+    "phases": "two independent identical single-chip instances on the two devices, followed by one coordinated instance with one row per rank",
+    "seed": 2026112011,
+    "sequence_length": 128,
+    "timing": "barrier before start and explicit NPU synchronization at every update, earliest window start to last finish on the host monotonic clock",
+    "warmup_updates": 4
+  },
+  "metrics": {
+    "cooperative_fixed_work_tokens_per_second": 29.988220329858912,
+    "elapsed_reduction_fraction_by_baseline_device": [
+      0.312809459994423,
+      0.2737840173354217
+    ],
+    "first_clipped_gradient": {
+      "max_abs": 1.5459954738616943e-07,
+      "relative_l2": 2.7695580983236208e-06,
+      "tensor_count": 212
+    },
+    "first_logits_by_row": [
+      {
+        "max_abs": 2.175569534301758e-06,
+        "relative_l2": 6.883135625483945e-07,
+        "tensor_count": 1
+      },
+      {
+        "max_abs": 5.073845386505127e-06,
+        "relative_l2": 1.0444023844222011e-06,
+        "tensor_count": 1
+      }
+    ],
+    "first_parameter_update": {
+      "max_abs": 1.0728836059570312e-06,
+      "relative_l2": 0.00011253555411302675,
+      "tensor_count": 212
+    },
+    "independent_fixed_work_tokens_per_second": 41.215242644563936,
+    "max_absolute_loss_difference_across_8_global_updates": 2.384185791015625e-06,
+    "max_absolute_loss_difference_between_independent_workers": 9.5367431640625e-07,
+    "pair_share_of_independent_work_rate": 0.7276002373314716,
+    "seconds_per_global_update_two_chips": 8.536685311235487,
+    "seconds_per_update_one_chip_by_device": [
+      12.422588516958058,
+      11.755022631026804
+    ],
+    "speedup_one_job_by_baseline_device": [
+      1.4552004746629434,
+      1.3770008150066781
+    ]
+  },
+  "numerical_checks": {
+    "equal_history_positions": true,
+    "final_parameter_digest_equal_across_DDP_ranks": true,
+    "finite_losses_and_norms": true,
+    "matching_initial_parameters": true,
+    "matching_input_rows_and_lr": true,
+    "scope": "first full logits, clipped gradient and AdamW update; scalar loss and gradient norm at every step. No production checkpoint or end-to-end long trajectory tested."
+  },
+  "phase": "B first formal recipe",
+  "ranks": [
+    {
+      "backend": "gloo",
+      "final_parameters_sha256": "38358463e5016272ead121d6aaa675ca051d67bcc336a3f589da2a0c42981696",
+      "initial_parameters_sha256": "a8bc3f79407b572b2a74edad6845c635b89122a11458e46b111c9921a54dfe51",
+      "input_stream_sha256": "11c95a82f1943d1700e435734d8db7c1f8230f23bc3e06e9988cd31425821794",
+      "memory": {
+        "cpu_rss_peak_bytes": 2580037632,
+        "npu_allocated_bytes": 446727680,
+        "npu_device_memory_scope": "device-wide mem_get_info; sampled before this worker releases its model/cache",
+        "npu_free_memory_bytes": 52318433280,
+        "npu_memory_sample_unix": 1795916377.7168617,
+        "npu_peak_allocated_bytes": 11903950336,
+        "npu_peak_reserved_bytes": 12668895232,
+        "npu_reserved_bytes": 12668895232,
+        "npu_total_memory_bytes": 65787658240
+      },
+      "mode": "independent",
+      "physical_visibility": "4,9",
+      "rank": 0,
+      "row_stream_sha256": [
+        "f54108e6f8a76cb9d3a05dd40b104d725ac4eb7f1e8a660081147038d7a51dcd",
+        "8d408bba7495a12ab3b841fdd9267d37ce4f6b5d76b1ec9338fd642ac6c1aa40"
+      ],
+      "steps": [
+        {
+          "local_tokens": 256,
+          "loss": 9.013263702392578,
+          "lr": 3.90625e-06,
+          "measured": false,
+          "position": 128,
+          "preclip_norm": 4.20895528793335,
+          "reset": true,
+          "seconds": 19.477690897881985,
+          "step": 1
+        },
+        {
+          "local_tokens": 256,
+          "loss": 9.070996284484863,
+          "lr": 7.8125e-06,
+          "measured": false,
+          "position": 256,
+          "preclip_norm": 4.371877670288086,
+          "reset": false,
+          "seconds": 12.293274272233248,
+          "step": 2
+        },
+        {
+          "local_tokens": 256,
+          "loss": 9.05253791809082,
+          "lr": 1.171875e-05,
+          "measured": false,
+          "position": 384,
+          "preclip_norm": 4.669186592102051,
+          "reset": false,
+          "seconds": 12.431768614798784,
+          "step": 3
+        },
+        {
+          "local_tokens": 256,
+          "loss": 9.06098461151123,
+          "lr": 1.5625e-05,
+          "measured": false,
+          "position": 512,
+          "preclip_norm": 4.398510456085205,
+          "reset": false,
+          "seconds": 12.201437998563051,
+          "step": 4
+        },
+        {
+          "local_tokens": 256,
+          "loss": 9.035682678222656,
+          "lr": 1.953125e-05,
+          "measured": true,
+          "position": 128,
+          "preclip_norm": 5.58106803894043,
+          "reset": true,
+          "seconds": 11.941800996661186,
+          "step": 5
+        },
+        {
+          "local_tokens": 256,
+          "loss": 9.068219184875488,
+          "lr": 2.34375e-05,
+          "measured": true,
+          "position": 256,
+          "preclip_norm": 3.941880941390991,
+          "reset": false,
+          "seconds": 12.366057019680738,
+          "step": 6
+        },
+        {
+          "local_tokens": 256,
+          "loss": 9.031639099121094,
+          "lr": 2.734375e-05,
+          "measured": true,
+          "position": 384,
+          "preclip_norm": 4.85032844543457,
+          "reset": false,
+          "seconds": 12.602865662425756,
+          "step": 7
+        },
+        {
+          "local_tokens": 256,
+          "loss": 8.990571975708008,
+          "lr": 3.125e-05,
+          "measured": true,
+          "position": 512,
+          "preclip_norm": 4.238997459411621,
+          "reset": false,
+          "seconds": 12.702618036419153,
+          "step": 8
+        }
+      ],
+      "window_end": 23502548.395100165,
+      "window_start": 23502498.704746097
+    },
+    {
+      "backend": "gloo",
+      "final_parameters_sha256": "da1d6302ad526aedc648bd1535a690795e7b09a91898db3b9f91d390fae2acab",
+      "initial_parameters_sha256": "a8bc3f79407b572b2a74edad6845c635b89122a11458e46b111c9921a54dfe51",
+      "input_stream_sha256": "11c95a82f1943d1700e435734d8db7c1f8230f23bc3e06e9988cd31425821794",
+      "memory": {
+        "cpu_rss_peak_bytes": 2453450752,
+        "npu_allocated_bytes": 446727680,
+        "npu_device_memory_scope": "device-wide mem_get_info; sampled before this worker releases its model/cache",
+        "npu_free_memory_bytes": 52833566720,
+        "npu_memory_sample_unix": 1795916375.0307992,
+        "npu_peak_allocated_bytes": 11903950336,
+        "npu_peak_reserved_bytes": 12670992384,
+        "npu_reserved_bytes": 12670992384,
+        "npu_total_memory_bytes": 65796046848
+      },
+      "mode": "independent",
+      "physical_visibility": "4,9",
+      "rank": 1,
+      "row_stream_sha256": [
+        "f54108e6f8a76cb9d3a05dd40b104d725ac4eb7f1e8a660081147038d7a51dcd",
+        "8d408bba7495a12ab3b841fdd9267d37ce4f6b5d76b1ec9338fd642ac6c1aa40"
+      ],
+      "steps": [
+        {
+          "local_tokens": 256,
+          "loss": 9.013262748718262,
+          "lr": 3.90625e-06,
+          "measured": false,
+          "position": 128,
+          "preclip_norm": 4.208955764770508,
+          "reset": true,
+          "seconds": 18.585752740502357,
+          "step": 1
+        },
+        {
+          "local_tokens": 256,
+          "loss": 9.070996284484863,
+          "lr": 7.8125e-06,
+          "measured": false,
+          "position": 256,
+          "preclip_norm": 4.371877670288086,
+          "reset": false,
+          "seconds": 12.055435806512833,
+          "step": 2
+        },
+        {
+          "local_tokens": 256,
+          "loss": 9.052538871765137,
+          "lr": 1.171875e-05,
+          "measured": false,
+          "position": 384,
+          "preclip_norm": 4.669188976287842,
+          "reset": false,
+          "seconds": 11.1010507568717,
+          "step": 3
+        },
+        {
+          "local_tokens": 256,
+          "loss": 9.060985565185547,
+          "lr": 1.5625e-05,
+          "measured": false,
+          "position": 512,
+          "preclip_norm": 4.398507595062256,
+          "reset": false,
+          "seconds": 11.136480029672384,
+          "step": 4
+        },
+        {
+          "local_tokens": 256,
+          "loss": 9.035682678222656,
+          "lr": 1.953125e-05,
+          "measured": true,
+          "position": 128,
+          "preclip_norm": 5.581071853637695,
+          "reset": true,
+          "seconds": 11.259339075535536,
+          "step": 5
+        },
+        {
+          "local_tokens": 256,
+          "loss": 9.068219184875488,
+          "lr": 2.34375e-05,
+          "measured": true,
+          "position": 256,
+          "preclip_norm": 3.941878080368042,
+          "reset": false,
+          "seconds": 11.71797675639391,
+          "step": 6
+        },
+        {
+          "local_tokens": 256,
+          "loss": 9.03164005279541,
+          "lr": 2.734375e-05,
+          "measured": true,
+          "position": 384,
+          "preclip_norm": 4.8503336906433105,
+          "reset": false,
+          "seconds": 11.715462140738964,
+          "step": 7
+        },
+        {
+          "local_tokens": 256,
+          "loss": 8.990571022033691,
+          "lr": 3.125e-05,
+          "measured": true,
+          "position": 512,
+          "preclip_norm": 4.2389960289001465,
+          "reset": false,
+          "seconds": 11.586650487035513,
+          "step": 8
+        }
+      ],
+      "window_end": 23502545.72497078,
+      "window_start": 23502498.704880256
+    },
+    {
+      "backend": "hccl",
+      "final_parameters_sha256": "460877bcf4343c1d6c180ac5482748ac0bdf1310fb4fd369311cd178c5538c8c",
+      "first_clipped_gradient": {
+        "max_abs": 1.5459954738616943e-07,
+        "relative_l2": 2.7695580983236208e-06,
+        "tensor_count": 212
+      },
+      "first_logits": {
+        "max_abs": 2.175569534301758e-06,
+        "relative_l2": 6.883135625483945e-07,
+        "tensor_count": 1
+      },
+      "first_parameter_update": {
+        "max_abs": 1.0728836059570312e-06,
+        "relative_l2": 0.00011253555411302675,
+        "tensor_count": 212
+      },
+      "initial_parameters_sha256": "a8bc3f79407b572b2a74edad6845c635b89122a11458e46b111c9921a54dfe51",
+      "input_stream_sha256": "f54108e6f8a76cb9d3a05dd40b104d725ac4eb7f1e8a660081147038d7a51dcd",
+      "memory": {
+        "cpu_rss_peak_bytes": 2826309632,
+        "npu_allocated_bytes": 406595584,
+        "npu_device_memory_scope": "device-wide mem_get_info; sampled before this worker releases its model/cache",
+        "npu_free_memory_bytes": 57988845568,
+        "npu_memory_sample_unix": 1795916476.1339903,
+        "npu_peak_allocated_bytes": 6079816704,
+        "npu_peak_reserved_bytes": 6501171200,
+        "npu_reserved_bytes": 6501171200,
+        "npu_total_memory_bytes": 65787658240
+      },
+      "mode": "cooperative",
+      "physical_visibility": "4,9",
+      "rank": 0,
+      "steps": [
+        {
+          "local_tokens": 128,
+          "loss": 9.040660858154297,
+          "lr": 3.90625e-06,
+          "measured": false,
+          "position": 128,
+          "preclip_norm": 4.208955764770508,
+          "reset": true,
+          "seconds": 12.368400827050209,
+          "step": 1
+        },
+        {
+          "local_tokens": 128,
+          "loss": 9.086996078491211,
+          "lr": 7.8125e-06,
+          "measured": false,
+          "position": 256,
+          "preclip_norm": 4.3718791007995605,
+          "reset": false,
+          "seconds": 9.820764269679785,
+          "step": 2
+        },
+        {
+          "local_tokens": 128,
+          "loss": 9.022192001342773,
+          "lr": 1.171875e-05,
+          "measured": false,
+          "position": 384,
+          "preclip_norm": 4.669184684753418,
+          "reset": false,
+          "seconds": 8.372595950961113,
+          "step": 3
+        },
+        {
+          "local_tokens": 128,
+          "loss": 9.042652130126953,
+          "lr": 1.5625e-05,
+          "measured": false,
+          "position": 512,
+          "preclip_norm": 4.398512363433838,
+          "reset": false,
+          "seconds": 8.473417460918427,
+          "step": 4
+        },
+        {
+          "local_tokens": 128,
+          "loss": 9.00460433959961,
+          "lr": 1.953125e-05,
+          "measured": true,
+          "position": 128,
+          "preclip_norm": 5.581071376800537,
+          "reset": true,
+          "seconds": 8.172768220305443,
+          "step": 5
+        },
+        {
+          "local_tokens": 128,
+          "loss": 9.091883659362793,
+          "lr": 2.34375e-05,
+          "measured": true,
+          "position": 256,
+          "preclip_norm": 3.9418752193450928,
+          "reset": false,
+          "seconds": 8.782024465501308,
+          "step": 6
+        },
+        {
+          "local_tokens": 128,
+          "loss": 8.999967575073242,
+          "lr": 2.734375e-05,
+          "measured": true,
+          "position": 384,
+          "preclip_norm": 4.850338459014893,
+          "reset": false,
+          "seconds": 8.95692678913474,
+          "step": 7
+        },
+        {
+          "local_tokens": 128,
+          "loss": 9.039990425109863,
+          "lr": 3.125e-05,
+          "measured": true,
+          "position": 512,
+          "preclip_norm": 4.238990306854248,
+          "reset": false,
+          "seconds": 8.164615452289581,
+          "step": 8
+        }
+      ],
+      "window_end": 23502646.830801476,
+      "window_start": 23502612.738282666
+    },
+    {
+      "backend": "hccl",
+      "final_parameters_sha256": "460877bcf4343c1d6c180ac5482748ac0bdf1310fb4fd369311cd178c5538c8c",
+      "first_logits": {
+        "max_abs": 5.073845386505127e-06,
+        "relative_l2": 1.0444023844222011e-06,
+        "tensor_count": 1
+      },
+      "initial_parameters_sha256": "a8bc3f79407b572b2a74edad6845c635b89122a11458e46b111c9921a54dfe51",
+      "input_stream_sha256": "8d408bba7495a12ab3b841fdd9267d37ce4f6b5d76b1ec9338fd642ac6c1aa40",
+      "memory": {
+        "cpu_rss_peak_bytes": 2528210944,
+        "npu_allocated_bytes": 404165632,
+        "npu_device_memory_scope": "device-wide mem_get_info; sampled before this worker releases its model/cache",
+        "npu_free_memory_bytes": 58247389184,
+        "npu_memory_sample_unix": 1795916476.2091792,
+        "npu_peak_allocated_bytes": 6098008576,
+        "npu_peak_reserved_bytes": 6759120896,
+        "npu_reserved_bytes": 6759120896,
+        "npu_total_memory_bytes": 65796046848
+      },
+      "mode": "cooperative",
+      "physical_visibility": "4,9",
+      "rank": 1,
+      "steps": [
+        {
+          "local_tokens": 128,
+          "loss": 8.985861778259277,
+          "lr": 3.90625e-06,
+          "measured": false,
+          "position": 128,
+          "preclip_norm": 4.208955764770508,
+          "reset": true,
+          "seconds": 12.315140128135681,
+          "step": 1
+        },
+        {
+          "local_tokens": 128,
+          "loss": 9.054994583129883,
+          "lr": 7.8125e-06,
+          "measured": false,
+          "position": 256,
+          "preclip_norm": 4.3718791007995605,
+          "reset": false,
+          "seconds": 10.055558063089848,
+          "step": 2
+        },
+        {
+          "local_tokens": 128,
+          "loss": 9.08288288116455,
+          "lr": 1.171875e-05,
+          "measured": false,
+          "position": 384,
+          "preclip_norm": 4.669184684753418,
+          "reset": false,
+          "seconds": 8.456413630396128,
+          "step": 3
+        },
+        {
+          "local_tokens": 128,
+          "loss": 9.079318046569824,
+          "lr": 1.5625e-05,
+          "measured": false,
+          "position": 512,
+          "preclip_norm": 4.398512363433838,
+          "reset": false,
+          "seconds": 8.523808758705854,
+          "step": 4
+        },
+        {
+          "local_tokens": 128,
+          "loss": 9.066758155822754,
+          "lr": 1.953125e-05,
+          "measured": true,
+          "position": 128,
+          "preclip_norm": 5.581071376800537,
+          "reset": true,
+          "seconds": 8.238374784588814,
+          "step": 5
+        },
+        {
+          "local_tokens": 128,
+          "loss": 9.044553756713867,
+          "lr": 2.34375e-05,
+          "measured": true,
+          "position": 256,
+          "preclip_norm": 3.9418752193450928,
+          "reset": false,
+          "seconds": 8.690907765179873,
+          "step": 6
+        },
+        {
+          "local_tokens": 128,
+          "loss": 9.063310623168945,
+          "lr": 2.734375e-05,
+          "measured": true,
+          "position": 384,
+          "preclip_norm": 4.850338459014893,
+          "reset": false,
+          "seconds": 8.965667475014925,
+          "step": 7
+        },
+        {
+          "local_tokens": 128,
+          "loss": 8.94115161895752,
+          "lr": 3.125e-05,
+          "measured": true,
+          "position": 512,
+          "preclip_norm": 4.238990306854248,
+          "reset": false,
+          "seconds": 8.232482645660639,
+          "step": 8
+        }
+      ],
+      "window_end": 23502646.88502391,
+      "window_start": 23502612.738287397
+    }
+  ],
+  "schema": "tide-r3-local-data-parallel-measurement/v1",
+  "source_and_inputs": {
+    "base_source_entries_sha256_checked": 83,
+    "benchmark_sha256": "e6a2ecb8251424be9e82ece8d3da50d72fe74d684cf60f4068ddecd73eb4cafe",
+    "dataset_id": "75ff51599c4980c865391d5267e852681f38188d7010fa43bbd8b8d324f0e2ff",
+    "indexed_data_entries_sha256_checked": 12,
+    "plan_sha256": "8068368739b43769f2f36a41bef96b73e5b4357681e1b26a001988d97f2bd661",
+    "publication_change": "Added output-directory checks and exclusive creation of the reference. The measured training loop, gradient synchronization and timing boundaries use the frozen benchmark.",
+    "published_benchmark_sha256": "d49108f70f62e44d9dd135968ee0f8fb2ce1a9860c773bcb96670dad37e12ad3",
+    "task_sha256": "534a8f502dc82dfda96634c164f7ccd4e398d536f33039bb672594b95a75e2d0"
+  },
+  "source_base": "fb82cd0676f05e2aed1ae54d38aa2c6d3b1f3a70ac3cc508f56f1108641efebb",
+  "status": "bounded local performance measurement completed",
+  "task_id": "multiscale_timed-d256-x-mixed9-c39d1fad91-b-2026112011",
+  "trial": "r3-data-parallel-20261129-0Ok6hN"
+}
