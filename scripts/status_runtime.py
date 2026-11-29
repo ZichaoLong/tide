@@ -57,7 +57,7 @@ def observe_cloud(root):
                       budget_blockers=snapshot["budget_blockers"], errors=snapshot["errors"])
         for field in ("selected_controls", "initial_known_tasks", "original_signals", "native_ready_tasks", "pending_candidates",
                       "preparation_budget", "allocation_handoffs", "drained", "finished", "local_cpu", "local_first_updates",
-                      "b_formal"):
+                      "b_formal", "evaluation_budget"):
             if field in snapshot:
                 result[field] = snapshot[field]
         phases = "、".join(n["secondary_phase"] or n["phase"] or "未知" for n in result["records"])

@@ -22,8 +22,9 @@ import tide_local_cpu as local_cpu
 
 from tide_cloud_allocation import BOARDS, MAFLOW, PREFIX, PROJECT, REPO, Store, registered_jobs, target_context, wire
 from tide_cloud_evidence import handoff_measurements, preparation_budget, snapshot_campaign
-from tide_cloud_dispatch import (CANARIES, descriptor, known_objects, object_key, objects_needed, priority,
-                                 publish_claim_files, reserve_claim, stage_objects, starting_budget)
+from tide_cloud_dispatch import (CANARIES, descriptor, evaluation_budget_summary, known_objects, object_key,
+                                 objects_needed, priority, publish_claim_files, reopen_b_evaluation_blocks,
+                                 reserve_claim, split_evaluation_budget, stage_objects, starting_budget)
 from tide_cloud_results import archive_outputs, canary, ingest
 from tide_portable import read, require, sha, write
 from ma_jobs import status_ref, stop_ref
@@ -305,6 +306,8 @@ class Controller:
         binding = sha(area / "payload/production.json")
         require(self.state["project"] == PROJECT and self.state.setdefault("production_sha256", binding) == binding,
                 "restored authority state belongs to a different campaign")
+        if split_evaluation_budget(self.state, self.east):
+            write(state, self.state)
         self.initial = read(area / "initial-tasks.json")
         self.hot = read(area.parent / "storage/hot.json")["objects"]
         # A late parent may occupy an OMS wait for an hour. Keep result archiving
@@ -529,6 +532,7 @@ class Controller:
             row = normalized(t)
             rows.setdefault(row["fingerprint"], row)
         rows.update(self.state["retries"])
+        reopen_b_evaluation_blocks(self.state["blocked"], rows)
         self.reconcile_staging_errors(rows, nodes)
         if len(self.state["canaries"]) < len(CANARIES):
             rows = {k:r for k,r in rows.items() if r.get("legacy_id") in CANARIES}
@@ -1059,6 +1063,7 @@ class Controller:
                     "nodes": nodes, "physical_budget": resources, "counts":dict(counts), "canaries":self.state["canaries"],
                     "pending_candidates":len(rows), "initial_known_tasks":len(self.initial),
                     "native_ready_tasks":len(self.dag["tasks"]), "original_signals":sum(bool(r["resume"]) for r in self.initial), "gate_blockers": self.dag["blocked"], "budget_blockers":self.state["blocked"],
+                    "evaluation_budget": evaluation_budget_summary(self.state["budget"]),
                     "preparation_budget":prep, "allocation_handoffs":handoffs,
                     "errors":self.state.get("errors",{}), "drained":self.state["drained"]}
         if self.local_policy:

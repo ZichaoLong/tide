@@ -189,6 +189,111 @@ def test_east_claim_and_regional_retry_spend_one_reservation(tmp_path):
     assert "other-node/inputs/authority/a1.json" not in region.objects
 
 
+def test_split_restored_b_claims_without_refunding_a_or_counting_carried_credit(tmp_path):
+    from copy import deepcopy
+    from tide_cloud_dispatch import reopen_b_evaluation_blocks, split_evaluation_budget
+
+    path = tmp_path / "formal.json"
+    task = {"id":"model-b-seed", "phase":"b", "evaluation_budget_key":"model", "target_tokens":12*2**20}
+    write(path, task)
+    fp = sha(path)
+    row = {"id":task["id"], "fingerprint":fp, "phase":"b", "path":str(path)}
+    claims = {str(i):{"attempt":str(i), "row":{**row, "reserved_evaluation_tokens":credit}, "fingerprint":fp, "task":task["id"],
+                      "reserved_evaluation_tokens":extra, "status":status}
+              for i,(credit,extra,status) in enumerate([(0,213024,"interrupted"),(213024,32,"dispatched")])}
+    state = {"attempts":claims, "budget":{"evaluation":{"model":854496+213056, "other":17}}}
+    invalid = deepcopy(state)
+    invalid["budget"]["evaluation"]["model"] = 213055
+    with pytest.raises(ValueError, match="combined ledger"):
+        split_evaluation_budget(invalid, None)
+    assert "b_evaluation" not in invalid["budget"] and invalid["budget"]["evaluation"]["model"] == 213055
+    from unittest.mock import Mock
+    remote = Mock()
+    remote.get_bytes.return_value = path.read_bytes()
+    path.unlink()
+    assert split_evaluation_budget(state, remote) and not split_evaluation_budget(state, remote)
+    assert remote.get_bytes.call_count == 2
+    write(path, task)
+    assert state["budget"]["evaluation"] == {"model":854496, "other":17}
+    assert state["budget"]["b_evaluation"][task["id"]] == {
+        "fingerprint":fp, "phase":"b", "planned_tokens":213024, "reserved_tokens":213056}
+    assert state["attempts"] == claims
+
+    rows = {fp:row, "real-a":{"phase":"a3"}, "new-limit":row, "prep":row}
+    blocked = {fp:"evaluation_token_limit:model", "real-a":"evaluation_token_limit:model",
+               "new-limit":"evaluation_token_limit:b/model-b-seed", "prep":"preparation_token_limit"}
+    reopen_b_evaluation_blocks(blocked, rows)
+    assert set(blocked) == {"real-a","new-limit","prep"}
+
+
+def test_b_claims_charge_frozen_schedules_separately_and_only_retry_verified_work(tmp_path):
+    from copy import deepcopy
+    from pilotlab.runtime_migration3 import evaluation_plan
+    from tide_cloud_dispatch import evaluation_budget_summary, reserve_claim
+
+    class East:
+        def __init__(self):
+            self.data = {}
+
+        def put_bytes(self, key, value):
+            if key in self.data:
+                raise FileExistsError(key)
+            self.data[key] = value
+
+        def get_bytes(self, key):
+            return self.data[key]
+
+    east = East()
+    state = {"budget":{"evaluation":{"model":1048576}, "preparation":0, "preparation_prior":{},
+                       "preparation_limit":0}, "attempts":{}, "retries":{}}
+    old = deepcopy(state)
+
+    def submit(task, attempt, *, authority=state, credit=0, history=(), retry=False):
+        path = tmp_path / (task["id"] + ".json")
+        write(path, task)
+        fp = sha(path)
+        row = {"id":task["id"], "phase":task["phase"], "path":str(path), "backend":"npu", "fingerprint":fp,
+               "reserved_evaluation_tokens":credit}
+        if retry:
+            authority["retries"][fp] = row
+        plan = {"evaluation":evaluation_plan(task, history, credit), "reserved_evaluation_tokens":credit}
+        d = {"attempt":attempt, "job":"node", "fingerprint":fp}
+        return reserve_claim(tmp_path, east, authority, row, d, plan)
+
+    formal = {"id":"model-b-seed", "phase":"b", "evaluation_budget_key":"model", "evaluation_token_limit":1048576,
+              "target_tokens":12*2**20, "eval_interval_tokens":2**20, "eval_tokens":16384}
+    first = submit(formal, "first")
+    assert submit(formal, "first") is first
+    # East has the claim, but the restored client has the ledger from before dispatch.
+    assert submit(formal, "first", authority=old) == first
+    assert old["budget"] == state["budget"]
+    first["status"] = "not_started"
+    moved = submit(formal, "second", credit=213024, retry=True)
+    assert moved["reserved_evaluation_tokens"] == 0
+    moved["status"] = "interrupted"
+    # The worker scored 100 initial tokens before it could train or finish the observation.
+    history = [{"training":{"from_tokens":0}, "checkpoint":{"tokens":0}, "evaluation":{"tokens":100}}]
+    state["retries"].clear()
+    with pytest.raises(ValueError, match="evaluation_token_limit:b/"):
+        submit(formal, "resume", credit=213024, history=history)
+    resumed = submit(formal, "resume", credit=213024, history=history, retry=True)
+    assert resumed["reserved_evaluation_tokens"] == 132
+    with pytest.raises(ValueError, match="different frozen task bytes"):
+        submit({**formal, "eval_tokens":32768}, "changed")
+    repeat = {**formal, "phase":"b_repeat", "id":"model-b_repeat-seed2", "eval_tokens":8192,
+              "evaluation_budget_key":"model-repeat-seed2", "evaluation_token_limit":262144}
+    assert submit(repeat, "repeat")["reserved_evaluation_tokens"] == 106528
+    for parent in (formal, repeat):
+        confirm = {**parent, "phase":"b_confirmation", "id":parent["id"]+"-confirmation",
+                   "evaluation_start_tokens":12*2**20, "eval_tokens":256, "allow_confirmation":True,
+                   "confirmation_tokens":131072}
+        assert submit(confirm, confirm["id"])["reserved_evaluation_tokens"] == 131616
+    report = evaluation_budget_summary(state["budget"])
+    assert report["stage_a_reserved_tokens"] == 1048576
+    assert report["stage_b"]["b"] == {"tasks":1, "reserved_tokens":213156, "retry_overhead_tokens":132}
+    assert report["stage_b"]["b_confirmation"]["reserved_tokens"] == 2*131616
+
+
 def test_preparation_cloud_hours_merge_two_chips_on_one_physical_board(tmp_path, monkeypatch):
     if not shutil.which("maflow") and not (Path.home() / ".local/bin/maflow").is_file():
         pytest.skip("maflow account client")

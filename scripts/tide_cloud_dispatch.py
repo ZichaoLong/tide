@@ -17,8 +17,10 @@ from tide_cloud_inputs import data_files, digest, make_base, reference_file
 from tide_portable import read, require, sha, write
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pilotlab.runtime_migration3 import LOCAL_CPU, build_runtime_plan
+from pilotlab.scheduler3 import evaluation_bound
 
 CANARIES = (2237, 2907)
+B_PHASES = ("b", "b_repeat", "b_confirmation")
 
 
 def starting_budget():
@@ -41,8 +43,94 @@ def starting_budget():
     claims = budget.get("preparation_token_reservations", {})
     preparation = sum(v["reserved_tokens"] for v in claims.values()) + sum(
         row.get("preparation_reserved_tokens", 0) for key, row in budget["segments"].items() if key not in claims)
-    return {"evaluation": used, "preparation": preparation, "preparation_prior": original_preparation,
+    return {"evaluation": used, "b_evaluation": {}, "preparation": preparation, "preparation_prior": original_preparation,
             "preparation_limit": budget["preparation_max_processed_tokens"]}
+
+
+def b_reservation(accounts, task, fingerprint, extra):
+    previous = accounts.get(task["id"])
+    require(previous is None or previous["fingerprint"] == fingerprint,
+            "B evaluation reservation belongs to different frozen task bytes")
+    require(type(extra) is int and extra >= 0, "invalid B evaluation reservation")
+    return {"fingerprint": fingerprint, "phase": task["phase"], "planned_tokens": evaluation_bound(task),
+            "reserved_tokens": (previous["reserved_tokens"] if previous else 0) + extra}
+
+
+def split_evaluation_budget(state, east):
+    """Move only each historic B claim's incremental charge, once, on restored authorities."""
+    budget = state["budget"]
+    if "b_evaluation" in budget:
+        return False
+    stage_a, stage_b = dict(budget["evaluation"]), {}
+    for claim in state["attempts"].values():
+        row = claim["row"]
+        if row["phase"] not in B_PHASES:
+            continue
+        try:
+            body = Path(row["path"]).read_bytes()
+        except FileNotFoundError:
+            body = east.get_bytes(PREFIX + "/attempts/" + claim["attempt"] + "/task.json")
+        task = json.loads(body)
+        fp = claim["fingerprint"]
+        require(hashlib.sha256(body).hexdigest() == fp and row["phase"] == task["phase"]
+                and claim["task"] == task["id"], "historical B claim differs from its frozen task")
+        key, extra = task["evaluation_budget_key"], claim["reserved_evaluation_tokens"]
+        stage_b[task["id"]] = b_reservation(stage_b, task, fp, extra)
+        require(stage_a.get(key, 0) >= extra, "historical B reservation exceeds the combined ledger")
+        stage_a[key] = stage_a.get(key, 0) - extra
+    budget.update(evaluation=stage_a, b_evaluation=stage_b)
+    return True
+
+
+def reopen_b_evaluation_blocks(blocked, rows):
+    for fp, reason in list(blocked.items()):
+        row = rows.get(fp)
+        if row and row["phase"] in B_PHASES and reason.startswith("evaluation_token_limit:"):
+            task = read(row["path"])
+            if reason == "evaluation_token_limit:" + task["evaluation_budget_key"]:
+                del blocked[fp]
+
+
+def evaluation_booking(state, row, task, fp, plan):
+    """Calculate the new ledger entry. The canonical claim commits it below."""
+    budget = state["budget"]
+    evaluation = plan["evaluation"]
+    extra = evaluation["additional_reservation"]
+    if task["phase"] in B_PHASES:
+        accounts = budget["b_evaluation"]
+        key = task["id"]
+        entry = b_reservation(accounts, task, fp, extra)
+        booked = entry["reserved_tokens"] - extra
+        credit = plan["reserved_evaluation_tokens"]
+        require(credit == row.get("reserved_evaluation_tokens", 0) and 0 <= credit <= booked,
+                "B retry credit does not match its recorded reservation")
+        limit = entry["planned_tokens"]
+        reason = f"evaluation_token_limit:{task['phase']}/{key}"
+        if not 0 <= extra <= evaluation["future_upper_bound"] <= limit:
+            raise ValueError(reason)
+        if extra and entry["reserved_tokens"] > limit:
+            # Only the reconciled history and unused credit authorize replay.
+            # The next node, priority and other placement details may change.
+            retry = state.get("retries", {}).get(fp)
+            if retry is None or any(row.get(k) != retry.get(k) for k in ("prior_results", "resume", "reserved_evaluation_tokens")):
+                raise ValueError(reason)
+        return accounts, key, entry
+    accounts = budget["evaluation"]
+    key = task["evaluation_budget_key"]
+    total = accounts.get(key, 0) + extra
+    if total > task["evaluation_token_limit"]:
+        raise ValueError("evaluation_token_limit:" + key)
+    return accounts, key, total
+
+
+def evaluation_budget_summary(budget):
+    groups = {phase: {"tasks": 0, "reserved_tokens": 0, "retry_overhead_tokens": 0} for phase in B_PHASES}
+    for entry in budget["b_evaluation"].values():
+        group = groups[entry["phase"]]
+        group["tasks"] += 1
+        group["reserved_tokens"] += entry["reserved_tokens"]
+        group["retry_overhead_tokens"] += max(0, entry["reserved_tokens"] - entry["planned_tokens"])
+    return {"stage_a_reserved_tokens": sum(budget["evaluation"].values()), "stage_b": groups}
 
 
 def priority(row):
@@ -225,11 +313,12 @@ def stage_objects(area, region, job_prefix, objects, job, verified):
 
 def reserve_claim(area, east, state, row, d, plan, *, transport=None):
     """Commit the node, route and budget before making this attempt available to a queue."""
+    split_evaluation_budget(state, east)
     attempt, fp = d["attempt"], d["fingerprint"]
     h = hashlib.sha256(wire(d)).hexdigest()
     task = read(row["path"])
-    evaluation_key = task.get("evaluation_budget_key")
-    extra = plan["evaluation"]["additional_reservation"] if evaluation_key else 0
+    book_evaluation = task["phase"] in B_PHASES or bool(task.get("evaluation_budget_key"))
+    extra = plan["evaluation"]["additional_reservation"] if book_evaluation else 0
     prep_charge = 0
     if (task["phase"] == "preflight" and not row.get("prior_results") and not row.get("preparation_already_reserved")
             and task["id"] not in state["budget"]["preparation_prior"]):
@@ -238,8 +327,8 @@ def reserve_claim(area, east, state, row, d, plan, *, transport=None):
     if claim is None:
         require(not any(x["fingerprint"] == fp and x["status"] in {"claimed", "awaiting_submission", "dispatched", "accepted"}
                         for x in state["attempts"].values()), "already claimed or accepted fingerprint")
-        if evaluation_key and state["budget"]["evaluation"].get(evaluation_key, 0) + extra > task["evaluation_token_limit"]:
-            raise ValueError("evaluation_token_limit:" + evaluation_key)
+        if book_evaluation:
+            accounts, key_to_charge, booked = evaluation_booking(state, row, task, fp, plan)
         if state["budget"]["preparation"] + prep_charge > state["budget"]["preparation_limit"]:
             raise ValueError("preparation_token_limit")
         claim = {"task": row["id"], "fingerprint": fp, "job": d["job"], "attempt": attempt,
@@ -257,8 +346,8 @@ def reserve_claim(area, east, state, row, d, plan, *, transport=None):
                     and winner["attempt"] == attempt and winner["reserved_evaluation_tokens"] == extra
                     and winner["reserved_preparation_tokens"] == prep_charge, "incompatible canonical attempt")
             claim = winner
-        if evaluation_key:
-            state["budget"]["evaluation"][evaluation_key] = state["budget"]["evaluation"].get(evaluation_key, 0) + extra
+        if book_evaluation:
+            accounts[key_to_charge] = booked
         state["budget"]["preparation"] += prep_charge
         state["attempts"][attempt] = claim
         write(area / "state.json", state)
