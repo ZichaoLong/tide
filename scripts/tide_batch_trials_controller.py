@@ -118,6 +118,12 @@ class Study:
         require(self.state.setdefault('plan_sha256',digest)==digest
                 and all(self.state['jobs'][k]==job for k,job in self.config['jobs'].items()),
                 'study or initial platform allocation differs from the recorded claims')
+        for label, spec in self.config.get('project_slots', {}).items():
+            require(label not in self.config['jobs'] and spec.get('project') is True
+                    and spec['keys'] and len(set(spec['keys'])) == len(spec['keys'])
+                    and all(self.plan['native'][k]['kind'] == 'quality' for k in spec['keys'])
+                    and spec == self.state['jobs'].setdefault(label, spec),
+                    'borrowed allocation or authorized quality cases differ')
 
     def formal_reference(self, family):
         """Reuse a slow, already allocated original at its matching final seed and exposure."""
@@ -165,6 +171,16 @@ class Study:
             node.update(accepting=bool(q.get('accepting')),queue_state=q.get('state'),
                         queue_counts=dict(Counter(t['state'] for t in tasks)))
             node['tasks']={v['key']:v['state'] for v in tasks if v.get('key')}
+            if spec.get('project'):
+                require(q['mode']=='project' and q['job_id']==spec['id'] and q['name']==spec['name']
+                        and q['runtime']['sha256']==spec['runq_sha256'], 'unexpected project runq')
+                workers=(q.get('queue') or {}).get('workers', [])
+                idle=sum(1 for w in workers if w['state']=='serving' and not w.get('sample_error')
+                         for card in w['cards'].values() if card.get('process_table_observed')
+                         for chip in card['chips'].values() if chip['health']=='OK' and not chip['processes']
+                         and chip['total']-chip['used']>=spec['hbm_mib']*2**20)
+                node.update(accepting=q['state']=='serving', idle_chips=idle,
+                            deadline=min(q['deadline'], spec['until']))
         return label,node
 
     def collect(self,nodes):
@@ -283,6 +299,22 @@ class Study:
 
     def submit(self,key,claim):
         spec=self.state['jobs'][claim['label']]
+        if spec.get('project'):
+            payload=dict(key=key, study=self.plan['study'], release=self.config['native_release'],
+                         plan_sha256=self.state['plan_sha256'], task_sha256=self.plan['native'][key]['sha256'],
+                         script_sha256=sha(self.area/self.config['plan_directory']/'tide_batch_trial.py'),
+                         job=spec['name'], job_id=spec['id'], runq_sha256=spec['runq_sha256'],
+                         seconds=claim['seconds'], deadline=claim['deadline'], hbm_mib=spec['hbm_mib'])
+            program=Path(__file__).with_name('tide_batch_project_submit.py').read_text()
+            response=cli('exec','--json','--node','0','guiyang/'+spec['id'],'--','python3','-I','-B','-c',
+                         program,json.dumps(payload))
+            require(response['job_id']==spec['id'] and response.get('node')==0 and response['exit_code']==0,
+                    'project queue submission failed: '+str(response.get('stderr',''))[-400:])
+            receipt=json.loads(response['stdout'])
+            require(receipt['key']==self.plan['study']+'-'+key and receipt['worker']==0, 'wrong project queue receipt')
+            claim['receipt']=receipt
+            self.persist()
+            return
         args=['queue','submit','--json','--key',self.plan['study']+'-'+key,'--backend','npu','--threads','4','--ram-mib','65536',
               '--hbm-mib','53248','--estimated-seconds',claim['seconds'],'--env','OMP_NUM_THREADS=4',
               '--env','MKL_NUM_THREADS=4','--env','OPENBLAS_NUM_THREADS=1','--env','PYTHONDONTWRITEBYTECODE=1',
@@ -342,7 +374,7 @@ class Study:
         # Unused time from finished pilot jobs can fund one early small wave
         # and one final wave. Outstanding leases still reserve their full cost.
         jobs = self.state['jobs']
-        initial = {k:j for k,j in jobs.items() if k not in self.state['validations']}
+        initial = {k:j for k,j in jobs.items() if k not in self.state['validations'] and not j.get('project')}
         if not all(k in nodes for k in initial):
             return
         finished = {k for k in initial if nodes[k]['phase'] in TERMINAL}
@@ -374,6 +406,24 @@ class Study:
         jobs[label] = dict(id=result['id'],name=name,chips=2,seconds=lease,pool_id=jobs['484']['pool_id'])
         self.persist()
 
+    def dispatch_project(self,label,node,choices):
+        spec=self.state['jobs'][label]
+        available=node['idle_chips']
+        estimates=dict(choices)
+        for key in spec['keys']:
+            claim=self.state['claims'].get(key)
+            if claim:
+                if claim['label']==label and not claim.get('receipt') and key not in self.state['results']:
+                    self.submit(key,claim)
+                    available-=1
+                elif claim['label']==label and key not in self.state['results'] and node['tasks'].get(
+                        self.plan['study']+'-'+key)!='running':
+                    available-=1
+            elif available>0 and key in estimates and time.time()+estimates[key]+100<node['deadline']:
+                self.claim(key,label,estimates[key],node)
+                self.submit(key,self.state['claims'][key])
+                available-=1
+
     def tick(self):
         with ThreadPoolExecutor(max_workers=6) as pool:
             futures={label:pool.submit(self.observe,(label,spec)) for label,spec in self.state['jobs'].items()}
@@ -387,9 +437,12 @@ class Study:
         self.collect(nodes)
         choices,ready=self.candidates()
         reference_pending=self.validations(ready)
+        for label,node in nodes.items():
+            if self.state['jobs'][label].get('project') and node.get('accepting'):
+                self.dispatch_project(label,node,choices)
         self.recover_unplaced_pairs(nodes,choices)
         for label,node in nodes.items():
-            if not node.get('accepting') or label in self.state['closing']:
+            if self.state['jobs'][label].get('project') or not node.get('accepting') or label in self.state['closing']:
                 continue
             for key,c in self.state['claims'].items():
                 if c['label']==label and not c.get('receipt') and key not in self.state['results']:
@@ -445,7 +498,7 @@ class Study:
                               for k,e in self.state.get('gang',{}).get('cases',{}).items()}
         write(self.area/'status.json',report)
         self.east.put_bytes(self.prefix+'/status.json',(self.area/'status.json').read_bytes(),overwrite=True)
-        terminal=len(nodes)==len(self.state['jobs']) and all(n['phase'] in TERMINAL for n in nodes.values())
+        terminal=all(nodes.get(k,{}).get('phase') in TERMINAL for k,j in self.state['jobs'].items() if not j.get('project'))
         settled=all(k in self.state['results'] for k in self.state['claims'])
         return terminal and settled and archives_ready and not reference_pending
 

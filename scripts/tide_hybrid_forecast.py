@@ -144,7 +144,8 @@ def report(area):
     claims = state["attempts"]
     locations, windows, sharing, errors = {}, {}, {}, {}
     sample = status["local_cpu"]
-    local = {r["job_key"]:claims[r["job_key"]]["task"] for r in sample["jobs"] if r["state"] == "running"}
+    local = {r["job_key"]:claims[r["job_key"]]["task"] for r in sample["jobs"]
+             if r["state"] == "running" and r.get("job_key") in claims}
     windows.update(sample_files(area/"local-work/attempts", local))
     for name, node in status["nodes"].items():
         if not node["ready"]:
@@ -159,7 +160,7 @@ def report(area):
             previous = area/"cpu-handoff"/(name+"-before.json")
             before = read(previous) if previous.exists() else {}
             cutoffs = {r["key"]:before["at"] for r in before.get("npu",[])}
-            observed = sample_cloud(node, {j["key"]:claims[j["key"]]["task"] for j in running}, cutoffs)
+            observed = sample_cloud(node, {j["key"]:claims[j["key"]]["task"] for j in running if j["key"] in claims}, cutoffs)
             for key, window in observed.items():
                 for period in (window, window.get("before_handoff")):
                     if period:

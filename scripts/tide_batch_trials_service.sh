@@ -11,7 +11,7 @@ mkdir -p "$area/releases"
 if [[ ! -d $release ]]; then
     stage=$(mktemp -d "$area/releases/new-XXXXXXXX")
     trap 'rm -rf -- "$stage"' EXIT
-    git -C "$repo" archive "$revision" scripts/tide_batch_trials_controller.py scripts/tide_portable.py | tar -x -C "$stage"
+    git -C "$repo" archive "$revision" scripts/tide_batch_trials_controller.py scripts/tide_batch_project_submit.py scripts/tide_portable.py | tar -x -C "$stage"
     mv -T "$stage" "$release"
     trap - EXIT
 fi

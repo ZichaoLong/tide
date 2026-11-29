@@ -117,6 +117,27 @@ def test_unused_pilot_time_can_fund_only_one_bounded_small_job(tmp_path, monkeyp
     assert len(opens) == 1 and controller.state["jobs"]["topup"]["seconds"] <= 600
 
 
+def test_borrow_only_named_arms_once_on_idle_chips(monkeypatch):
+    controller = study.Study.__new__(study.Study)
+    controller.state = dict(jobs={"borrowed":dict(keys=["a","b","c","d"])}, results={},
+                            claims={"a":dict(label="dedicated", receipt=True)})
+    controller.plan = dict(study="study", native={k:dict(kind="quality") for k in "abcd"})
+    monkeypatch.setattr(controller, "persist", lambda: None)
+    submissions = []
+    def submit(key, claim):
+        submissions.append(key)
+        claim["receipt"] = True
+    monkeypatch.setattr(controller,"submit",submit)
+    node = dict(idle_chips=2, deadline=study.time.time()+1000, tasks={})
+    choices=[(k,400) for k in "abcde"]
+    controller.dispatch_project("borrowed",node,choices)
+    controller.dispatch_project("borrowed",node,choices)
+    assert submissions == ["b","c"]
+    node.update(idle_chips=1,tasks={"study-b":"running","study-c":"running"})
+    controller.dispatch_project("borrowed",node,choices)
+    assert submissions == ["b","c","d"]
+
+
 def test_early_wave_charges_outstanding_leases_in_full(monkeypatch):
     controller = study.Study.__new__(study.Study)
     controller.config = dict(full_name="tide-test-fullpair", initial_cloud_chip_hours=4)
