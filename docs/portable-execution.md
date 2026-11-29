@@ -68,7 +68,17 @@ done
 
 单芯片候选先与 batch 2 按两个种子各训练 1 Mi token，每个终点评估相同的 16,384 个 selection token。两种子的候选 NLL 增量均不超过 0.02 nat/token，且各自达到 48.545 token/s，才提交一份 12 Mi token 的验证。两种子差值均在 0.08 内的边界结果可在相同 batch 和种子的断点继续到 2 Mi。12 Mi 使用原正式种子 2026112011，从初始化开始。较慢的对照可复用本批次已授权的对应 B-formal 全程结果。首个全长比较通过后，另一主体也通过自身双种子短程比较时，自动提交该主体的大 batch 新轨迹并与其原 B-formal 对照。每条实验轨迹有独立身份。[判据和派发](../scripts/tide_batch_trials_controller.py)
 
-本机试验控制目录是 `.local/r3-fragment-20261129`。权威归档位于 `east:/tide-learning-lab/production/r3-20261128/batch-trials/20261129-fragments/`。其中 `inputs/manifest.json` 绑定计划、启动器、轻量发行包和本机数值结果，`r3-frag-20261129-dev2/dispatch-state.json` 保存认领、提交和回执。在另一客户端接手时先停旧的试验客户端，恢复 `inputs/controller-plan.json` 和 `inputs/native-prepared-v2/study.json` 到这个控制目录，按本机位置填写计划的 `production_control`。运行 `bash scripts/tide_batch_trials_service.sh .local/r3-fragment-20261129` 即可从华东账本接续。正式作业仍由自己的 runq 调度。[试验服务入口](../scripts/tide_batch_trials_service.sh)
+本机试验控制目录是 `.local/r3-fragment-20261129`。权威归档位于 `east:/tide-learning-lab/production/r3-20261128/batch-trials/20261129-fragments/`。其中 `inputs/manifest.json` 绑定计划、启动器、轻量发行包和本机数值结果，`r3-frag-20261129-dev2/dispatch-state.json` 保存认领、提交和回执。在另一客户端接手时先停旧的试验客户端，将 `inputs/controller-plan-with-project.json` 恢复为这个控制目录的 `controller-plan.json`，并恢复 `inputs/native-prepared-v2/study.json` 与同目录的 `tide_batch_trial.py`，按本机位置填写计划的 `production_control`。运行 `bash scripts/tide_batch_trials_service.sh .local/r3-fragment-20261129` 即可从华东账本接续。正式作业仍由自己的 runq 调度。[试验服务入口](../scripts/tide_batch_trials_service.sh)
+
+### 正式任务迁移与 72 小时试验
+
+每条 B-formal 有 12 Mi 个训练 token。从零起步要在 72 小时内达到终点，端到端平均至少要有 48.55 token/s。从检查点接续时按剩余 token 计算，并计入验证、保存和等待。旧作业的 runq 编号只在该作业内有效，迁移前后用正式任务的 SHA-256 和前序检查点核对身份。[实测与样本口径](evidence/pilot-r3-72h-options-20261129.json)
+
+`tide_cpu_handoff.py --control 控制目录 --relocate-to 目标作业 --hbm-mib 预约 --attempt 原尝试键` 可重复指定尝试。命令核对目的作业的空闲芯片，把意图写入华东，向指定的训练 worker 请求保存。原生控制器验收检查点、原配方和累计训练进度后，创建同一正式任务的下一次尝试。贵阳新增 CPU 派发使用 `control/fresh-cloud-cpu.json` 中列出的正式任务与平台作业 ID，原 CPU 接续任务继续使用既有认领。[定点迁移](../scripts/tide_cpu_handoff.py) · [正式队列与 CPU 分配](../scripts/tide_cloud_controller.py)
+
+`runtime.batch_trials` 提供贵阳 1 Mi、2 Mi 和 12 Mi 判定。借用正式节点的四个 1 Mi 候选与两个小作业上的四个基线共享试验账本。借用范围按作业 ID、实验键、空闲芯片和截止时间绑定。正式节点由正式控制器结束。另查 `python scripts/status.py --json` 的 `runtime.time_to_completion_trials`，读取本机 388、475 的逐种子逐 rank 端点及 253、415 的原生 worker 对照。此处的 8 Ki 和 32 Ki 结果用于筛选形状。每个 DDP 端点核对各 rank 的权重摘要，比较两种配方时还核对初始化、学习率日程及训练窗口多重集。共享芯片上的并发 HCCL 作业使用独立的 `HCCL_NPU_SOCKET_PORT_RANGE`，根信息服务使用独立的 `HCCL_HOST_SOCKET_PORT_RANGE`。本次本机证据归档在华东 `time-to-completion/20261129/{initial,final}.json`，相对于本批次前缀。[本机对照读取](../scripts/tide_72h_pilots.py)
+
+253 的两个 1 Mi NPU 验证沿用正式模型的 batch 2、12 Mi 学习率日程和两个已有 A2 种子。原 A2 的任务、结果与初始化摘要已归档为 CPU 参考。本机 runq 283、284 完成后，各自向华东 `time-to-completion/20261129/backend-253/` 发布结果、检查点和配对回执；`runtime.time_to_completion_trials.backend_1mi` 给出逐种子差值。正式作业中后续三项迁移的限时分配表在 `control/checkpoint-wave-20261129.json`，本机进度在 `.local/modelarts-r3/control/relocations/wave-status.json`。[有限迁移队列](../scripts/tide_checkpoint_wave.py)
 
 ### 从 A 逐主体进入 B
 

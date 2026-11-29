@@ -4,7 +4,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import tide_batch_trial as trial
 import tide_batch_trials_controller as study
-from tide_72h_pilots import paired
+from tide_72h_pilots import backend_pair, paired
 from tide_portable import sha, write
 
 
@@ -15,6 +15,23 @@ def test_local_comparison_needs_the_same_training_windows_parent_and_selection()
     assert abs(paired(ref,{**ref,'nll':8.41})['delta_nll']-.01)<1e-12
     for k in ('parent','tokens','selection_tokens','train_window_multiset','seed','initialization','schedule_tokens'):
         assert paired(ref,{**ref,k:None})=={'state':'incomparable','field':k}
+
+
+def test_backend_comparison_waits_for_the_matched_cpu_exposure(tmp_path):
+    evaluation=dict(split='selection',tokens=16384,status='completed',nll=5.)
+    ref=dict(training_tokens=study.MI,selection=evaluation,initialization='same')
+    write(tmp_path/'plan.json',dict(target=study.MI,tasks={'arm':dict(fingerprint='task',seed=1,reference=ref)}))
+    assert backend_pair(tmp_path)['arm']['state']=='awaiting_endpoint'
+    out=tmp_path/'outputs/arm'
+    write(out/'project-verdict.json',dict(status='completed',fingerprint='task'))
+    result=dict(task_sha256='task',training=dict(tokens=study.MI,tokens_per_second=60),
+                validation_final={**evaluation,'nll':5.01},initialization=dict(parameter_sha256='same'),
+                health=dict(eligible=True),recovery=dict(checkpoint_load=dict(status='exact')),wall_seconds=20000)
+    write(out/'result.json',result)
+    assert abs(backend_pair(tmp_path)['arm']['delta_nll']-.01)<1e-12
+    result['training']['tokens']-=256
+    write(out/'result.json',result)
+    assert backend_pair(tmp_path)['arm']['state']=='invalid_endpoint'
 
 
 def endpoint(nll, rate, seed, tokens=study.MI):

@@ -74,6 +74,32 @@ def quality_pairs(plan,endpoints):
     return pairs
 
 
+def backend_pair(directory):
+    plan=read(directory/'plan.json')
+    pairs={}
+    for k,case in plan['tasks'].items():
+        out=directory/'outputs'/k
+        reference=case['reference']
+        if not (out/'project-verdict.json').is_file():
+            heartbeat=read(out/'heartbeat.json') if (out/'heartbeat.json').is_file() else {}
+            pairs[k]=dict(state='awaiting_endpoint',training_tokens=heartbeat.get('tokens',0))
+            continue
+        verdict=read(out/'project-verdict.json')
+        r=read(out/'result.json')
+        require(verdict['fingerprint']==r['task_sha256']==case['fingerprint'], 'wrong NPU backend endpoint')
+        valid=(verdict['status']=='completed' and r['training']['tokens']==reference['training_tokens']==plan['target']
+               and r['validation_final']['split']==reference['selection']['split']=='selection'
+               and r['validation_final']['tokens']==reference['selection']['tokens']
+               and r['validation_final']['status']==reference['selection']['status']=='completed'
+               and math.isfinite(r['validation_final']['nll']) and math.isfinite(reference['selection']['nll'])
+               and r['initialization']['parameter_sha256']==reference['initialization'] and r['health']['eligible']
+               and r['recovery']['checkpoint_load']['status']=='exact')
+        pairs[k]=({'state':'measured','seed':case['seed'],'delta_nll':r['validation_final']['nll']-reference['selection']['nll'],
+                   'training_tokens_s':r['training']['tokens_per_second'],'wall_tokens_s':plan['target']/r['wall_seconds']}
+                  if valid else {'state':'invalid_endpoint','verdict':verdict['status']})
+    return pairs
+
+
 def observe(area):
     studies=sorted(p for p in area.glob('quality-*') if (p/'plan.json').is_file())
     endpoints,pairs,plans={},{},[]
@@ -124,7 +150,7 @@ def observe(area):
         proc=subprocess.run(['runq','--json','status'],capture_output=True,check=True,text=True,timeout=5)
         jobs={j['id']:j['state'] for j in json.loads(proc.stdout)['jobs']}
         job_status={}
-        for directory in [*studies,extra]:
+        for directory in [*studies,extra,area/'native-253-1mi']:
             receipts=directory/'submissions.json'
             if receipts.exists():
                 for key,r in read(receipts).items():
@@ -132,5 +158,7 @@ def observe(area):
                     job_status[key]={'id':job_id,'state':jobs.get(job_id,'unobserved')}
     except (OSError,ValueError,subprocess.SubprocessError):
         job_status={'observation':'unavailable'}
+    follow=area/'native-253-1mi'
     return dict(local_queue=job_status,selection_endpoints=endpoints,comparisons=pairs,
-                native_results=results,native_comparisons=native_pairs)
+                native_results=results,native_comparisons=native_pairs,
+                backend_1mi=backend_pair(follow) if (follow/'plan.json').is_file() else {})

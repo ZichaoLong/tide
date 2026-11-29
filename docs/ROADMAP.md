@@ -1,6 +1,6 @@
 # R3 当前待办
 
-1. 四份贵阳正式作业与本机账户 runq 继续推进 A 和 B。逐主体审计与后继派发已启用。按 `python scripts/status.py --json` 中的 `runtime.b_formal` 查看完成数、显存测量和需复核的主体。[阶段定义](portable-execution.md#从-a-逐主体进入-b)
-2. 两个候选形状进入 batch 2 与 batch 16 的双种子比较。试验客户端负责小作业获配后的填充、边界结果接续、全长对照和通过后的下一批。重点看每个种子的 selection NLL 差值、完整 worker 墙钟速度和单芯片峰值 HBM。475 的双芯片和四芯片已取得实测速度，扩大到该主体的长程训练仍需要多芯片质量证据。[试验状态与判据](portable-execution.md#碎片资源上的大-batch-实验)
-3. 新增正式 NPU 需求时，根据父池逐主机余量和逻辑池排队情况选择一、二、四或八板规格。新增节点可领取未认领的任务，也能接手已经证明从未开工的等位任务。用实际运行时长和物理板数核对剩余预算。[平台登记与分工](portable-execution.md#贵阳-r3-正式续跑)
-4. 全体主体完成 A 选方后，按完整活动量匹配对照、测量容量并进行选方。对照通过自身审计即可进入正式训练。完成 B-formal 后选出 6 个代表主体及匹配对照做 B-repeat，再逐项核对 B-confirmation、华东归档和资源释放。[原生阶段控制器](../pilotlab/cloud_campaign3.py)
+1. 在四份贵阳正式作业和本机继续 Stage A、B-formal。比较 car-4 新接续的正式任务与旧节点在真实更新间隔下的速度。八小时的定点迁移服务仅处理 415、475、387，有空位时保存原进度并逐项接续。查看 `.local/modelarts-r3/control/relocations/wave-status.json`。[迁移条件](portable-execution.md#正式任务迁移与-72-小时试验)
+2. 用贵阳 484、387 的 1 Mi 同种子 NLL 与端到端速度判定是否继续到 2 Mi 或 12 Mi；用本机 388、475 的 8 Ki、32 Ki 双种子对照筛选全局 batch 与芯片组合。保留全局 batch 的加速优先用于关键路径。考察新配方时记录训练量、初始化、学习率日程及 selection 曝光量。[试验判据](portable-execution.md#碎片资源上的大-batch-实验)
+3. 核对 253 的两个 1 Mi NPU 端点与已归档 CPU 参考，再评估正式 CPU→NPU 迁移的断点恢复和全程成本。贵阳已另接 12 个未开工的 CPU B-formal，按它们在 car-4、car-2r 上的实际更新速度和并行 NPU 的速度决定后续扩容。[本轮实测](evidence/pilot-r3-72h-options-20261129.json)
+4. 全体主体完成 A 选方后，用完整活动量匹配对照、测量容量并进行选方。对照通过自身审计即可进入正式训练。完成 B-formal 后选出 6 个代表主体及匹配对照做 B-repeat，再核对 B-confirmation、华东归档和资源释放。[阶段依赖](portable-execution.md#从-a-逐主体进入-b)
