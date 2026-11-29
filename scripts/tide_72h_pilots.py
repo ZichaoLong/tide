@@ -42,14 +42,13 @@ def paired(baseline,candidate):
                 baseline_nll=baseline['nll'],candidate_nll=candidate['nll'])
 
 
-def quality_results(quality,previous):
+def quality_results(quality):
     plan=read(quality/'plan.json')
     native=Path(plan['native'])
     study=read(native/'study.json')
     require(sha(native/'study.json')==plan['study_sha256'], 'wrong quality plan')
     parent=study['native'][f"screen-{plan['family']}-g2-s2026112021"]['parent']
     endpoints={}
-    pairs={}
     for a in plan['arms']:
         b,n=a['batch'],len(a['cards'])
         for seed in a['seeds']:
@@ -58,29 +57,38 @@ def quality_results(quality,previous):
                 row=rank_endpoint(quality/'out',label,seed,b,a['cards'],t,plan['eval_tokens'],parent)
                 if row:
                     endpoints[f'{label}-t{t}']=row
+    return plan,endpoints
+
+
+def quality_pairs(plan,endpoints):
+    pairs={}
     for seed in plan['seeds']:
         for t in plan['endpoints']:
             reference=f"m{plan['family']}-g{plan.get('original_batch',2)}-r1-s{seed}-t{t}"
-            baseline=endpoints.get(reference) or previous.get(reference)
+            baseline=endpoints.get(reference)
             for a in plan['arms']:
                 if len(a['cards'])==1 or seed not in a['seeds']:
                     continue
                 key=f"m{plan['family']}-g{a['batch']}-r{len(a['cards'])}-s{seed}-t{t}"
                 pairs[key]=paired(baseline,endpoints.get(key))
-    return endpoints,pairs
+    return pairs
 
 
 def observe(area):
-    studies=[p for p in (area/'quality-v1',area/'quality-388',area/'quality-475-four') if (p/'plan.json').is_file()]
-    endpoints,pairs={},{}
+    studies=sorted(p for p in area.glob('quality-*') if (p/'plan.json').is_file())
+    endpoints,pairs,plans={},{},[]
     for study_dir in studies:
-        measurements, comparisons=quality_results(study_dir,endpoints)
+        plan,measurements=quality_results(study_dir)
+        require(not endpoints.keys() & measurements.keys(), 'two local executions claim one selection endpoint')
         endpoints.update(measurements)
-        pairs.update(comparisons)
-    results={}
+        plans.append(plan)
+    for plan in plans:
+        pairs.update(quality_pairs(plan,endpoints))
+    results, native_pairs={},{}
     extra=area/'native-pilots'
     if (extra/'plan.json').exists():
-        for key, spec in read(extra/'plan.json')['cases'].items():
+        cases=read(extra/'plan.json')['cases']
+        for key, spec in cases.items():
             out=extra/'outputs'/key
             if not (out/'project-verdict.json').exists():
                 continue
@@ -98,7 +106,20 @@ def observe(area):
                         'incomplete native development endpoint')
                 results[key].update(nll=ev['nll'],training=r['training'],elapsed_seconds=r['wall_seconds'],
                                     initialization=r['initialization']['parameter_sha256'],selection_tokens=ev['tokens'],
-                                    parent=spec['parent'],seed=task['seed'])
+                                    parent=spec['parent'],seed=task['seed'],schedule_tokens=task['schedule_tokens'])
+        for reference,candidate in [('probe-253-cpu-g2','probe-253-npu-g2'),('probe-415-npu-g2','probe-415-npu-g8')]:
+            for key in cases:
+                if not key.startswith(candidate+'-s'):
+                    continue
+                small,large=results.get(key.replace(candidate,reference)),results.get(key)
+                check={'state':'awaiting_pair'}
+                if small and large:
+                    valid=(small['status']==large['status']=='completed' and
+                           small['training']['tokens']==large['training']['tokens'] and
+                           all(small[k]==large[k] for k in ('initialization','parent','seed','selection_tokens','schedule_tokens')))
+                    check=({'state':'measured','delta_nll':large['nll']-small['nll']} if valid
+                           else {'state':'incomparable'})
+                native_pairs[key]=check
     try:
         proc=subprocess.run(['runq','--json','status'],capture_output=True,check=True,text=True,timeout=5)
         jobs={j['id']:j['state'] for j in json.loads(proc.stdout)['jobs']}
@@ -111,4 +132,5 @@ def observe(area):
                     job_status[key]={'id':job_id,'state':jobs.get(job_id,'unobserved')}
     except (OSError,ValueError,subprocess.SubprocessError):
         job_status={'observation':'unavailable'}
-    return dict(local_queue=job_status, selection_endpoints=endpoints, comparisons=pairs, native_results=results)
+    return dict(local_queue=job_status,selection_endpoints=endpoints,comparisons=pairs,
+                native_results=results,native_comparisons=native_pairs)

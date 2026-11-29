@@ -106,6 +106,8 @@ def test_fresh_process_resume_matches_uninterrupted_updates(tmp_path, data, inte
     assert resumed["training"]["tokens"] == 128 and resumed["training"]["segment_tokens"] == 96
     assert resumed["resume"]["state_reused"] and resumed["resume"]["runtime_override"]
     assert resumed["initialization"] == parent["initialization"] == baseline["initialization"]
+    validations = [json.loads(line) for line in (baseline_path / "validation.jsonl").read_text().splitlines()]
+    assert [(row["training_tokens"], row["tokens"]) for row in validations] == [(64, 16)]
     for key in ("model", "optimizer", "private_state", "stream", "rng"):
         assert digest_tree(actual[key]) == digest_tree(expected[key]), key
     resumed_rows = [json.loads(line) for line in (resumed_path / "steps.jsonl").read_text().splitlines()]

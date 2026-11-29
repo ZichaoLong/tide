@@ -700,7 +700,7 @@ def execute(args):
             if tokens >= next_eval and tokens < task["target_tokens"] and not STOP:
                 validation = evaluate(model, store, task, device, training_deadline)
                 evaluated_tokens += validation["tokens"]
-                append_json(output / "validation.jsonl", {"tokens": tokens, **validation})
+                append_json(output / "validation.jsonl", {"training_tokens": tokens, **validation})
                 next_eval += eval_interval
                 if validation["status"] != "completed":
                     break

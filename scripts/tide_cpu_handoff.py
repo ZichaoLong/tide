@@ -195,7 +195,8 @@ def relocate(area, target, keys, hbm_mib):
         require(0 <= time.time()-status['observed_unix'] < 180 and destination['ready']
                 and destination['name'] not in state.get('expiring_allocations',{}), 'target is not fresh and active')
         queue=queue_over_ssh(target,destination['id'])
-        require(queue and not any(r['state']=='queued' for r in queue['tasks']), 'target queue is busy or unavailable')
+        require(queue and not any(r['state']=='queued' and r.get('backend')!='cpu' for r in queue['tasks']),
+                'target NPU queue is busy or unavailable')
         free=[chip for w in queue['workers'] if not w.get('sample_error') and w['state']=='serving'
               for c in w['cards'].values() if c.get('process_table_observed') for chip in c['chips'].values()
               if chip['health']=='OK' and not chip['processes'] and chip['total']-chip['used'] >= hbm_mib*2**20]

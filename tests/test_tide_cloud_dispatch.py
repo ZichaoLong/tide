@@ -43,6 +43,37 @@ def test_fresh_cpu_wave_has_one_destination_and_keeps_handoff_owners():
         assert cloud==[rows[-1]] and local==rows[:-1]
 
 
+def test_checkpoint_wave_waits_for_release_and_one_live_successor(tmp_path,monkeypatch):
+    import tide_checkpoint_wave as w
+    now=w.time.time()
+    plan=dict(production_sha256='x',target='node',target_id='id',attempts=['r3-f-1','r3-g-1'],
+              hbm_mib=60416,pilot_keys=['pilot'])
+    attempts={f'r3-{fp}-1':dict(attempt=f'r3-{fp}-1',fingerprint=fp,status='dispatched',job='source') for fp in 'fg'}
+    state=dict(production_sha256='x',accepted={},attempts=attempts)
+    worker={'cards':{'0':{'process_table_observed':True,'chips':{'0':dict(health='OK',processes=[],total=64*2**30,used=0)}}}}
+    queue=dict(workers=[worker],tasks=[dict(key='pilot',state='running')])
+    snap=dict(observed_unix=now,nodes={'node':dict(id='id',ready=True,queue=queue)})
+    write(tmp_path/'state.json',state)
+    calls=[]
+    monkeypatch.setattr(w,'relocate',lambda *args:calls.append(args[2]))
+    write(tmp_path/'status.json',snap)
+    w.tick(tmp_path,plan)
+    assert calls==[]
+    queue['tasks'][0]['state']='completed'
+    write(tmp_path/'status.json',snap)
+    w.tick(tmp_path,plan)
+    assert calls==[['r3-f-1']]
+    attempts['r3-f-1']['status']='interrupted'
+    attempts['r3-f-2']=dict(attempt='r3-f-2',fingerprint='f',job='node',status='dispatched')
+    write(tmp_path/'state.json',state)
+    w.tick(tmp_path,plan)
+    assert calls==[['r3-f-1']]
+    queue['tasks'].append(dict(key='r3-f-2',state='running'))
+    write(tmp_path/'status.json',snap)
+    w.tick(tmp_path,plan)
+    assert calls==[['r3-f-1'],['r3-g-1']]
+
+
 def test_late_node_joins_only_after_its_bound_receipt_and_uses_its_own_lease(tmp_path):
     from tide_cloud_allocation import registered_jobs
     from tide_cloud_controller import allocation_until
