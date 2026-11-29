@@ -1,0 +1,969 @@
+{
+  "bootstrap": {
+    "corrected_study": "r3-frag-20261129-dev2",
+    "early_study": "r3-frag-20261129-dev1",
+    "early_unstarted_worker_invocations": 6,
+    "reason": "Worker owns creation of its output directory; the first wrapper had created it already.",
+    "resolution": "Archive first invocation separately. Use a new release, per-study queue keys and a separate directory for the wrapper log."
+  },
+  "budgets": {
+    "counts_from": "physical allocation for cloud leases, per-rank training for measured rates",
+    "first_post_pass_wave_max_other_qualified_models": 1,
+    "full_pilot_max_allocations": 1,
+    "local_limit_chip_hours": 0.8333333333333334,
+    "native_and_gang_initial_cloud_limit_chip_hours": 47,
+    "screen_limit_chip_hours": 8
+  },
+  "cloud_gang": {
+    "m387-check-g2-r2": {
+      "all_rank_reloads_exact": true,
+      "finished": 1795962191.4638894,
+      "max_logits_error": 3.984430804848671e-06,
+      "maximum_gradient_relative_l2": 3.7786591505964333e-06,
+      "maximum_optimizer_delta_abs_error": 3.948807716369629e-07,
+      "peak_reserved_by_rank": [
+        2403336192,
+        2296381440
+      ],
+      "started": 1795962162.2424068,
+      "status": "completed"
+    },
+    "m387-measure-g32-r2": {
+      "finished": 1795962409.7064276,
+      "global_training_tokens_per_second": 166.31394814670992,
+      "peak_reserved_by_rank": [
+        34280046592,
+        34233909248
+      ],
+      "started": 1795962191.4777436,
+      "status": "completed",
+      "timed_training_tokens_global": 20480,
+      "wall_per_rank": [
+        123.12506098020822,
+        123.14060382917523
+      ]
+    },
+    "m387-reference-g2-r1": {
+      "finished": 1795962162.2281408,
+      "peak_reserved_by_rank": [
+        4534042624
+      ],
+      "started": 1795962138.9146683,
+      "status": "completed"
+    },
+    "m475-check-g4-r2": {
+      "all_rank_reloads_exact": true,
+      "finished": 1795961413.9239876,
+      "max_logits_error": 5.3942203521728516e-06,
+      "maximum_gradient_relative_l2": 1.9863673243353503e-06,
+      "maximum_optimizer_delta_abs_error": 2.0712614059448242e-06,
+      "peak_reserved_by_rank": [
+        12641632256,
+        12429819904
+      ],
+      "started": 1795961368.9364204,
+      "status": "completed"
+    },
+    "m475-check-g4-r4": {
+      "all_rank_reloads_exact": true,
+      "finished": 1795961667.8132424,
+      "max_logits_error": 5.125999450683594e-06,
+      "maximum_gradient_relative_l2": 2.018864909108943e-06,
+      "maximum_optimizer_delta_abs_error": 3.1739473342895508e-06,
+      "peak_reserved_by_rank": [
+        6706692096,
+        6440353792,
+        6849298432,
+        6513754112
+      ],
+      "started": 1795961624.9726248,
+      "status": "completed"
+    },
+    "m475-measure-g16-r2": {
+      "finished": 1795961624.9582834,
+      "global_training_tokens_per_second": 86.59583237468934,
+      "peak_reserved_by_rank": [
+        48662315008,
+        48620371968
+      ],
+      "started": 1795961413.9368424,
+      "status": "completed",
+      "timed_training_tokens_global": 10240,
+      "wall_per_rank": [
+        118.23080564662814,
+        118.25049450062215
+      ]
+    },
+    "m475-measure-g32-r4": {
+      "finished": 1795961882.6666718,
+      "global_training_tokens_per_second": 171.75661749361416,
+      "peak_reserved_by_rank": [
+        48827990016,
+        49043996672,
+        49692016640,
+        48882515968
+      ],
+      "started": 1795961667.8259106,
+      "status": "completed",
+      "timed_training_tokens_global": 20480,
+      "wall_per_rank": [
+        119.20564874261618,
+        119.21150864008814,
+        119.22858724743128,
+        119.23849164508283
+      ]
+    },
+    "m475-reference-g4-r1": {
+      "finished": 1795961368.9261298,
+      "peak_reserved_by_rank": [
+        23620222976
+      ],
+      "started": 1795961320.192392,
+      "status": "completed"
+    },
+    "m484-check-g2-r2": {
+      "all_rank_reloads_exact": true,
+      "finished": 1795961917.40371,
+      "max_logits_error": 7.450580596923828e-07,
+      "maximum_gradient_relative_l2": 1.1114011123514893e-06,
+      "maximum_optimizer_delta_abs_error": 8.940696716308594e-08,
+      "peak_reserved_by_rank": [
+        408944640,
+        408944640
+      ],
+      "started": 1795961896.3889067,
+      "status": "completed"
+    },
+    "m484-measure-g256-r2": {
+      "finished": 1795962138.9009242,
+      "global_training_tokens_per_second": 1298.005942796386,
+      "peak_reserved_by_rank": [
+        35087450112,
+        34682699776
+      ],
+      "started": 1795961917.4141836,
+      "status": "completed",
+      "timed_training_tokens_global": 163840,
+      "wall_per_rank": [
+        126.2194144371897,
+        126.22438357025385
+      ]
+    },
+    "m484-reference-g2-r1": {
+      "finished": 1795961896.3765025,
+      "peak_reserved_by_rank": [
+        687865856
+      ],
+      "started": 1795961882.6813064,
+      "status": "completed"
+    }
+  },
+  "local_queue": {
+    "elapsed_seconds": 945.1940945088863,
+    "job_id": "r3-frag-ddp-20261129-v1",
+    "logical_devices": [
+      "npu:0",
+      "npu:1"
+    ],
+    "npu_count": 2,
+    "physical_ids": [
+      14,
+      15
+    ],
+    "priority": 0,
+    "project": "tide-learning-lab",
+    "return_code": 0,
+    "schema_version": 1,
+    "status": "completed",
+    "timestamp": "2026-11-29T14:20:07.750165+00:00"
+  },
+  "local_two_chip": {
+    "m387-check": {
+      "exact_rank_reloads": true,
+      "global_batch": 2,
+      "numerical": [
+        {
+          "gradient": {
+            "max_abs": 3.650784492492676e-07,
+            "relative_l2": 3.7043469296047037e-06,
+            "tensor_count": 200
+          },
+          "logits": {
+            "max_abs": 3.984430804848671e-06,
+            "relative_l2": 1.3492661603443377e-06,
+            "tensor_count": 1
+          },
+          "update": {
+            "max_abs": 4.3958425521850586e-07,
+            "relative_l2": 9.251513378724022e-05,
+            "tensor_count": 200
+          }
+        },
+        {
+          "gradient": {
+            "max_abs": 3.650784492492676e-07,
+            "relative_l2": 3.7043469296047037e-06,
+            "tensor_count": 200
+          },
+          "logits": {
+            "max_abs": 2.995133399963379e-06,
+            "relative_l2": 9.831910212676242e-07,
+            "tensor_count": 1
+          },
+          "update": {
+            "max_abs": 4.3958425521850586e-07,
+            "relative_l2": 9.251513378724022e-05,
+            "tensor_count": 200
+          }
+        }
+      ],
+      "ranks": 2,
+      "same_final_parameters": true
+    },
+    "m387-g32": {
+      "global_batch": 32,
+      "peak_bytes_by_rank": [
+        33770438656,
+        33785118720
+      ],
+      "ranks": 2,
+      "timed_global_tokens": 20480,
+      "tps": 148.68721026511963
+    },
+    "m475-check": {
+      "exact_rank_reloads": true,
+      "global_batch": 4,
+      "numerical": [
+        {
+          "gradient": {
+            "max_abs": 1.4528632164001465e-07,
+            "relative_l2": 1.9827612548811927e-06,
+            "tensor_count": 212
+          },
+          "logits": {
+            "max_abs": 3.2782554626464844e-06,
+            "relative_l2": 6.593036094317774e-07,
+            "tensor_count": 1
+          },
+          "update": {
+            "max_abs": 2.384185791015625e-06,
+            "relative_l2": 0.00010586334850944308,
+            "tensor_count": 212
+          }
+        },
+        {
+          "gradient": {
+            "max_abs": 1.4528632164001465e-07,
+            "relative_l2": 1.9827612548811927e-06,
+            "tensor_count": 212
+          },
+          "logits": {
+            "max_abs": 5.3942203521728516e-06,
+            "relative_l2": 7.935179073629817e-07,
+            "tensor_count": 1
+          },
+          "update": {
+            "max_abs": 2.384185791015625e-06,
+            "relative_l2": 0.00010586334850944308,
+            "tensor_count": 212
+          }
+        }
+      ],
+      "ranks": 2,
+      "same_final_parameters": true
+    },
+    "m475-g16": {
+      "global_batch": 16,
+      "peak_bytes_by_rank": [
+        47643099136,
+        48505028608
+      ],
+      "ranks": 2,
+      "timed_global_tokens": 10240,
+      "tps": 75.45733000979263
+    },
+    "m484-check": {
+      "exact_rank_reloads": true,
+      "global_batch": 2,
+      "numerical": [
+        {
+          "gradient": {
+            "max_abs": 1.2665987014770508e-07,
+            "relative_l2": 1.105997711162152e-06,
+            "tensor_count": 125
+          },
+          "logits": {
+            "max_abs": 5.140900611877441e-07,
+            "relative_l2": 4.1521882531361237e-07,
+            "tensor_count": 1
+          },
+          "update": {
+            "max_abs": 8.940696716308594e-08,
+            "relative_l2": 5.214681732438281e-05,
+            "tensor_count": 125
+          }
+        },
+        {
+          "gradient": {
+            "max_abs": 1.2665987014770508e-07,
+            "relative_l2": 1.105997711162152e-06,
+            "tensor_count": 125
+          },
+          "logits": {
+            "max_abs": 7.450580596923828e-07,
+            "relative_l2": 4.636985788342347e-07,
+            "tensor_count": 1
+          },
+          "update": {
+            "max_abs": 8.940696716308594e-08,
+            "relative_l2": 5.214681732438281e-05,
+            "tensor_count": 125
+          }
+        }
+      ],
+      "ranks": 2,
+      "same_final_parameters": true
+    },
+    "m484-g256": {
+      "global_batch": 256,
+      "peak_bytes_by_rank": [
+        36312186880,
+        36312186880
+      ],
+      "ranks": 2,
+      "timed_global_tokens": 163840,
+      "tps": 1637.9151393795248
+    }
+  },
+  "native_single_chip": {
+    "screen-387-g16-s2026112021": {
+      "global_batch": 16,
+      "peak_reserved_bytes": 35668361216,
+      "post_warmup_tokens_per_second": 63.29181874383245,
+      "rank_count": 1,
+      "result_sha256": "1b182cb37557734d3381424ff5c552e5d10e2ed25fb8d0509e698b0dec7c9ba1",
+      "train_tokens": 16384,
+      "train_tokens_per_second": 62.5951266388921,
+      "updates": 8
+    },
+    "screen-387-g2-s2026112021": {
+      "global_batch": 2,
+      "peak_reserved_bytes": 4569694208,
+      "post_warmup_tokens_per_second": 35.32577396648941,
+      "rank_count": 1,
+      "result_sha256": "e70528ce6c995d290d2f4ab65f1156c3882640f9e7bd50128ed257dcc9e09f85",
+      "train_tokens": 4096,
+      "train_tokens_per_second": 34.59982462946201,
+      "updates": 16
+    },
+    "screen-387-g8-s2026112021": {
+      "global_batch": 8,
+      "peak_reserved_bytes": 17779654656,
+      "post_warmup_tokens_per_second": 55.97692626888723,
+      "rank_count": 1,
+      "result_sha256": "6794a75c30e310d76e676c0e7d3b787f3bc6d1026b988a41a245ec0131fc4b95",
+      "train_tokens": 8192,
+      "train_tokens_per_second": 54.92017923419186,
+      "updates": 8
+    },
+    "screen-475-g2-s2026112021": {
+      "global_batch": 2,
+      "peak_reserved_bytes": 12402556928,
+      "post_warmup_tokens_per_second": 22.81092692941316,
+      "rank_count": 1,
+      "result_sha256": "b7f7b03700dfdefc56f35c7e5dc201d7ff77dee6ad5959a4047e67e3a29dc9c6",
+      "train_tokens": 4096,
+      "train_tokens_per_second": 22.435711940465673,
+      "updates": 16
+    },
+    "screen-475-g4-s2026112021": {
+      "global_batch": 4,
+      "peak_reserved_bytes": 24639438848,
+      "post_warmup_tokens_per_second": 35.685181821628966,
+      "rank_count": 1,
+      "result_sha256": "8931a7d57943c1a417f391f9e04ef35dc89f955dcaa2287181fbf74e0f466b3b",
+      "train_tokens": 4096,
+      "train_tokens_per_second": 34.71545795674555,
+      "updates": 8
+    },
+    "screen-475-g8-s2026112021": {
+      "global_batch": 8,
+      "peak_reserved_bytes": 50140807168,
+      "post_warmup_tokens_per_second": 32.01045967854458,
+      "rank_count": 1,
+      "result_sha256": "0905e360db4d12affbb5e112e6b3a33c1f3ddb5f9258118a86343ce5057f011c",
+      "train_tokens": 8192,
+      "train_tokens_per_second": 31.464318139923652,
+      "updates": 8
+    },
+    "screen-484-g128-s2026112021": {
+      "global_batch": 128,
+      "peak_reserved_bytes": 34699476992,
+      "post_warmup_tokens_per_second": 841.8992797992628,
+      "rank_count": 1,
+      "result_sha256": "5484dac8563266747e9fcf687e679bde1e4b6a19087fea5fb29db629426b3420",
+      "train_tokens": 131072,
+      "train_tokens_per_second": 830.7867220468146,
+      "updates": 8
+    },
+    "screen-484-g16-s2026112021": {
+      "global_batch": 16,
+      "peak_reserved_bytes": 4548722688,
+      "post_warmup_tokens_per_second": 587.2323288466863,
+      "rank_count": 1,
+      "result_sha256": "2db2b7d8d477b6fded2fe3dfea3d810649c1f09e822050d5d468d393ee256a58",
+      "train_tokens": 16384,
+      "train_tokens_per_second": 562.9844029323538,
+      "updates": 8
+    },
+    "screen-484-g2-s2026112021": {
+      "global_batch": 2,
+      "peak_reserved_bytes": 689963008,
+      "post_warmup_tokens_per_second": 163.0090412696247,
+      "rank_count": 1,
+      "result_sha256": "4d3a22988dc26ba005e03057368029aff813f2739d262e8603f257f500eb81c8",
+      "train_tokens": 4096,
+      "train_tokens_per_second": 156.96312395238283,
+      "updates": 16
+    },
+    "screen-484-g32-s2026112021": {
+      "global_batch": 32,
+      "peak_reserved_bytes": 8801746944,
+      "post_warmup_tokens_per_second": 566.6212955823523,
+      "rank_count": 1,
+      "result_sha256": "38d87cb7928a2c20f4c514efaae9b7f6ce30cae9eda9c80e5acd877bce529717",
+      "train_tokens": 32768,
+      "train_tokens_per_second": 552.890005148064,
+      "updates": 8
+    },
+    "screen-484-g64-s2026112021": {
+      "global_batch": 64,
+      "peak_reserved_bytes": 17624465408,
+      "post_warmup_tokens_per_second": 804.901212034987,
+      "rank_count": 1,
+      "result_sha256": "6b39cb185fb93eaafea6f377d25259cc0d72d7f7b9ef2b5113498462b92709ae",
+      "train_tokens": 65536,
+      "train_tokens_per_second": 787.8956961047036,
+      "updates": 8
+    }
+  },
+  "production": {
+    "b_formal": {
+      "audited": 322,
+      "completed": 0,
+      "granted": 322,
+      "queues": {
+        "cpu": {
+          "queued": 1,
+          "running": 35
+        },
+        "npu": {
+          "running": 185
+        }
+      },
+      "review": {},
+      "waiting_hbm": []
+    },
+    "cpu": {
+      "completed": 174,
+      "queued": 39,
+      "running": 41
+    },
+    "errors": {},
+    "pending_candidates": 101,
+    "queues": {
+      "tide-r3-20261128-1": {
+        "cancelled": 91,
+        "completed": 334,
+        "failed": 4,
+        "running": 75
+      },
+      "tide-r3-20261129-car-2r": {
+        "running": 42
+      },
+      "tide-r3-20261129-car-3": {
+        "cancelled": 16,
+        "running": 75
+      },
+      "tide-r3-20261129-car-4": {
+        "completed": 9,
+        "running": 10
+      }
+    },
+    "remaining_board_hours": 5624.3924555911035,
+    "sampled": 1795962565.571361,
+    "selected": 322
+  },
+  "quality": {
+    "borderline_nll_margin": 0.08,
+    "choices": {
+      "387": 16,
+      "484": 16
+    },
+    "claims": {
+      "quality-387-g2-s2026112001": "387",
+      "quality-387-g2-s2026112002": "387",
+      "quality-484-g2-s2026112001": "484",
+      "quality-484-g2-s2026112002": "484"
+    },
+    "comparison": {
+      "quality-387": {
+        "state": "awaiting_pairs"
+      },
+      "quality-484": {
+        "state": "awaiting_pairs"
+      }
+    },
+    "controller_issues": {},
+    "cumulative_token_rungs": [
+      1048576,
+      2097152
+    ],
+    "final_seed": 2026112011,
+    "full_lease_seconds": 266400,
+    "full_target": 12582912,
+    "observed_progress": {
+      "quality-387-g2-s2026112001": {
+        "phase": "development",
+        "step": 36,
+        "steps": 36,
+        "time_unix": null,
+        "tokens": 9216,
+        "updated": 1795962583.5120661
+      },
+      "quality-387-g2-s2026112002": {
+        "phase": "development",
+        "step": 38,
+        "steps": 38,
+        "time_unix": null,
+        "tokens": 9728,
+        "updated": 1795962583.583808
+      },
+      "quality-484-g2-s2026112001": {
+        "phase": "development",
+        "step": 378,
+        "steps": 378,
+        "time_unix": null,
+        "tokens": 96768,
+        "updated": 1795962582.743067
+      },
+      "quality-484-g2-s2026112002": {
+        "phase": "development",
+        "step": 376,
+        "steps": 376,
+        "time_unix": null,
+        "tokens": 96256,
+        "updated": 1795962582.5938027
+      }
+    },
+    "per_seed_nll_margin": 0.02,
+    "rate_floor": 48.54518518518518,
+    "sampled": "2026-11-29T22:31:00+08:00",
+    "seeds": [
+      2026112001,
+      2026112002
+    ],
+    "validation_tokens": 16384
+  },
+  "sampled_at": "2026-11-29T22:29:43+08:00",
+  "scheduling": {
+    "car2_replacement": {
+      "checked": 1795960883.0724764,
+      "east_sha256": {
+        "preview.json": "c9954219f95eafd96a2bf0c751f783c7581685c561a953670662117f2db99870",
+        "production.json": "e743e46b5bd42861b542807f0bedc4867f1ead0a8f9dc688f3ec165428ae4d65",
+        "registration.json": "e9f571533dac2f4a32354da8577e580f99884fce268d66b3ca180ee7e3368d03",
+        "runtime-allocation.json": "e373cea2196e28defeedd2844eb830b39d2af4f0b703e5d0d361577d77b92b0c",
+        "submitted.json": "1009752dcc07485b048a5782223473ffe7f4ad4fd7c828a74637257315033eee"
+      },
+      "new": "tide-r3-20261129-car-2r",
+      "new_id": "7dea0b69-5b3a-4905-8258-01aa50beedc6",
+      "new_phase": "Pending",
+      "old": "tide-r3-20261129-car-2",
+      "old_attempts": 0,
+      "old_id": "e6eb76db-b63e-4d62-a8a5-12a1305324da",
+      "old_phase": "Pending"
+    },
+    "current_parent": {
+      "available": 12,
+      "free_by_host": [
+        12
+      ],
+      "observed": 1795962582,
+      "total": 256
+    },
+    "half_node_withdrawal": {
+      "at": 1795962555.3289626,
+      "before": "Pending",
+      "job": "ef41a752-07d6-4467-b149-b26a669484b4",
+      "name": "tide-r3-20261129-car-half1",
+      "pending": {
+        "cpu": 101
+      },
+      "previous_order": {
+        "tide-r3-20261129-batch-spare-pairs": [
+          {
+            "message": "[Job: job] WorkloadQueueOrderChanged: position 3 in queue",
+            "time": "2026-11-29T22:28:03+08:00"
+          }
+        ],
+        "tide-r3-20261129-car-half1": [
+          {
+            "message": "[Job: job] WorkloadQueueOrderChanged: position 2 in queue",
+            "time": "2026-11-29T22:13:37+08:00"
+          }
+        ]
+      },
+      "production_idle_chips": 6,
+      "production_sample": 1795962545.8761642,
+      "trial": "ec89060d-af6c-4898-abf6-3ed6a766fad3",
+      "workers_or_attempts": 0
+    },
+    "initial_parent_snapshots": [
+      {
+        "available_chips": 0,
+        "observed": "2026-11-28T19:31:52+08:00"
+      },
+      {
+        "available_chips": 0,
+        "observed": "2026-11-29T00:44:49+08:00"
+      },
+      {
+        "available_logical_chips": 16,
+        "available_logical_chips_by_node_with_free_capacity": [
+          14,
+          2
+        ],
+        "name": "pool-lingxi",
+        "nodes_fitting_one_requested_job": 0,
+        "observed_at": "2026-11-29T21:39:26+08:00",
+        "total_logical_chips": 256
+      }
+    ],
+    "logical_free_chip_metrics_published": false,
+    "physical_boards_per_16_chip_node": 8,
+    "platform": {
+      "tide-r3-20261128-1": {
+        "chips": 16,
+        "flavor": "modelarts.pool.visual.16xlarge",
+        "id": "c4a30523-cc7d-42c6-9b60-0ef3f4143ccc",
+        "phase": "Running",
+        "physical_boards": 8,
+        "placement_events": [],
+        "pool_id": "pool-403d26e2-eab5-4518-83c3-3e3d45d8fb5a",
+        "run_limit_seconds": 1314000,
+        "secondary_phase": "Running",
+        "started_at": "2026-11-28T20:10:55+08:00"
+      },
+      "tide-r3-20261129-batch-screen-r1": {
+        "chips": 2,
+        "flavor": "modelarts.pool.visual.2xlarge",
+        "id": "68ce17c8-c9f9-495b-bf2d-8fa61e6742d5",
+        "phase": "Pending",
+        "physical_boards": 1,
+        "placement_events": [
+          {
+            "message": "[Job: job] WorkloadQueueOrderChanged: position 2 in queue",
+            "time": "2026-11-29T21:54:54+08:00"
+          }
+        ],
+        "pool_id": "pool-403d26e2-eab5-4518-83c3-3e3d45d8fb5a",
+        "run_limit_seconds": 12600,
+        "secondary_phase": "OSQueuing"
+      },
+      "tide-r3-20261129-batch-spare-pairs": {
+        "chips": 2,
+        "flavor": "modelarts.pool.visual.2xlarge",
+        "id": "ec89060d-af6c-4898-abf6-3ed6a766fad3",
+        "phase": "Pending",
+        "physical_boards": 1,
+        "placement_events": [
+          {
+            "message": "[Job: job] WorkloadQueueOrderChanged: position 2 in queue",
+            "time": "2026-11-29T22:29:16+08:00"
+          },
+          {
+            "message": "[Job: job] WorkloadQueueOrderChanged: position 3 in queue",
+            "time": "2026-11-29T22:28:03+08:00"
+          }
+        ],
+        "pool_id": "pool-260c7374-03a8-4b23-b0d9-b4db784fcaac",
+        "run_limit_seconds": 2622,
+        "secondary_phase": "OSQueuing"
+      },
+      "tide-r3-20261129-batch387-s1": {
+        "chips": 2,
+        "flavor": "modelarts.pool.visual.2xlarge",
+        "id": "b5e88361-80d8-4977-a337-07917eb4c4b8",
+        "phase": "Running",
+        "physical_boards": 1,
+        "placement_events": [
+          {
+            "message": "[Job: job] WorkloadQueueOrderChanged: position 2 in queue",
+            "time": "2026-11-29T22:01:24+08:00"
+          },
+          {
+            "message": "[Job: job] WorkloadQueueOrderChanged: position 3 in queue",
+            "time": "2026-11-29T21:53:23+08:00"
+          }
+        ],
+        "pool_id": "pool-260c7374-03a8-4b23-b0d9-b4db784fcaac",
+        "run_limit_seconds": 39600,
+        "secondary_phase": "Running",
+        "started_at": "2026-11-29T22:08:09+08:00"
+      },
+      "tide-r3-20261129-batch475-s2": {
+        "chips": 4,
+        "flavor": "modelarts.pool.visual.4xlarge",
+        "id": "1f14b053-c9b2-49cb-a0fc-e9f0912c2798",
+        "phase": "Completed",
+        "physical_boards": 2,
+        "placement_events": [
+          {
+            "message": "[Job: job] WorkloadQueueOrderChanged: position 3 in queue",
+            "time": "2026-11-29T22:01:25+08:00"
+          },
+          {
+            "message": "[Job: job] WorkloadQueueOrderChanged: position 4 in queue",
+            "time": "2026-11-29T21:54:50+08:00"
+          }
+        ],
+        "pool_id": "pool-260c7374-03a8-4b23-b0d9-b4db784fcaac",
+        "run_limit_seconds": 4500,
+        "secondary_phase": "Completed",
+        "started_at": "2026-11-29T22:08:10+08:00"
+      },
+      "tide-r3-20261129-batch484-s1": {
+        "chips": 2,
+        "flavor": "modelarts.pool.visual.2xlarge",
+        "id": "e0ab65b9-42ef-4fdf-acc9-6ec623147dc3",
+        "phase": "Running",
+        "physical_boards": 1,
+        "placement_events": [
+          {
+            "message": "[Job: job] WorkloadQueueOrderChanged: position 1 in queue",
+            "time": "2026-11-29T22:01:24+08:00"
+          },
+          {
+            "message": "[Job: job] WorkloadScheduleFail: fail schedule ma-job-e0ab65b9-42ef-4fdf-acc9-6ec623147dc3: insufficient resources in pool pool-260c7374-03a8-4b23-b0d9-b4db784fcaac, lack: [huawei.com/ascend-1980: 2]",
+            "time": "2026-11-29T22:01:24+08:00"
+          },
+          {
+            "message": "[Job: job] WorkloadQueueOrderChanged: position 2 in queue",
+            "time": "2026-11-29T21:53:07+08:00"
+          }
+        ],
+        "pool_id": "pool-260c7374-03a8-4b23-b0d9-b4db784fcaac",
+        "run_limit_seconds": 23400,
+        "secondary_phase": "Running",
+        "started_at": "2026-11-29T22:08:10+08:00"
+      },
+      "tide-r3-20261129-car-2": {
+        "chips": 16,
+        "flavor": "modelarts.pool.visual.16xlarge",
+        "id": "e6eb76db-b63e-4d62-a8a5-12a1305324da",
+        "phase": "Terminated",
+        "physical_boards": 8,
+        "placement_events": [
+          {
+            "message": "[Job: job] WorkloadQueueOrderChanged: position 1 in queue",
+            "time": "2026-11-29T21:31:49+08:00"
+          },
+          {
+            "message": "[Job: job] WorkloadScheduleFail: fail schedule ma-job-e6eb76db-b63e-4d62-a8a5-12a1305324da: insufficient resources in pool pool-260c7374-03a8-4b23-b0d9-b4db784fcaac, lack: [cpu: 182960m, huawei.com/ascend-1980: 16, memory: 1320.55GiB]",
+            "time": "2026-11-29T21:31:49+08:00"
+          }
+        ],
+        "pool_id": "pool-260c7374-03a8-4b23-b0d9-b4db784fcaac",
+        "run_limit_seconds": 1314000,
+        "secondary_phase": "Terminated"
+      },
+      "tide-r3-20261129-car-2r": {
+        "chips": 16,
+        "flavor": "modelarts.pool.visual.16xlarge",
+        "id": "7dea0b69-5b3a-4905-8258-01aa50beedc6",
+        "phase": "Running",
+        "physical_boards": 8,
+        "placement_events": [
+          {
+            "message": "[Job: job] WorkloadQueueOrderChanged: position 4 in queue",
+            "time": "2026-11-29T22:01:25+08:00"
+          },
+          {
+            "message": "[Job: job] WorkloadQueueOrderChanged: position 5 in queue",
+            "time": "2026-11-29T22:00:13+08:00"
+          }
+        ],
+        "pool_id": "pool-260c7374-03a8-4b23-b0d9-b4db784fcaac",
+        "run_limit_seconds": 1314000,
+        "secondary_phase": "Running",
+        "started_at": "2026-11-29T22:05:55+08:00"
+      },
+      "tide-r3-20261129-car-3": {
+        "chips": 16,
+        "flavor": "modelarts.pool.visual.16xlarge",
+        "id": "7101089e-a940-405a-903e-b5b54d21a151",
+        "phase": "Running",
+        "physical_boards": 8,
+        "placement_events": [],
+        "pool_id": "pool-260c7374-03a8-4b23-b0d9-b4db784fcaac",
+        "run_limit_seconds": 651600,
+        "secondary_phase": "Running",
+        "started_at": "2026-11-29T21:32:13+08:00"
+      },
+      "tide-r3-20261129-car-4": {
+        "chips": 16,
+        "flavor": "modelarts.pool.visual.16xlarge",
+        "id": "894f37bd-7513-4023-877b-299ab6a5ebb2",
+        "phase": "Running",
+        "physical_boards": 8,
+        "placement_events": [],
+        "pool_id": "pool-260c7374-03a8-4b23-b0d9-b4db784fcaac",
+        "run_limit_seconds": 651600,
+        "secondary_phase": "Running",
+        "started_at": "2026-11-29T22:05:58+08:00"
+      },
+      "tide-r3-20261129-car-half1": {
+        "chips": 8,
+        "flavor": "modelarts.pool.visual.8xlarge",
+        "id": "ef41a752-07d6-4467-b149-b26a669484b4",
+        "phase": "Terminated",
+        "physical_boards": 4,
+        "placement_events": [
+          {
+            "message": "[Job: job] WorkloadQueueOrderChanged: position 2 in queue",
+            "time": "2026-11-29T22:13:37+08:00"
+          }
+        ],
+        "pool_id": "pool-260c7374-03a8-4b23-b0d9-b4db784fcaac",
+        "run_limit_seconds": 561600,
+        "secondary_phase": "Terminated"
+      }
+    },
+    "prestart_moves": [
+      {
+        "attempts": 9,
+        "destination": "tide-r3-20261129-car-4",
+        "source": "tide-r3-20261128-1",
+        "status": "accepted"
+      },
+      {
+        "attempts": 7,
+        "destination": "tide-r3-20261129-car-4",
+        "source": "tide-r3-20261128-1",
+        "status": "dispatched"
+      },
+      {
+        "attempts": 16,
+        "destination": "tide-r3-20261129-car-2r",
+        "source": "tide-r3-20261129-car-3",
+        "status": "dispatched"
+      }
+    ],
+    "robot_additions_queue_evidence": {
+      "tide-r3-20261129-3": [
+        {
+          "message": "[Job: job] WorkloadQueueOrderChanged: position 5 in queue",
+          "time": "2026-11-29T18:47:03+08:00"
+        },
+        {
+          "message": "[Job: job] WorkloadQueueOrderChanged: position 3 in queue",
+          "time": "2026-11-29T00:32:07+08:00"
+        }
+      ],
+      "tide-r3-20261129-4": [
+        {
+          "message": "[Job: job] WorkloadQueueOrderChanged: position 6 in queue",
+          "time": "2026-11-29T18:47:03+08:00"
+        },
+        {
+          "message": "[Job: job] WorkloadQueueOrderChanged: position 4 in queue",
+          "time": "2026-11-29T00:32:07+08:00"
+        },
+        {
+          "message": "[Job: job] WorkloadQueueOrderChanged: position 3 in queue",
+          "time": "2026-11-29T00:32:06+08:00"
+        }
+      ]
+    },
+    "robot_original_queue_evidence": [
+      {
+        "level": "Info",
+        "message": "[Job: job] WorkloadQueueOrderChanged: position 1 in queue",
+        "source": "K8S",
+        "time": "2026-11-28T20:08:10+08:00"
+      },
+      {
+        "level": "Warning",
+        "message": "[Job: job] WorkloadScheduleFail: fail schedule ma-job-f0f47300-b53c-441e-95b4-91e245f0b5d0: insufficient resources in pool pool-403d26e2-eab5-4518-83c3-3e3d45d8fb5a, lack: [huawei.com/ascend-1980: 16]",
+        "source": "K8S",
+        "time": "2026-11-28T20:08:09+08:00"
+      },
+      {
+        "level": "Info",
+        "message": "[Job: job] WorkloadQueueOrderChanged: position 2 in queue",
+        "source": "K8S",
+        "time": "2026-11-28T19:25:39+08:00"
+      }
+    ],
+    "verified_east_registrations": {
+      "tide-r3-20261129-car-2r": {
+        "preview.json": "c9954219f95eafd96a2bf0c751f783c7581685c561a953670662117f2db99870",
+        "production.json": "e743e46b5bd42861b542807f0bedc4867f1ead0a8f9dc688f3ec165428ae4d65",
+        "registration.json": "e9f571533dac2f4a32354da8577e580f99884fce268d66b3ca180ee7e3368d03",
+        "runtime-allocation.json": "e373cea2196e28defeedd2844eb830b39d2af4f0b703e5d0d361577d77b92b0c",
+        "submitted.json": "1009752dcc07485b048a5782223473ffe7f4ad4fd7c828a74637257315033eee"
+      },
+      "tide-r3-20261129-car-half1": {
+        "preview.json": "64d73bde07db164d473ff5839b39e06a086e1c56d01229cbfbf1138b7c902ee0",
+        "production.json": "413657aba293c3c3937914b02b46073f50fbd7c4f57c6a7b13bcd0b91ccab6eb",
+        "registration.json": "84d3c5ad3725cb722e954fd094ed5d3d997563366b803f69608124159e07ca32",
+        "runtime-allocation.json": "56eada6de4295f06ba647f4c953a37fe76abdd118efc3cceb9f7e82ea895f889",
+        "submitted.json": "ba7ff9e6426b557662b71b4be7a5ef6d8eb3778496ea7af41ff7d2def7e7b127"
+      }
+    }
+  },
+  "schema": "tide-r3-fragment-batch-observation/v1",
+  "source": {
+    "cloud_rank_results_key": "tide-learning-lab/production/r3-20261128/batch-trials/20261129-fragments/cloud-gang-ranks.tgz",
+    "cloud_rank_results_sha256": "fe064a624d25c8c04e7e5c6155363e78d3d8a9747de46cd49c61613857325aa8",
+    "east_prefix": "tide-learning-lab/production/r3-20261128/batch-trials/20261129-fragments",
+    "formal_controller_revision": "26a092ac",
+    "foundation": "fb82cd0676f05e2aed1ae54d38aa2c6d3b1f3a70ac3cc508f56f1108641efebb",
+    "gang_native_release": {
+      "kind": "native",
+      "release": "/temp-car/.tide-r3-batch-study-20261129/releases/native-4cdcb82ea9347c324058",
+      "sha256": "4cdcb82ea9347c3240583da3745fd490bad7db7a7e57b031b8b19b1d42d0c6f5"
+    },
+    "gang_release": {
+      "kind": "gang",
+      "release": "/temp-car/.tide-r3-batch-study-20261129/releases/gang-a6bcbfd209dfefb5698e",
+      "sha256": "a6bcbfd209dfefb5698e405be11a4d1ce17eb8f60d2a94cac15b96f87b28d549"
+    },
+    "input_index_sha256": "0f583023b56828c235fe0dd93b2fde1066e7625b48d158a56a7b42d19c5d6ef5",
+    "input_objects_read_back": 45,
+    "native_release": {
+      "kind": "native",
+      "release": "/temp-car/.tide-r3-batch-study-20261129/releases/native-2eb67066b0d6b2932268",
+      "sha256": "2eb67066b0d6b29322681dbd66da7d657715847fe2be9e972c018863405757f6"
+    },
+    "pilot_controller_revision": "b7144bde",
+    "project": "tide-learning-lab",
+    "regional_base": {
+      "base": "/temp-car/.tide-r3-batch-study-20261129/base",
+      "base_manifest_sha256": "dfc6f0256d5d412d67803c99af1a6893393616e72c27ace9e9b184dec72577a4",
+      "file_count": 97,
+      "output_fs_free_bytes": 20626888720384,
+      "quota_command_available": false,
+      "source": "fb82cd0676f05e2aed1ae54d38aa2c6d3b1f3a70ac3cc508f56f1108641efebb",
+      "source_and_corpus_bytes": 280276852
+    },
+    "runq": "7f644c6ee65632df57f0a4532e3d3e5e5c9be8ee",
+    "study": "5d9c3edc95e5187520b5a27d53004e7e3ccfcc2964f0a5ef9bfd6129f89b74f7",
+    "study_id": "r3-frag-20261129-dev2",
+    "versions": {
+      "guiyang": "PyTorch 2.10.0 / torch-npu 2.10.0.post4",
+      "local": "PyTorch / torch-npu 2.12.0"
+    }
+  }
+}

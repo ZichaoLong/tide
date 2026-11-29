@@ -1,18 +1,14 @@
-# R3 的 Stage A 与 B-formal 已并行运行
+# R3 正式训练与大 batch 对照在贵阳并行运行
 
-北京时间 2026-11-29 21:39，344 个主体中 321 个已选方并通过逐项审计，23 个继续 A，对照已选 0 个。312 个主体已取得 B-formal 授权，9 个等待对应形状的 HBM 短测。B 正式训练在贵阳 NPU 运行 140 项、排队 16 项，在本机 CPU 运行 34 项、排队 1 项，完整验收 0 个。查最新状态用 `python scripts/status.py`。[平台与训练现场核验](evidence/pilot-r3-pool-car-20261129.json) · [阶段定义](portable-execution.md#从-a-逐主体进入-b)
+北京时间 2026-11-29 22:29，344 个主体中 322 个已选方、通过审计并取得 B-formal 授权，22 个继续 Stage A。当前的 9 个显存测量已验收，等待该项授权的主体为 0。B-formal 在贵阳 NPU 运行 185 项，在本机 CPU 运行 35 项、排队 1 项，完整 B-formal 结果为 0。101 个尚待全局派发的候选都使用 CPU。[本轮现场记录](evidence/pilot-r3-batch-fragments-20261129.json)
 
-| 执行地点 | 资源和实际队列 |
+| 执行地点 | 观测到的运行情况 |
 |---|---|
-| 贵阳 `pool-robot` 原作业 1 | 8 张物理板、16 颗逻辑芯片。全部阶段共 75 个 NPU worker 在跑，16 项在节点等位。 |
-| 贵阳 `pool-car` 作业 car-3 | 已获配一个八板节点，运行上限 181 小时。75 个 NPU worker 在跑，16 项在节点等位。抽查的 10 个 B-formal worker 均已完成优化器更新。 |
-| 贵阳 `pool-car` 作业 car-2、car-4 | 两份均已登记，平台分别为 `Pending / OSQueuing`、`Pending / Queuing`。获配后自动接单，运行上限分别为 365、181 小时。父池剩余 16 颗逻辑芯片分布在两台机器上，分别空 14 和 2 颗。 |
-| 本机账户 runq | 全部阶段共 41 个 CPU worker 在跑，39 项等位。普通自动目标为 40 个，另可手动派发。 |
+| 贵阳正式作业 | 原 pool-robot 作业 1 和 pool-car 的 car-2r、car-3、car-4 各获配 8 张物理板，共 32 板。各阶段分别有 75、42、75、10 个 NPU worker 在跑。32 个原先在旧节点等位的尝试已证明从未开工，并在两个新节点接续。 |
+| 本机账户 runq | 各阶段共 41 个 CPU worker 在跑，39 项在本机队列等位。 |
+| 贵阳大 batch 短测 | 484、387、475 的 11 个单芯片形状全部完成。二板作业已完成 11 个参考、数值核对和计时任务并释放资源。本机双芯片复核也已结束。 |
+| 贵阳大 batch 质量对照 | 两份一板作业在跑 484、387 各两个种子的 batch 2 基线。两者已选 batch 16 进入同曝光量对照。pool-car 的补测一板作业和 pool-robot 的一板作业都在各自队列第 2 位。 |
 
-21:38:58 至 21:41:58，两台贵阳节点和本机 CPU 正在执行的 174 项 B-formal 共训练 3,766,144 token，合计约 20,923 token/s。换池前按各任务已观察到的步速估算，103 项在跑 B-formal 中有 33 项的剩余训练超过 72 小时，其中两个 d256 mixed9 主体分别还需约 300 和 275 小时。[逐任务测速、batch 与 NLL 记录](evidence/pilot-r3-large-batch-baseline-20261129.json)
+475 的贵阳训练段在每芯片 batch 8 时，双芯片全局 batch 16 达到 86.6 token/s，四芯片全局 batch 32 达到 171.8 token/s。质量判定需等 batch 2 与候选在相同种子、相同曝光量上都完成 selection 评估。试验客户端会按结果接续到 2 Mi 或 12 Mi token，并按已通过的形状提交后续实验。用 `python scripts/status.py --json` 查看 `runtime.b_formal` 和 `runtime.batch_trials`。[试验判据与恢复](portable-execution.md#碎片资源上的大-batch-实验)
 
-A 选方、每个 B 正式或复跑种子、每个终态确认分别记评估预约。[账本与候选核验](evidence/pilot-r3-stage-b-evaluation-20261129.json)
-
-每个已完成选方的主体通过自身审计即可开训。对照的全局匹配仍需要全体主体的 A3 活动量。对照结果齐备后才能做完整比较。6 个代表主体及匹配对照的 B-repeat，以及随后 B-confirmation 的依赖按原计划执行。[训练与终评规则](portable-execution.md#从-a-逐主体进入-b)
-
-本批剩余约 5,644 物理卡时，全批截止为北京时间 12 月 20 日 00:48:33。控制器按实际获配节点推进，本机 CPU 独立派发。活动检查点按 180 秒在完整更新处保存，终态和科学证据归档到华东。[跨位置接续](portable-execution.md#本机-cpu-交接)
+匹配对照仍依赖全体主体的 A3 活动量。完整正式结果用于选出 6 个代表主体及对应对照进入 B-repeat，随后执行 B-confirmation。正式批次剩余约 5,625 物理卡时，截至北京时间 12 月 20 日 00:48:33。训练在完整更新处按 180 秒间隔保存活动检查点。[阶段与交接](portable-execution.md#从-a-逐主体进入-b)

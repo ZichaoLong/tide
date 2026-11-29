@@ -4,16 +4,18 @@
 
 ## 贵阳 R3 正式续跑
 
-本批在贵阳使用下表四份作业。每份申请一个节点、8 张物理板、16 颗逻辑芯片，启动命令为 `python3 -B -u tide_cloud_node.py serve`，各自运行独立的 runq。统一项目 ID 为 `tide-learning-lab-c1dd49b83311`。11 月 28 日两份初始作业的 maflow 清单还记录了原路径别名 `tide-learning-lab-eb9313f37e43`。11 月 29 日，三份仍在排队的申请以新平台 ID 登记到 `pool-car`，沿用各自的运行时限、镜像、runq 版本和同一批冻结输入。原申请均在首次启动前终止。[初始作业与输入摘要](evidence/pilot-r3-guiyang-production-20261128.json) · [原追加登记](evidence/pilot-r3-rolling-formal-20261129.json) · [换池映射与回执](evidence/pilot-r3-pool-car-20261129.json)
+贵阳正式作业各自申请单机，每张物理板有两颗逻辑芯片。每份作业用 `python3 -B -u tide_cloud_node.py serve` 启动自己的 runq。统一项目 ID 为 `tide-learning-lab-c1dd49b83311`。11 月 28 日的初始清单还记录了原路径别名 `tide-learning-lab-eb9313f37e43`。换池时保留了运行时限、镜像、runq 和冻结输入。原 car-2 在首次开工前退队，同规格的 car-2r 已获配。[初始登记](evidence/pilot-r3-guiyang-production-20261128.json) · [换池回执](evidence/pilot-r3-pool-car-20261129.json) · [碎片申请与获配证据](evidence/pilot-r3-batch-fragments-20261129.json)
 
-| 贵阳作业 | 逻辑资源池 | 平台 ID | 获配后最长运行时间 |
-|---|---|---|---|
-| tide-r3-20261128-1 | pool-robot | `c4a30523-cc7d-42c6-9b60-0ef3f4143ccc` | 365 小时 |
-| tide-r3-20261129-car-2 | pool-car | `e6eb76db-b63e-4d62-a8a5-12a1305324da` | 365 小时 |
-| tide-r3-20261129-car-3 | pool-car | `7101089e-a940-405a-903e-b5b54d21a151` | 181 小时 |
-| tide-r3-20261129-car-4 | pool-car | `894f37bd-7513-4023-877b-299ab6a5ebb2` | 181 小时 |
+| 贵阳作业 | 逻辑资源池 | 物理板 | 平台 ID | 获配后最长运行时间 |
+|---|---|---:|---|---:|
+| tide-r3-20261128-1 | pool-robot | 8 | `c4a30523-cc7d-42c6-9b60-0ef3f4143ccc` | 365 小时 |
+| tide-r3-20261129-car-2r | pool-car | 8 | `7dea0b69-5b3a-4905-8258-01aa50beedc6` | 365 小时 |
+| tide-r3-20261129-car-3 | pool-car | 8 | `7101089e-a940-405a-903e-b5b54d21a151` | 181 小时 |
+| tide-r3-20261129-car-4 | pool-car | 8 | `894f37bd-7513-4023-877b-299ab6a5ebb2` | 181 小时 |
 
-`python scripts/status.py` 同时显示平台采样时间、主体选方、B 正式训练授权、本机 CPU 和各节点队列。平台分配整节点后开始计物理卡时。用 `runq --json status` 查本机，用 `maflow job show guiyang/平台ID --json` 重新采样作业，用 `maflow job queue status guiyang/作业名 --json` 查已就绪的节点队列。
+四板正式申请 car-half1（`ef41a752-07d6-4467-b149-b26a669484b4`）曾排第 2。旧节点的 32 项待派 NPU 任务已由两个新节点接收，余下未认领的 101 项均需 CPU，正式节点仍有 6 颗芯片可用。这份申请在首次启动前退出，后方的一板质量试验随后升至第 2。[排队记录](evidence/pilot-r3-batch-fragments-20261129.json)
+
+`python scripts/status.py` 显示平台采样时间、主体选方、B 正式训练授权、本机 CPU 和各节点队列。正式预算按每份作业实际获配的物理板数乘以运行时间累计。用 `runq --json status` 查本机，用 `maflow job show guiyang/平台ID --json` 重新采样作业，用 `maflow job queue status guiyang/作业名 --json` 查已就绪的节点队列。
 
 2237 在贵阳 NPU 从第 1,312 步前进到 1,313 步，2907 在贵阳 CPU 从第 1,770 步前进到 1,771 步。两项均通过旧末态验证、有限更新、保存与模型及优化器重载。第一次完整验收的是 2733 的 NPU 容量测量，控制器已读回原始结果、更新记录和健康指标，贵阳与华东已分别校验其 21,904,367 字节的检查点。后继批次沿用各任务的种子、后端、配方、累计曝光和逐主体评估预约。[双后端真实恢复](evidence/pilot-r3-guiyang-first-updates-20261128.json) · [首次完整结果与跨区回传](evidence/pilot-r3-guiyang-first-result-20261128.json)
 
@@ -23,14 +25,14 @@
 
 新增节点就绪后自动领取未分配任务。如果全局没有适合的未分配任务，控制器也可从旧节点取回尚在排队的任务。旧 runq 在同一写事务内核对任务键、队列 ID、代次和原命令，并确认没有开始记录、进程或尝试目录。如果原节点已开始启动，当前 worker 继续执行。只有原节点的终态和 SFS 证据均确认从未启动，控制器才在新节点登记下一次尝试并沿用原评估预约。多台获配时，额外空闲节点连续 10 分钟没有 NPU 工作可接即可释放，保留一台供后继任务使用。平台租期、实耗卡时和全批截止仍决定到期交接。[改派事务](../scripts/tide_cloud_submit.py) · [原节点证据](../scripts/tide_cloud_relay.py)
 
-控制器每轮读入已登记作业。本次三份独立的 `payload/production.json` 均指定贵阳规格 `r3-node8-car`，映射到 `modelarts.pool.visual.16xlarge` 和 `pool-260c7374-03a8-4b23-b0d9-b4db784fcaac`。用 `maflow job pools --target guiyang` 查看父池内能一次提供 16 颗逻辑芯片的节点，用 `maflow job show guiyang/平台ID --json` 核对具体申请。以下登记命令在现有控制目录中会复用三份收据。[追加登记入口](../scripts/tide_cloud_allocation.py)
+控制器每轮读取作业登记。用 `maflow job pools --target guiyang` 查看父池逐主机空闲芯片数，用 `maflow job show guiyang/平台ID --json` 核对逻辑池和获配结果。贵阳 `pool-car` 已登记一、二、四、八板规格。追加时核对预览、平台实际规格与分配芯片数。需要新增四板正式作业时，将 `R3_NEW_JOB` 设为以 `tide-r3-` 开头的新作业名。新节点已有少量 worker 时也可取回其他节点上从未开工的任务，按各节点的逻辑芯片数均衡分配。[追加登记入口](../scripts/tide_cloud_allocation.py)
 
 ```bash
 r3_maflow_dir=$(dirname "$(realpath "$(command -v maflow)")")
 .venv-pilot-r3/bin/python -B scripts/tide_cloud_allocation.py \
   --control .local/modelarts-r3/control \
   --runq-manifest "$r3_maflow_dir/vendor/runq/release.json" \
-  --add tide-r3-20261129-car-2 tide-r3-20261129-car-3 tide-r3-20261129-car-4
+  --spec r3-board4-car --boards 4 --add "${R3_NEW_JOB:?请设置新作业名}"
 ```
 
 华东权威前缀为 `east:/tide-learning-lab/production/r3-20261128/`。`control/rollout.json` 保存两份初始作业，追加作业各自在 `allocations/作业名/registration.json` 绑定平台 ID、平台清单和生产输入摘要。`control/status.json` 给出最近观察，`control/state.json` 记录已预约与已收的尝试。`dispatch/` 保存原任务字节和有序的断点历史，`attempts/` 保存原始结果、运行时计划和逐项产物凭证。热输入经 OMS 进入贵阳，每个节点按摘要取用。贵阳产出的待续检查点在区域内读取正文复核，再由 OMS 回传华东。本机的新检查点直接在华东读回校验。`science/current.json` 标识最近一次原生选方、评估报告和门禁快照。新客户端可以先取以下轻量文件。
@@ -46,7 +48,8 @@ maflow fs cp east:/tide-learning-lab/production/r3-20261128/science/current.json
 ```bash
 R3_CONTROL=.local/modelarts-r3/control
 for job in tide-r3-20261129-3 tide-r3-20261129-4 \
-           tide-r3-20261129-car-2 tide-r3-20261129-car-3 tide-r3-20261129-car-4; do
+           tide-r3-20261129-car-2 tide-r3-20261129-car-2r tide-r3-20261129-car-3 \
+           tide-r3-20261129-car-4 tide-r3-20261129-car-half1; do
   src="east:/tide-learning-lab/production/r3-20261128/allocations/$job"
   dst="$R3_CONTROL/allocations/$job"
   mkdir -p "$dst/payload"
@@ -58,6 +61,14 @@ for job in tide-r3-20261129-3 tide-r3-20261129-4 \
   mv "$dst/registration.part" "$dst/registration.json"
 done
 ```
+
+### 碎片资源上的大 batch 实验
+
+`python scripts/status.py --json` 的 `runtime.batch_trials` 包含独立实验的采样时间、平台与 runq 状态、逐形状速度与峰值 HBM、逐种子质量判定。484、387、475 分别对应 d64 group5、d128 reverse mixed9、d256 mixed9。单芯片短测沿用正式 worker。多芯片短测先用同一批数据核对 logits、梯度、参数更新与每个 rank 的私有状态恢复，再计 5 个热训练步。完整训练的速度判据包含 worker 内的验证和存盘耗时。[试验记录](evidence/pilot-r3-batch-fragments-20261129.json)
+
+单芯片候选先与 batch 2 按两个种子各训练 1 Mi token，每个终点评估相同的 16,384 个 selection token。两种子的候选 NLL 增量均不超过 0.02 nat/token，且各自达到 48.545 token/s，才提交一份 12 Mi token 的验证。两种子差值均在 0.08 内的边界结果可在相同 batch 和种子的断点继续到 2 Mi。12 Mi 使用原正式种子 2026112011，从初始化开始。较慢的对照可复用本批次已授权的对应 B-formal 全程结果。首个全长比较通过后，另一主体也通过自身双种子短程比较时，自动提交该主体的大 batch 新轨迹并与其原 B-formal 对照。每条实验轨迹有独立身份。[判据和派发](../scripts/tide_batch_trials_controller.py)
+
+本机试验控制目录是 `.local/r3-fragment-20261129`。权威归档位于 `east:/tide-learning-lab/production/r3-20261128/batch-trials/20261129-fragments/`。其中 `inputs/manifest.json` 绑定计划、启动器、轻量发行包和本机数值结果，`r3-frag-20261129-dev2/dispatch-state.json` 保存认领、提交和回执。在另一客户端接手时先停旧的试验客户端，恢复 `inputs/controller-plan.json` 和 `inputs/native-prepared-v2/study.json` 到这个控制目录，按本机位置填写计划的 `production_control`。运行 `bash scripts/tide_batch_trials_service.sh .local/r3-fragment-20261129` 即可从华东账本接续。正式作业仍由自己的 runq 调度。[试验服务入口](../scripts/tide_batch_trials_service.sh)
 
 ### 从 A 逐主体进入 B
 
