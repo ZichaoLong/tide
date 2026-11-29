@@ -244,6 +244,14 @@ def descriptor(area, row, job, attempt, spec):
          "closing_seconds": t.get("closing_reserve_seconds", 0)}
     d["reserve_chip"] = d["backend"] == "npu" and (
         row.get("reserve_chip", False) or d["hbm_mib"] >= 48 * 1024 or (d["estimated_seconds"] or 0) >= 4 * 3600)
+    if row.get("cpu_thread_policy"):
+        require(job != LOCAL_CPU and d["backend"] == "cpu", "CPU thread environment on incompatible owner")
+        d["cpu_thread_policy"] = row["cpu_thread_policy"]
+        if row.get("thread_restart_from"):
+            require(d["resume"] and row["prior_results"] and
+                    Path(row["prior_results"][-1]).parent.name == row["thread_restart_from"],
+                    "CPU thread restart has a different checkpoint predecessor")
+            d["canary"] = True
     require(row.get("source", d["source"]) == d["source"], "task source mismatch")
     base = area / "payload/bases" / d["source"] / "base.json"
     if not base.is_file():

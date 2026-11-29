@@ -14,17 +14,13 @@ from tide_portable import read, require, sha, write
 from pilotlab.runtime_migration3 import TARGET, valid_allocation, verify_result, history_for
 
 
-def canary(area, state, region, prefix, claim):
+def resumed_first_update(area, region, prefix, claim):
     a = claim["attempt"]
-    old = str(claim["row"]["legacy_id"])
-    if old in state["canaries"]:
-        return
     key = prefix + "/products/first-update/" + a + ".json"
-    head = region.head(key)
-    if not head:
-        return
     path = area / "attempts" / a / "first-update.json"
     if not path.exists():
+        if not region.head(key):
+            return
         region.download(key, path)
     proof = read(path)
     plan_path = area / "attempts" / a / "runtime-plan.json"
@@ -34,10 +30,19 @@ def canary(area, state, region, prefix, claim):
             and proof["status"] == "passed" and proof["from_steps"] == origin["steps"]
             and proof["steps"] == origin["steps"] + 1 and proof["restored"]["checkpoint_sha256"] == origin["sha256"]
             and proof["checkpoint_load"]["status"] == "exact" and proof["checkpoint_load"]["state_sha256"] == proof["state_sha256"]
-            and all(math.isfinite(proof[k]) for k in ("loss", "grad_norm")), "invalid first update for " + old)
+            and all(math.isfinite(proof[k]) for k in ("loss", "grad_norm")), "invalid first update for " + a)
     valid_allocation(proof["allocation"], claim["job"])
-    state["canaries"][old] = {"at": time.time(), "job": claim["job"], "attempt": a,
-                             "sha256": sha(path), "steps": proof["steps"], "state_sha256": proof["state_sha256"]}
+    return {"at": time.time(), "job": claim["job"], "attempt": a, "from_steps":origin["steps"],
+            "parent_sha256":origin["sha256"],
+            "sha256":sha(path), "steps":proof["steps"], "state_sha256":proof["state_sha256"]}
+
+
+def canary(area, state, region, prefix, claim):
+    old = str(claim["row"]["legacy_id"])
+    if old not in state["canaries"]:
+        proof = resumed_first_update(area, region, prefix, claim)
+        if proof:
+            state["canaries"][old] = proof
 
 
 def readback(region, key, h, size, node):
@@ -236,7 +241,8 @@ def admit_result(claim, state, results, rec, receipt, location_suffix, adapter_s
 
 def record_interruption(claim, state, native, result_path):
     claim["status"] = "interrupted"
-    old = claim["row"]
+    # A new owner must bind its own execution environment and prove its immediate parent.
+    old = {k:v for k,v in claim["row"].items() if k not in ("cpu_thread_policy","thread_restart_from")}
     cp = native["checkpoint"]
     state["retries"][claim["fingerprint"]] = {
         **old, "prior_results":[*old["prior_results"], result_path],

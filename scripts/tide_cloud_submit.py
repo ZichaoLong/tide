@@ -71,6 +71,12 @@ def resource_args(d):
             "--ram-mib", d["ram_mib"], "--priority", d["priority"]]
     if d.get("estimated_seconds"):
         args.extend(["--estimated-seconds", d["estimated_seconds"]])
+    if "cpu_thread_policy" in d:
+        h = d["cpu_thread_policy"]
+        relay.require(d["backend"] == "cpu" and d["threads"] == 4 and isinstance(h, str) and len(h)==64 and
+                      all(c in "0123456789abcdef" for c in h), "invalid CPU thread policy binding")
+        for value in ("OMP_NUM_THREADS=4","MKL_NUM_THREADS=4","OPENBLAS_NUM_THREADS=1","TORCH_DEVICE_BACKEND_AUTOLOAD=0"):
+            args.extend(["--env",value])
     if d["backend"] == "npu":
         relay.require(type(d["hbm_mib"]) is int and d["hbm_mib"] > 0 and type(d["reserve_chip"]) is bool,
                       "invalid NPU resources")
@@ -165,6 +171,7 @@ def remote_batch(node, claims, work, obs, shared, *, mount_check=os.path.ismount
                 results[attempt] = reply("retry", "mounted authority has not exposed the authenticated descriptor bytes")
                 return
             d = relay.check_descriptor(body, claim)
+            relay.require(not refresh or "cpu_thread_policy" not in d, "bounded CPU workers require SSH submission")
             inputs = resource_args(d)
             request = cluster / "requests" / (hashlib.sha256(attempt.encode()).hexdigest() + ".json")
             native_request = relay.member(obs, "inputs/dispatch/" + attempt + ".json")

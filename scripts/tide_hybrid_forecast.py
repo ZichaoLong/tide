@@ -53,7 +53,7 @@ def step_window(rows):
             "finite":all(math.isfinite(r["loss"]) and math.isfinite(r["grad_norm"]) for r in rows[1:])}
 
 
-def sample_files(root, jobs, before=None):
+def sample_files(root, jobs, before=None, cpu_environment=False):
     result = {}
     for key, name in jobs.items():
         out = root/key/"output"
@@ -72,6 +72,20 @@ def sample_files(root, jobs, before=None):
                     if seconds > 0 and work > 0:
                         window["cumulative_tokens_per_second"] = work / seconds
                         window["cumulative_wall_seconds"] = seconds
+                    checkpoint=out/"checkpoint.json"
+                    if checkpoint.is_file():
+                        window["checkpoint_steps"]=json.loads(checkpoint.read_bytes())["current"]["steps"]
+                    if cpu_environment:
+                        proc=Path("/proc")/str(int(heart["pid"]))
+                        args=(proc/"cmdline").read_bytes().decode().split("\0")
+                        if (args[args.index("--task")+1]!=name or args[args.index("--device")+1]!="cpu" or
+                                Path(args[args.index("--output")+1])!=out):
+                            raise ValueError("wrong CPU training process")
+                        wanted={"OMP_NUM_THREADS","MKL_NUM_THREADS","OPENBLAS_NUM_THREADS","TORCH_DEVICE_BACKEND_AUTOLOAD","RUNQ_JOB_ID"}
+                        env=(proc/"environ").read_bytes().decode().split("\0")
+                        window["cpu_environment"]=dict(pair.split("=",1) for pair in env if pair.partition("=")[0] in wanted)
+                        window["os_threads"]=len(list((proc/"task").iterdir()))
+                        window["worker_pid"]=heart["pid"]
                     if before and key in before:
                         from collections import deque
                         earlier = deque(maxlen=33)
@@ -90,18 +104,18 @@ def sample_files(root, jobs, before=None):
     return result
 
 
-def sample_cloud(node, jobs, before):
+def sample_cloud(node, jobs, before, *, cpu_environment=False):
     ssh = pinned_ssh(node)
     if not ssh:
         raise ValueError("maflow SSH unavailable on "+node["name"])
     code = ("import json, os, sys, math\nfrom pathlib import Path\n" + inspect.getsource(step_window)
             + inspect.getsource(recent_window) + inspect.getsource(sample_files)
-            + "\nname,jobs,before = json.load(sys.stdin)\n"
+            + "\nname,jobs,before,cpu_environment = json.load(sys.stdin)\n"
               "assert os.environ['MAFLOW_RUN']==name and os.environ['MAFLOW_WORKER']=='worker-0'\n"
               "root = Path(os.environ['MAFLOW_SHARED'])/'tide-r3/attempts'\n"
-              "print(json.dumps(sample_files(root,jobs,before)))")
+              "print(json.dumps(sample_files(root,jobs,before,cpu_environment)))")
     cmd = [*ssh, shlex.join(["python3","-I","-B","-c",code])]
-    out = subprocess.run(cmd, input=json.dumps([node["name"], jobs, before]), text=True, capture_output=True, timeout=50)
+    out = subprocess.run(cmd, input=json.dumps([node["name"], jobs, before,cpu_environment]), text=True, capture_output=True, timeout=50)
     if out.returncode:
         raise RuntimeError("cloud step observation failed: "+out.stderr[-300:])
     return json.loads(out.stdout)

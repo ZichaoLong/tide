@@ -19,6 +19,7 @@ import sys
 import time
 import traceback
 import tide_local_cpu as local_cpu
+from tide_cpu_rollout import CloudCpuRollout, restart_route
 
 from tide_cloud_allocation import (BOARDS, FLAVORS, MAFLOW, PREFIX, PROJECT, REPO, RETENTION_KEY, Store,
                                    allocation_boards, registered_jobs, target_context, validate_retention, wire)
@@ -79,7 +80,7 @@ def cpu_room(nodes, claims):
     return room
 
 
-def cpu_routes(rows, nodes, placements, retired, room=None, advice=None, local_open=0):
+def cpu_routes(rows, nodes, placements, retired, room=None, advice=None, local_open=0, restarts=None, attempts=None):
     cloud, local = [], []
     # The caller supplies one fresh, mutable resource balance per allocation.
     # A pre-existing directed trial can still be delivered with an OBS-only heartbeat.
@@ -92,7 +93,13 @@ def cpu_routes(rows, nodes, placements, retired, room=None, advice=None, local_o
         placement = placements.get(row['fingerprint'], {})
         node = nodes.get(placement.get('job'), {})
         chosen = None
-        if (row['phase']=='b' and not row.get('resume') and not row.get('prior_results')
+        restart = restart_route(row, restarts or {}, attempts or {})
+        if restart and restart[1] in nodes and not nodes[restart[1]].get('terminal'):
+            if not nodes[restart[1]]['ready']:
+                continue
+            source, chosen = restart
+            row = {**row, 'thread_restart_from':source, 'priority':max(950000,priority(row))}
+        elif (row['phase']=='b' and not row.get('resume') and not row.get('prior_results')
                 and row['fingerprint'] not in retired and node.get('ready') and node['id']==placement.get('id')):
             chosen = placement['job']
         elif advice.get(row['fingerprint'])==local_cpu.LOCAL_CPU and local_open>0:
@@ -484,6 +491,7 @@ class Controller:
         self.next_completion = 0.
         self.cpu_move_future = None
         self.next_cpu_move = 0.
+        self.cpu_threads = CloudCpuRollout()
 
 
     def receipts(self, nodes):
@@ -861,6 +869,15 @@ class Controller:
             return False
         count = sum(c["fingerprint"] == fp for c in self.state["attempts"].values())
         attempt = existing or f"r3-{fp}-{count+1}"
+        mode = self.state["attempts"][attempt].get("transport") if existing else self.transport(node)
+        if not existing and row["backend"] == "cpu" and row["threads"] == 4:
+            if row.get("thread_restart_from") and not self.cpu_threads.policy:
+                return False
+            if self.cpu_threads.policy:
+                # Frozen OBS scanners cannot carry runq environment options.
+                if mode != "ssh":
+                    return False
+                row = {**row, "cpu_thread_policy":self.cpu_threads.policy}
         d, plan = descriptor(self.area, row, name, attempt, self.spec)
         objs = objects_needed(self.area, d)
         if not self.inputs(objs, available):
@@ -871,7 +888,6 @@ class Controller:
                 self.stage_futures[key] = self.stage_pool.submit(
                     stage_objects, self.area, self.region, node["prefix"], objs, name, available)
             return False
-        mode = self.state["attempts"][attempt].get("transport") if existing else self.transport(node)
         try:
             claim = reserve_claim(self.area, self.east, self.state, row, d, plan, transport=mode)
         except ValueError as exc:
@@ -1213,8 +1229,13 @@ class Controller:
                 return
         else:
             wait=report.get("local_next_uncommitted_slot_hours")
+            in_place={m["fingerprint"] for m in self.state.get("cloud_cpu_thread_restarts",{}).values()
+                      if not m.get("verified_at")}
+            policy=getattr(getattr(self,"cpu_threads",None),"policy",None)
             source=next((r["attempt"] for r in report.get("cpu_checkpoint_candidates",[])
-                         if r["attempt"] not in moves and claims.get(r["attempt"],{}).get("status")=="dispatched"),None)
+                         if r["attempt"] not in moves and claims.get(r["attempt"],{}).get("status")=="dispatched"
+                         and claims[r["attempt"]]["fingerprint"] not in in_place
+                         and (not policy or claims[r["attempt"]]["row"].get("cpu_thread_policy")==policy)),None)
             if source:
                 row=claims[source]["row"]
                 room=(destination.get("available_threads",0)>=row["threads"] and
@@ -1306,6 +1327,11 @@ class Controller:
                 if (report.get("production_sha256")!=self.state["production_sha256"] or
                         not 0 <= time.time()-report.get("queue_observed",0) <= 1200):
                     report={}
+                try:
+                    self.cpu_threads.update(self,eligible_nodes,report)
+                    self.state["errors"].pop("cpu-thread-policy",None)
+                except (KeyError,OSError,RuntimeError,ValueError,http.client.HTTPException) as exc:
+                    self.log_error("cpu-thread-policy",exc)
                 self.cpu_performance_handoff(nodes,report)
                 # Submit NPU claims first so unpublished NPU requests also consume their host threads and RAM.
                 if not cloud_exhausted:
@@ -1320,7 +1346,9 @@ class Controller:
                 local_open=2*self.local_snapshot["cpu_slots"]-sum(c["job"]==local_cpu.LOCAL_CPU and c["status"] in ACTIVE
                                                                  for c in self.state["attempts"].values())
                 cloud_rows, local_rows = cpu_routes([r for r in rows if r["backend"] == "cpu"], available_nodes,
-                    self.fresh_cloud_cpu, retired, room, report.get("cpu_routes"), local_open)
+                    self.fresh_cloud_cpu, retired, room, report.get("cpu_routes"), local_open,
+                    self.state.get("cloud_cpu_thread_restarts"), self.state["attempts"])
+                cloud_rows.sort(key=lambda r: not bool(r.get("thread_restart_from")))
             if not cloud_exhausted:
                 self.dispatch(nodes, cloud_rows)
                 self.balance_queued(nodes, rows)
@@ -1369,7 +1397,9 @@ class Controller:
         if self.local_policy:
             snapshot.update(local_cpu=self.local_snapshot, local_first_updates=len(self.state.get("local_first_updates",{})))
             snapshot.update(local_dependency_pins=self.state.get("local_dependency_pins",{}),
-                            cpu_performance_handoffs=self.state.get("cpu_performance_handoffs",{}))
+                            cpu_performance_handoffs=self.state.get("cpu_performance_handoffs",{}),
+                            cloud_cpu_thread_restarts=self.state.get("cloud_cpu_thread_restarts",{}),
+                            cloud_cpu_thread_policy=self.cpu_threads.policy)
         if snapshot["b_formal"]:
             snapshot["b_formal"] = {**snapshot["b_formal"], "queues":formal_queue_counts(
                 self.state["attempts"], nodes, self.local_snapshot)}

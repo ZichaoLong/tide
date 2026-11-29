@@ -57,7 +57,8 @@ def observe_cloud(root):
                       budget_blockers=snapshot["budget_blockers"], errors=snapshot["errors"])
         for field in ("selected_controls", "initial_known_tasks", "original_signals", "native_ready_tasks", "pending_candidates",
                       "preparation_budget", "allocation_handoffs", "allocation_retention", "drained", "finished", "local_cpu", "local_first_updates",
-                      "b_formal", "evaluation_budget", "local_dependency_pins", "cpu_performance_handoffs"):
+                      "b_formal", "evaluation_budget", "local_dependency_pins", "cpu_performance_handoffs",
+                      "cloud_cpu_thread_policy", "cloud_cpu_thread_restarts"):
             if field in snapshot:
                 result[field] = snapshot[field]
         phases = "、".join(n["secondary_phase"] or n["phase"] or "未知" for n in result["records"])
@@ -99,6 +100,12 @@ def observe_cloud(root):
         except (OSError, KeyError, TypeError, ValueError) as exc:
             result["time_to_completion_trials"] = {"error":str(exc)}
     schedule=directory/"completion-plan.json"
+    thread_trial=directory/"cpu-thread-quality-result.json"
+    if thread_trial.is_file():
+        trial,_=json_observation(thread_trial)
+        if trial:
+            result["cloud_cpu_thread_trial"]={"path":str(thread_trial),"at":trial["at"],
+                                            "comparison":trial["comparison"],"probe_sha256":trial["probe_sha256"]}
     if schedule.is_file():
         report,_=json_observation(schedule)
         if report and report.get("schema")=="tide-r3-completion-plan/v1":

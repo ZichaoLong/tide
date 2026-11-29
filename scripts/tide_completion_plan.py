@@ -65,7 +65,7 @@ def resources_by_site(status, claims):
     return {k: v for k, v in pools.items() if v > 0}
 
 
-def cpu_times(rows, refs, pools):
+def cpu_times(rows, refs, pools, new_policy=None):
     """Compare local/Guiyang CPU work at the same selected batch, retaining measurement scope."""
     samples=defaultdict(list)
     local_rates={}
@@ -79,13 +79,22 @@ def cpu_times(rows, refs, pools):
         local_rates[row["id"]]=rate
         window=row.get("last_window") or {}
         if row["speed_source"]=="live_attempt_wall" and window.get("cumulative_wall_seconds",0)>=120:
-            samples[row["site"]].append(row["tokens_per_second"]/rate)
-    ratios={site:median(values) for site,values in samples.items()}
+            samples[row["site"],row.get("cpu_thread_policy")].append(row["tokens_per_second"]/rate)
+    ratios={profile:median(values) for profile,values in samples.items()}
     for row in rows:
+        bounded = row.get("cpu_thread_policy")
+        needs_rate = bounded and row.get("speed_source") != "live_attempt_wall"
+        if needs_rate:
+            row.update(tokens_per_second=None, hours=None, speed_source="awaiting_bounded_cpu_measurement")
         local=local_rates.get(row["id"])
         if not local:
             continue
-        speeds={site:local*ratios[site] for site,b in pools if b=="cpu" and site in ratios}
+        speeds={}
+        for site, backend in pools:
+            profile = bounded if row["site"] == site else new_policy
+            ratio = ratios.get((site, None if site == LOCAL else profile))
+            if backend == "cpu" and ratio:
+                speeds[site] = local * ratio
         if (LOCAL,"cpu") in pools:
             speeds.setdefault(LOCAL,local)
         if row.get("speed_source")=="live_attempt_wall":
@@ -94,8 +103,12 @@ def cpu_times(rows, refs, pools):
         if row["site"] in speeds and row.get("speed_source")!="live_attempt_wall":
             row.update(tokens_per_second=speeds[row["site"]], hours=row["site_hours"][row["site"]],
                        speed_source="matched_native_A3_adjusted_to_site")
-        row["cpu_comparison_basis"]="same selected model/batch native A3, adjusted by measured live site ratios"
-    return {k:{"median_ratio_to_local_A3":v,"matched_rows":len(samples[k])} for k,v in ratios.items()}
+        row["cpu_comparison_basis"]="same selected model/batch native A3, adjusted by live site and thread environment"
+        if new_policy and not row["site"]:
+            row["route_with_measured_cpu_sites"]=True
+    return {(site if policy is None else site+"/bounded-"+policy[:12]):
+            {"median_ratio_to_local_A3":v,"matched_rows":len(samples[site,policy]),"policy":policy}
+            for (site,policy),v in ratios.items()}
 
 
 def timeline(work, pools):
@@ -133,6 +146,8 @@ def timeline(work, pools):
             assignment = None
             for owner, (slot, ready) in free.items():
                 if ready==float("inf") or owner[1] != row["backend"] or (row["site"] and row["site"] != owner[0]):
+                    continue
+                if row.get("route_with_measured_cpu_sites") and owner[0] not in row.get("site_hours", {}):
                     continue
                 start = max(ready, release)
                 duration = row.get("site_hours",{}).get(owner[0],row["hours"])
@@ -241,6 +256,8 @@ def build(area, status, state, inventory, queue_states, windows, sample_errors):
             threads=row.get("threads",task["cpu_threads"]), ram_mib=row.get("ram_mib"), hbm_mib=row.get("hbm_mib"),
             target_tokens=target, remaining_tokens=remaining, tokens_per_second=rate, speed_source=source,
             last_window=w or None, hours=round(hours,4) if hours is not None else None, wait_hours=None, depends_on=[])
+        if row.get("cpu_thread_policy"):
+            item["cpu_thread_policy"]=row["cpu_thread_policy"]
         if state_name == "completed":
             item.update(hours=0.,wait_hours=0.,finish_hours=0.)
         elif phase in A_ORDER:
@@ -325,7 +342,7 @@ def build(area, status, state, inventory, queue_states, windows, sample_errors):
                 confirms[key]["seed"] = parent["seed"]
     work = [r for r in rows if r["state"]!="completed"]
     pools=resources_by_site(status,claims)
-    cpu_ratios=cpu_times(work,refs_by_model,pools)
+    cpu_ratios=cpu_times(work,refs_by_model,pools,status.get("cloud_cpu_thread_policy"))
     schedule = timeline(work, pools)
     for row in rows:
         hours = row["hours"]

@@ -75,7 +75,8 @@ def pin_dependencies(data,claims,moves):
         phase=c["row"]["phase"]
         if phase.startswith("b") and c["fingerprint"] not in transferred:
             continue
-        candidates.append((phase.startswith("b"),phase!="a3",-j["priority"],j["id"],j))
+        # Finish a handoff that already stopped a producer before admitting another fresh dependency.
+        candidates.append((c["fingerprint"] not in transferred,phase!="a3",-j["priority"],j["id"],j))
     pinned=[]
     for *_,j in sorted(candidates,key=lambda item:item[:-1]):
         need=j["request"]
