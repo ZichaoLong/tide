@@ -240,6 +240,13 @@ print(json.dumps({arm:json.loads(f.read_bytes()) for arm in ('bounded','inherite
             steps=[json.loads(line) for line in (folder/'steps.jsonl').read_bytes().splitlines()])
     result=dict(schema='tide-r3-cpu-thread-comparison/v1',at=time.time(),production_sha256=read(control/'state.json')['production_sha256'],
                 original_attempt=p['attempt'],probe_sha256=p['probe_sha256'],runq_keys=record['keys'],arms=arms,comparison=paired_result(arms))
+    if result['comparison']['state']=='awaiting_pair':
+        jobs={j['key']:j for j in (node.get('queue') or {}).get('tasks',[])}
+        ends={arm:{k:jobs[key].get(k) for k in ('id','state','exit_code','started','finished')}
+              for arm,key in record['keys'].items() if key in jobs}
+        if len(ends)==len(record['keys']) and all(j['state'] in ('completed','failed','blocked','cancelled') for j in ends.values()):
+            result['comparison']=dict(state='incomplete',runq_terminal=ends,timeout_seconds=900,
+                observed_steps={arm:len(arms.get(arm,{}).get('steps',[])) for arm in record['keys']})
     write(control/(paths(endpoint,quality)+'-result.json'),result)
     if result['comparison']['state']!='awaiting_pair':
         from tide_cloud_allocation import PREFIX,Store,wire

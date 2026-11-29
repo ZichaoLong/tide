@@ -91,14 +91,15 @@ def test_only_new_verified_cpu_descriptor_changes_runq_environment():
 
 def test_checkpoint_retry_waits_for_native_receipt_and_uses_the_original_allocation():
     c=dict(status="dispatched",fingerprint="f",job="cloud",row={"threads":4})
-    change={"parent":dict(fingerprint="f",job="cloud")}
+    change={"parent":dict(fingerprint="f",job="cloud",allocation="original")}
     r=dict(id="b",phase="b",backend="cpu",fingerprint="f",threads=4,ram_mib=4096,
            resume={"steps":16},prior_results=["/archive/parent/result.json"])
     assert not restart_route(r,change,{"parent":c})
     c["status"]="interrupted"
-    rows,local=cpu_routes([r],{"cloud":{"ready":True}}, {},set(),{},{"f":LOCAL},1,change,{"parent":c})
+    rows,local=cpu_routes([r],{"cloud":{"ready":True,"id":"original"}}, {},set(),{},{"f":LOCAL},1,change,{"parent":c})
     assert not local and rows[0]["cpu_pilot_job"]=="cloud" and rows[0]["thread_restart_from"]=="parent"
-    assert cpu_routes([r],{"cloud":{"ready":False}}, {},set(),restarts=change,attempts={"parent":c})==([],[])
+    assert cpu_routes([r],{"cloud":{"ready":False,"id":"original"}}, {},set(),restarts=change,attempts={"parent":c})==([],[])
+    assert cpu_routes([r],{"cloud":{"ready":True,"id":"replacement"}}, {},set(),restarts=change,attempts={"parent":c})==([],[r])
     assert not restart_route({**r,"prior_results":["/archive/other/result.json"]},change,{"parent":c})
     running=dict(phase="b",backend="cpu",state="running",attempt="parent",speed_source="live_attempt_wall",hours=500,
                  last_window=dict(finite=True,checkpoint_steps=16,cumulative_wall_seconds=150))
@@ -121,3 +122,21 @@ def test_new_cpu_attempt_never_uses_inherited_thread_throughput():
     measured={**slow,"id":"measured","cpu_thread_policy":"p","tokens_per_second":40}
     cpu_times([slow,measured,new],refs,pool,"p")
     assert new["hours"]==2.5 and new["site_hours"][LOCAL]==1
+
+
+def test_native_successor_requires_its_own_runq_environment_and_real_updates(tmp_path,monkeypatch):
+    from types import SimpleNamespace
+    import tide_cpu_rollout as rollout
+    key="new"
+    env=dict(RUNQ_JOB_ID="18",OMP_NUM_THREADS="4",MKL_NUM_THREADS="4",OPENBLAS_NUM_THREADS="1",TORCH_DEVICE_BACKEND_AUTOLOAD="0")
+    sample=dict(steps=3,step=20,finite=True,tokens_per_second=10,cumulative_wall_seconds=250,cpu_environment=env)
+    monkeypatch.setattr(rollout,"sample_cloud",lambda *args,**kw:{key:sample})
+    monkeypatch.setattr(rollout,"resumed_first_update",lambda *args:dict(attempt=key,steps=17,from_steps=16,sha256="first"))
+    node=dict(prefix="project",queue=dict(tasks=[dict(key=key,id=19,state="running")]))
+    claim=dict(attempt=key,task="f",row=dict(cpu_thread_policy="policy",thread_restart_from="parent"))
+    east=SimpleNamespace(put_file=lambda *args,**kw:None)
+    with pytest.raises(ValueError,match="environment"):
+        rollout.verify_successor(tmp_path,east,None,node,claim,{"old_rate":2})
+    env["RUNQ_JOB_ID"]="19"
+    result=rollout.verify_successor(tmp_path,east,None,node,claim,{"old_rate":2})
+    assert result["observed_speedup"]==5 and result["first_update"]["runq_id"]==19

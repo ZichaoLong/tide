@@ -94,7 +94,8 @@ def cpu_routes(rows, nodes, placements, retired, room=None, advice=None, local_o
         node = nodes.get(placement.get('job'), {})
         chosen = None
         restart = restart_route(row, restarts or {}, attempts or {})
-        if restart and restart[1] in nodes and not nodes[restart[1]].get('terminal'):
+        if (restart and restart[1] in nodes and not nodes[restart[1]].get('terminal') and
+                nodes[restart[1]]['id']==restarts[restart[0]]['allocation']):
             if not nodes[restart[1]]['ready']:
                 continue
             source, chosen = restart

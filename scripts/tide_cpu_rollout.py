@@ -61,7 +61,7 @@ def slow_workers(report, claims, excluded):
         key = row.get("attempt")
         claim = claims.get(key, {})
         window = row.get("last_window") or {}
-        if (row["phase"] == "b" and row["backend"] == "cpu" and row["state"] == "running" and
+        if (row["phase"] in ("a1","a2","a3","b","b_repeat") and row["backend"] == "cpu" and row["state"] == "running" and
                 claim.get("status") == "dispatched" and claim["row"]["threads"] == 4 and
                 not claim["row"].get("cpu_thread_policy") and claim["fingerprint"] not in excluded and
                 row["speed_source"] == "live_attempt_wall" and (row["hours"] or 0) > 72 and
