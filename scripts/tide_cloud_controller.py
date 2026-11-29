@@ -60,17 +60,51 @@ def place_checkpoint_retries(rows, attempts, nodes, plan):
             rows[fp] = {**retry, 'preferred_job':dest, 'hbm_mib':hbm}
 
 
-def cpu_routes(rows, nodes, placements, retired):
+def cpu_room(nodes, claims):
+    """Deduct every outstanding request that the node's own runq has yet to charge."""
+    room = {}
+    for name, node in nodes.items():
+        host = (node.get("queue") or {}).get("host_admission")
+        if not node.get("ready") or not host or not -5 <= time.time() - host["at"] < 150:
+            continue
+        slots, threads, ram = host["free_cpu_slots"], host["free_threads"], host["free_ram_mib"]
+        visible = set(host["seen"])
+        for key, claim in claims.items():
+            if key in visible or claim["job"] != name or claim["status"] not in ACTIVE | {"unconfirmed"}:
+                continue
+            slots -= claim["backend"] == "cpu"
+            threads -= claim["row"]["threads"]
+            ram -= claim["row"]["ram_mib"]
+        room[name] = [slots, threads, ram]
+    return room
+
+
+def cpu_routes(rows, nodes, placements, retired, room=None):
     cloud, local = [], []
+    # The caller supplies one fresh, mutable resource balance per allocation.
+    # A pre-existing directed trial can still be delivered with an OBS-only heartbeat.
+    room = room or {}
     for row in rows:
         if row['backend'] != 'cpu':
             cloud.append(row)
             continue
         placement = placements.get(row['fingerprint'], {})
         node = nodes.get(placement.get('job'), {})
+        chosen = None
         if (row['phase']=='b' and not row.get('resume') and not row.get('prior_results')
                 and row['fingerprint'] not in retired and node.get('ready') and node['id']==placement.get('id')):
-            cloud.append({**row,'cpu_pilot_job':placement['job']})
+            chosen = placement['job']
+        elif row['fingerprint'] not in retired:
+            fits = [k for k,(slots,threads,ram) in room.items() if slots > 0 and
+                    threads >= row['threads'] and ram >= row['ram_mib']]
+            if fits:
+                chosen = max(fits, key=lambda k:(min(room[k][0], room[k][1]//row['threads']), room[k][2], k))
+        if chosen:
+            cloud.append({**row,'cpu_pilot_job':chosen})
+            if chosen in room:
+                room[chosen][0] -= 1
+                room[chosen][1] -= row['threads']
+                room[chosen][2] -= row['ram_mib']
         else:
             local.append(row)
     return cloud, local
@@ -173,11 +207,35 @@ shared = pathlib.Path(os.environ['MAFLOW_SHARED'])/'tide-r3/runq'
 if reg['mode'] != 'project' or pathlib.Path(reg['shared']) != shared:
     raise ValueError('wrong project queue')
 data = json.loads(subprocess.check_output([os.environ['MAFLOW_RUNQ'],'--json','cluster','status','--shared',str(shared)],timeout=15))
+host = None
+if len(data['workers']) == 1 and pathlib.Path(data['workers'][0]['queue']) == work/'tide-runq-state':
+    try:
+        balance = json.loads(subprocess.check_output([os.environ['MAFLOW_RUNQ'],'--root',str(work/'tide-runq-state'),
+                                                     '--json','status'],timeout=6))
+        limits = balance['limits']
+        slots = limits['cpu']
+        threads = min(limits['threads'], data['workers'][0]['capacity']['threads']) - balance['requested_threads']
+        ram = balance['available_ram_bytes']
+        if limits['ram'] is not None:
+            ram = min(ram, limits['ram'] - balance['committed_ram_bytes'])
+        for j in balance['jobs']:
+            if j['state'] not in ('queued','reserved','starting','running','stopping'):
+                continue
+            req = j['request']
+            backend = j['backend'] or req['allowed'][0]
+            slots -= backend == 'cpu'
+            if j['state'] == 'queued':
+                threads -= req['threads'][backend]
+                ram -= req['ram'][backend]
+        host = dict(at=balance['observed_at'], limits=limits, free_cpu_slots=slots,
+            free_threads=threads, free_ram_mib=ram//2**20, seen=[j['job_key'] for j in balance['jobs']])
+    except (KeyError,ValueError,subprocess.SubprocessError):
+        pass
 counts = {}
 for row in data['tasks']:
     counts[row['state']] = counts.get(row['state'],0) + 1
 print(json.dumps(dict(at=time.time(), counts=counts, workers=data['workers'], tasks=data['tasks'],
-    job=name, runq=os.environ['MAFLOW_RUNQ_COMMIT'], deadline=reg['deadline'])))
+    job=name, runq=os.environ['MAFLOW_RUNQ_COMMIT'], deadline=reg['deadline'],host_admission=host)))
 """
     command = [*pinned, shlex.join(["python3","-I","-B","-c",code,name,platform_id])]
     try:
@@ -417,6 +475,7 @@ class Controller:
         self.expiry_next = {}
         self.closing_times = None
         self.refresh_closing_times = 0.
+        self.next_work_inventory = 0.
 
 
     def receipts(self, nodes):
@@ -608,6 +667,10 @@ class Controller:
             place_checkpoint_retries(rows, self.state['attempts'], nodes, plan)
         reopen_b_evaluation_blocks(self.state["blocked"], rows)
         self.reconcile_staging_errors(rows, nodes)
+        if time.monotonic() >= self.next_work_inventory:
+            write(self.area/"work-inventory.json", {"production_sha256":self.state["production_sha256"],
+                  "at":time.time(), "rows":rows})
+            self.next_work_inventory = time.monotonic() + 120
         if len(self.state["canaries"]) < len(CANARIES):
             rows = {k:r for k,r in rows.items() if r.get("legacy_id") in CANARIES}
         skip = {c["fingerprint"] for c in self.state["attempts"].values() if c["status"] not in {"interrupted","not_started"}}
@@ -1131,8 +1194,18 @@ class Controller:
                 eligible_nodes = {k:n for k,n in nodes.items() if k not in self.state['drained']
                                   and k not in self.state.get('expiring_allocations',{})}
                 retired = {c['fingerprint'] for c in self.local_policy['attempts'].values()}
-                cloud_rows, local_rows = cpu_routes(rows, eligible_nodes if not cloud_exhausted else {},
-                                                    self.fresh_cloud_cpu, retired)
+                # Submit NPU claims first so unpublished NPU requests also consume their host threads and RAM.
+                if not cloud_exhausted:
+                    self.dispatch(nodes, [r for r in rows if r["backend"] == "npu"])
+                available_nodes = eligible_nodes if not cloud_exhausted else {}
+                room = cpu_room(available_nodes, self.state["attempts"])
+                pending_npu = {r["fingerprint"]:r for r in rows if r["backend"] == "npu"}
+                for name, fp in self.stage_futures:
+                    if name in room and fp in pending_npu:
+                        room[name][1] -= pending_npu[fp]["threads"]
+                        room[name][2] -= pending_npu[fp]["ram_mib"]
+                cloud_rows, local_rows = cpu_routes([r for r in rows if r["backend"] == "cpu"], available_nodes,
+                    self.fresh_cloud_cpu, retired, room)
             if not cloud_exhausted:
                 self.dispatch(nodes, cloud_rows)
                 self.balance_queued(nodes, rows)

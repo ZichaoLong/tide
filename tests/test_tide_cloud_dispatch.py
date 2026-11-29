@@ -43,6 +43,23 @@ def test_fresh_cpu_wave_has_one_destination_and_keeps_handoff_owners():
         assert cloud==[rows[-1]] and local==rows[:-1]
 
 
+def test_cpu_backfill_deducts_inflight_npu_ram_threads_and_respects_hot_slots(monkeypatch):
+    import tide_cloud_controller as ctl
+    monkeypatch.setattr(ctl.time, 'time', lambda: 1000)
+    host = dict(at=995, free_cpu_slots=4, free_threads=12, free_ram_mib=9000, seen=['already'])
+    def node(h):
+        return dict(ready=True, queue=dict(host_admission=h))
+    nodes = {'spare':node(host), 'stale':node({**host, 'at':100}), 'zero':node({**host,'free_cpu_slots':0})}
+    claim = dict(job='spare', status='claimed', backend='npu', row=dict(threads=4,ram_mib=4096))
+    room = ctl.cpu_room(nodes, {'new':claim,'already':claim})
+    assert room['spare'] == [4,8,4904] and 'stale' not in room
+    rows = [dict(fingerprint=k, phase='a3',backend='cpu',threads=4,ram_mib=2400) for k in ('retired','long','next','last')]
+    cloud, local = ctl.cpu_routes(rows, nodes, {}, {'retired'}, room)
+    assert [r['fingerprint'] for r in cloud] == ['long','next']
+    assert {r['cpu_pilot_job'] for r in cloud} == {'spare'}
+    assert local == [rows[0],rows[-1]]
+
+
 def test_checkpoint_wave_waits_for_release_and_one_live_successor(tmp_path,monkeypatch):
     import tide_checkpoint_wave as w
     now=w.time.time()
