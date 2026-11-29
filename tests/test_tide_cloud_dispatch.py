@@ -29,6 +29,20 @@ def test_relocate_only_the_verified_checkpoint_of_the_named_attempt(tmp_path):
     assert 'preferred_job' not in rows['formal']
 
 
+def test_fresh_cpu_wave_has_one_destination_and_keeps_handoff_owners():
+    from tide_cloud_controller import cpu_routes
+    cpu = dict(backend='cpu',phase='b')
+    rows = [{**cpu,'fingerprint':k} for k in ('new','retired','other')]
+    rows += [{**cpu,'fingerprint':'resume','resume':{'steps':50}},dict(backend='npu',fingerprint='n')]
+    targets = {k:dict(job='spare',id='same') for k in ('new','retired','resume')}
+    cloud, local = cpu_routes(rows,{'spare':dict(id='same',ready=True)},targets,{'retired'})
+    assert [(r['fingerprint'],r.get('cpu_pilot_job')) for r in cloud]==[('new','spare'),('n',None)]
+    assert [r['fingerprint'] for r in local]==['retired','other','resume']
+    for nodes in ({},{'spare':dict(id='replacement',ready=True)}):
+        cloud,local=cpu_routes(rows,nodes,targets,{'retired'})
+        assert cloud==[rows[-1]] and local==rows[:-1]
+
+
 def test_late_node_joins_only_after_its_bound_receipt_and_uses_its_own_lease(tmp_path):
     from tide_cloud_allocation import registered_jobs
     from tide_cloud_controller import allocation_until

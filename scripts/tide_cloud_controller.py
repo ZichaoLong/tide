@@ -59,6 +59,22 @@ def place_checkpoint_retries(rows, attempts, nodes, plan):
             rows[fp] = {**retry, 'preferred_job':dest, 'hbm_mib':hbm}
 
 
+def cpu_routes(rows, nodes, placements, retired):
+    cloud, local = [], []
+    for row in rows:
+        if row['backend'] != 'cpu':
+            cloud.append(row)
+            continue
+        placement = placements.get(row['fingerprint'], {})
+        node = nodes.get(placement.get('job'), {})
+        if (row['phase']=='b' and not row.get('resume') and not row.get('prior_results')
+                and row['fingerprint'] not in retired and node.get('ready') and node['id']==placement.get('id')):
+            cloud.append({**row,'cpu_pilot_job':placement['job']})
+        else:
+            local.append(row)
+    return cloud, local
+
+
 def formal_queue_counts(claims, nodes, local):
     queues = {name: [(q["key"], q["state"]) for q in (node.get("queue") or {}).get("tasks", [])]
               for name, node in nodes.items() if node["ready"]}
@@ -360,6 +376,16 @@ class Controller:
         self.local_policy = read(policy) if policy.exists() else None
         if self.local_policy:
             require(self.local_policy["production_sha256"] == binding, "CPU handoff is for a different campaign")
+        fresh = area/"cpu-handoff/fresh-cloud.json"
+        if not fresh.exists():
+            archived=snapshot(self.east,PREFIX+"/control/fresh-cloud-cpu.json")
+            if archived:
+                write(fresh,archived)
+        self.fresh_cloud_cpu={}
+        if fresh.is_file():
+            allocation=read(fresh)
+            require(allocation['production_sha256']==binding, 'fresh CPU placements belong to a different campaign')
+            self.fresh_cloud_cpu=allocation['tasks']
         moves=area/"relocations/plan.json"
         if not moves.exists():
             archived=snapshot(self.east,PREFIX+"/control/checkpoint-moves.json")
@@ -795,7 +821,8 @@ class Controller:
             return
         next_observation = time.monotonic() + 40
         for a,c in list(self.state["attempts"].items()):
-            if c["status"] == "claimed" and c["job"] in ready and not (self.local_policy and c["backend"] == "cpu"):
+            if (c["status"] == "claimed" and c["job"] in ready
+                    and not (self.local_policy and c["backend"]=="cpu" and a in self.local_policy["attempts"])):
                 self.send(c["row"], ready[c["job"]], available, a)
         ready = {k:v for k,v in ready.items() if k not in self.state.get("expiring_allocations", {})}
         counts, loads = Counter(), Counter()
@@ -815,8 +842,6 @@ class Controller:
                 counts[slot] += 1
                 loads[slot] += self.cost(c["row"])
         for row in rows:
-            if self.local_policy and row["backend"] == "cpu":
-                continue
             if time.monotonic() >= next_observation:
                 break
             backend = row["backend"]
@@ -824,6 +849,8 @@ class Controller:
             # Longer-running attempts stay on their owner while late nodes can claim unassigned work.
             usable = [k for k,n in ready.items() if counts[k,backend] - running[k,backend]
                       < queued_window(n, backend, row["threads"], npu_threads[k])]
+            if self.local_policy and backend == 'cpu':
+                usable = [k for k in usable if k == row.get('cpu_pilot_job')]
             if not usable:
                 continue
             usable = [k for k in usable if k not in row.get("unstarted_on", ())] or usable
@@ -1062,11 +1089,18 @@ class Controller:
         deadline = resources["deadline_unix"] - time.time()
         cloud_exhausted = resources["remaining_device_seconds"] <= 0
         if deadline > 360 and not self.dag["finished"]:
+            cloud_rows, local_rows = rows, []
+            if self.local_policy:
+                eligible_nodes = {k:n for k,n in nodes.items() if k not in self.state['drained']
+                                  and k not in self.state.get('expiring_allocations',{})}
+                retired = {c['fingerprint'] for c in self.local_policy['attempts'].values()}
+                cloud_rows, local_rows = cpu_routes(rows, eligible_nodes if not cloud_exhausted else {},
+                                                    self.fresh_cloud_cpu, retired)
             if not cloud_exhausted:
-                self.dispatch(nodes, rows)
+                self.dispatch(nodes, cloud_rows)
                 self.balance_queued(nodes, rows)
             if self.local_policy:
-                self.dispatch_local(rows)
+                self.dispatch_local(local_rows)
         counts = Counter(c["status"] for c in self.state["attempts"].values())
         terminal = not any(counts[k] for k in ACTIVE)
         reason = ("completed" if self.dag["finished"] else "campaign_deadline" if deadline <= 360

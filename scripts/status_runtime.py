@@ -81,8 +81,17 @@ def observe_cloud(root):
         if trials and trials.get("study") and trials.get("sampled"):
             result["sources"].append(str(trial_path))
             result["batch_trials"] = trials
-            phases = Counter(n["phase"] for n in trials["nodes"].values())
+            phases = Counter(n["phase"] for k,n in trials["nodes"].items()
+                             if not trials.get('jobs',{}).get(k,{}).get('project'))
             result["summary"] += f' · 大 batch 实验 {dict(phases)}，已测单芯片形状 {len(trials["native_screens"])}'
+    timing = root/".local/r3-72h-20261129"
+    if (timing/"quality-v1/plan.json").is_file():
+        from tide_72h_pilots import observe as local_pilots
+        result["sources"].append(str(timing))
+        try:
+            result["time_to_completion_trials"] = local_pilots(timing)
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            result["time_to_completion_trials"] = {"error":str(exc)}
     return result
 
 

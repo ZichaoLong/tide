@@ -4,7 +4,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import tide_batch_trial as trial
 import tide_batch_trials_controller as study
+from tide_72h_pilots import paired
 from tide_portable import sha, write
+
+
+def test_local_comparison_needs_the_same_training_windows_parent_and_selection():
+    ref=dict(parent='formal',seed=7,tokens=8192,selection_tokens=4096,initialization='init',
+             train_window_multiset='windows',schedule_tokens=12*study.MI,nll=8.4)
+    assert paired(ref,None)['state']=='awaiting_pair'
+    assert abs(paired(ref,{**ref,'nll':8.41})['delta_nll']-.01)<1e-12
+    for k in ('parent','tokens','selection_tokens','train_window_multiset','seed','initialization','schedule_tokens'):
+        assert paired(ref,{**ref,k:None})=={'state':'incomparable','field':k}
 
 
 def endpoint(nll, rate, seed, tokens=study.MI):
