@@ -56,7 +56,7 @@ def observe_cloud(root):
                       physical_budget=snapshot["physical_budget"], gate_blockers=snapshot["gate_blockers"],
                       budget_blockers=snapshot["budget_blockers"], errors=snapshot["errors"])
         for field in ("selected_controls", "initial_known_tasks", "original_signals", "native_ready_tasks", "pending_candidates",
-                      "preparation_budget", "allocation_handoffs", "drained", "finished", "local_cpu", "local_first_updates",
+                      "preparation_budget", "allocation_handoffs", "allocation_retention", "drained", "finished", "local_cpu", "local_first_updates",
                       "b_formal", "evaluation_budget"):
             if field in snapshot:
                 result[field] = snapshot[field]
@@ -65,6 +65,12 @@ def observe_cloud(root):
         result["summary"] = (f'贵阳 {snapshot["phase"]} · 已选主体 {snapshot.get("selected_subjects")}/344{controls}'
                              f' · 作业 {phases} · 首步恢复 {len(snapshot["canaries"])}/2'
                              f' · 平台数据采于 {result["snapshot_observed_at"]}')
+        if snapshot.get("allocation_retention"):
+            retention = snapshot["allocation_retention"]
+            if not retention["verified"]:
+                result["summary"] += " · 保留配置待核实，暂缓主动释放"
+            elif retention["held"]:
+                result["summary"] += f' · 按用户指定保留 {len(retention["held"])} 份作业'
         if snapshot.get("local_cpu"):
             local = snapshot["local_cpu"]
             result["summary"] += f' · 本机 CPU {local["counts"]} · 本机首步 {snapshot.get("local_first_updates",0)}'

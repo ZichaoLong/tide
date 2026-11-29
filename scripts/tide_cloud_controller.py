@@ -20,7 +20,8 @@ import time
 import traceback
 import tide_local_cpu as local_cpu
 
-from tide_cloud_allocation import BOARDS, FLAVORS, MAFLOW, PREFIX, PROJECT, REPO, Store, allocation_boards, registered_jobs, target_context, wire
+from tide_cloud_allocation import (BOARDS, FLAVORS, MAFLOW, PREFIX, PROJECT, REPO, RETENTION_KEY, Store,
+                                   allocation_boards, registered_jobs, target_context, validate_retention, wire)
 from tide_cloud_evidence import handoff_measurements, preparation_budget, snapshot_campaign
 from tide_cloud_dispatch import (CANARIES, descriptor, evaluation_budget_summary, known_objects, object_key,
                                  objects_needed, priority, publish_claim_files, reopen_b_evaluation_blocks,
@@ -89,7 +90,7 @@ def formal_queue_counts(claims, nodes, local):
     return {backend: dict(values) for backend, values in counts.items()}
 
 
-def surplus_allocations(nodes, rows, state, now):
+def surplus_allocations(nodes, rows, state, now, retained=()):
     """Give back extra idle nodes after a sustained lack of NPU work; retain one for successors."""
     since = state.setdefault("surplus_idle_since", {})
     ready = {k:n for k,n in nodes.items() if n["ready"] and k not in state["drained"]
@@ -99,13 +100,29 @@ def surplus_allocations(nodes, rows, state, now):
         return set()
     owners = {c["job"] for c in state["attempts"].values() if c["backend"] == "npu"
               and (c["status"] in ACTIVE | {"unconfirmed"} or c.get("needs_relay"))}
-    keep = min(ready, key=lambda k:(k not in owners, ready[k]["platform"].get("started") or now, k))
-    idle = {k for k,n in ready.items() if k != keep and k not in owners and not n.get("observation_error") and
+    keep = set(retained).intersection(ready)
+    if not keep:
+        keep.add(min(ready, key=lambda k:(k not in owners, ready[k]["platform"].get("started") or now, k)))
+    idle = {k for k,n in ready.items() if k not in keep and k not in owners and not n.get("observation_error") and
             all(q["state"] in {"completed","failed","blocked","cancelled"} for q in n["queue"]["tasks"])}
     for k in list(since):
         if k not in idle:
             del since[k]
     return {k for k in idle if now - since.setdefault(k, now) >= 600}
+
+
+def allocation_drain_reason(reason, *, protected, handoff_complete, tail, surplus):
+    if reason in {"campaign_deadline", "physical_board_budget"}:
+        return reason
+    if handoff_complete:
+        return "allocation_limit_handoff"
+    if protected:
+        return None
+    if reason:
+        return reason
+    if tail:
+        return "confirmation_tail"
+    return "surplus_idle_capacity" if surplus else None
 
 
 def stamp(value):
@@ -1035,6 +1052,26 @@ class Controller:
                 self.expiry_next[name] = now+30
         return {"allocations":windows, "retiring":retiring, "measurements":self.closing_times}
 
+    def allocation_retention(self, nodes):
+        previous = self.state.get("allocation_retention")
+        try:
+            policy = snapshot(self.east, RETENTION_KEY)
+            if policy is None:
+                require(previous is None and not (self.area / "allocation-retention.json").exists(),
+                        "retention disappeared from East; an explicit empty policy clears it")
+            else:
+                validate_retention(policy, self.state["production_sha256"])
+                self.state["allocation_retention"] = policy
+            self.state.get("errors", {}).pop("allocation-retention", None)
+            verified = True
+        except (OSError, RuntimeError, ValueError, http.client.HTTPException) as exc:
+            self.log_error("allocation-retention", exc)
+            policy, verified = previous, False
+        requested = (policy or {}).get("jobs", {})
+        matched = {name: n["id"] for name, n in nodes.items() if requested.get(name) == n["id"]
+                   and not n["terminal"] and name not in self.state["drained"]}
+        return {"source": "east:/" + RETENTION_KEY, "verified": verified, "policy": policy, "held": matched}
+
     def tick(self):
         self.spec["jobs"] = registered_jobs(self.area, read(self.area / "payload/production.json"))
         nodes = observe_allocations(self.area, self.spec, self.region)
@@ -1103,11 +1140,14 @@ class Controller:
                 self.dispatch_local(local_rows)
         counts = Counter(c["status"] for c in self.state["attempts"].values())
         terminal = not any(counts[k] for k in ACTIVE)
-        reason = ("completed" if self.dag["finished"] else "campaign_deadline" if deadline <= 360
-                  else "physical_board_budget" if cloud_exhausted else None)
+        reason = ("campaign_deadline" if deadline <= 360 else "physical_board_budget" if cloud_exhausted
+                  else "completed" if self.dag["finished"] else None)
         if not reason and terminal and not rows and not self.relay_work and not self.collections:
             reason = idle_review_reason(self.dag, self.state, nodes, len(self.spec["jobs"]))
-        surplus = surplus_allocations(nodes, rows, self.state, time.time())
+        retention = self.allocation_retention(nodes)
+        # A failed policy read postpones discretionary releases until the next verified tick.
+        protected = retention["held"] if retention["verified"] else nodes
+        surplus = surplus_allocations(nodes, rows, self.state, time.time(), protected)
         for k,n in nodes.items():
             if n["terminal"] or k in self.state["drained"]:
                 continue
@@ -1119,9 +1159,9 @@ class Controller:
             retired = k in handoffs["retiring"] and not any(
                 c["job"] == k and (c["status"] in ACTIVE | {"unconfirmed"} or c.get("needs_relay"))
                 for c in self.state["attempts"].values())
-            if reason or tail or retired or k in surplus:
-                cause = reason or ("allocation_limit_handoff" if retired else
-                                   "confirmation_tail" if tail else "surplus_idle_capacity")
+            cause = allocation_drain_reason(reason, protected=k in protected, handoff_complete=retired,
+                                            tail=tail, surplus=k in surplus)
+            if cause:
                 self.region.put_bytes(n["prefix"]+"/control/drain-tide.json", wire({"reason":cause}))
                 if n["platform"]["phase"].lower() in {"pending", "waiting", "queuing"}:
                     with target_context("guiyang"):
@@ -1136,7 +1176,7 @@ class Controller:
                     "pending_candidates":len(rows), "initial_known_tasks":len(self.initial),
                     "native_ready_tasks":len(self.dag["tasks"]), "original_signals":sum(bool(r["resume"]) for r in self.initial), "gate_blockers": self.dag["blocked"], "budget_blockers":self.state["blocked"],
                     "evaluation_budget": evaluation_budget_summary(self.state["budget"]),
-                    "preparation_budget":prep, "allocation_handoffs":handoffs,
+                    "preparation_budget":prep, "allocation_handoffs":handoffs, "allocation_retention":retention,
                     "errors":self.state.get("errors",{}), "drained":self.state["drained"]}
         if self.local_policy:
             snapshot.update(local_cpu=self.local_snapshot, local_first_updates=len(self.state.get("local_first_updates",{})))

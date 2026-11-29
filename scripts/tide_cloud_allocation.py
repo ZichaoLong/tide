@@ -26,6 +26,7 @@ from ma_jobs import detail, job_prefix
 from ma_job_cli import specs
 
 PREFIX = "tide-learning-lab/production/r3-20261128"
+RETENTION_KEY = PREFIX + "/control/allocation-retention.json"
 PROJECT = "tide-learning-lab-c1dd49b83311"
 NAMES = ["tide-r3-20261128-1", "tide-r3-20261128-2"]
 BOARDS = 8
@@ -130,6 +131,36 @@ def registered_jobs(area, original):
     return names
 
 
+def validate_retention(policy, binding):
+    require(isinstance(policy, dict) and policy.get("schema") == "tide-allocation-retention/v1"
+            and policy.get("production_sha256") == binding, "retention belongs to another campaign")
+    jobs = policy.get("jobs")
+    require(isinstance(jobs, dict) and all(isinstance(name, str) and name and isinstance(job_id, str) and job_id
+            for name, job_id in jobs.items()) and len(set(jobs.values())) == len(jobs),
+            "invalid retained allocation identities")
+
+
+def set_retention(area, job_ids):
+    spec = area / "payload/production.json"
+    binding = sha(spec)
+    jobs = {}
+    for name in registered_jobs(area, read(spec)):
+        receipt = area / "allocations" / name / "submitted.json"
+        if receipt.is_file() and (job_id := read(receipt)["id"]) in job_ids:
+            jobs[name] = job_id
+    require(len(set(job_ids)) == len(job_ids) and set(jobs.values()) == set(job_ids),
+            "each platform ID must identify a distinct registered allocation")
+    policy = {"schema": "tide-allocation-retention/v1", "production_sha256": binding,
+              "updated_unix": time.time(), "jobs": jobs}
+    validate_retention(policy, binding)
+    east = Store.named("east")
+    body = wire(policy)
+    east.put_bytes(RETENTION_KEY, body, overwrite=True)
+    require(east.get_bytes(RETENTION_KEY) == body, "East retention readback differs")
+    write(area / "allocation-retention.json", policy)
+    return policy
+
+
 def add_allocations(area, release, names, spec_name=None, boards=None):
     original = freeze(area, release)
     require(len(names) == len(set(names)) and all(re.fullmatch(r"tide-r3-[a-z0-9-]{1,52}", n)
@@ -224,13 +255,21 @@ def provision(area, release):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--control", required=True, type=Path)
-    cli.add_argument("--runq-manifest", required=True, type=Path)
-    cli.add_argument("--freeze-only", action="store_true")
-    cli.add_argument("--add", nargs="+", metavar="JOB", help="Register additional independent allocations")
+    cli.add_argument("--runq-manifest", type=Path)
+    action = cli.add_mutually_exclusive_group()
+    action.add_argument("--freeze-only", action="store_true")
+    action.add_argument("--add", nargs="+", metavar="JOB", help="Register additional independent allocations")
+    action.add_argument("--retain-only", nargs="+", metavar="PLATFORM_ID",
+                        help="Replace the set of allocations held through idle queues and scientific completion")
+    action.add_argument("--clear-retention", action="store_true", help="Restore ordinary automatic release for all jobs")
     cli.add_argument("--spec", help="Guiyang maflow spec for additional allocations")
     cli.add_argument("--boards", type=int, choices=sorted(FLAVORS), help="Check physical boards per additional job")
     args = cli.parse_args()
-    if args.add:
+    if args.retain_only or args.clear_retention:
+        print(json.dumps(set_retention(args.control.resolve(), args.retain_only or []), ensure_ascii=False))
+    elif args.runq_manifest is None:
+        cli.error("--runq-manifest is required for provisioning or freezing")
+    elif args.add:
         add_allocations(args.control.resolve(), args.runq_manifest.resolve(), args.add, args.spec, args.boards)
     elif args.freeze_only:
         print(json.dumps(freeze(args.control.resolve(), args.runq_manifest.resolve()), ensure_ascii=False))

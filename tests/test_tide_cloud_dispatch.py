@@ -107,6 +107,80 @@ def test_releasing_surplus_keeps_a_serving_node_and_resets_when_new_work_arrives
     assert surplus_allocations(nodes, [], state, 1210) == {"a","c"}
 
 
+def test_retention_is_hot_read_bound_to_granted_ids_and_survives_recovery(tmp_path, monkeypatch):
+    import tide_cloud_allocation as allocation
+    import tide_cloud_controller as controller
+    import json
+
+    class East:
+        def put_bytes(self, key, body, *, overwrite):
+            assert key == allocation.RETENTION_KEY and overwrite
+            self.body = body
+
+        def get_bytes(self, key):
+            assert key == allocation.RETENTION_KEY
+            return self.body
+
+    east = East()
+    jobs = {"older":"first-id", "held":"retained-id", "spare":"other-id"}
+    write(tmp_path / "payload/production.json", {"jobs": list(jobs)})
+    for name, job_id in jobs.items():
+        write(tmp_path / "allocations" / name / "submitted.json", {"id":job_id})
+    monkeypatch.setattr(allocation.Store, "named", lambda target: east)
+    monkeypatch.setattr(controller, "snapshot", lambda store, key: json.loads(store.get_bytes(key)))
+    with pytest.raises(ValueError, match="registered allocation"):
+        allocation.set_retention(tmp_path, ["unknown-id"])
+    policy = allocation.set_retention(tmp_path, ["retained-id"])
+    assert json.loads((tmp_path / "allocation-retention.json").read_bytes()) == policy
+
+    ctl = controller.Controller.__new__(controller.Controller)
+    ctl.east, ctl.area = east, tmp_path
+    ctl.state = {"production_sha256":policy["production_sha256"], "attempts":{}, "drained":{}}
+    nodes = {name:dict(id=job_id, ready=True, terminal=False, platform={"started":i}, queue={"tasks":[]})
+             for i,(name, job_id) in enumerate(jobs.items(), 1)}
+    held = ctl.allocation_retention(nodes)["held"]
+    assert held == {"held":"retained-id"}
+    assert controller.surplus_allocations(nodes, [], ctl.state, 1, held) == set()
+    assert controller.surplus_allocations(nodes, [], ctl.state, 610, held) == {"older", "spare"}
+    assert controller.surplus_allocations(nodes, [{"backend":"npu"}], ctl.state, 611, held) == set()
+
+    # A replacement controller can restore the hold with just the campaign identity and East authority.
+    del ctl.state["allocation_retention"]
+    (tmp_path / "allocation-retention.json").unlink()
+    assert ctl.allocation_retention(nodes)["held"] == held
+    nodes["held"]["id"] = "replacement"
+    assert ctl.allocation_retention(nodes)["held"] == {}
+    nodes["held"]["id"] = "retained-id"
+    east.body = b"null"
+    snap = ctl.allocation_retention(nodes)
+    assert not snap["verified"] and snap["held"] == held
+    east.body = json.dumps({**policy, "production_sha256":"different"}).encode()
+    assert not ctl.allocation_retention(nodes)["verified"]
+    allocation.set_retention(tmp_path, [])
+    snap = ctl.allocation_retention(nodes)
+    assert snap["verified"] and snap["held"] == {} and ctl.state["errors"] == {}
+
+
+@pytest.mark.parametrize(("campaign", "handoff", "tail", "surplus", "held", "expected"), [
+    (None, False, False, False, True, None),
+    (None, False, True, False, True, None),
+    (None, False, False, True, True, None),
+    ("completed", False, False, False, True, None),
+    ("awaiting_scientific_review", False, False, False, True, None),
+    ("canary_needs_review", False, False, False, True, None),
+    ("completed", False, False, False, False, "completed"),
+    (None, False, True, False, False, "confirmation_tail"),
+    (None, False, False, True, False, "surplus_idle_capacity"),
+    ("completed", True, False, False, True, "allocation_limit_handoff"),
+    ("campaign_deadline", False, False, False, True, "campaign_deadline"),
+    ("physical_board_budget", False, False, False, True, "physical_board_budget"),
+])
+def test_project_release_decisions(campaign, handoff, tail, surplus, held, expected):
+    from tide_cloud_controller import allocation_drain_reason
+    assert allocation_drain_reason(campaign, protected=held, handoff_complete=handoff, tail=tail,
+                                   surplus=surplus) == expected
+
+
 def test_fragment_billing_uses_granted_width_for_active_and_finished_allocations(tmp_path):
     from tide_cloud_controller import stage_resource_report
 
