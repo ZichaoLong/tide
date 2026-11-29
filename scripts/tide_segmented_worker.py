@@ -1,0 +1,221 @@
+"""Run one rank of a checkpoint-fork experiment using the campaign's frozen trainer."""
+import argparse
+import contextlib
+from datetime import timedelta
+import hashlib
+import math
+import os
+from pathlib import Path
+import sys
+import time
+import traceback
+
+from tide_portable import Frozen, module_binding, read, require, sha, write
+
+
+def block_chain(previous, block):
+    """Row order is invariant to grouping complete document streams into global batches."""
+    chain = bytes.fromhex(previous)
+    for row in block:
+        chain = hashlib.sha256(chain + row.tobytes()).digest()
+    return chain.hex()
+
+
+def switch_tokens(tokens, small_batch, large_batch, length, chunks):
+    quantum = math.lcm(small_batch, large_batch) * length * chunks
+    return ((tokens + quantum - 1) // quantum) * quantum
+
+
+def run(args, area, plan, case, out):
+    import torch
+    import torch.distributed as dist
+    from pilotlab import data3, worker3 as w
+    from pilotlab.models3 import build_model
+    from pilotlab.worker import StreamBatch, digest_tree
+    from benchmark_tide_data_parallel import ParallelTide
+
+    rank, world = args.rank, case['ranks']
+    require(os.environ.get('RUNQ_DEVICE') == 'npu:0' and 0 <= rank < world, 'rank lacks an NPU allocation')
+    key = case['task']
+    task, _ = args.frozen.request(key, plan['tasks'][key])
+    small, large, length, chunks = task['batch_size'], case['batch'], task['sequence_length'], task['stream_chunks']
+    require(large % world == 0 and case['target'] <= task['schedule_tokens'], 'unsupported segmented batch or target')
+    dev = w.initialize('npu:0', task)
+    model_task = {**task, 'batch_size': large}
+    if world > 1:
+        # A rank-local backward retry cannot replay an HCCL collective on its peers.
+        model_task['backward_range_retry'] = False
+    w.validate_source_identity(task, args.frozen.directory/'data')
+    store = data3.DocumentStore3(args.frozen.directory/'data')
+    model = build_model(task['model'], store.vocab_size, task.get('init_recipe','default')).to(dev)
+    opt = w.optimizer_for(model, task)
+    parent = case.get('parent')
+    if case.get('prefix_case'):
+        shared_parent = read(area/'out'/case['prefix_case']/'prefix.json')
+        require(shared_parent['plan'] == args.digest and shared_parent['tokens'] == case['start'],
+                'control prefix has not been verified')
+        parent = shared_parent['checkpoint']
+    if world > 1:
+        rendezvous = (out/('rendezvous-'+str(args.generation))).resolve().as_uri()
+        dist.init_process_group('hccl', init_method=rendezvous, rank=rank, world_size=world,
+                                timeout=timedelta(minutes=22))
+    def barrier():
+        if world > 1:
+            dist.barrier()
+    resume_file = out/'resume.json'
+    checkpoints = out/'checkpoints'
+    checkpoints.mkdir(exist_ok=True)
+    init = {'status':'constructed_single_seed', 'parameter_sha256':digest_tree(model.state_dict()),
+            'seed':task['seed'], 'recipe':task.get('init_recipe','default')}
+    state, stream = None, StreamBatch(store, task)
+    tokens = steps = 0
+    prefix = switch_tokens(case['start'], small, large, length, chunks)
+    prefix_steps = prefix // (small * length)
+    chain = '00' * 32
+    prior_wall = 0.
+    if resume_file.exists():
+        rec = read(resume_file)
+        require(rec['plan'] == args.digest and rec['case'] == args.case and len(rec['ranks']) == world,
+                'different segmented trajectory')
+        part = rec['ranks'][rank]
+        cp = w._read_checkpoint(Path(part['path']), part['sha256'])
+        tokens, steps = cp['tokens'], cp['steps']
+        require(cp['contract'] == w.contract(model_task, str(dev)) and cp['source_identity'] == task['source_identity']
+                and cp['task_id'] == key and tokens == rec['tokens'] and steps >= prefix_steps
+                and tokens == prefix + (steps-prefix_steps)*large*length, 'segmented exposure or recipe differs')
+        state, stream = w.restore_owners(cp, model, opt, store, model_task, dev)
+        init, chain, prior_wall = cp['initialization'], rec['coverage'], rec['elapsed_seconds']
+        del cp
+    else:
+        if parent:
+            ref = Path(parent['path'])
+            cp = w._read_checkpoint(ref, parent['sha256'])
+            w.validate_checkpoint(cp, {**task,'target_tokens':task['schedule_tokens']}, dev)
+            require(cp['task_id'] == parent['task_id'] and cp['tokens'] == case['start'],
+                    'wrong small-batch prefix')
+            state, stream = w.restore_owners(cp, model, opt, store, task, dev)
+            init, steps, tokens = cp['initialization'], cp['steps'], cp['tokens']
+            del cp
+        # A live formal checkpoint may fall within a document. All ranks reproduce the
+        # remaining native small-batch updates before they start partitioning rows.
+        while tokens < prefix:
+            x,y,reset = stream.next()
+            u = w.train_update(model,opt,x,y,None if reset else state,dev,task,tokens)
+            state = u['state']
+            tokens += y.numel()
+            steps += 1
+        require(tokens == prefix and steps == prefix_steps and
+                (not tokens or stream.cursor == length*chunks), 'switch would discard an unfinished document')
+        stream = StreamBatch(store,model_task,{'rng':stream.state_dict()['rng'],'cursor':0,'block':None})
+        state = None
+    wrapped = ParallelTide(model,dev) if world>1 else model
+    local_batch = large//world
+    local_rows = slice(rank*local_batch,(rank+1)*local_batch)
+    started = time.monotonic()
+    torch.npu.reset_peak_memory_stats(dev)
+    basis = {'plan':args.digest,'case':args.case,'rank':rank,'world':world,'batch':large,'seed':task['seed'],
+             'prefix_tokens':prefix,'prefix_steps':prefix_steps,'parent':parent['sha256'] if parent else None,
+             'job':os.environ['RUNQ_JOB_ID'],'physical_device':os.environ['ASCEND_RT_VISIBLE_DEVICES']}
+    last_saved = tokens
+    milestones = set(case['milestones'])
+    def save():
+        nonlocal last_saved
+        payload = w.checkpoint_payload(model,opt,state,stream,model_task,dev,tokens,steps,init)
+        dest = checkpoints/f'g{args.generation}-t{tokens}-r{rank}.pt'
+        w.atomic_torch_save(dest,payload)
+        part = dict(path=str(dest),sha256=sha(dest),task_id=key)
+        decoded = w._read_checkpoint(dest,part['sha256'])
+        require(decoded['state_sha256']==payload['state_sha256'], 'segmented save failed readback')
+        del payload, decoded
+        write(checkpoints/f'rank-{rank}.json', {**part,'tokens':tokens,'generation':args.generation,
+                                                'parameters':digest_tree(model.state_dict()),'coverage':chain})
+        barrier()
+        if rank == 0:
+            parts = [read(checkpoints/f'rank-{i}.json') for i in range(world)]
+            require(all(p['tokens']==tokens and p['generation']==args.generation and p['coverage']==chain
+                        and p['parameters']==parts[0]['parameters'] for p in parts),'rank endpoint disagreement')
+            old = read(resume_file)['ranks'] if resume_file.exists() else []
+            write(resume_file, dict(plan=args.digest,case=args.case,tokens=tokens,ranks=parts,coverage=chain,
+                                    elapsed_seconds=prior_wall+time.monotonic()-started))
+            if case['kind']=='prefix' and tokens==case['target']:
+                write(out/'prefix.json',dict(plan=args.digest,tokens=tokens,checkpoint=part))
+            for old_part, new_part in zip(old,parts):
+                prev = Path(old_part['path'])
+                if prev.parent == checkpoints and prev != Path(new_part['path']):
+                    prev.unlink(missing_ok=True)
+        barrier()
+        last_saved = tokens
+    def progress():
+        write(out/f'progress-{rank}.json',{**basis,'at':time.time(),'tokens':tokens,'steps':steps,'coverage':chain,
+                                           'elapsed_seconds':prior_wall+time.monotonic()-started})
+    progress()
+    try:
+        while tokens < case['target']:
+            if time.time() >= plan['deadline']:
+                raise TimeoutError('segmented study deadline')
+            x,y,reset = stream.next()
+            if reset:
+                chain = block_chain(chain,stream.block)
+            u = w.train_update(wrapped,opt,x[local_rows],y[local_rows],None if reset else state,dev,model_task,
+                               tokens + (large-local_batch)*length)
+            w.synchronize(dev)
+            state = u['state']
+            tokens += large*length
+            steps += 1
+            require(math.isfinite(u['loss']) and math.isfinite(u['grad_norm']), 'nonfinite optimizer update')
+            if steps<=prefix_steps+2 or steps%8==0:
+                progress()
+            if tokens in milestones:
+                require(stream.cursor==length*chunks,'evaluation point splits a document block')
+                count = case['eval_tokens'] if tokens==case['target'] and case['kind']!='short' else 4096
+                if rank == 0:
+                    evaluation = w.evaluate(model,store,task,dev,plan['deadline'],tokens=count)
+                    require(evaluation['status']=='completed' and evaluation['tokens']==count
+                            and math.isfinite(evaluation['nll']), 'selection endpoint incomplete')
+                    write(out/f'selection-{tokens}.json',{**basis,'tokens':tokens,'steps':steps,'coverage':chain,
+                          'stream_rng':digest_tree(stream.state_dict()['rng']),'selection':evaluation,
+                          'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time()})
+                barrier()
+            if stream.cursor==chunks*length and (tokens-last_saved>=131072 or tokens==case['target']):
+                save()
+        barrier()
+        progress()
+        write(out/f'done-{rank}.json',{**basis,'tokens':tokens,'steps':steps,'memory':w.device_memory(dev),
+                                      'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time()})
+    finally:
+        if dist.is_initialized():
+            dist.destroy_process_group()
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('area',type=Path)
+    p.add_argument('digest')
+    p.add_argument('case')
+    p.add_argument('rank',type=int)
+    p.add_argument('generation',type=int)
+    args=p.parse_args()
+    area=args.area.resolve()
+    require(sha(area/'plan.json')==args.digest,'segmented plan digest differs')
+    plan=read(area/'plan.json')
+    out=area/'out'/args.case
+    out.mkdir(parents=True,exist_ok=True)
+    if (out/f'done-{args.rank}.json').exists():
+        require(read(out/f'done-{args.rank}.json')['plan']==args.digest,'different completed plan')
+        return
+    try:
+        require(sha(area/'frozen/freeze.json')==plan['freeze_sha256'],'frozen source catalog changed')
+        args.frozen=Frozen(area/'frozen')
+        sys.path[:0]=[str(args.frozen.directory/'source'),str(args.frozen.directory/'foundation/src')]
+        from pilotlab import worker3,data3
+        with contextlib.ExitStack() as stack:
+            for m in (worker3,data3):
+                stack.enter_context(module_binding(m,'Path',args.frozen.path))
+            run(args,area,plan,plan['cases'][args.case],out)
+    except Exception:
+        write(out/f'failure-g{args.generation}-r{args.rank}.json',dict(at=time.time(),trace=traceback.format_exc()))
+        raise
+
+
+if __name__=='__main__':
+    main()
