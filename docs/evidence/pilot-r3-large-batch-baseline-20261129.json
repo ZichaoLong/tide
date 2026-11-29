@@ -1,0 +1,294 @@
+{
+  "after_pool_car_allocation_b_formal_window": {
+    "aggregate_training_tokens_per_wall_second": 20923.022,
+    "from_exclusive": "2026-11-29T21:38:58+08:00",
+    "method": "Differences of cumulative training-token counts at completed optimizer updates in the same wall-clock window across running B-formal workers. Includes stalls within the window. Site composition and future availability may change.",
+    "per_site": {
+      "local-cpu": {
+        "observed_running_b_formal_workers": 34,
+        "training_tokens_in_window": 456704,
+        "training_tokens_per_wall_second": 2537.244,
+        "workers_completing_updates": 34
+      },
+      "tide-r3-20261128-1": {
+        "observed_running_b_formal_workers": 69,
+        "training_tokens_in_window": 699520,
+        "training_tokens_per_wall_second": 3886.222,
+        "workers_completing_updates": 69
+      },
+      "tide-r3-20261129-car-3": {
+        "observed_running_b_formal_workers": 71,
+        "training_tokens_in_window": 2609920,
+        "training_tokens_per_wall_second": 14499.556,
+        "workers_completing_updates": 71
+      }
+    },
+    "seconds": 180,
+    "to_inclusive": "2026-11-29T21:41:58+08:00"
+  },
+  "cohort_snapshot": {
+    "aggregate_tokens_per_second_for_that_exposure_in_72h": 13788.89,
+    "by_backend": {
+      "cpu": {
+        "remaining_above_72h": 10,
+        "running_with_measurement": 34,
+        "sum_of_observed_worker_rates": 2451.97
+      },
+      "npu": {
+        "remaining_above_72h": 23,
+        "running_with_measurement": 69,
+        "sum_of_observed_worker_rates": 4153.05
+      }
+    },
+    "completed": 0,
+    "estimated_remaining_tokens_across_granted_after_deducting_observed_work": 3574079104,
+    "granted_b_formal": 312,
+    "scope": "Existing grants only. Excludes later grants, matched controls, repeat, and confirmation. Individual wall-rate projections assume the same sharing and speed."
+  },
+  "data_parallel_pair_evidence": "docs/evidence/pilot-r3-local-data-parallel-20261129.json",
+  "formal_sample_scope": "Before the first pool-car node started. Per-worker rates divide trained tokens between first and latest logged optimizer update by elapsed wall time. Elapsed time includes intervening overhead and sharing. Capacity probes time the training loop only. They may use earlier source revisions.",
+  "formal_sampled_at": "2026-11-29T21:15:46+08:00",
+  "formal_trajectory": {
+    "minimum_end_to_end_training_tokens_per_second_for_72h": 48.54518518518518,
+    "optimizer_updates_by_fixed_global_batch": {
+      "128": {
+        "at_262144_tokens": 16,
+        "full": 768,
+        "warmup": 4
+      },
+      "16": {
+        "at_262144_tokens": 128,
+        "full": 6144,
+        "warmup": 32
+      },
+      "2": {
+        "at_262144_tokens": 1024,
+        "full": 49152,
+        "warmup": 256
+      },
+      "256": {
+        "at_262144_tokens": 8,
+        "full": 384,
+        "warmup": 2
+      },
+      "32": {
+        "at_262144_tokens": 64,
+        "full": 3072,
+        "warmup": 16
+      },
+      "64": {
+        "at_262144_tokens": 32,
+        "full": 1536,
+        "warmup": 8
+      }
+    },
+    "sequence_length": 128,
+    "target_training_tokens": 12582912,
+    "warmup_tokens": 65536
+  },
+  "representative_models": {
+    "multiscale_timed-d128-x_reverse-mixed9-99820c3100": {
+      "estimated_hours_from_zero_at_observed_rate": 200.44,
+      "estimated_hours_remaining_at_observed_rate": 180.95,
+      "formal_batch": 2,
+      "historical_local_npu_capacity_samples": [
+        {
+          "batch": 2,
+          "peak_reserved_hbm_gib": 4.17,
+          "result_sha256": "764f0f2569f602efe37e2c3d958d8fabaa6d49d79450951779dc210cdcb7e643",
+          "task_id": "multiscale_timed-d128-x_reverse-mixed9-99820c3100-preflight-2026112021-capacity-small",
+          "train_tokens": 4096,
+          "train_tokens_per_second": 29.776
+        },
+        {
+          "batch": 8,
+          "peak_reserved_hbm_gib": 16.059,
+          "result_sha256": "2a368637f72b28a8c7c0c7e6c89487fc5a3af7e21944caac49f5454168d23a4b",
+          "task_id": "multiscale_timed-d128-x_reverse-mixed9-99820c3100-preflight-2026112021-capacity-large",
+          "train_tokens": 4096,
+          "train_tokens_per_second": 58.104
+        }
+      ],
+      "observed_completed_training_tokens": 1223936,
+      "observed_wall_tokens_per_second": 17.438,
+      "paired_selection": {
+        "learning_rate": 0.001,
+        "paired_mean_nll_delta_larger_minus_smaller": 0.081258,
+        "results_by_global_batch": {
+          "2": [
+            {
+              "nll_nats_per_token": 5.601771600544453,
+              "result_sha256": "498897097b427767927142d1aee7b81c704cba103015ca1bc47200707cba4b5c",
+              "task_id": "multiscale_timed-d128-x_reverse-mixed9-99820c3100-a2-2026112001-r2",
+              "training_tokens": 1048576
+            },
+            {
+              "nll_nats_per_token": 5.603583753108978,
+              "result_sha256": "dda76a4a18eb642cec223fed800d89220bbba9d4bbdfc62ad4a5136c42f930e2",
+              "task_id": "multiscale_timed-d128-x_reverse-mixed9-99820c3100-a2-2026112002-r2",
+              "training_tokens": 1048576
+            }
+          ],
+          "8": [
+            {
+              "nll_nats_per_token": 5.6836869567632675,
+              "result_sha256": "45a54cbe17d7d939e83b7675bb8d182cb8a981a56bf12a023e891d07b28ebeae",
+              "task_id": "multiscale_timed-d128-x_reverse-mixed9-99820c3100-a2-2026112001-r5",
+              "training_tokens": 1048576
+            },
+            {
+              "nll_nats_per_token": 5.684183701872826,
+              "result_sha256": "1816e959776ea17e4b25d2104dfaca92a11b1f83876e5308c75abea2883458ad",
+              "task_id": "multiscale_timed-d128-x_reverse-mixed9-99820c3100-a2-2026112002-r5",
+              "training_tokens": 1048576
+            }
+          ]
+        },
+        "selection_tokens_per_result": 16384,
+        "stage": "a2"
+      },
+      "queue_id_on_original_guiyang_job": 387
+    },
+    "multiscale_timed-d128-x_reverse-singleton7-2f58b0a0f6": {
+      "estimated_hours_from_zero_at_observed_rate": 280.63,
+      "estimated_hours_remaining_at_observed_rate": 261.22,
+      "formal_batch": 2,
+      "historical_local_npu_capacity_samples": [
+        {
+          "batch": 2,
+          "peak_reserved_hbm_gib": 3.023,
+          "result_sha256": "9de7265378e50ffed5930cd42c0f6dca5b1821238ae6da561d9e4373f4233495",
+          "task_id": "multiscale_timed-d128-x_reverse-singleton7-2f58b0a0f6-preflight-2026112021-capacity-small",
+          "train_tokens": 4096,
+          "train_tokens_per_second": 45.636
+        },
+        {
+          "batch": 8,
+          "peak_reserved_hbm_gib": 11.555,
+          "result_sha256": "fffe4c2c8d07a2d7595426d0d0dce8b8e7fde459d94bce202726e678a2c2aef6",
+          "task_id": "multiscale_timed-d128-x_reverse-singleton7-2f58b0a0f6-preflight-2026112021-capacity-large",
+          "train_tokens": 4096,
+          "train_tokens_per_second": 94.385
+        }
+      ],
+      "observed_completed_training_tokens": 870400,
+      "observed_wall_tokens_per_second": 12.455,
+      "queue_id_on_original_guiyang_job": 415
+    },
+    "multiscale_timed-d256-k-mixed9-fa94f99487": {
+      "estimated_hours_from_zero_at_observed_rate": 319.12,
+      "estimated_hours_remaining_at_observed_rate": 299.64,
+      "formal_batch": 1,
+      "historical_local_npu_capacity_samples": [
+        {
+          "batch": 2,
+          "peak_reserved_hbm_gib": 12.621,
+          "result_sha256": "7408b19b5b8c7b317a76c0566b0178eec779fd0cfe2f5df3586a515d8d3fecd1",
+          "task_id": "multiscale_timed-d256-k-mixed9-fa94f99487-preflight-2026112021-capacity-small",
+          "train_tokens": 4096,
+          "train_tokens_per_second": 28.477
+        },
+        {
+          "batch": 1,
+          "peak_reserved_hbm_gib": 6.656,
+          "result_sha256": "0fa0ee27499565db6b71f5cb036425bdbd203f7a93f7199b8e100b3d05b1c373",
+          "task_id": "multiscale_timed-d256-k-mixed9-fa94f99487-preflight-2026112021-capacity-large",
+          "train_tokens": 512,
+          "train_tokens_per_second": 17.881
+        }
+      ],
+      "observed_completed_training_tokens": 767872,
+      "observed_wall_tokens_per_second": 10.953,
+      "queue_id_on_original_guiyang_job": 388
+    },
+    "multiscale_timed-d256-x-mixed9-c39d1fad91": {
+      "estimated_hours_from_zero_at_observed_rate": 291.75,
+      "estimated_hours_remaining_at_observed_rate": 274.94,
+      "formal_batch": 2,
+      "historical_local_npu_capacity_samples": [
+        {
+          "batch": 2,
+          "peak_reserved_hbm_gib": 11.572,
+          "result_sha256": "5f6486880289e5252869cd66fbce2f68fae215389f58d79a48eb2e29777e953b",
+          "task_id": "multiscale_timed-d256-x-mixed9-c39d1fad91-preflight-2026112021-capacity-small",
+          "train_tokens": 4096,
+          "train_tokens_per_second": 26.206
+        },
+        {
+          "batch": 4,
+          "peak_reserved_hbm_gib": 22.145,
+          "result_sha256": "9c796a0dd24869d989fb03b7f5d972fde0588682f4f6c55ba36b9c59bf1cc85d",
+          "task_id": "multiscale_timed-d256-x-mixed9-c39d1fad91-preflight-2026112021-capacity-large",
+          "train_tokens": 2048,
+          "train_tokens_per_second": 32.386
+        }
+      ],
+      "observed_completed_training_tokens": 724992,
+      "observed_wall_tokens_per_second": 11.98,
+      "queue_id_on_original_guiyang_job": 475
+    },
+    "multiscale_timed-d64-s-group5-241b4441c5": {
+      "estimated_hours_from_zero_at_observed_rate": 103.25,
+      "estimated_hours_remaining_at_observed_rate": 90.38,
+      "formal_batch": 2,
+      "historical_local_npu_capacity_samples": [
+        {
+          "batch": 2,
+          "peak_reserved_hbm_gib": 0.688,
+          "result_sha256": "bf5f96c087436bf1ad9ed29b897f6326e4c2fd940dec30792174edc789962c29",
+          "task_id": "multiscale_timed-d64-s-group5-241b4441c5-preflight-2026112021-capacity-small",
+          "train_tokens": 4096,
+          "train_tokens_per_second": 144.59
+        },
+        {
+          "batch": 128,
+          "peak_reserved_hbm_gib": 33.744,
+          "result_sha256": "ad52406cf7b00ff58a4d59ef1f339b680751de94c5212d2502843325178c54b4",
+          "task_id": "multiscale_timed-d64-s-group5-241b4441c5-preflight-2026112021-capacity-large",
+          "train_tokens": 65536,
+          "train_tokens_per_second": 797.761
+        }
+      ],
+      "observed_completed_training_tokens": 1569280,
+      "observed_wall_tokens_per_second": 33.851,
+      "paired_selection": {
+        "learning_rate": 0.001,
+        "paired_mean_nll_delta_larger_minus_smaller": 2.092714,
+        "results_by_global_batch": {
+          "128": [
+            {
+              "nll_nats_per_token": 8.475415259599686,
+              "result_sha256": "6d9484cabf5603487071f0c9d96e243942ca25d49101ccc36124bac2e3871633",
+              "task_id": "multiscale_timed-d64-s-group5-241b4441c5-a1-2026112001-r5",
+              "training_tokens": 262144
+            },
+            {
+              "nll_nats_per_token": 8.54984986782074,
+              "result_sha256": "1a8465c4ee53748ca80258e5847a45db28f957fdb0ecf66010d0679125634762",
+              "task_id": "multiscale_timed-d64-s-group5-241b4441c5-a1-2026112002-r5",
+              "training_tokens": 262144
+            }
+          ],
+          "2": [
+            {
+              "nll_nats_per_token": 6.416935659945011,
+              "result_sha256": "c8f2232a44bc7e8bf495752985461d9f695df1dd9fd6f9746f4dcf93aebadc98",
+              "task_id": "multiscale_timed-d64-s-group5-241b4441c5-a1-2026112001-r2",
+              "training_tokens": 262144
+            },
+            {
+              "nll_nats_per_token": 6.4229016080498695,
+              "result_sha256": "1a94d021d9ce2213471fd14ba1994da092e5acee3928e244a7f6ad39a6995ce9",
+              "task_id": "multiscale_timed-d64-s-group5-241b4441c5-a1-2026112002-r2",
+              "training_tokens": 262144
+            }
+          ]
+        },
+        "selection_tokens_per_result": 16384,
+        "stage": "a1"
+      },
+      "queue_id_on_original_guiyang_job": 484
+    }
+  },
+  "schema": "tide-r3-stage-b-batch-baseline/v1"
+}

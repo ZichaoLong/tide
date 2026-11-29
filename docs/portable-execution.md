@@ -4,14 +4,14 @@
 
 ## 贵阳 R3 正式续跑
 
-本批已登记四份贵阳作业。每份申请一个节点、8 张物理板、16 颗逻辑芯片，启动命令为 `python3 -B -u tide_cloud_node.py serve`，各自运行独立的 runq。统一项目 ID 为 `tide-learning-lab-c1dd49b83311`。11 月 28 日两份初始作业的 maflow 清单还记录了原路径别名 `tide-learning-lab-eb9313f37e43`。11 月 29 日登记的两份作业绑定同一批次、镜像、runq 发行版和冻结输入。[初始作业与输入摘要](evidence/pilot-r3-guiyang-production-20261128.json) · [追加登记与上线核对](evidence/pilot-r3-rolling-formal-20261129.json)
+本批在贵阳使用下表四份作业。每份申请一个节点、8 张物理板、16 颗逻辑芯片，启动命令为 `python3 -B -u tide_cloud_node.py serve`，各自运行独立的 runq。统一项目 ID 为 `tide-learning-lab-c1dd49b83311`。11 月 28 日两份初始作业的 maflow 清单还记录了原路径别名 `tide-learning-lab-eb9313f37e43`。11 月 29 日，三份仍在排队的申请以新平台 ID 登记到 `pool-car`，沿用各自的运行时限、镜像、runq 版本和同一批冻结输入。原申请均在首次启动前终止。[初始作业与输入摘要](evidence/pilot-r3-guiyang-production-20261128.json) · [原追加登记](evidence/pilot-r3-rolling-formal-20261129.json) · [换池映射与回执](evidence/pilot-r3-pool-car-20261129.json)
 
-| 贵阳作业 | 平台 ID | 获配后最长运行时间 |
-|---|---|---|
-| tide-r3-20261128-1 | `c4a30523-cc7d-42c6-9b60-0ef3f4143ccc` | 365 小时 |
-| tide-r3-20261128-2 | `f0f47300-b53c-441e-95b4-91e245f0b5d0` | 365 小时 |
-| tide-r3-20261129-3 | `50c8a88a-46a9-4b5f-9847-6e381a71da40` | 181 小时 |
-| tide-r3-20261129-4 | `9837c629-d1e2-47ff-8d36-110432721d0b` | 181 小时 |
+| 贵阳作业 | 逻辑资源池 | 平台 ID | 获配后最长运行时间 |
+|---|---|---|---|
+| tide-r3-20261128-1 | pool-robot | `c4a30523-cc7d-42c6-9b60-0ef3f4143ccc` | 365 小时 |
+| tide-r3-20261129-car-2 | pool-car | `e6eb76db-b63e-4d62-a8a5-12a1305324da` | 365 小时 |
+| tide-r3-20261129-car-3 | pool-car | `7101089e-a940-405a-903e-b5b54d21a151` | 181 小时 |
+| tide-r3-20261129-car-4 | pool-car | `894f37bd-7513-4023-877b-299ab6a5ebb2` | 181 小时 |
 
 `python scripts/status.py` 同时显示平台采样时间、主体选方、B 正式训练授权、本机 CPU 和各节点队列。平台分配整节点后开始计物理卡时。用 `runq --json status` 查本机，用 `maflow job show guiyang/平台ID --json` 重新采样作业，用 `maflow job queue status guiyang/作业名 --json` 查已就绪的节点队列。
 
@@ -23,14 +23,14 @@
 
 新增节点就绪后自动领取未分配任务。如果全局没有适合的未分配任务，控制器也可从旧节点取回尚在排队的任务。旧 runq 在同一写事务内核对任务键、队列 ID、代次和原命令，并确认没有开始记录、进程或尝试目录。如果原节点已开始启动，当前 worker 继续执行。只有原节点的终态和 SFS 证据均确认从未启动，控制器才在新节点登记下一次尝试并沿用原评估预约。多台获配时，额外空闲节点连续 10 分钟没有 NPU 工作可接即可释放，保留一台供后继任务使用。平台租期、实耗卡时和全批截止仍决定到期交接。[改派事务](../scripts/tide_cloud_submit.py) · [原节点证据](../scripts/tide_cloud_relay.py)
 
-控制器每轮读入已登记作业。追加入口和本次使用的作业名如下，登记完成后重放同名命令会核验并复用已有收据。
+控制器每轮读入已登记作业。本次三份独立的 `payload/production.json` 均指定贵阳规格 `r3-node8-car`，映射到 `modelarts.pool.visual.16xlarge` 和 `pool-260c7374-03a8-4b23-b0d9-b4db784fcaac`。用 `maflow job pools --target guiyang` 查看父池内能一次提供 16 颗逻辑芯片的节点，用 `maflow job show guiyang/平台ID --json` 核对具体申请。以下登记命令在现有控制目录中会复用三份收据。[追加登记入口](../scripts/tide_cloud_allocation.py)
 
 ```bash
 r3_maflow_dir=$(dirname "$(realpath "$(command -v maflow)")")
 .venv-pilot-r3/bin/python -B scripts/tide_cloud_allocation.py \
   --control .local/modelarts-r3/control \
   --runq-manifest "$r3_maflow_dir/vendor/runq/release.json" \
-  --add tide-r3-20261129-3 tide-r3-20261129-4
+  --add tide-r3-20261129-car-2 tide-r3-20261129-car-3 tide-r3-20261129-car-4
 ```
 
 华东权威前缀为 `east:/tide-learning-lab/production/r3-20261128/`。`control/rollout.json` 保存两份初始作业，追加作业各自在 `allocations/作业名/registration.json` 绑定平台 ID、平台清单和生产输入摘要。`control/status.json` 给出最近观察，`control/state.json` 记录已预约与已收的尝试。`dispatch/` 保存原任务字节和有序的断点历史，`attempts/` 保存原始结果、运行时计划和逐项产物凭证。热输入经 OMS 进入贵阳，每个节点按摘要取用。贵阳产出的待续检查点在区域内读取正文复核，再由 OMS 回传华东。本机的新检查点直接在华东读回校验。`science/current.json` 标识最近一次原生选方、评估报告和门禁快照。新客户端可以先取以下轻量文件。
@@ -45,7 +45,8 @@ maflow fs cp east:/tide-learning-lab/production/r3-20261128/science/current.json
 
 ```bash
 R3_CONTROL=.local/modelarts-r3/control
-for job in tide-r3-20261129-3 tide-r3-20261129-4; do
+for job in tide-r3-20261129-3 tide-r3-20261129-4 \
+           tide-r3-20261129-car-2 tide-r3-20261129-car-3 tide-r3-20261129-car-4; do
   src="east:/tide-learning-lab/production/r3-20261128/allocations/$job"
   dst="$R3_CONTROL/allocations/$job"
   mkdir -p "$dst/payload"

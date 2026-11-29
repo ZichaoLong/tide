@@ -1,0 +1,193 @@
+{
+  "current_allocations": {
+    "tide-r3-20261128-1": {
+      "platform_id": "c4a30523-cc7d-42c6-9b60-0ef3f4143ccc",
+      "platform_started_at": "2026-11-28T20:10:55+08:00",
+      "pool": "pool-robot",
+      "queue_serving": true,
+      "queued": 16,
+      "running": 75,
+      "secondary_state": "Running",
+      "state": "Running"
+    },
+    "tide-r3-20261129-car-2": {
+      "platform_id": "e6eb76db-b63e-4d62-a8a5-12a1305324da",
+      "pool": "pool-car",
+      "queue_serving": false,
+      "queued": 0,
+      "running": 0,
+      "secondary_state": "OSQueuing",
+      "state": "Pending"
+    },
+    "tide-r3-20261129-car-3": {
+      "platform_id": "7101089e-a940-405a-903e-b5b54d21a151",
+      "platform_started_at": "2026-11-29T21:32:13+08:00",
+      "pool": "pool-car",
+      "queue_serving": true,
+      "queued": 16,
+      "running": 75,
+      "secondary_state": "Running",
+      "state": "Running"
+    },
+    "tide-r3-20261129-car-4": {
+      "platform_id": "894f37bd-7513-4023-877b-299ab6a5ebb2",
+      "pool": "pool-car",
+      "queue_serving": false,
+      "queued": 0,
+      "running": 0,
+      "secondary_state": "Queuing",
+      "state": "Pending"
+    }
+  },
+  "east_receipts": {
+    "prefix": "east:/tide-learning-lab/production/r3-20261128/allocations/",
+    "read_back_at": "2026-11-29T21:34:34+08:00",
+    "verified_object_sha256_by_job": {
+      "tide-r3-20261129-car-2": {
+        "preview.json": "db2f78f5e8b168f29ab31969df5fc87487aebfb376a983e4a630ef3cb657f97c",
+        "production.json": "c41733d3a57cf7e2466b1be90c7f269aa30fa5888e7a69e22b641ade9309a70d",
+        "registration.json": "01fef6b4f8c4d864d23daedc606f03b74f8df392bcaee36ea47d1001224ddf1b",
+        "runtime-allocation.json": "508826bd7231eea3343eea3b279c08f1704234fa0083ec83a5119cabf53a07ed",
+        "submitted.json": "c401db79822e5a0f8584d22f8a8a851c4afba074a3c62a1da57ebff410528ec7"
+      },
+      "tide-r3-20261129-car-3": {
+        "preview.json": "4ef4d70f7beba2d6ff125a5e6f8ee1be90d749e47281c6907d91bcfd0fdec3ee",
+        "production.json": "71588e99b650fda6e6d787a0046d59f040039a0ca70873c363d9c3a661622800",
+        "registration.json": "bd73d8fb22661eecdb6aeb0071b867b99b918be9bba99f9b4d2f9d743a8e5cfe",
+        "runtime-allocation.json": "2e1f228c2767965f5870d24cce487591468508bc077a2e75cd707dee0c2a1046",
+        "submitted.json": "65fc83f7b7fe5a13c1803eefeb0e8a4411892ce56653aa6df4c41df0b7478b97"
+      },
+      "tide-r3-20261129-car-4": {
+        "preview.json": "aa6d65b3d8b6a28d42978019008e2eb7271df3e367b46f281166af38b6515760",
+        "production.json": "baff628a617900ee305671bf68b0930a3c7d9b211df994edec9299bd7a92296a",
+        "registration.json": "45819d98bbd327cfe3e5da2ea1f2b54471ceaada28608c1ac78f75d9e64283f4",
+        "runtime-allocation.json": "fbce2fd3479998bf066916958f7359e3be6926647e1c62bd619388e3a1dbcdd2",
+        "submitted.json": "91e7fce7a314a1db01fac71b0ec841a61998b03326d1eb039c9cf27a512706c2"
+      }
+    }
+  },
+  "first_new_node_worker_sample": {
+    "attempts_with_updates_finite_loss_and_gradient": 10,
+    "job": "tide-r3-20261129-car-3",
+    "observed_at": "2026-11-29T21:36:00+08:00",
+    "steps_by_b_formal_task": {
+      "exchange-d256-k-base-4f97098597-b-2026112011": 69,
+      "exchange-d256-k-shannon-417a5ef511-b-2026112011": 60,
+      "low-activity-exchange-base-n16-d128-k8-415e146049-b-2026112011": 18,
+      "low-activity-exchange-hub_fixed-n16-d128-k8-6ffe851fb6-b-2026112011": 27,
+      "low-activity-exchange-memory_k-n16-d128-k8-fd43c71291-b-2026112011": 38,
+      "low-activity-fc-depth3-n16-d128-k8-dd9f3c5f19-b-2026112011": 76,
+      "low-activity-lattice-depth2-n16-d128-k4-77003f6ed1-b-2026112011": 20,
+      "low-activity-multiscale_settle-checkerboard-n16-d128-k8-897aa71394-b-2026112011": 34,
+      "multiscale_timed-d128-x-singleton7-8ac3511b6a-b-2026112011": 2,
+      "multiscale_timed-d64-k-group5-716f8264e2-b-2026112011": 23
+    }
+  },
+  "parent_pool_capacity": {
+    "available_logical_chips": 16,
+    "available_logical_chips_by_node_with_free_capacity": [
+      14,
+      2
+    ],
+    "name": "pool-lingxi",
+    "nodes_fitting_one_requested_job": 0,
+    "observed_at": "2026-11-29T21:39:26+08:00",
+    "total_logical_chips": 256
+  },
+  "platform_sampled_at": "2026-11-29T21:39:26+08:00",
+  "production": {
+    "absolute_deadline": "2026-12-20T00:48:33+08:00",
+    "data_objects_sha256": "b65d88fda7f45dfee19b2bb902918e2752bc3aa3bc88e4860ef17cbb14c76b52",
+    "identical_frozen_file_hashes_per_replacement": 173,
+    "image_digest": "sha256:99442d9e494fd9b7c7dd0c666c2598bcd076cf3084429a5f0967d4b6b1472c7f",
+    "initial_tasks_sha256": "ff4962d24e23792df57a4993ecdf5dc49c35f81de5ec2b6375640c4be9b3e945",
+    "launch": [
+      "python3",
+      "-B",
+      "-u",
+      "tide_cloud_node.py",
+      "serve"
+    ],
+    "parent_production_sha256": "d1f3c8fc0e2ec9dac307e84de3fb33f79d08a77a09a099823f14d02fd86fc8a7",
+    "runq_commit": "7f644c6ee65632df57f0a4532e3d3e5e5c9be8ee",
+    "runq_sha256": "b98d1c696b0cdf620509edb731504eb62a6ead47d93f7edf95c422988bbae374"
+  },
+  "project": {
+    "a_matched_controls_selected": 0,
+    "a_subjects_remaining": 23,
+    "b_formal": {
+      "audited": 321,
+      "completed": 0,
+      "granted": 312,
+      "queues": {
+        "cpu": {
+          "queued": 1,
+          "running": 34
+        },
+        "npu": {
+          "queued": 16,
+          "running": 140
+        }
+      },
+      "waiting_hbm": 9
+    },
+    "controller_errors": {},
+    "local_cpu_all_phases": {
+      "completed": 173,
+      "queued": 39,
+      "running": 41
+    },
+    "remaining_physical_board_hours": 5644.05,
+    "subject_total": 344
+  },
+  "project_sampled_at": "2026-11-29T21:39:15+08:00",
+  "replacement_identity_checked_before_stop_at": "2026-11-29T21:32:20+08:00",
+  "replacements": [
+    {
+      "ever_started": false,
+      "from": "tide-r3-20261128-2",
+      "from_id": "f0f47300-b53c-441e-95b4-91e245f0b5d0",
+      "old_project_attempts": 0,
+      "prior_phase": "Pending",
+      "queue_seconds_at_registration": 1739838,
+      "run_hours": 365,
+      "terminal_phase": "Terminated",
+      "to": "tide-r3-20261129-car-2",
+      "to_id": "e6eb76db-b63e-4d62-a8a5-12a1305324da"
+    },
+    {
+      "ever_started": false,
+      "from": "tide-r3-20261129-3",
+      "from_id": "50c8a88a-46a9-4b5f-9847-6e381a71da40",
+      "old_project_attempts": 0,
+      "prior_phase": "Pending",
+      "queue_seconds_at_registration": 1739837,
+      "run_hours": 181,
+      "terminal_phase": "Terminated",
+      "to": "tide-r3-20261129-car-3",
+      "to_id": "7101089e-a940-405a-903e-b5b54d21a151"
+    },
+    {
+      "ever_started": false,
+      "from": "tide-r3-20261129-4",
+      "from_id": "9837c629-d1e2-47ff-8d36-110432721d0b",
+      "old_project_attempts": 0,
+      "prior_phase": "Pending",
+      "queue_seconds_at_registration": 1739837,
+      "run_hours": 181,
+      "terminal_phase": "Terminated",
+      "to": "tide-r3-20261129-car-4",
+      "to_id": "894f37bd-7513-4023-877b-299ab6a5ebb2"
+    }
+  ],
+  "schema": "tide-r3-pool-car-handoff/v1",
+  "spec": {
+    "flavor": "modelarts.pool.visual.16xlarge",
+    "logical_chips_per_node": 16,
+    "name": "r3-node8-car",
+    "nodes_per_job": 1,
+    "physical_boards_per_node": 8,
+    "pool_id": "pool-260c7374-03a8-4b23-b0d9-b4db784fcaac",
+    "region": "guiyang"
+  }
+}
