@@ -4,6 +4,7 @@ import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -32,6 +33,7 @@ from ma_locations import target_context
 from ma_obs import Store
 from ma_visible_cli import client, scopes
 from ma_jobs import job_prefix
+import ma_oms
 
 
 def cli(*args):
@@ -77,9 +79,19 @@ def compare(kind,family,batch,results,seeds=SEEDS):
         if not math.isfinite(delta):
             return {'state':'nonfinite'}
         seconds=large.get('worker_wall_seconds')
+        wall_tokens=large['training']['segment_tokens']
         if not seconds or not math.isfinite(seconds) or seconds <= 0:
             return {'state':'invalid_timing'}
-        rows.append({'seed':seed,'delta_nll':delta,'candidate_wall_rate':large['training']['segment_tokens']/seconds})
+        if kind=='follow':
+            previous=results.get(case('quality',family,batch,seed), {})
+            if (previous.get('status')!='completed' or previous.get('initialization_sha256')!=large['initialization_sha256']
+                    or not previous.get('worker_wall_seconds') or previous['training']['tokens']!=MI):
+                return {'state':'invalid_continuation'}
+            seconds+=previous['worker_wall_seconds']
+            wall_tokens+=previous['training']['segment_tokens']
+        if wall_tokens!=tokens:
+            return {'state':'invalid_timing'}
+        rows.append({'seed':seed,'delta_nll':delta,'candidate_wall_rate':wall_tokens/seconds})
     passed=all(r['delta_nll']<=0.02 and r['candidate_wall_rate']>=FLOOR for r in rows)
     return {'state':'passed' if passed else 'outside_margin_or_time','pairs':rows}
 
@@ -195,6 +207,36 @@ class Study:
         if changes:
             self.persist()
 
+    def archive_evidence(self):
+        """Copy raw endpoints by OMS and retain the authority readback for each comparison."""
+        completed = self.state.setdefault('raw_archives', {})
+        attempted = self.state.setdefault('archive_attempted', {})
+        pending = [(k,r) for k,r in self.state['results'].items() if r.get('archived') and k not in completed]
+        if not pending:
+            return True
+        key,row = min(pending,key=lambda item:attempted.get(item[0],0))
+        attempted[key] = time.time()
+        base = job_prefix(row['name'])+'/products/batch-trials/'+self.plan['study']+'/'+key+'/'
+        hashes = {base+name:v['sha256'] for name,v in sorted(row['archived'].items())
+                  if name!='checkpoint.pt' or key.startswith('full-')}
+        operation = 'tide-batch-evidence-'+hashlib.sha256(base.encode()).hexdigest()[:32]
+        try:
+            sent = ma_oms.submit('guiyang','east',list(hashes),project='tide-learning-lab-c1dd49b83311',
+                                 operation_id=operation,hashes=hashes)
+            verified = ma_oms.wait(sent,timeout=0)
+            proof = {'oms':verified['task_id'], 'objects':[
+                {'uri':self.east.uri(o['destination_key']), 'sha256':o['sha256'], 'bytes':o['size']}
+                for o in verified['objects']]}
+            dest = self.prefix+'/'+self.plan['study']+'/raw-archives/'+key+'.json'
+            self.east.put_bytes(dest,(json.dumps(proof,sort_keys=True)+'\n').encode())
+            completed[key] = proof
+            self.state['issues'].pop('archive:'+key,None)
+        except TimeoutError:
+            pass
+        except (OSError,ValueError,RuntimeError) as exc:
+            self.state['issues']['archive:'+key] = str(exc)[-500:]
+        return len(pending)==1 and key in completed
+
     def candidates(self):
         results=self.state['results']
         choices=[]
@@ -297,27 +339,39 @@ class Study:
         return waiting_for_reference
 
     def recover_unplaced_pairs(self, nodes, choices):
-        # Once the existing pilot leases end, their unused time can pay for one
-        # more small allocation for unplaced quality arms. Reserve both chips.
+        # Unused time from finished pilot jobs can fund one early small wave
+        # and one final wave. Outstanding leases still reserve their full cost.
         jobs = self.state['jobs']
-        if 'topup' in jobs:
-            return
         initial = {k:j for k,j in jobs.items() if k not in self.state['validations']}
-        if not all(nodes.get(k, {}).get('phase') in TERMINAL for k in initial):
+        if not all(k in nodes for k in initial):
             return
-        used = sum(j['chips'] * ((nodes[k]['elapsed_seconds'] or j['seconds']) if nodes[k]['started'] else 0)
-                   for k,j in initial.items())
-        room = int((self.config.get('initial_cloud_chip_hours', 47)*3600 - used) // 2)
+        finished = {k for k in initial if nodes[k]['phase'] in TERMINAL}
+        label = 'topup' if len(finished) == len(initial) else 'spare'
+        if not finished or label in jobs:
+            return
+        charged = 0
+        for k, job in initial.items():
+            seconds = job['seconds']
+            if k in finished:
+                seconds = (nodes[k]['elapsed_seconds'] or seconds) if nodes[k]['started'] else 0
+            elif nodes[k].get('accepting'):
+                live = [c for key,c in self.state['claims'].items()
+                        if c['label']==k and key not in self.state['results']]
+                if len(live)<2 or min(c['created']+c['seconds'] for c in live) <= time.time()+900:
+                    return
+            charged += seconds * job['chips']
+        room = int((self.config.get('initial_cloud_chip_hours', 47)*3600 - charged) // 2)
         candidates = [seconds for key,seconds in choices if key not in self.state['claims']
                       and self.plan['native'][key]['kind'] in ('quality','follow') and seconds+240 <= room]
         if not candidates:
             return
         # A longest-first allocation can process several shorter arms on its two chips.
         lease = min(room, max(candidates)+sum(sorted(candidates, reverse=True)[2:])+240)
-        name = self.config['full_name'].removesuffix('-fullpair')+'-finish-pairs'
+        suffix = '-finish-pairs' if label=='topup' else '-spare-pairs'
+        name = self.config['full_name'].removesuffix('-fullpair')+suffix
         result = cli('session','open','--target','guiyang','--spec','r3-board1-car','--nodes','1',
                      '--name',name,'--runq','--for',lease,'--queue','24h','--json')
-        jobs['topup'] = dict(id=result['id'],name=name,chips=2,seconds=lease,pool_id=jobs['484']['pool_id'])
+        jobs[label] = dict(id=result['id'],name=name,chips=2,seconds=lease,pool_id=jobs['484']['pool_id'])
         self.persist()
 
     def tick(self):
@@ -377,15 +431,23 @@ class Study:
         self.state['nodes']=nodes
         self.state['sampled']=time.time()
         self.state['issues'].pop('dispatch',None)
+        archives_ready=self.archive_evidence()
         self.persist()
         report={k:self.state[k] for k in ('jobs','nodes','comparisons','issues','sampled')}
-        report.update(validations=self.state['validations'], receipts={k:v['status'] for k,v in self.state['results'].items()},
+        report.update(study=self.plan['study'],validations=self.state['validations'],
+                      receipts={k:v['status'] for k,v in self.state['results'].items()},
                       claims={k:v['label'] for k,v in self.state['claims'].items()})
+        report['native_screens']={k:{'train_tokens_per_second':v['training']['tokens_per_second'],
+                                     'post_warmup_tokens_per_second':v['post_warmup_training_tokens_per_second'],
+                                     'peak_reserved_bytes':v['peak_reserved_bytes']}
+                                  for k,v in self.state['results'].items() if k.startswith('screen-') and v['status']=='completed'}
+        report['gang_cases']={k:{f:e[f] for f in ('status','global_training_tokens_per_second','peak_reserved_by_rank') if f in e}
+                              for k,e in self.state.get('gang',{}).get('cases',{}).items()}
         write(self.area/'status.json',report)
         self.east.put_bytes(self.prefix+'/status.json',(self.area/'status.json').read_bytes(),overwrite=True)
         terminal=len(nodes)==len(self.state['jobs']) and all(n['phase'] in TERMINAL for n in nodes.values())
         settled=all(k in self.state['results'] for k in self.state['claims'])
-        return terminal and settled and not reference_pending
+        return terminal and settled and archives_ready and not reference_pending
 
 
 def main():

@@ -59,6 +59,19 @@ def test_native_worker_owns_creation_of_its_output_directory(tmp_path, monkeypat
     assert result["status"] == "completed" and result["worker_exit"] == 0
 
 
+def test_continuation_wall_rate_includes_both_equal_exposure_segments():
+    seed = study.SEEDS[0]
+    rows = {study.case("follow",484,b,seed):endpoint(5.,100,seed,2*study.MI) for b in (2,16)}
+    for row in rows.values():
+        row["training"]["segment_tokens"] = study.MI
+        row["worker_wall_seconds"] = study.MI/100
+    assert study.compare("follow",484,16,rows,(seed,))["state"] == "invalid_continuation"
+    rows[study.case("quality",484,16,seed)] = endpoint(5.,20,seed)
+    decision = study.compare("follow",484,16,rows,(seed,))
+    assert decision["state"] == "outside_margin_or_time"
+    assert round(decision["pairs"][0]["candidate_wall_rate"],2) == 33.33
+
+
 def test_following_batch_waits_for_full_qualification_and_reuses_a_slow_control(tmp_path, monkeypatch):
     controller = study.Study.__new__(study.Study)
     controller.path = tmp_path/"state.json"
@@ -102,3 +115,20 @@ def test_unused_pilot_time_can_fund_only_one_bounded_small_job(tmp_path, monkeyp
     controller.recover_unplaced_pairs(nodes,[("arm",300)])
     controller.recover_unplaced_pairs(nodes,[("arm",300)])
     assert len(opens) == 1 and controller.state["jobs"]["topup"]["seconds"] <= 600
+
+
+def test_early_wave_charges_outstanding_leases_in_full(monkeypatch):
+    controller = study.Study.__new__(study.Study)
+    controller.config = dict(full_name="tide-test-fullpair", initial_cloud_chip_hours=4)
+    jobs = {"484":dict(chips=2,seconds=3600,pool_id="car"), "475":dict(chips=2,seconds=3600)}
+    controller.state = dict(jobs=jobs, validations={}, results={},
+                            claims={str(i):dict(label="484",created=study.time.time(),seconds=3000) for i in (1,2)})
+    controller.plan = {"native":{"arm":{"kind":"quality"}}}
+    nodes = {"484":{"phase":"Running","started":1,"accepting":True},
+             "475":{"phase":"Completed","started":1,"elapsed_seconds":2900}}
+    monkeypatch.setattr(controller,"persist",lambda:None)
+    monkeypatch.setattr(study, "cli", lambda *args: {"id":"extra"})
+    controller.recover_unplaced_pairs(nodes,[("arm",500)])
+    assert "spare" not in jobs
+    controller.recover_unplaced_pairs(nodes,[("arm",400)])
+    assert jobs["spare"]["seconds"] <= 700

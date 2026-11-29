@@ -75,6 +75,14 @@ def observe_cloud(root):
             if b.get("queues"):
                 q = b["queues"]
                 result["summary"] += f'，运行中 CPU {q["cpu"].get("running", 0)} / NPU {q["npu"].get("running", 0)}'
+    trial_path = root / ".local/r3-fragment-20261129/status.json"
+    if trial_path.is_file():
+        trials, _ = json_observation(trial_path)
+        if trials and trials.get("study") and trials.get("sampled"):
+            result["sources"].append(str(trial_path))
+            result["batch_trials"] = trials
+            phases = Counter(n["phase"] for n in trials["nodes"].values())
+            result["summary"] += f' · 大 batch 实验 {dict(phases)}，已测单芯片形状 {len(trials["native_screens"])}'
     return result
 
 
