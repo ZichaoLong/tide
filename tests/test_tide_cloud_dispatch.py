@@ -12,6 +12,23 @@ from tide_cloud_node import hydrate
 from tide_portable import Frozen, sha, write
 
 
+def test_relocate_only_the_verified_checkpoint_of_the_named_attempt(tmp_path):
+    from tide_cloud_controller import place_checkpoint_retries
+    retry=dict(prior_results=[str(tmp_path/'original/result.json')], resume={'sha256':'checkpoint'},backend='npu',hbm_mib=1024)
+    rows={'formal':retry}
+    attempts={'original':dict(status='dispatched',fingerprint='formal',job='old')}
+    nodes={'new':dict(id='allocated',ready=True)}
+    plan=dict(attempts={'original':dict(fingerprint='formal',source='old',target='new',target_id='allocated',hbm_mib=60416)})
+    place_checkpoint_retries(rows,attempts,nodes,plan)
+    assert rows['formal']==retry
+    attempts['original']['status']='interrupted'
+    place_checkpoint_retries(rows,attempts,nodes,plan)
+    assert rows['formal']=={**retry,'preferred_job':'new','hbm_mib':60416}
+    rows['formal']={**retry,'prior_results':[str(tmp_path/'different/result.json')]}
+    place_checkpoint_retries(rows,attempts,nodes,plan)
+    assert 'preferred_job' not in rows['formal']
+
+
 def test_late_node_joins_only_after_its_bound_receipt_and_uses_its_own_lease(tmp_path):
     from tide_cloud_allocation import registered_jobs
     from tide_cloud_controller import allocation_until

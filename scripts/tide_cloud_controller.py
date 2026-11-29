@@ -42,6 +42,23 @@ def mix_stages(rows):
     return [r for pair in zip_longest(stage_a, stage_b) for r in pair if r is not None]
 
 
+def place_checkpoint_retries(rows, attempts, nodes, plan):
+    for key, placement in plan['attempts'].items():
+        c = attempts.get(key, {})
+        fp = placement['fingerprint']
+        retry = rows.get(fp, {})
+        prior = retry.get('prior_results') or []
+        if (c.get('status') != 'interrupted' or c.get('fingerprint') != fp or c.get('job') != placement['source']
+                or retry.get('backend') != 'npu' or not retry.get('resume') or not prior
+                or Path(prior[-1]).parent.name != key):
+            continue
+        dest = placement['target']
+        if nodes.get(dest, {}).get('id') == placement['target_id'] and nodes[dest]['ready']:
+            hbm = placement['hbm_mib']
+            require(type(hbm) is int and retry['hbm_mib'] <= hbm <= 65536, 'invalid destination HBM reservation')
+            rows[fp] = {**retry, 'preferred_job':dest, 'hbm_mib':hbm}
+
+
 def formal_queue_counts(claims, nodes, local):
     queues = {name: [(q["key"], q["state"]) for q in (node.get("queue") or {}).get("tasks", [])]
               for name, node in nodes.items() if node["ready"]}
@@ -343,6 +360,11 @@ class Controller:
         self.local_policy = read(policy) if policy.exists() else None
         if self.local_policy:
             require(self.local_policy["production_sha256"] == binding, "CPU handoff is for a different campaign")
+        moves=area/"relocations/plan.json"
+        if not moves.exists():
+            archived=snapshot(self.east,PREFIX+"/control/checkpoint-moves.json")
+            if archived:
+                write(moves,archived)
         self.local_snapshot = None
         self.handoff_future = None
         self.handoff_after = 0.
@@ -536,6 +558,11 @@ class Controller:
             row = normalized(t)
             rows.setdefault(row["fingerprint"], row)
         rows.update(self.state["retries"])
+        moves = self.area/"relocations/plan.json"
+        if moves.exists():
+            plan = read(moves)
+            require(plan['production_sha256']==self.state['production_sha256'], 'wrong checkpoint relocation plan')
+            place_checkpoint_retries(rows, self.state['attempts'], nodes, plan)
         reopen_b_evaluation_blocks(self.state["blocked"], rows)
         self.reconcile_staging_errors(rows, nodes)
         if len(self.state["canaries"]) < len(CANARIES):

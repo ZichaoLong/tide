@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import hashlib
 import json
 import math
 import os
@@ -14,7 +15,56 @@ import time
 from tide_portable import Frozen, module_binding, read, require, sha, write
 
 
+def quality_run(args, task, store, model, wrapped, opt, stream, dev, rank, world, init, parent, started):
+    from pilotlab import worker3
+    from pilotlab.worker import digest_tree
+    import torch
+
+    quantum = args.batch * task['sequence_length']
+    endpoints = args.endpoints
+    require(endpoints and endpoints == sorted(set(endpoints)) and
+            all(n > 0 and n % (quantum * task['stream_chunks']) == 0 for n in endpoints),
+            'quality endpoints must complete whole stream blocks')
+    require(args.eval_tokens > 0 and args.eval_tokens % task['sequence_length'] == 0,
+            'selection exposure must complete whole sequences')
+    local = args.batch // world
+    rows = slice(rank * local, (rank+1) * local)
+    train_seconds = 0.
+    signature = 0
+    state = None
+    torch.npu.reset_peak_memory_stats(dev)
+    for before in range(0, endpoints[-1], quantum):
+        inputs, targets, reset = stream.next()
+        # Different batches can present these windows in a different order.
+        for x, y in zip(inputs.numpy(), targets.numpy()):
+            signature += int.from_bytes(hashlib.sha256(x.tobytes()+y[-1:].tobytes()).digest(), 'big')
+        began = time.monotonic()
+        update = worker3.train_update(wrapped, opt, inputs[rows], targets[rows], None if reset else state, dev,
+                                      task, before+quantum-local*task['sequence_length'])
+        torch.npu.synchronize(dev)
+        train_seconds += time.monotonic()-began
+        state = update['state']
+        tokens = before+quantum
+        if before == 0 or tokens % max(quantum, 8192) == 0:
+            write(args.out/f'{args.label}-progress-rank{rank}.json', dict(tokens=tokens, at=time.time(),
+                  world=world, rank=rank, batch=args.batch, seed=task['seed'], train_seconds=train_seconds))
+        if tokens in endpoints:
+            # Fix evaluation batching as well as the held-out windows on every arm.
+            selection = worker3.evaluate(model, store, {**task,'batch_size':2}, dev, time.time()+600,
+                                         tokens=args.eval_tokens)
+            require(selection['status']=='completed' and selection['tokens']==args.eval_tokens and
+                    math.isfinite(selection['nll']), 'incomplete selection endpoint')
+            write(args.out/f'{args.label}-t{tokens}-rank{rank}.json', dict(
+                rank=rank, world=world, global_batch=args.batch, local_batch=local, seed=task['seed'],
+                parent=parent, schedule_tokens=task['schedule_tokens'], tokens=tokens, selection=selection,
+                initial_parameters=init, final_parameters=digest_tree(model.state_dict()),
+                train_window_multiset=f'{signature % 2**256:064x}', training_seconds=train_seconds,
+                elapsed_seconds=time.monotonic()-started, memory=worker3.device_memory(dev),
+                device=os.environ.get('ASCEND_RT_VISIBLE_DEVICES'), runq=os.environ.get('RUNQ_JOB_ID')))
+
+
 def rank_run(args):
+    started = time.monotonic()
     frozen = Frozen(args.native/'frozen')
     sys.path[:0] = [str(frozen.directory/'source'), str(frozen.directory/'foundation/src')]
     import torch
@@ -30,12 +80,18 @@ def rank_run(args):
     key=f'screen-{args.family}-g2-s2026112021'
     task, _ = frozen.request(key,plan['native'][key]['sha256'])
     task = {**task,'batch_size':args.batch,'backward_range_retry':False}
-    rank = int(os.environ.get('LOCAL_RANK',0))
+    device_index = int(os.environ.get('LOCAL_RANK',0))
+    rank = int(os.environ.get('RANK',device_index))
     world = int(os.environ.get('WORLD_SIZE',1))
     require(args.batch % world == 0 and (args.mode!='reference' or world==1), 'invalid row partition')
-    dev = worker3.initialize('npu:'+str(rank),task)
+    if args.mode == 'quality':
+        require(args.seed is not None, 'quality arms need an explicit paired seed')
+        task = {**task,'seed':args.seed}
+    dev = worker3.initialize('npu:'+str(device_index),task)
     if world > 1:
-        dist.init_process_group('hccl',timeout=timedelta(seconds=110))
+        rendezvous = ({'init_method':args.rendezvous.resolve().as_uri(), 'rank':rank, 'world_size':world}
+                      if args.rendezvous else {})
+        dist.init_process_group('hccl',timeout=timedelta(seconds=110),**rendezvous)
     try:
         with contextlib.ExitStack() as stack:
             for m in (worker3,data3):
@@ -48,6 +104,9 @@ def rank_run(args):
                 return net, (ParallelTide(net,dev) if world>1 else net), worker3.optimizer_for(net,task)
             model, wrapped, opt = owners()
             init = digest_tree(model.state_dict())
+            if args.mode=='quality':
+                return quality_run(args,task,store,model,wrapped,opt,stream,dev,rank,world,init,
+                                   plan['native'][key]['parent'],started)
             local = args.batch//world
             sl = slice(rank*local,(rank+1)*local)
             ref_path = args.out/f'reference-{args.family}-g{args.batch}.pt'
@@ -194,7 +253,11 @@ if __name__=='__main__':
     rank_cli.add_argument('--out',type=Path,required=True)
     rank_cli.add_argument('--label',required=True)
     rank_cli.add_argument('--family',type=int,required=True)
-    rank_cli.add_argument('--mode',choices=('reference','check','measure'),required=True)
+    rank_cli.add_argument('--mode',choices=('reference','check','measure','quality'),required=True)
     rank_cli.add_argument('--batch',type=int,required=True)
+    rank_cli.add_argument('--seed',type=int)
+    rank_cli.add_argument('--endpoints',type=int,nargs='+')
+    rank_cli.add_argument('--eval-tokens',type=int,default=4096)
+    rank_cli.add_argument('--rendezvous',type=Path)
     a=p.parse_args()
     raise SystemExit(gang(a) if a.action=='gang' else rank_run(a))
