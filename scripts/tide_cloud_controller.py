@@ -829,16 +829,23 @@ class Controller:
             return
         claims = self.state["attempts"]
         counts = Counter(c["job"] for c in claims.values() if c["backend"] == "npu" and c["status"] in ACTIVE)
-        for dest, node in ready.items():
-            if counts[dest]:
+        widths = {name:queued_window(node, "npu", 0) for name,node in ready.items()}
+        for dest in sorted(ready, key=lambda k:counts[k] / widths[k]):
+            node = ready[dest]
+            running = sum(q["state"] == "running" and claims.get(q["key"], {}).get("backend") == "npu"
+                          for q in node["queue"]["tasks"])
+            if counts[dest] > running:
                 continue
             free = max(((chip["total"] - chip["used"]) // 2**20 for w in node["queue"]["workers"]
                         for card in w["cards"].values() for chip in card.get("chips", {}).values()
                         if chip["health"] == "OK"), default=0)
             if any(r["backend"] == "npu" and r["hbm_mib"] <= free for r in rows):
                 continue
-            for name in sorted(ready, key=lambda k:-counts[k]):
-                if name == dest or name in self.withdrawals or not counts[name]:
+            for name in sorted(ready, key=lambda k:-counts[k] / widths[k]):
+                # Equalize live NPU claims per chip. A positive move count
+                # avoids oscillation between two nodes with spare HBM.
+                moves = (counts[name]*widths[dest] - counts[dest]*widths[name]) // (widths[name]+widths[dest])
+                if name == dest or name in self.withdrawals or moves < 1:
                     continue
                 waiting = []
                 for q in ready[name]["queue"]["tasks"]:
@@ -852,7 +859,7 @@ class Controller:
                     continue
                 waiting.sort(key=lambda pair:-priority(pair[0]["row"]))
                 batch = []
-                for c, q in waiting[:min(queued_window(node, "npu", 0), (counts[name]+1)//2)]:
+                for c, q in waiting[:min(widths[dest], moves)]:
                     c["rebalance_to"] = dest
                     item = {k:c[k] for k in ("job","attempt","task","fingerprint","digest")}
                     batch.append({**item, "id":q["id"], "generation":q["generation"]})

@@ -62,7 +62,8 @@ def test_fragment_billing_uses_granted_width_for_active_and_finished_allocations
     assert data["physical_boards_per_node"] is None and data["physical_boards_by_job"]["fragment"] == 4
 
 
-def test_late_allocation_claims_new_work_first_and_only_recovers_unstarted_reservations(tmp_path, monkeypatch):
+@pytest.mark.parametrize("partly_filled", [False, True])
+def test_late_allocation_claims_new_work_first_and_only_recovers_unstarted_reservations(tmp_path, monkeypatch, partly_filled):
     from concurrent.futures import ThreadPoolExecutor
     import tide_cloud_submit
     from tide_cloud_controller import Controller, formal_queue_counts
@@ -79,6 +80,9 @@ def test_late_allocation_claims_new_work_first_and_only_recovers_unstarted_reser
     worker = {"cards":{"0":{"chips":{"0":{"health":"OK", "total":64*2**30, "used":0}}}}}
     nodes = {k:{"name":k, "ready":True, "queue":{"workers":[worker], "tasks":tasks if k == "old" else []}}
              for k in ("old", "new")}
+    if partly_filled:
+        claims["already"] = {"row":{"phase":"b"}, "job":"new", "backend":"npu", "status":"dispatched"}
+        nodes["new"]["queue"]["tasks"].append({"key":"already", "state":"running"})
     ctl.state = {"attempts":claims, "drained":{}, "errors":{}, "retries":{}}
     requests = []
     def remote(node, _claims, *, files):
@@ -100,7 +104,7 @@ def test_late_allocation_claims_new_work_first_and_only_recovers_unstarted_reser
     nodes["old"]["queue"]["tasks"][0]["state"] = "cancelled"
     claims["cpu"] = {"row":{"phase":"b"}, "backend":"cpu", "job":LOCAL_CPU}
     assert formal_queue_counts(claims, nodes, {"jobs":[{"job_key":"cpu","state":"running"}]}) == {
-        "npu":{"running":1, "starting":1}, "cpu":{"running":1}}
+        "npu":{"running":1 + int(partly_filled), "starting":1}, "cpu":{"running":1}}
 
 
 def test_handoff_uses_the_earliest_real_ceiling_and_observed_close_cost(tmp_path):
