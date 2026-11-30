@@ -1,6 +1,6 @@
 # 实验仓导航
 
-本轮 R3 的贵阳作业均已退回。本机账户 runq 承载 Stage A、旧 B 基线、A/B 分段校准和后续新 B，项目账本负责认领、验收及逐主体训练授权。[全批迁回本机](portable-execution.md#全批迁回本机)
+本轮 R3 的贵阳作业均已退回。本机账户 runq 当前只运行 Stage A，原生控制器完成正式匹配、对照和阶段验收后停止。旧 B、A/B 分段校准及新 B 暂停，派发范围见 `runtime.execution_scope`。[全批迁回本机](portable-execution.md#全批迁回本机)
 
 ## 查状态
 

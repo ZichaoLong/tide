@@ -1,0 +1,153 @@
+{
+  "account_limits": {
+    "cards": 8,
+    "cpu": 40,
+    "hbm": null,
+    "ram": null,
+    "threads": 320,
+    "workers_per_card": null
+  },
+  "calibration": {
+    "accepted_endpoints": 137,
+    "paused": {
+      "sc30-1bf4212891436f0b-s0-g1r1-t2097152-g4": {
+        "at": 1796047368.1033022,
+        "checkpoint_sha256": "325e0135daad7e1f6d9f9e0153d6ddd749a0f6bc03383b00ee3400dec3f1e8b8",
+        "last_observed_tokens": 1473536,
+        "replay_observed_tokens": 31744,
+        "saved_tokens": 1441792
+      }
+    }
+  },
+  "guiyang_active_allocations": 0,
+  "last_b_completed": 186,
+  "observed_local": "2026-11-30T22:08:24+08:00",
+  "old_b": {
+    "accepted_for_resume": 46,
+    "bytes": 8791487634,
+    "manifest_key": "tide-learning-lab/production/r3-20261128/control/stage-a-only-20261130/checkpoints.json",
+    "manifest_sha256": "f6f6645917bc2b88d3a9c538bc994fa9332ebe1d8254fcdbb9a0d078eaf2a420",
+    "original_tasks": 46,
+    "sfs_objects": 46,
+    "signal_checkpoints": 46,
+    "stopped": {
+      "cpu": 39,
+      "npu": 7
+    },
+    "verified_east_bodies": 46
+  },
+  "production_sha256": "d1f3c8fc0e2ec9dac307e84de3fb33f79d08a77a09a099823f14d02fd86fc8a7",
+  "schema": "tide-r3-stage-a-only/v1",
+  "scope": "stage-a-only",
+  "scope_record_sha256": "aa447506ec83fc11d4597da4a61473464fa7addc3a8e7e0a6e196215ee800cb2",
+  "selected_subjects": 343,
+  "stage_a": [
+    {
+      "after": {
+        "from_step": 8072,
+        "intervals": 16,
+        "local_end": "2026-11-30T22:08:07+08:00",
+        "local_start": "2026-11-30T22:02:44+08:00",
+        "seconds": 323.164457321167,
+        "to_step": 8088,
+        "tokens": 4096,
+        "tokens_per_second": 12.674661173921479
+      },
+      "backend": "cpu",
+      "before": {
+        "from_step": 8050,
+        "intervals": 16,
+        "local_end": "2026-11-30T22:00:22+08:00",
+        "local_start": "2026-11-30T21:53:18+08:00",
+        "seconds": 423.32342076301575,
+        "to_step": 8066,
+        "tokens": 4096,
+        "tokens_per_second": 9.675817115474498
+      },
+      "device": null,
+      "fingerprint": "57f9516a148bca6fbdeb74acd98191e42f8003ea73aacc0077e703762dcc5c89",
+      "pid_preserved": true,
+      "runq": 248,
+      "runq_generation": 1,
+      "target": 2097152,
+      "task": "low-activity-multiscale_timed-mixed-n16-d128-k8-c75f97de35-a3-2026112002-r2",
+      "tokens": 2070528,
+      "training_eta_local": "2026-11-30T22:43:07+08:00"
+    },
+    {
+      "after": {
+        "from_step": 5988,
+        "intervals": 32,
+        "local_end": "2026-11-30T22:08:21+08:00",
+        "local_start": "2026-11-30T22:05:53+08:00",
+        "seconds": 147.18875813484192,
+        "to_step": 6020,
+        "tokens": 8192,
+        "tokens_per_second": 55.656424470238285
+      },
+      "backend": "npu",
+      "before": {
+        "from_step": 5888,
+        "intervals": 32,
+        "local_end": "2026-11-30T22:00:30+08:00",
+        "local_start": "2026-11-30T21:57:08+08:00",
+        "seconds": 201.9952986240387,
+        "to_step": 5920,
+        "tokens": 8192,
+        "tokens_per_second": 40.55539933752251
+      },
+      "device": 7,
+      "fingerprint": "b0c4d821b068ab7c8ebb9368b4a42dc1c575003651e3660eda30148ed9e99b39",
+      "pid_preserved": true,
+      "processes_on_device": 1,
+      "runq": 408,
+      "runq_generation": 1,
+      "target": 2097152,
+      "task": "control-moe-2a2280dbdab7d354-a3-2026112002-r2",
+      "tokens": 1541120,
+      "topology": {
+        "board": 3,
+        "chip": 1
+      },
+      "training_eta_local": "2026-12-01T00:54:51+08:00"
+    },
+    {
+      "after": {
+        "from_step": 6027,
+        "intervals": 32,
+        "local_end": "2026-11-30T22:08:21+08:00",
+        "local_start": "2026-11-30T22:06:11+08:00",
+        "seconds": 129.58654260635376,
+        "to_step": 6059,
+        "tokens": 8192,
+        "tokens_per_second": 63.216440806549755
+      },
+      "backend": "npu",
+      "before": {
+        "from_step": 5912,
+        "intervals": 32,
+        "local_end": "2026-11-30T22:00:29+08:00",
+        "local_start": "2026-11-30T21:57:03+08:00",
+        "seconds": 206.0060315132141,
+        "to_step": 5944,
+        "tokens": 8192,
+        "tokens_per_second": 39.76582598007345
+      },
+      "device": 5,
+      "fingerprint": "ed208ee61d6adc2961ae95375c0cc5da7805724c2cbdf39fca5c776084596315",
+      "pid_preserved": true,
+      "processes_on_device": 1,
+      "runq": 411,
+      "runq_generation": 1,
+      "target": 2097152,
+      "task": "control-moe-2a2280dbdab7d354-a3-2026112001-r2",
+      "tokens": 1551104,
+      "topology": {
+        "board": 2,
+        "chip": 1
+      },
+      "training_eta_local": "2026-12-01T00:32:19+08:00"
+    }
+  ],
+  "stage_a_queue_ready": 0
+}

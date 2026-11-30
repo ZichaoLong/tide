@@ -10,6 +10,12 @@
 
 运行 `python scripts/status.py --json`，查看 `runtime.execution_site`、`local_cpu`、`local_npu`、`b_formal` 和 `calibration.new_b_formal`。本机原生 NPU 数见 `local_npu.counts.running`，分段 NPU 数见 `local_npu.calibration_running`。用 `runq --json show ID` 核实某个 worker 的设备与 PID，用 `maflow job list --target guiyang --type train --state active --json` 独立查询账户在贵阳仍活动的训练作业。[交互工期表](../.local/modelarts-r3/stage-ab.html)
 
+### 当前只执行 Stage A
+
+`control/execution-scope.json` 将本次派发范围绑定到冻结生产清单，华东同路径留存副本。当前 `stage` 为 `a`，原生控制器只为 Stage A 认领和提交任务，包括最终匹配新增的对照。对已有设备指定的长 A3，保留其原位置；其他 A 任务可在账户自动卡数目标内，从本机所有健康芯片按实际余量和利用率选卡。校准控制器在此范围内退出。原生控制器核对通过的 `stage-a-report.json` 已归档后正常退出。旧 B 的容量测量即使标记为 `preflight` 也随旧 B 暂停。[阶段选择实现](../scripts/tide_cloud_controller.py) · [暂停与设备凭证](evidence/pilot-r3-stage-a-only-20261130.json)
+
+设置本轮派发范围用 `.venv-pilot-r3/bin/python -B scripts/tide_cloud_allocation.py --control .local/modelarts-r3/control --execution-stage a`。该命令控制后续认领。在途原生任务的检查点退出由项目单独请求，分段任务按已核验的共同 rank 检查点暂停。恢复全批时，将同一命令的参数改为 `--execution-stage all`，然后运行 `bash scripts/tide_cloud_service.sh` 和 `bash scripts/tide_segmented_service.sh .local/r3-calibration-20261130 --cloud`。后一个参数选择本轮全批分段控制器，执行地点由本机交接配置决定。[派发范围与归档](../scripts/tide_cloud_allocation.py)
+
 ## 贵阳 R3 正式续跑
 
 贵阳正式作业各自申请单机，每张物理板有两颗逻辑芯片。每份作业用 `python3 -B -u tide_cloud_node.py serve` 启动自己的 runq。统一项目 ID 为 `tide-learning-lab-c1dd49b83311`。11 月 28 日的初始清单还记录了原路径别名 `tide-learning-lab-eb9313f37e43`。换池时保留了运行时限、镜像、runq 和冻结输入。原 car-2 在首次开工前退队，同规格的 car-2r 已获配。[初始登记](evidence/pilot-r3-guiyang-production-20261128.json) · [换池回执](evidence/pilot-r3-pool-car-20261129.json) · [碎片申请与获配证据](evidence/pilot-r3-batch-fragments-20261129.json)
