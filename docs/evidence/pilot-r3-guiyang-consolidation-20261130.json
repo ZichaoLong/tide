@@ -183,7 +183,7 @@
     "not_started": 10
   },
   "native_selection_total": 344,
-  "observed": "2026-11-30T19:33:30+08:00",
+  "observed": "2026-11-30T19:34:36+08:00",
   "previous_cpu_failure": {
     "checkpoint_sha256": {
       "current": "e71a83663e2ab3654d0677ae10ca4203a3755feeef90789c8fea732a9cd1057d",
@@ -222,9 +222,9 @@
     "a3": 3
   },
   "unstarted_successor_runq": {
-    "native_completed": 9,
-    "observed": "2026-11-30T19:32:16+08:00",
-    "running": 1
+    "native_completed": 10,
+    "observed": "2026-11-30T19:34:36+08:00",
+    "running": 0
   },
   "unstarted_successors": {
     "tide-r3-20261129-car-4": 10
