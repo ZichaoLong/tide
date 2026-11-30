@@ -191,6 +191,8 @@ def build(area, status, state, inventory, queue_states, windows, sample_errors):
     by_role = {(r["subject_id"],r["kind"]):r["control_id"] for r in catalog["matches"]}
     relations = [{"subject":mid,"kind":kind,"control":by_role.get((mid,kind))} for mid in owners for kind in ROLES]
     models = {**owners, **{r["id"]:"control" for r in catalog["models"]}}
+    early_file = root/"early-control-fill.json"
+    early_models = set(read(early_file)["admitted"]) if early_file.is_file() else set()
     rates = read(root/"forecast.json").get("rates", {})
     refs_by_model = {mid:reference_rates(value) for mid,value in selected.items() if mid in models}
     claims = state["attempts"]
@@ -209,7 +211,9 @@ def build(area, status, state, inventory, queue_states, windows, sample_errors):
     for fp,row in existing.items():
         task = read(row["path"])
         mid,phase = task["model_id"],task["phase"]
-        if mid not in models or (phase not in (*A_ORDER,"b","b_confirmation")):
+        if mid not in models and (mid not in early_models or phase not in A_ORDER):
+            continue
+        if phase not in (*A_ORDER,"b","b_confirmation"):
             continue
         if phase in A_ORDER and (mid in selected or fp in accepted):
             continue

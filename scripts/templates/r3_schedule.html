@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TIDE · Stage A / B 实验工期</title>
+<style>
+:root{color-scheme:light;--paper:#f5f5f0;--ink:#1c342f;--muted:#526962;--line:#cfdbd4;--green:#006f55;--orange:#98521b;--soft:#e2eee6;font-family:Inter,"Noto Sans CJK SC","Microsoft YaHei",system-ui,sans-serif;font-size:15px}*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink)}header{background:#173b32;color:#fcfff9;padding:23px max(4vw,20px) 30px}header>div,main,.tabs{max-width:1530px;margin:auto}.top,.rowhead,.pages{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}.brand{font:700 19px/1.2 Georgia,serif;letter-spacing:2px}.stamp{font-size:.86rem;color:#d0ded7}h1{font-size:clamp(28px,3.2vw,46px);line-height:1.24;margin:26px 0 8px;letter-spacing:-.04em}header p{margin:0;color:#d8e4db}.navwrap{background:#fff;border-bottom:1px solid var(--line);padding:0 max(4vw,20px)}.tabs{display:flex;gap:22px;overflow:auto}.tabs button{white-space:nowrap;border:0;border-bottom:3px solid transparent;border-radius:0;background:none;padding:15px 2px;font-weight:650;color:var(--muted)}.tabs button[aria-selected=true]{color:var(--green);border-color:var(--green)}main{padding:25px max(4vw,20px) 55px;max-width:1660px}h2{font-size:1.37rem;margin:0 0 11px}h3{font-size:1.02rem;margin:13px 0 8px}p{line-height:1.6}small,.note{color:var(--muted);font-size:.85rem;line-height:1.55}.note{margin:7px 0 13px}.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}.card,.panel,dialog{background:#fff;border:1px solid var(--line);border-radius:9px}.card{padding:16px 18px;display:block;text-align:left;color:var(--ink)}.card:hover{border-color:var(--green)}.card strong{display:block;font:600 clamp(22px,2.1vw,36px)/1.3 "IBM Plex Mono",ui-monospace,monospace;margin:9px 0 4px}.card small{display:block}.panel{padding:18px 20px;margin:0 0 16px}.grid2{display:grid;grid-template-columns:minmax(0,1.24fr) minmax(0,1fr);gap:16px}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.89rem;font-variant-numeric:tabular-nums}thead{color:var(--muted);text-align:left}th,td{padding:9px 8px;border-bottom:1px solid #e6ebe7;vertical-align:top}th{font-weight:560;white-space:nowrap;font-size:.82rem}tbody tr:last-child td{border-bottom:0}td.num,th.num{text-align:right;white-space:nowrap}.id{font: .83rem/1.4 "IBM Plex Mono",ui-monospace,monospace;overflow-wrap:anywhere}.label{font-size:.78rem;background:#edf1ec;border-radius:4px;padding:2px 6px;white-space:nowrap;color:#465a51}.label.live{background:#dbf1e5;color:#006444}.label.wait{background:#fbedd9;color:#884817}.track{display:block;background:#e5ebe6;height:5px;border-radius:9px;min-width:70px;overflow:hidden;margin:5px 0}.track i{display:block;height:100%;background:#448b70}.filters{display:flex;flex-wrap:wrap;align-items:end;gap:9px;margin:12px 0}.filters label,.controls label{display:grid;gap:4px;font-size:.79rem;color:var(--muted)}input,select,button{font:inherit}input:not([type=checkbox]),select,button{border:1px solid #b7c7bd;border-radius:5px;color:var(--ink);background:white;padding:6px 9px}button{cursor:pointer}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #efb04e;outline-offset:2px}button:disabled{opacity:.42;cursor:default}input[type=search]{min-width:min(265px,85vw)}button.link{padding:0;border:0;background:none;color:var(--green);text-align:left;text-decoration:underline;text-underline-offset:3px}.pages{justify-content:flex-end;font-size:.83rem;margin-top:10px}.pages span:first-child{margin-right:auto}.controls{display:flex;align-items:end;flex-wrap:wrap;gap:18px;margin:12px 0 18px}.controls .check{display:block}dialog{width:min(1060px,96vw);max-height:90vh;color:var(--ink);padding:18px 22px;box-shadow:0 16px 80px #18392c38}dialog::backdrop{background:#14322766}.detail-head{position:sticky;top:-18px;background:white;padding:10px 0;border-bottom:1px solid var(--line);z-index:1}.detail-head h2{overflow-wrap:anywhere;font-size:1.12rem;margin:0}.kv{display:flex;gap:15px;flex-wrap:wrap;margin:12px 0}.kv b{display:block}.path{display:block;overflow-wrap:anywhere;user-select:all;font-size:.77rem;color:var(--muted)}details{margin:10px 0}summary{cursor:pointer}.empty{padding:21px;color:var(--muted)}.numbers{font-variant-numeric:tabular-nums}.scenarioNum{color:var(--green);font-size:1.7rem;font-weight:650}.mode{color:var(--green)}[hidden]{display:none!important}
+@media(max-width:930px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.grid2{grid-template-columns:1fr}.tabs{gap:15px}}@media(max-width:520px){.panel{padding:12px}.card{padding:11px}.tabs{gap:12px}main{padding:15px 12px}.navwrap{padding:0 12px}th,td{padding:7px 5px}.cards{gap:7px}}
+</style></head><body>
+<header><div><div class="top"><span class="brand">TIDE</span><span class="stamp" id="stamp"></span></div>
+<h1>Stage A / B 实验工期</h1><p id="headline"></p></div></header>
+<nav class="navwrap" aria-label="报告页面"><div class="tabs" id="tabs"></div></nav>
+<main><section id="overview"></section>
+<section id="browse" hidden><div class="panel"><h2 id="browseTitle"></h2><p class="note" id="semantics"></p>
+<form id="filters" class="filters" onsubmit="return false">
+<label>模型或任务<input id="search" type="search" placeholder="模型 ID、试验简称、种子或任务 ID"></label>
+<label>模型范围<select id="group"></select></label><label>拓扑 / 家族<select id="family"></select></label><label>细分阶段<select id="stage"></select></label>
+<label>执行状态<select id="state"></select></label><label>场地<select id="site"></select></label>
+<label>设备<select id="backend"></select></label><label>全局 batch<select id="batch"></select></label>
+<label>芯片数<select id="chips"></select></label><label>CPU 线程<select id="threads"></select></label>
+<label>工期<select id="long"><option value="">全部</option><option value="yes">剩余超过 72 h</option></select></label>
+<button type="button" id="reset">清除筛选</button></form><div id="results"></div></div></section>
+<section id="matching" hidden></section><section id="scenario" hidden></section></main>
+<dialog id="detail"><div class="rowhead detail-head"><h2 id="detailTitle"></h2><button id="close">关闭</button></div><div id="detailBody"></div></dialog>
+<script id="inventory" type="application/json"><!--R3_DATA--></script>
+<script>
+'use strict';
+const D=JSON.parse(document.getElementById('inventory').textContent), R=D.rows, M=D.models, MI=1048576;
+const $=id=>document.getElementById(id);
+const T={ 'capacity-small':'容量 · 小 batch','capacity-large':'容量 · 扩大 batch','capacity-cpu':'容量 · CPU','dispatch-cpu':'放置测速 · CPU','dispatch-npu':'放置测速 · NPU',preflight:'容量测量',init:'初始化',a1:'A1 · 候选筛选',a2:'A2 · 决选',a3:'A3 · 双种子确认','b-capacity':'B 显存测量',b:'B-formal · 正式训练',b_confirmation:'B-confirmation · 留出评估','study-segmented':'试验 · 分段 batch','study-batch':'试验 · 从零 batch','study-backend':'试验 · 跨后端','study-speed':'试验 · 多芯片短测'};
+T['study-cpu']='试验 · CPU 线程';
+const G={primary:'主线主体',deferred:'早期主体',control:'正式匹配对照',preview:'暂定匹配对照',study:'试验专用对照'};
+const S={completed:'完成',running:'运行中',queued:'已排队',conditional:'条件待定',planned:'待派发',claimed:'已认领',awaiting_submission:'提交中',dispatched:'已提交',reserved:'已预约',starting:'启动中',unconfirmed:'待核实',interrupted:'已保存退出',recipe_rejected:'配方淘汰',failed:'失败',checking:'回执核验中',archived:'历史请求',not_started:'未启动',blocked:'待处理',accepted:'已验收',stopped_budget:'暂停',cancelled:'已取消',awaiting_dependency:'待前置'};
+const title={overview:'总览',tasks:'任务明细',speed:'配置测速',matching:'对照匹配',scenario:'工期试算'};
+const role={dense_total:'总参数稠密',dense_active:'活跃参数稠密',moe_joint:'联合 MoE'};
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const nf=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2}), number=v=>Number.isFinite(v)?nf.format(v):'—';
+const when=t=>t?new Date(t*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'—';
+const hours=n=>Number.isFinite(n)?number(n)+'\u00a0h':'待测';
+const tok=n=>Number.isFinite(n)?(n>=MI?number(n/MI)+' Mi':number(n)):'待定';
+const exact=n=>Number.isFinite(n)?number(n):'待定';
+const site=n=>n==='tide-r3-local-cpu'?'本机 CPU':(n||'待定').replace('tide-r3-20261129-','贵阳 ').replace('tide-r3-20261128-','贵阳 11/28 · ');
+const sources={live_attempt_wall:'当前尝试墙钟',same_model_A3_wall:'同模型 A3',same_model_current_A_shape:'同模型在途 A 外推',same_model_selection_eval_proxy:'同模型 selection 评估外推',frozen_request_estimate:'冻结请求估时',matched_native_A3_adjusted_to_site:'本机 A3 按场地校正',provisional_profile_shape:'容量测量外推',profile_rate:'容量实测外推',awaiting_measurement:'待实测'};
+const amount=r=>r.target==null?null:r.target-(r.start||0);
+const chipCount=r=>r.chips??(r.backend==='npu'?1:r.backend==='cpu'?0:null);
+const current=r=>r.attempts.at(-1)||{}, loc=r=>r.site||current(r).site;
+const stateLabel=s=>'<span class="label '+(s==='running'?'live':['conditional','queued','checking','awaiting_submission'].includes(s)?'wait':'')+'">'+esc(S[s]||s)+'</span>';
+const pct=r=>amount(r)>0&&r.done!=null?Math.min(100,100*r.done/amount(r)):null;
+const meter=p=>p==null?'':'<span class="track"><i style="width:'+Math.max(0,Math.min(100,p))+'%"></i></span>';
+const table=(heads,rows)=>rows.length?'<div class="scroll"><table><thead><tr>'+heads.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(c=>'<tr>'+c.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<div class="empty">当前筛选没有记录。</div>';
+const indices=new Map(R.map((r,i)=>[r,i])), byModel=new Map();
+for(const r of R){if(!byModel.has(r.model))byModel.set(r.model,[]);byModel.get(r.model).push(r)}
+const modelButton=m=>'<button class="link id" data-model="'+esc(m)+'">'+esc(m)+'</button>';
+const rowButton=r=>'<button class="link id" data-task="'+indices.get(r)+'">'+esc(r.id)+'</button>';
+const subject=m=>['primary','deferred'].includes(M[m]?.group);
+const formal=R.filter(r=>r.phase==='b'&&subject(r.model));
+const phaseIndex=p=>Object.keys(T).indexOf(p);
+const allPhases=Object.keys(T);
+const modes=['overview','tasks','speed','matching','scenario'];let view='overview',page=0;
+const filterNames=['search','group','family','stage','state','site','backend','batch','chips','threads','long'];
+const pager=(len,ind,size,kind)=>'<div class="pages"><span>'+number(len)+' 条记录</span><button data-page="'+kind+'-prev" '+(ind===0?'disabled':'')+'>上一页</button><span>'+(ind+1)+' / '+Math.max(1,Math.ceil(len/size))+'</span><button data-page="'+kind+'-next" '+((ind+1)*size>=len?'disabled':'')+'>下一页</button></div>';
+function widget(id,objects){const sel=$(id);sel.replaceChildren(new Option('全部',''));objects.forEach(([v,l])=>sel.add(new Option(l,v)))}
+function kinds(values){return [...new Set(values.filter(v=>v!==null&&v!==undefined&&v!==''))].sort((a,b)=>typeof a==='number'?a-b:String(a).localeCompare(String(b)))}
+widget('group',[['subjects','全部主体'],...Object.entries(G)]);widget('stage',Object.entries(T));widget('state',kinds(R.map(r=>r.state)).map(k=>[k,S[k]||k]));
+widget('family',kinds(Object.values(M).map(m=>m.family)).map(f=>[f,f]));
+widget('site',kinds(R.flatMap(r=>[loc(r),...r.attempts.map(a=>a.site)])).map(s=>[s,site(s)]));widget('backend',[['npu','NPU'],['cpu','CPU']]);
+for(const k of ['batch','threads','chips'])widget(k,kinds(R.map(r=>k==='chips'?chipCount(r):r[k])).map(n=>[n,n]));
+$('tabs').innerHTML=modes.map(k=>'<button data-view="'+k+'" aria-selected="false">'+title[k]+'</button>').join('');
+$('stamp').textContent='北京时间 '+when(D.observation);
+$('headline').textContent='R3  ·  270 个主线主体 / 74 个早期主体  ·  贵阳 ModelArts 与本机';
+const measures=R.flatMap(r=>r.attempts.filter(a=>[a.wall,a.train,a.recent,a.eval].some(Number.isFinite)).map(a=>({r,a})));
+function overview(){
+ const unselected=new Set(Object.keys(M).filter(m=>subject(m)&&!M[m].recipe));
+ const aEnds=R.filter(r=>unselected.has(r.model)&&['a1','a2','a3'].includes(r.phase)&&Number.isFinite(r.finish));
+ const peak=aEnds.length?Math.max(...aEnds.map(r=>r.finish)):unselected.size?null:0;
+ const controls=[...new Set(D.relations.map(x=>x.control_id))], confirmed=R.filter(r=>r.phase==='b_confirmation'&&r.state==='completed').length;
+ const four=[['主体 A 选方',D.selected+' / 344','剩余关键路径 '+hours(peak),'a3'],['主体 B 正式训练',formal.filter(r=>r.state==='completed').length+' / 344','预计最后端点 '+hours(D.timetable.formal_known_schedule_hours),'b'],['对照 B 正式训练',R.filter(r=>r.phase==='b'&&controls.includes(r.model)&&r.state==='completed').length+' / '+controls.length,(D.matched?'正式清单':'暂定清单')+' · '+controls.filter(m=>M[m].family==='moe').length+' 个 MoE','control'],['最终留出评估',number(confirmed)+' 项','每端点 131,072 个评估 token','b_confirmation']];
+ const slow=[...formal].filter(r=>r.state!=='completed'&&Number.isFinite(r.finish)).sort((a,b)=>b.finish-a.finish).slice(0,7);
+ const cards=four.map(c=>'<button class="card" data-jump="'+c[3]+'"><span>'+c[0]+'</span><strong>'+c[1]+'</strong><small>'+c[2]+'</small></button>').join('');
+ const tail=table(['主体','自身剩余','预计结束','速率依据'],slow.map(r=>[modelButton(r.model),hours(r.eta),hours(r.finish),esc(sources[r.estimate]||r.estimate)]));
+ const sites=table(['场地','有进程芯片 / 总数','NPU 任务','CPU 任务'],D.sites.map(s=>[esc(site(s.name)),s.chips?number(s.used)+' / '+s.chips:'—',number(s.npu),number(s.cpu)]));
+ const stages=table(['阶段','研究内容','累计端点'],[
+  ['A1','每个候选配方按相同训练曝光筛选，两枚种子','0.25 Mi'],
+  ['A2','入围配方从 A1 检查点继续比较','1 Mi'],
+  ['A3','优胜配方双种子确认，测实际活动量供匹配','2 Mi'],
+  ['B-formal','主体和最终匹配对照以新正式种子从头训练','12 Mi'],
+  ['B-confirmation','所有正式端点完成后冻结留出评估名单','131,072 评估 token']]);
+ const gaps=[['任务描述',D.readNotes.missing_task_file],['终态记录',D.readNotes.missing_result_file]]
+  .filter(([,n])=>n>0).map(([label,n])=>label+' '+number(n)+' 次缺失引用');
+ $('overview').innerHTML='<div class="cards">'+cards+'</div><div class="grid2"><div class="panel"><h2>决定主体正式训练工期的任务</h2>'+
+  '<p class="note">预计结束从工期采样起算，包含前置任务及已排入的等待时间。</p>'+tail+'</div><div class="panel"><h2>各场地作业</h2>'+sites+
+  '<p class="note">贵阳每张物理板含两颗逻辑芯片。另有本机分段试验 '+D.localStudy+' 项运行中。贵阳 OBS/SFS 承载作业数据，华东 OBS 归档制品。</p>'+
+  '<h3>批次资源</h3><p class="note">剩余 '+number(D.budget.remaining_device_seconds/3600)+' 物理板时 · 批次截止 '+when(D.budget.deadline_unix)+'</p></div></div>'+
+  '<div class="panel"><h2>从选方到评估</h2>'+stages+'<p class="note">B-repeat 已取消。1 Mi = 1,048,576 token。工期采样于 '+when(D.forecastAt)+'。'+
+  (D.matched?'完整对照关系已冻结。':'全批完工时间需补齐最终对照训练及留出评估。')+
+  (gaps.length?'历史来源中有'+gaps.join('、')+'，对应实测栏保留空值。':'')+'</p></div>';
+}
+function baseFilter(r,term){
+ const group=$('group').value;
+ return (!group||(group==='subjects'?subject(r.model):M[r.model]?.group===group))&&(!$('family').value||M[r.model]?.family===$('family').value)&&(!$('stage').value||r.phase===$('stage').value)&&
+ (!$('backend').value||r.backend===$('backend').value)&&(!$('state').value||r.state===$('state').value)&&
+ (!$('batch').value||String(r.batch)===$('batch').value)&&(!$('chips').value||String(chipCount(r))===$('chips').value)&&
+ (!$('threads').value||String(r.threads)===$('threads').value)&&(!$('long').value||(r.eta||0)>72)&&
+ (!term||[r.model,r.id,r.recipe,r.seed,...(M[r.model]?.aliases||[])].join(' ').toLowerCase().includes(term));
+}
+function config(r,a){const chips=chipCount(r);return [(r.backend||'—').toUpperCase(),chips>0?chips+' 芯':'',r.threads?r.threads+' 线程':'',a?.mode||''].filter(Boolean).join(' · ')}
+function taskTable(list){
+ return table(['任务 / 阶段','状态 / 场地','本段已完成 / 预算','累计端点','batch / 执行配置','墙钟 token/s','剩余工时'],list.map(r=>{
+  const a=current(r),v=pct(r);return [rowButton(r)+'<br><small>'+esc(T[r.phase]||r.phase)+'</small>',stateLabel(r.state)+'<br><small>'+esc(site(loc(r)))+'</small>',
+  (r.lower_bound?'≥ ':'')+tok(r.done)+' / '+tok(amount(r))+meter(v),tok(r.target),number(r.batch)+'<br><small>'+esc(config(r,a))+'</small>',number(a.wall),hours(r.eta)];}));
+}
+function browse(){
+ const term=$('search').value.trim().toLowerCase(),place=$('site').value, isSpeed=view==='speed';
+ $('browseTitle').textContent=title[view];$('semantics').textContent=isSpeed?'每行对应同一模型、阶段及硬件配置。墙钟包含该尝试中实际发生的验证与保存，训练段速率取原始记录。打开模型可追溯每个任务。':'本段已完成量从本梯级起点计算。累计端点是到此梯级的总曝光。留出评估单列，条件待定项在实际配方确定后落地。';
+ let data;
+ if(isSpeed){
+  const by=new Map();
+  for(const {r,a} of measures){if(!baseFilter(r,term)||(place&&a.site!==place))continue;
+   const key=JSON.stringify([r.model,r.phase,a.site,r.batch,chipCount(r),r.threads,a.mode||'']);if(!by.has(key))by.set(key,{r,a,wall:[],train:[],recent:[],eval:[],n:0});
+   const h=by.get(key);h.n++;for(const k of ['wall','train','recent','eval'])if(Number.isFinite(a[k]))h[k].push(a[k]);}
+  data=[...by.values()].sort((a,b)=>a.r.model.localeCompare(b.r.model)||phaseIndex(a.r.phase)-phaseIndex(b.r.phase));
+  const stats=arr=>{if(!arr.length)return '—';arr.sort((a,b)=>a-b);const k=arr.length>>1, med=arr.length%2?arr[k]:(arr[k-1]+arr[k])/2;return number(med)+(arr.length>1?'<br><small>'+number(arr[0])+' – '+number(arr.at(-1))+'</small>':'')};
+  $('results').innerHTML=table(['模型 / 阶段','场地 / 配置','全局 batch','样本','墙钟中位 / 范围','训练段中位 / 范围','最近窗口','评估 token/s'],data.slice(page*35,(page+1)*35).map(h=>[modelButton(h.r.model)+'<br><small>'+esc(T[h.r.phase])+'</small>',esc(site(h.a.site))+'<br><small>'+esc(config(h.r,h.a))+'</small>',number(h.r.batch),h.n,stats(h.wall),stats(h.train),stats(h.recent),stats(h.eval)]))+pager(data.length,page,35,'data');
+ }else{
+  const order={running:0,queued:1,starting:1,claimed:1,awaiting_submission:1,dispatched:1,checking:1,failed:2,completed:3,conditional:4};
+  data=R.filter(r=>baseFilter(r,term)&&(!place||loc(r)===place||r.attempts.some(a=>a.site===place))).sort((a,b)=>(order[a.state]??5)-(order[b.state]??5)||(b.eta||0)-(a.eta||0)||a.id.localeCompare(b.id));
+  $('results').innerHTML=taskTable(data.slice(page*35,(page+1)*35))+pager(data.length,page,35,'data');
+ }
+}
+let matchPage=0,matchTerm='';
+function matching(){
+ const controls=new Map();for(const x of D.relations){const k=x.control_id;if(!controls.has(k))controls.set(k,new Set());controls.get(k).add(x.subject_id)}
+ const list=D.relations.filter(x=>!matchTerm||[x.subject_id,...(M[x.subject_id]?.aliases||[]),x.control_id,role[x.kind]].join(' ').toLowerCase().includes(matchTerm.toLowerCase()));
+ $('matching').innerHTML='<div class="panel"><h2>主体与匹配对照</h2><p class="note">'+(D.matched?'全体 A3 活动量已冻结。':'暂定匹配取自 '+D.previewSubjects+' 个主体的 A3 活动量，采于 '+when(D.previewAt)+'。全体 344 个主体选方后重新匹配。')+' 当前有 '+number(D.relations.length)+' / 1,032 个有具体对象的关系，去重后 '+number(controls.size)+' 个模型。</p><label>筛选主体、对照或匹配类型 <input id="matchSearch" type="search" value="'+esc(matchTerm)+'"></label><div id="matchRows">'+table(['主体','匹配类型','对照','共享该对照的主体','提前补位'],list.slice(matchPage*35,(matchPage+1)*35).map(x=>[modelButton(x.subject_id),esc(role[x.kind]),modelButton(x.control_id),number(controls.get(x.control_id).size),M[x.control_id]?.admitted?'是':'—']))+pager(list.length,matchPage,35,'match')+'</div></div>';
+ $('matchSearch').oninput=e=>{matchTerm=e.target.value;matchPage=0;matching();$('matchSearch').focus()};
+}
+function openTask(i){
+ const r=R[i];$('detailTitle').textContent=T[r.phase]||r.phase;
+ const p=amount(r), rem=p!=null&&r.done!=null?Math.max(0,p-r.done):null;
+ $('detailBody').innerHTML='<p class="id">'+esc(r.id)+'</p>'+modelButton(r.model)+'<div class="kv">'+
+ [['状态',S[r.state]||r.state],['本段起点 · token',exact(r.start)],['本段预算',exact(p)],['本段已完成',(r.lower_bound?'≥ ':'')+exact(r.done)],['本段剩余',(r.lower_bound?'≤ ':'')+exact(rem)],['累计端点',exact(r.target)],['种子',r.seed??'待定'],['配方',r.recipe??'—'],['batch',number(r.batch)],['芯片数',number(chipCount(r))],['主机线程',number(r.threads)],['预计运行地点',site(r.estimatedSite||loc(r))]].map(x=>'<span><small>'+esc(x[0])+'</small><b>'+esc(x[1])+'</b></span>').join('')+'</div>'+
+ '<p class="note">'+(r.phase==='b_confirmation'?'此任务只评估独立留出 token。 ':'')+(r.note?esc(r.note)+'。 ':'')+(r.eta!=null?'预计运行剩余 '+hours(r.eta)+'，从工期采样至结束 '+hours(r.finish)+'。速率依据为 '+esc(sources[r.estimate]||r.estimate||'—')+'。 ':'')+(r.hbm?'单芯片 HBM 预约 '+number(r.hbm/1024)+' GiB。 ':'')+(r.nll!=null?'Selection NLL '+number(r.nll)+'。 ':'')+(r.delta!=null?'配对 ΔNLL '+r.delta+'。':'')+'</p><h3>尝试与测速</h3>'+
+ table(['尝试 / 时间','状态 / 场地','CPU 环境 / 芯片','从 / 到 token','墙钟 token/s','训练段 token/s','最近窗口 / 评估','峰值 GiB · HBM / RSS'],r.attempts.map(a=>[esc(a.key)+'<br><small>'+when(a.at)+'</small>',stateLabel(a.state)+'<br>'+esc(site(a.site)),esc(a.mode||'')+' '+esc(a.chip?.physical??a.physical??'—'),exact(a.fromTokens)+' / '+exact(a.toTokens),number(a.wall),number(a.train),number(a.recent)+' / '+number(a.eval),number(a.peakHbm!=null?a.peakHbm/2**30:null)+' / '+number(a.peakRam!=null?a.peakRam/2**30:null)]))+
+ '<details><summary>记录位置、任务与父检查点指纹</summary><code class="path">任务　'+esc(r.fp||'条件任务 / 试验')+'</code>'+(r.parent?'<code class="path">阶段父检查点　'+esc(r.parent)+'</code>':'')+'<code class="path">'+esc(r.path||'等待最终任务冻结')+'</code>'+r.attempts.filter(a=>a.path).map(a=>'<code class="path">'+esc(a.path)+'</code>').join('')+'</details><button class="link" id="compareModel">查看该模型所有配置测速</button>';
+ $('compareModel').onclick=()=>{closeDialog();jump('speed',{search:r.model})};showDialog();
+}
+function openModel(mid){
+ const arr=byModel.get(mid)||[], g=M[mid]||{}, ids=allPhases.filter(p=>arr.some(r=>r.phase===p));
+ $('detailTitle').textContent=mid;
+ const sum=(rows,f)=>rows.reduce((n,r)=>n+(f(r)??0),0);
+ const agg=(rows,f)=>rows.some(r=>f(r)==null)?(rows.some(r=>f(r)!=null)?'≥ '+tok(sum(rows,f)):'待定'):tok(sum(rows,f));
+ $('detailBody').innerHTML='<p>'+esc(G[g.group]||'')+' · '+esc(g.family||'')+(g.recipe?' · A 选方 '+esc(g.recipe):'')+'</p><h3>各梯级新增曝光</h3>'+
+ table(['阶段','轨迹数','完成','本段已完成','本段预算合计'],ids.map(phase=>{const rows=arr.filter(r=>r.phase===phase);return [esc(T[phase]),rows.length,rows.filter(r=>r.state==='completed').length,agg(rows,r=>r.done),agg(rows,amount)]}))+
+ '<p class="note">每条原生轨迹按身份去重。试验里的多个测量端点可重叠，单列展示。</p><button class="link" id="modelTasks">筛选该模型的任务</button>　<button class="link" id="modelSpeeds">筛选该模型的测速</button><h3>任务与试验</h3>'+
+ taskTable([...arr].sort((a,b)=>phaseIndex(a.phase)-phaseIndex(b.phase)||a.id.localeCompare(b.id)));
+ $('modelTasks').onclick=()=>{closeDialog();jump('tasks',{search:mid})};$('modelSpeeds').onclick=()=>{closeDialog();jump('speed',{search:mid})};showDialog();
+}
+function closeDialog(){if($('detail').open)$('detail').close()}
+function showDialog(){if(!$('detail').open)$('detail').showModal();$('detail').scrollTop=0}
+function scenario(){
+ $('scenario').innerHTML='<div class="panel"><h2>主体正式训练工期试算</h2><p class="note">从工期采样时刻起算，比较同一批 344 个主体的正式端点。芯片数指能同时用于这些候选的额外逻辑芯片。</p><div class="controls">'+
+ '<label>方案<select id="scenarioMode"><option value="base">原配方与放置</option><option value="measured">仅使用已通过短程筛选的方案</option><option value="whatif">条件推广</option></select></label>'+
+ '<label>可用芯片数<input id="slots" type="number" min="0" max="128" step="4" value="16"></label><label>长任务实测速比假设<input id="ratio" type="number" min="1" max="32" step="0.25" value="2"></label>'+
+ '<label>试跑与准备小时<input id="delay" type="number" min="0" max="168" value="12"></label><label class="check"><input id="exchange" type="checkbox"> exchange 原 batch 转本机 CPU</label></div><div id="estimate"></div></div>'+
+ '<div class="panel"><h2>分段 batch 的质量依据</h2><p class="note">同种子在 1 Mi 检查点分叉，到 2 Mi 等曝光比较。ΔNLL 为新减旧，主体与稠密对照的每枚种子阈值均为 +0.02。正式终态继续单独核验。</p><div id="quality"></div></div>';
+ for(const id of ['scenarioMode','slots','ratio','delay','exchange'])$(id).oninput=estimate;
+ const pairs=Object.entries(D.segmentedModels).flatMap(([n,m])=>['m','c'].flatMap(prefix=>Object.entries(D.segmented[prefix+n]?.pairs||{}).filter(([key])=>key.endsWith('/2097152')).map(([k,p])=>[esc(n+' · '+(prefix==='m'?'主体':'总参数稠密')),Number(k.split('/')[0]),m.original_batch+' → '+m.candidate_batch,prefix==='m'?m.ranks:1,p.delta_nll?.toFixed(5)??'—',hours(p.remaining_from_switch_hours)])));
+ $('quality').innerHTML=table(['比较','种子','全局 batch','芯片','ΔNLL','预计后段 11 Mi'],pairs);estimate();
+}
+function estimate(){
+ const what=$('scenarioMode').value==='whatif',alt=$('scenarioMode').value!=='base', factors=Math.max(1,Math.min(32,Number($('ratio').value)||1)), chips=Math.max(0,Math.min(128,Number($('slots').value)||0)),delay=Math.max(0,Math.min(168,Number($('delay').value)||0));
+ for(const id of ['slots','ratio','delay','exchange'])$(id).disabled=!what;
+ const scored=formal.filter(r=>r.state!=='completed'&&Number.isFinite(r.finish)&&r.eta!=null);
+ const ends=new Map(scored.map(r=>[r.model,r.finish])),changes=[];
+ const full=R.find(r=>r.phase==='study-segmented'&&r.id==='m475-s2026112011-full'),passed=D.segmentedModels['475']?.model,held=D.segmentedModels['388']?.model;
+ if(alt&&full&&ends.has(passed)&&current(full).wall>0){const end=(amount(full)-full.done)/current(full).wall/3600;if(end<ends.get(passed)){ends.set(passed,end);changes.push(passed)}}
+ const ex='exchange-d64-x_reverse-capacity-81be206976';let exchangeNote='';
+ if(what&&$('exchange').checked&&ends.has(ex)){
+  const family=byModel.get(ex)||[], pending=family.filter(r=>['a2','a3'].includes(r.phase)&&r.state!=='completed'), probe=family.find(r=>r.phase==='a2'&&r.recipe==='r2'&&r.seed===2026112002&&r.state==='completed');
+  const measured=probe?.attempts.find(a=>a.site==='tide-r3-local-cpu'&&a.wall>0)?.wall;
+  if(measured){const a=['a2','a3'].map(s=>Math.max(0,...pending.filter(r=>r.phase===s).map(r=>(amount(r)-r.done)/measured/3600)));
+   const f=scored.find(r=>r.model===ex);const end=delay+a[0]+a[1]+(amount(f)-f.done)/measured/3600;
+   if(end<ends.get(ex)){ends.set(ex,end);changes.push(ex)}exchangeNote='exchange 按本机同配方 A2 的 '+number(measured)+' token/s 外推，两个 A3 种子并行。 ';}
+ }
+ if(what&&chips>=4){
+  const lanes=Array(Math.floor(chips/4)).fill(0);
+  for(const r of [...scored].sort((a,b)=>b.finish-a.finish)){if(r.eta<=72||r.model===passed||r.model===held||changes.includes(r.model))continue;
+   const speed=(amount(r)-r.done)/(r.eta*3600);if(!(speed>0))continue;
+   const release=Math.max(0,r.finish-r.eta)+Math.max(0,MI-r.done)/(speed*3600);
+   const slot=lanes.indexOf(Math.min(...lanes)),end=Math.max(lanes[slot],release,delay)+11*MI/(speed*factors*3600);
+   if(end<ends.get(r.model)){lanes[slot]=end;ends.set(r.model,end);changes.push(r.model)}
+  }
+ }
+ const ranked=[...ends.entries()].sort((a,b)=>b[1]-a[1]);const latest=ranked[0]?.[1];
+ $('estimate').innerHTML='<p class="scenarioNum">'+hours(latest)+' <small>约 '+number(latest/24)+' 天</small></p><p>'+number(changes.length)+' 个主体在该情景中提前完成。'+(D.timetable.formal_without_schedule?' 有 '+D.timetable.formal_without_schedule+' 个端点尚无排程。':'')+'</p>'+table(['最后完成的主体','从采样到端点'],ranked.slice(0,4).map(([m,h])=>[modelButton(m),hours(h)]))+
+ '<p class="note">'+esc(exchangeNote)+(alt?'475 的试算假设其分段轨迹最终通过全长质量比较，并获准采用。 ':'')+(what?'每组使用四颗芯片。原轨迹在等待期间继续，候选从可用的 1 Mi 前缀接续，按较早端点计。388 的分段对照超出质量阈值，维持原配方。条件推广假设其余入选任务质量合格，并持续取得所填资源。 ':'')+'最终对照训练、留出评估、作业续配及归档仍单独计时。调整本页数值只更新此试算。</p>';
+}
+function show(k){
+ view=k;page=0;for(const name of ['overview','browse','matching','scenario'])$(name).hidden=name!==(k==='tasks'||k==='speed'?'browse':k);
+ document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.view===k)));
+ if(k==='overview')overview();else if(k==='matching')matching();else if(k==='scenario')scenario();else browse();
+}
+function jump(k,filters={}){HTMLFormElement.prototype.reset.call($('filters'));for(const [id,v] of Object.entries(filters))$(id).value=v;show(k)}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.view)show(b.dataset.view);
+ else if(b.dataset.task!==undefined)openTask(Number(b.dataset.task));
+ else if(b.dataset.model)openModel(b.dataset.model);
+ else if(b.dataset.jump){if(b.dataset.jump==='control')show('matching');else jump('tasks',{stage:b.dataset.jump,group:b.dataset.jump==='b_confirmation'?'':'subjects'})}
+ else if(b.dataset.page){const [kind,dir]=b.dataset.page.split('-');if(kind==='match'){matchPage+=dir==='next'?1:-1;matching()}else{page+=dir==='next'?1:-1;browse()}}
+});
+$('close').onclick=closeDialog;$('detail').onclick=e=>{if(e.target===$('detail')){const b=$('detail').getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)closeDialog()}};
+$('reset').onclick=()=>jump(view);for(const k of filterNames)$(k).addEventListener(k==='search'?'input':'change',()=>{page=0;browse()});
+show('overview');
+</script></body></html>

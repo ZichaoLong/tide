@@ -307,6 +307,22 @@ def test_selected_artifact_change_after_audit_cannot_change_the_formal_recipe(ca
         selected_path.write_bytes(original)
 
 
+def test_formal_only_confirmation_rejects_a_missing_model_and_an_extra_seed(campaign, tmp_path):
+    manifest = {**campaign[0], "repeat_status":"cancelled", "repeat_seeds":[]}
+    manifest_path, report_path, paths = formal_inputs((manifest, *campaign[1:]), tmp_path)
+    for path in paths:
+        task = g.load(path)
+        task.update(phase="b_confirmation", allow_confirmation=True, resume_checkpoint="formal-endpoint")
+        write_json(path, task)
+    kwargs = dict(manifest_path=manifest_path, report_path=report_path, gate_kind="confirmation")
+    with pytest.raises(ValueError, match="cover all eligible models"):
+        g.create_gate(tmp_path/"gate.json", task_paths=paths[:-1], **kwargs)
+    task = g.load(paths[0])
+    write_json(paths[0], {**task, "seed":manifest["formal_seed"]+1})
+    with pytest.raises(ValueError, match="only the formal seed"):
+        g.create_gate(tmp_path/"gate.json", task_paths=paths, **kwargs)
+
+
 @pytest.mark.parametrize("damage", ["one_subject_only", "duplicate_model", "wrong_recipe", "changed_lr",
                                      "reused_seed", "changed_report"])
 def test_gate_cannot_authorize_an_incomplete_or_unselected_formal_manifest(campaign, tmp_path, damage):

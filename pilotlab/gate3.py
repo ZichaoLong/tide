@@ -522,6 +522,8 @@ def validate_b_recipe(task, target, choice, manifest, gate_kind):
     elif gate_kind == "confirmation":
         if task["phase"] != "b_confirmation" or not task.get("resume_checkpoint") or not task.get("allow_confirmation"):
             raise ValueError("confirmation requires a completed formal checkpoint")
+        if manifest.get("repeat_status") == "cancelled" and task["seed"] != manifest["formal_seed"]:
+            raise ValueError("this campaign confirms only the formal seed")
     else:
         raise ValueError("unknown gate kind")
 
@@ -629,6 +631,8 @@ def _create_gate(path, *, manifest_path, report_path, task_paths, gate_kind):
         raise ValueError("no stage B tasks")
     if gate_kind == "formal" and (set(actual_models) != set(report["eligible_models"]) or len(actual_models) != len(set(actual_models))):
         raise ValueError("formal task list must cover each eligible model exactly once")
+    if gate_kind == "confirmation" and manifest.get("repeat_status") == "cancelled" and set(actual_models) != set(report["eligible_models"]):
+        raise ValueError("formal-only confirmation must cover all eligible models")
     if gate_kind == "repeat" and (len(hashes) > 48 or len(set(actual_models)) > 24):
         raise ValueError("repeat budget exceeded")
     gate = {"schema": "pilot-stage-b-gate-v1", "status": "passed",

@@ -597,6 +597,22 @@ def test_live_heartbeat_reads_metadata_and_body_in_one_get():
     assert snapshot(UpdatingStatus(), "heartbeat") == {"at":30}
 
 
+def test_early_control_fill_observes_processes_and_counts_pending_reservations_once():
+    import time
+    from tide_cloud_controller import empty_chip_budgets
+
+    chips = {str(i):dict(total=64*2**30, used=2**30, health="OK", processes=[]) for i in range(6)}
+    chips["0"]["processes"] = [{"pid":8}]
+    node = {"name":"n","queue":{"at":time.time(), "workers":[{"state":"serving","cards":{
+        "0":{"process_table_observed":True, "chips":chips}}}], "tasks":[
+        {"key":"run","backend":"npu","state":"running","chip":{"physical":1}},
+        {"key":"wait","backend":"npu","state":"starting"}]}}
+    claims = {k:{"attempt":k,"job":"n","backend":"npu","status":"dispatched"} for k in ("wait","inflight")}
+    assert empty_chip_budgets(node, claims) == [63*1024]*2
+    node["queue"]["workers"][0]["cards"]["0"]["process_table_observed"] = False
+    assert empty_chip_budgets(node, claims) == []
+
+
 def test_waiting_npu_window_follows_physical_chip_map_and_cpu_follows_threads():
     if not shutil.which("maflow") and not (Path.home() / ".local/bin/maflow").is_file():
         pytest.skip("maflow account client")

@@ -116,6 +116,9 @@ def observe_cloud(root):
                 "subject_formal_cpu_move_scenario":{k:v for k,v in report.get("subject_formal_cpu_move_scenario",{}).items()
                     if k!="transfers"}}
             result["sources"].append(str(schedule))
+            report_html = directory.parent / "stage-ab.html"
+            if report_html.is_file():
+                result["completion_plan"]["html"] = str(report_html)
     segment=root/".local/r3-segmented-20261129"
     if (segment/"status.json").is_file():
         study,_=json_observation(segment/"status.json")

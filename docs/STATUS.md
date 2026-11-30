@@ -1,8 +1,8 @@
 # R3 贵阳正式队列与全批工期
 
-北京时间 2026-11-30 00:55，四份贵阳八板作业均在运行，平台作业 ID 和各自的 runq 实例均已复核。与补位前快照重叠的 198 个运行任务保持了相同的队列号、PID 和进程启动时钟。按当前 32 块物理板连续占用计算，剩余板时可供约 173.3 小时。当前政策保留这四份分配。[运行实证](evidence/pilot-r3-completion-segmented-20261130.json) · [保留配置](evidence/pilot-r3-guiyang-retention-20261129.json)
+北京时间 2026-11-30 12:08，四份贵阳八板作业各有 16 颗逻辑芯片。339 / 344 个主体已完成选方并获准进入 B，95 个主体的 B-formal 已验收。每个正式端点完成 12 Mi 训练 token。全体主体及最终去重对照的正式端点到齐后，逐端点评估 131,072 个独立留出 token。本批已取消 B-repeat。[实时交互工期表](../.local/modelarts-r3/stage-ab.html) · [状态入口](../scripts/status.py)
 
-344 个主体中，324 个已完成选方并获准进入 B-formal，20 个仍在 Stage A。B-formal 已完成 12 项，173 个 NPU worker 和 117 个 CPU worker 正在运行。CPU 数含本机和贵阳。本机各阶段合计 64 个项目 CPU worker。完整匹配对照须等待全体主体的 A3 活动量，工期表已列出 1,032 个匹配关系，生成对照模型后会去重。B-repeat 的六个主体及其对照按正式端点选取，B-confirmation 对冻结名单中每个正式端点和复跑端点各评估 131,072 个 token。当前完整批次 ETA 待定。[状态入口](../scripts/status.py) · [全量工期](portable-execution.md#分段-batch-与全量工期)
+339 个主体已有 1,017 个匹配关系，暂得 122 个去重对照。按可服务的匹配关系数，24 个对照已在 car-2r、car-4 提前开展 A 容量、初始化和 A1，其中 16 个是稠密对照，8 个是 MoE。上述容量 48 项、初始化 72 项均已验收。全部 344 个主体的 A3 活动量到齐后冻结 1,032 个关系，相同任务指纹直接复用已有实测。工期表可按主体、对照、细分阶段、硬件和场地筛选。[匹配与补位](portable-execution.md#分段-batch-与全量工期) · [保留作业](evidence/pilot-r3-guiyang-retention-20261129.json)
 
 ## CPU 正式训练
 
@@ -17,6 +17,6 @@
 
 ## 小 batch 前缀与多芯片后段
 
-从 1 Mi 训练 token 的检查点分叉后，再训练 8 Ki，主体 388 两枚种子的 ΔNLL 为 -0.00616、-0.03938，主体 475 为 -0.02691、待配对。ΔNLL 取切换后减原配方。388 使用全局 batch 1 → 4、两芯片，475 使用全局 batch 2 → 4、四芯片。累计 2 Mi 处，475 的匹配稠密对照两枚种子的 ΔNLL 为 +0.00707、+0.00079。主体的 2 Mi 双种子配对和 12 Mi 正式质量仍在验证。388 的一个真实端点已从华东读到另一目录，原生加载验证了 1,056,768 个训练 token 和 8,256 次更新。[分段试验、晋级和恢复](portable-execution.md#分段-batch-与全量工期)
+从 1 Mi 检查点分叉，在累计 2 Mi 处同曝光比较，388 主体的双种子 ΔNLL 为 −0.03189、−0.03884，其稠密对照为 +0.02315、+0.02965，超过 +0.02 界线。475 主体为 −0.04999、−0.07237，其稠密对照为 +0.00707、+0.00079。ΔNLL 取切换后减原配方。475 的全局 batch 2 → 4、四芯片后段已进入 12 Mi 试验，完整科学结果待端点配对。[分段试验、晋级和恢复](portable-execution.md#分段-batch-与全量工期)
 
 继续运行 `python scripts/status.py --json` 可核对 `runtime.b_formal`、`completion_plan`、`cloud_cpu_thread_restarts` 和 `segmented_batch`。两个控制器由本机 systemd 用户服务在 `background.slice` 接续，四个云端 runq 分别持有在途 worker。[当前待办](ROADMAP.md)

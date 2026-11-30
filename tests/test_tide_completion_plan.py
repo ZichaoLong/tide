@@ -14,11 +14,41 @@ def test_calendar_keeps_active_owners_and_prices_faster_site_after_wait():
     c=row('long',30)
     c['site_hours']={LOCAL:4,'cloud':30}
     d=row('needs_long',1,deps=['long'])
-    unknown=row('confirmation',2,deps=['ranked_repeat'])
+    unknown=row('confirmation',2,deps=['unbound_matched_formals'])
     result=timeline([a,b,c,d,unknown],{(LOCAL,'cpu'):1,('cloud','cpu'):1})
     assert c['schedule_site']==LOCAL and c['wait_hours']==2 and c['finish_hours']==6
     assert d['wait_hours']==6 and d['finish_hours']==7
     assert result['unplaced']==['confirmation'] and result['makespan_hours']==7
+
+
+def test_html_inventory_resumes_one_trajectory_and_counts_holdout_separately(tmp_path):
+    import json
+    from render_r3_schedule import Inventory, HELD
+
+    inv = Inventory({"m":{}})
+    task = dict(id="m-a2", model_id="m", phase="a2", seed=1, cpu_threads=4, batch_size=2,
+                device="cpu", evaluation_start_tokens=256, target_tokens=1024)
+    path = tmp_path/"task.json"
+    path.write_text(json.dumps(task))
+    row = inv.task(path)
+    for attempt, start, end in (("one",256,640), ("two",640,1024)):
+        result = tmp_path/(attempt+".json")
+        result.write_text(json.dumps(dict(task_sha256=row["fp"], id=task["id"], wall_seconds=4,
+            status="completed" if end==1024 else "interrupted",
+            training=dict(from_tokens=start, tokens=end, segment_tokens=end-start, tokens_per_second=128))))
+        inv.result(row,result,attempt,"a" if end==640 else "b",policy=end==1024)
+    inv.result(row,result)
+    assert row["done"] == 768 and len(row["attempts"]) == 2
+    assert [(a["wall"],a["mode"]) for a in row["attempts"]] == [(96,"继承环境"),(96,"四线程 / BLAS 1")]
+    confirm = tmp_path/"confirm.json"
+    confirm.write_text(json.dumps({**task,"id":"m-b-confirmation","phase":"b_confirmation","confirmation_tokens":HELD}))
+    holdout = inv.task(confirm)
+    assert (holdout["start"],holdout["target"]) == (0,HELD)
+    result = tmp_path/"holdout.json"
+    result.write_text(json.dumps(dict(task_sha256=holdout["fp"], id="m-b-confirmation", status="completed",
+        training=dict(tokens=1024, segment_tokens=0), wall_seconds=64, confirmation_final=dict(tokens=HELD,seconds=32))))
+    inv.result(holdout,result)
+    assert holdout["done"] == HELD and holdout["attempts"][0]["eval"] == 4096
 
 
 def test_native_cpu_speed_uses_same_batch_and_observed_cloud_cost():

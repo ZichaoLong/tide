@@ -1233,7 +1233,11 @@ class Controller:
             def refresh():
                 from tide_completion_plan import refresh as completion_plan
                 completion_plan(self.area)
+                report = self.area.parent / "stage-ab.html"
+                subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("render_r3_schedule.py")),
+                                "--control", str(self.area), "--output", str(report)], check=True, timeout=300)
                 self.east.put_file(PREFIX+"/control/completion-plan.json",self.area/"completion-plan.json",overwrite=True)
+                self.east.put_file(PREFIX+"/reports/stage-ab.html", report, overwrite=True)
                 area=REPO/".local/r3-segmented-20261129"
                 if (area/"dispatch.json").exists():
                     # Load the experiment's torch modules in a fresh process for the 12 Mi comparison.
@@ -1326,6 +1330,7 @@ class Controller:
             if self.archive_future is not None:
                 try:
                     self.archive_future.result()
+                    self.state.get("errors", {}).pop("archive-outputs", None)
                 except Exception as exc:
                     self.log_error("archive-outputs", exc)
             self.archive_future = self.background.submit(archive_outputs, self.area, self.east)
