@@ -710,7 +710,8 @@ class Controller:
                 retry = {**retry, "early_control_allocations": rows[fp].get("early_control_allocations")}
             rows[fp] = retry
         rows = {fp:r for fp,r in rows.items() if r["phase"] != "b_repeat"}
-        if (self.area / "campaign/campaign/early-control-full.json").is_file():
+        segmented = (self.area / "campaign/campaign/early-control-full.json").is_file()
+        if segmented:
             rows = {fp:r for fp,r in rows.items() if not r["phase"].startswith("b") or
                     r.get("prior_results") or fp in self.state["accepted"]}
         moves = self.area/"relocations/plan.json"
@@ -732,6 +733,11 @@ class Controller:
         local_bound={m["fingerprint"] for m in moves.values()}
         ready=[r for k,r in rows.items() if k not in skip]
         for i,r in enumerate(ready):
+            if segmented and r["phase"] in ("init","preflight","a1","a2","a3"):
+                # Unblock the final A match before development gangs use the same available chips.
+                subject=not r["id"].startswith("control-")
+                r={**r,"priority":max(priority(r),1000000+int(subject)*50000+min(priority(r),40000))}
+                ready[i]=r
             if r["fingerprint"] in local_bound:
                 # Wait for East verification of the stopped prefix before admitting its local successor.
                 cp=(r.get("resume") or {}).get("sha256")

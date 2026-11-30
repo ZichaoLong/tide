@@ -49,7 +49,7 @@ def snapshot_campaign(area, east):
     if not source.is_dir():
         return
     # Native task JSON and per-attempt runtime plans are already individually bound by each dispatch.
-    paths = sorted(p for directory in (source, source / "decisions", source / "matches", source / "stage-b-capacity")
+    paths = sorted(p for directory in (source, source / "decisions", source / "matches", source / "stage-b-capacity", source / "provisional-selections")
                    for p in directory.glob("*.json"))
     paths.extend(sorted((source / "model-admissions").glob("*/*.json")))
     bodies = {p.relative_to(source).as_posix():p.read_bytes() for p in paths}

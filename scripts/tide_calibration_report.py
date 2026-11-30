@@ -5,12 +5,32 @@ from tide_calibration_plan import MI, SCREEN, FOLLOW, FORMAL, pairs
 from tide_portable import read
 
 
+def stage_a_checkpoint(control,status):
+    root=control/'campaign/campaign';final=root/'control-catalog.json'
+    catalog=read(final if final.exists() else root/'early-control-full.json')
+    selected={m['id'] for m in catalog['models']}
+    pending=read(control/'completion-plan.json')
+    tasks=[t for t in pending['tasks'] if t['phase'] in ('preflight','init','a1','a2','a3')]
+    subjects=[{k:t.get(k) for k in ('model','phase','id','state','remaining_tokens','hours','finish_hours','site','speed_source')}
+              for t in tasks if not t['model'].startswith('control-') and t['state'] not in ('accepted','completed')]
+    phases=defaultdict(Counter)
+    for x in read(control/'state.json')['attempts'].values():
+        r=x['row']
+        if r['id'].startswith('control-') and r['phase'] in ('preflight','init','a1','a2','a3'):
+            phases[r['phase']][x['status']]+=1
+    est=[t['finish_hours'] for t in subjects if t['finish_hours'] is not None]
+    return dict(phase=status['phase'],selected_subjects=status['selected_subjects'],subject_tail=subjects,
+                subject_last_priced_hours=max(est,default=0),forecast_at=pending['at'],pending_candidates=status['pending_candidates'],
+                controls=len(selected),relations=len(catalog['matches']),final_matching=final.is_file(),control_attempts=dict(phases),
+                final_controls_selected=status['selected_controls'],audit=(root/'stage-a-report.json').is_file())
+
+
 def rows(area, status):
     if not (area/'status.json').is_file():return [],{}
     index=read(area/'models.json');ledger=read(area/'dispatch.json');summary=read(area/'status.json')
     history=defaultdict(list);cases=[];comparisons=[];comparison_by_model={};lengths=Counter();states=Counter()
     for x in ledger['claims'].values():history[x['binding'],x['case'],x['until']].append(x)
-    usage={}
+    usage={};projections=[]
     for name,node in status['nodes'].items():
         for w in (node.get('queue') or {}).get('workers',[]):
             for card in w.get('cards',{}).values():
@@ -21,6 +41,7 @@ def rows(area, status):
                             key=name,int(suffix[-2]);usage[key]=usage.get(key,0)+proc.get('bytes',0)
     for mid,m in index.items():
         h=m['binding'];dev=m.get('development_binding',h);decision=ledger['decisions'].get(h) or {}
+        model_start=len(cases)
         for owner in dict.fromkeys((h,dev)):
             spec=read(area/'specs'/(owner+'.json'));end=ledger['endpoints'].get(owner,{})
             for limit in (SCREEN,FOLLOW):
@@ -58,9 +79,38 @@ def rows(area, status):
                         note='原正式任务 '+str(spec['formal_sha256'] or '待最终匹配') if formal else '开发种子，同父检查点配对'))
                     if state=='running':lengths[c['ranks']]+=1
                     states[stage,state]+=1;prior=limit
+            for i,seed in enumerate(spec['seed_order']):
+                parent=spec['parents'].get(str(seed),{})
+                if parent.get('tokens')!=MI or (owner!=(h if i==2 else dev)) or (i==2 and not m['formal']):continue
+                stage='b-prefix' if i==2 else 'cal-prefix'
+                cases.append(dict(id=mid+f'-s{i}-reused-prefix',model=mid,phase=stage,seed=seed,batch=spec['original_batch'],
+                                  backend='npu',chips=1,start=0,target=MI,done=MI,state='completed',attempts=[],parent=parent['sha256'],
+                                  note='复用已核验的同种子原 batch 1 Mi 检查点',eta=0))
+                states[stage,'completed']+=1
         if m['formal'] and not decision:
             cases.append(dict(id=mid+'-segmented-formal-suffix',model=mid,phase='b-suffix',seed=2026112011,start=MI,target=FORMAL,
                               done=0,state='awaiting_dependency',backend='npu',batch=None,chips=None,threads=None,attempts=[],note='后段 batch 和芯片数待配方校准'))
+        if m['formal']:
+            work=ledger.get('confirmation_work',{}).get(mid,{})
+            held=ledger.get('confirmation_results',{}).get(mid)
+            state='completed' if held else work.get('state','queued') if work else 'awaiting_dependency'
+            cases.append(dict(id=mid+'-segmented-held',model=mid,phase='b-held',seed=2026112011,start=0,target=131072,
+                              done=131072 if held else 0,state=state,backend='npu',site=work.get('job'),chips=1,threads=4,
+                              nll=held['nll'] if held else None,attempts=[],note='全体新正式端点封存后评估独立留出集'))
+        options=[p for p in comparisons if p['model']==mid]
+        if options:
+            measured=defaultdict(list)
+            for p in options:
+                measured[p['tokens'],p['batch'],p['ranks']].append(p)
+            if decision:
+                offered=[(limit,b,w,v) for (limit,b,w),v in measured.items() if (b,w)==(decision['batch'],decision['ranks'])]
+                if not offered:offered=[(limit,m['original'],1,[{**p,'candidate_rate':p['baseline_rate']} for p in v]) for (limit,_,_),v in measured.items()]
+            else:offered=[(limit,b,w,v) for (limit,b,w),v in measured.items()]
+            limit,b,w,v=max(offered,key=lambda o:(len(o[3]),o[0],min(p['candidate_rate'] for p in o[3])))
+            speed=min(p['candidate_rate'] for p in v)
+            suffix=next((r for r in cases[model_start:] if r['phase']=='b-suffix'),{})
+            projections.append(dict(model=mid,old_remaining_hours=m.get('legacy_hours'),batch=b,ranks=w,seeds=len(v),limit=limit,
+                                    frozen=bool(decision),rate=speed,suffix_hours=max(0,FORMAL-MI-suffix.get('done',0))/speed/3600))
     return cases,{**summary,'pairs':comparisons,'widths':lengths,'formalDone':states['b-suffix','completed'],
                   'formalPrefixes':states['b-prefix','completed'],'formalRunning':states['b-suffix','running'],
-                  'controlOrder':ledger.get('control_order',{}),'milestones':[read(f) for f in sorted((area/'milestones').glob('*.json'))]}
+                  'projections':projections,'controlOrder':ledger.get('control_order',{}),'milestones':[read(f) for f in sorted((area/'milestones').glob('*.json'))]}

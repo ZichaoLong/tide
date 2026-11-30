@@ -203,6 +203,24 @@ class CloudCampaign(Campaign):
         missing = [m["id"] for m in self.subjects if m["id"] not in self.selected]
         if missing:
             raise Blocked(f"control_matching_requires_all_subject_A3_pairs: {len(missing)} missing")
+        path = self.output / "control-catalog.json"
+        if path.is_file() and "matching_report_sha256" in read(path):
+            from . import catalog3
+            frozen = read(path)
+            report = self.output / "control-matching.json"
+            require(frozen["matching_report"] == str(report) and sha256(report) == frozen["matching_report_sha256"],
+                    "final matching report changed")
+            result = read(report)
+            ordered = sorted(self.subjects, key=lambda m:m["id"])
+            inputs = {"version":catalog3.CONTROL_MATCHER_VERSION, "subjects":ordered,
+                      "activities":{m["id"]:self.selected[m["id"]]["activity"] for m in ordered},
+                      "vocab_size":8192, "window":self.protocol["sequence_length"], "available_controls":[]}
+            require(result["qualified"] and result["catalog_source_sha256"] == sha256(catalog3.__file__)
+                    and result["input_sha256"] == manifest_digest(inputs) and result["controls"] == frozen["models"]
+                    and result["matches"] == frozen["matches"] and len(result["matches"]) == 3*len(ordered),
+                    "final matching inputs or coverage changed")
+            self.matches = frozen["matches"]
+            return frozen["models"]
         return super().controls()
 
     def manifest(self):
@@ -582,6 +600,18 @@ class CloudCampaign(Campaign):
                 return self.response("stage-a-gate")
             freeze_json(report_path, report)
         if early.get("through") == "a3":
+            completion = read(self.output / "segmented-final.json")
+            if completion:
+                final = read_bound(completion)
+                require(final["schema"] == "tide-r3-segmented-final/v1" and final["production_sha256"] == early["production_sha256"]
+                        and final["model_manifest_sha256"] == sha256(manifest_path) and final["stage_a_report_sha256"] == sha256(report_path)
+                        and final["formal"] == final["confirmed"] == len(self.models) and final["repeats"] == 0,
+                        "different segmented completion cohort")
+                freeze_json(self.output / "report.json", dict(schema="pilot-r3-cloud-final-v1", status="completed",
+                    stage_a_report=reference(report_path), formal=final["formal"], repeats=0, confirmed=final["confirmed"],
+                    subjects=len(self.subjects), controls=final["matched_controls"], segmented_evidence=completion,
+                    confirmation_list_sha256=final["confirmation_list_sha256"]))
+                return self.response("completed")
             return self.response("stage-b-segmented")
         if len(first) < len(self.models):
             return self.response("stage-b-formal")

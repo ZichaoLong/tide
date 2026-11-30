@@ -502,9 +502,17 @@ def build(area):
     selected_subjects=sum(g["group"] in ("primary","deferred") and m in selected for m,g in groups.items())
     from tide_calibration_report import rows as calibration_rows
     calibrated, calibration = calibration_rows(area.parents[1]/"r3-calibration-20261130",status)
+    original_rows=[*inv.rows.values(),*planned]
+    if calibration:
+        # Keep the authorized single held-out evaluation visible even for an as-yet unaudited model.
+        new_held={r["model"] for r in calibrated if r["phase"]=="b-held"}
+        original_rows=[r for r in original_rows if not (r["phase"]=="b_confirmation" and r["model"] in new_held and not r["attempts"])]
+        for r in original_rows:
+            if r["phase"]=="b_confirmation" and not r["attempts"]:
+                r["phase"]="b-held"
     sites.append(dict(name=LOCAL,cpu=status["local_cpu"]["counts"].get("running",0)))
     return dict(at=time.time(), observation=status["observed_unix"], forecastAt=schedule["at"],
-        owner=state["production_sha256"], models=groups, rows=[*inv.rows.values(),*planned,*studies,*calibrated],
+        owner=state["production_sha256"], models=groups, rows=[*original_rows,*studies,*calibrated],
         calibration=calibration,
         sites=sites, localStudy=sum(c=="running" for c in seg.get("cases",{}).values()),
         matched=bool(catalog), previewAt=preview.get("at"), previewSubjects=len(preview.get("subjects",[])),

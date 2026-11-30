@@ -149,11 +149,12 @@ def pairs(plan, endpoints, limit, seed):
     return values
 
 
-def freeze_rule(plan, endpoints, limit):
+def freeze_rule(plan, endpoints, limit, excluded=()):
     # Both development seeds are paired. A positive shift can qualify inside this model's observed seed spread.
     a,b=(pairs(plan,endpoints,limit,i) for i in (0,1))
     choices=[]
     for x in a:
+        if (x['batch'],x['ranks']) in excluded:continue
         y=next((p for p in b if (p['batch'],p['ranks'])==(x['batch'],x['ranks'])),None)
         if not y: continue
         spread=abs(x['baseline_nll']-y['baseline_nll'])

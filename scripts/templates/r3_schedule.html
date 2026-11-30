@@ -76,9 +76,9 @@ function overview(){
  const unselected=new Set(Object.keys(M).filter(m=>subject(m)&&!M[m].recipe));
  const aEnds=R.filter(r=>unselected.has(r.model)&&['a1','a2','a3'].includes(r.phase)&&Number.isFinite(r.finish));
  const peak=aEnds.length?Math.max(...aEnds.map(r=>r.finish)):unselected.size?null:0;
- const controls=[...new Set(D.relations.map(x=>x.control_id))], confirmed=R.filter(r=>r.phase==='b_confirmation'&&r.state==='completed').length;
+ const controls=[...new Set(D.relations.map(x=>x.control_id))], confirmed=R.filter(r=>r.phase===(D.calibration?.started?'b-held':'b_confirmation')&&r.state==='completed').length;
  const priced=formal.filter(r=>Number.isFinite(r.finish));
- const four=[['主体 A 选方',D.selected+' / 344','已排程的剩余关键路径 '+hours(peak),'a3'],[D.calibration?.started?'旧 B 主体基线':'主体 B 正式训练',formal.filter(r=>r.state==='completed').length+' / 344','已排程的最后端点 '+hours(priced.length?Math.max(...priced.map(r=>r.finish)):null),'b'],['对照 B 正式训练',R.filter(r=>r.phase==='b'&&controls.includes(r.model)&&r.state==='completed').length+' / '+controls.length,(D.matched?'正式清单':'暂定清单')+' · '+controls.filter(m=>M[m].family==='moe').length+' 个 MoE','control'],['最终留出评估',number(confirmed)+' 项','每端点 131,072 个评估 token','b_confirmation']];
+ const four=[['主体 A 选方',D.selected+' / 344','已排程的剩余关键路径 '+hours(peak),'a3'],[D.calibration?.started?'旧 B 主体基线':'主体 B 正式训练',formal.filter(r=>r.state==='completed').length+' / 344','已排程的最后端点 '+hours(priced.length?Math.max(...priced.map(r=>r.finish)):null),'b'],['对照 B 正式训练',R.filter(r=>r.phase==='b'&&controls.includes(r.model)&&r.state==='completed').length+' / '+controls.length,(D.matched?'正式清单':'暂定清单')+' · '+controls.filter(m=>M[m].family==='moe').length+' 个 MoE','control'],['最终留出评估',number(confirmed)+' 项','每端点 131,072 个评估 token',D.calibration?.started?'b-held':'b_confirmation']];
  const slow=[...formal].filter(r=>r.state!=='completed'&&Number.isFinite(r.finish)).sort((a,b)=>b.finish-a.finish).slice(0,7);
  const cards=four.map(c=>'<button class="card" data-jump="'+c[3]+'"><span>'+c[0]+'</span><strong>'+c[1]+'</strong><small>'+c[2]+'</small></button>').join('');
  const tail=table(['主体','自身剩余','预计结束','速率依据'],slow.map(r=>[modelButton(r.model),hours(r.eta),hours(r.finish),esc(sources[r.estimate]||r.estimate)]));
@@ -145,7 +145,7 @@ function openTask(i){
  const p=amount(r), rem=p!=null&&r.done!=null?Math.max(0,p-r.done):null;
  $('detailBody').innerHTML='<p class="id">'+esc(r.id)+'</p>'+modelButton(r.model)+'<div class="kv">'+
  [['状态',S[r.state]||r.state],['本段起点 · token',exact(r.start)],['本段预算',exact(p)],['本段已完成',(r.lower_bound?'≥ ':'')+exact(r.done)],['本段剩余',(r.lower_bound?'≤ ':'')+exact(rem)],['累计端点',exact(r.target)],['种子',r.seed??'待定'],['配方',r.recipe??'—'],['batch',number(r.batch)],['芯片数',number(chipCount(r))],['主机线程',number(r.threads)],['预计运行地点',site(r.estimatedSite||loc(r))]].map(x=>'<span><small>'+esc(x[0])+'</small><b>'+esc(x[1])+'</b></span>').join('')+'</div>'+
- '<p class="note">'+(r.phase==='b_confirmation'?'此任务只评估独立留出 token。 ':'')+(r.note?esc(r.note)+'。 ':'')+(r.eta!=null?'预计运行剩余 '+hours(r.eta)+'，从工期采样至结束 '+hours(r.finish)+'。速率依据为 '+esc(sources[r.estimate]||r.estimate||'—')+'。 ':'')+(r.hbm?'单芯片 HBM 预约 '+number(r.hbm/1024)+' GiB。 ':'')+(r.ram?'主存预约 '+number(r.ram/1024)+' GiB。 ':'')+(r.nll!=null?'Selection NLL '+number(r.nll)+'。 ':'')+(r.delta!=null?'配对 ΔNLL '+r.delta+'。':'')+'</p><h3>尝试与测速</h3>'+
+ '<p class="note">'+(['b_confirmation','b-held'].includes(r.phase)?'此任务只评估独立留出 token。 ':'')+(r.note?esc(r.note)+'。 ':'')+(r.eta!=null?'预计运行剩余 '+hours(r.eta)+'，从工期采样至结束 '+hours(r.finish)+'。速率依据为 '+esc(sources[r.estimate]||r.estimate||'—')+'。 ':'')+(r.hbm?'单芯片 HBM 预约 '+number(r.hbm/1024)+' GiB。 ':'')+(r.ram?'主存预约 '+number(r.ram/1024)+' GiB。 ':'')+(r.nll!=null?(r.phase==='b-held'?'Confirmation NLL ':'Selection NLL ')+r.nll.toFixed(5)+'。 ':'')+(r.delta!=null?'配对 ΔNLL '+r.delta.toFixed(5)+'。':'')+'</p><h3>尝试与测速</h3>'+
  table(['尝试 / 时间','状态 / 场地','CPU 环境 / 芯片','从 / 到 token','墙钟 token/s','训练段 token/s','最近窗口 / 评估','峰值 GiB · HBM / RSS','当前 HBM GiB'],r.attempts.map(a=>[esc(a.key)+'<br><small>'+when(a.at)+'</small>',stateLabel(a.state)+'<br>'+esc(site(a.site)),esc(a.mode||'')+' '+esc(a.chip?.physical??a.physical??'—'),exact(a.fromTokens)+' / '+exact(a.toTokens),number(a.wall),number(a.train),number(a.recent)+' / '+number(a.eval),number(a.peakHbm!=null?a.peakHbm/2**30:null)+' / '+number(a.peakRam!=null?a.peakRam/2**30:null),number(a.currentHbm!=null?a.currentHbm/2**30:null)]))+
  '<details><summary>记录位置、任务与父检查点指纹</summary><code class="path">任务　'+esc(r.fp||'条件任务 / 试验')+'</code>'+(r.parent?'<code class="path">阶段父检查点　'+esc(r.parent)+'</code>':'')+'<code class="path">'+esc(r.path||'等待最终任务冻结')+'</code>'+r.attempts.filter(a=>a.path).map(a=>'<code class="path">'+esc(a.path)+'</code>').join('')+'</details><button class="link" id="compareModel">查看该模型所有配置测速</button>';
  $('compareModel').onclick=()=>{closeDialog();jump('speed',{search:r.model})};showDialog();
@@ -207,15 +207,21 @@ function show(k){
  document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.view===k)));
  if(k==='overview')overview();else if(k==='matching')matching();else if(k==='scenario')scenario();else if(k==='calibration')calibration();else browse();
 }
+let pairPage=0, orderPage=0, projectionPage=0;
 function calibration(){
  const c=D.calibration||{}, list=c.pairs||[], lines=R.filter(r=>['cal-prefix','cal-short','cal-follow','b-prefix','b-suffix'].includes(r.phase));
  const n=lines.filter(r=>r.state==='running').length, widths=Object.entries(c.widths||{}).map(([w,k])=>w+' 芯片 × '+k+' 组').join('，');
+ const order=c.controlOrder?.rows||[], estimates=c.projections||[];
  const tails=R.filter(r=>subject(r.model)&&!M[r.model].recipe&&['a1','a2','a3'].includes(r.phase)&&r.state!=='completed'&&Number.isFinite(r.finish)).sort((a,b)=>b.finish-a.finish);
- $('calibration').innerHTML='<div class="panel"><h2>A 收尾与分段训练</h2><p>A 完整验收目标 '+when(c.target)+'。主体选方 '+D.selected+' / 344，暂定对照完成 A3 '+number(c.provisional_controls)+' 个。校准与新 B 已登记 '+number(c.models)+' 个模型，'+n+' 组运行中 '+esc(widths)+'。</p>'+
+ $('calibration').innerHTML='<div class="panel"><h2>A 收尾与分段训练</h2><p>A 完整验收目标 '+when(c.target)+'。主体选方 '+D.selected+' / 344，暂定对照完成 A3 '+number(c.provisional_controls)+' 个。校准与新 B 已登记 '+number(c.models)+' 个模型，'+n+' 组运行中 '+esc(widths)+'。最近采样已推进训练 '+number(c.training_chips)+' 颗，已预约 '+number(c.reserved_chips)+' 颗。</p>'+
  '<p>正式种子 2026112011 使用原 batch 训练前 1 Mi token。后段 11 Mi 按配对结果冻结，当前已冻结 '+number(c.decisions)+' 个，完成 '+number(c.formalDone)+' 个。原 B 端点继续作为配对基线。</p>'+
- '<div class="controls"><button data-cal="cal-short">短程配对任务</button><button data-cal="cal-follow">双种子延长任务</button><button data-cal="b-prefix">正式前缀</button><button data-cal="b-suffix">正式后段</button></div></div>'+
+ '<div class="controls"><button data-cal="cal-short">短程配对任务</button><button data-cal="cal-follow">双种子延长任务</button><button data-cal="b-prefix">正式前缀</button><button data-cal="b-suffix">正式后段</button><button data-cal="b-held">最终留出评估</button></div></div>'+
  '<div class="panel"><h2>A 主体剩余依赖</h2>'+table(['主体','梯级','运行剩余','含等待到端点'],tails.slice(0,12).map(r=>[modelButton(r.model),esc(T[r.phase]),hours(r.eta),hours(r.finish)]))+'</div>'+
- '<div class="panel"><h2>开发种子配对结果</h2>'+(list.length?table(['模型','种子','累计 token','全局 batch / 芯片','原 / 新 NLL','ΔNLL','原 / 新墙钟 token/s','新芯片时','每芯片峰值 GiB'],list.map(p=>[modelButton(p.model),p.seed,tok(p.tokens),p.batch+' / '+p.ranks,p.baseline_nll.toFixed(4)+' / '+p.candidate_nll.toFixed(4),p.delta_nll.toFixed(4),number(p.baseline_rate)+' / '+number(p.candidate_rate),number(p.chip_hours),number(p.hbm_mib/1024)])):'<p>首个端点增加 131,072 个训练 token。原 batch 和候选的相同曝光、文档顺序及 selection 窗口均验收后显示 ΔNLL。</p>')+'</div>';
+ '<div class="panel"><h2>开发种子配对结果</h2>'+(list.length?table(['模型','种子','累计 token','全局 batch / 芯片','原 / 新 NLL','ΔNLL','原 / 新墙钟 token/s','新芯片时','每芯片峰值 GiB'],list.slice(pairPage*35,(pairPage+1)*35).map(p=>[modelButton(p.model),p.seed,tok(p.tokens),p.batch+' / '+p.ranks,p.baseline_nll.toFixed(4)+' / '+p.candidate_nll.toFixed(4),p.delta_nll.toFixed(4),number(p.baseline_rate)+' / '+number(p.candidate_rate),number(p.chip_hours),number(p.hbm_mib/1024)]))+pager(list.length,pairPage,35,'pairs'):'<p>首个端点增加 131,072 个训练 token。原 batch 和候选的相同曝光、文档顺序及 selection 窗口均验收后显示 ΔNLL。</p>')+'</div>'+
+ '<div class="panel"><h2>实测速度折算的正式后段</h2><p>原配方剩余取最近一次原队列估算。新配方从 1 Mi 起算后段剩余，使用所列配置中较慢的实测种子，另计前缀、校准、等卡和留出评估。仅有一枚种子时为初估。</p>'+
+ (estimates.length?table(['模型','原配方剩余','全局 batch / 芯片','配对种子数','新后段剩余','配方'],estimates.slice(projectionPage*35,(projectionPage+1)*35).map(p=>[modelButton(p.model),hours(p.old_remaining_hours),p.batch+' / '+p.ranks,p.seeds,hours(p.suffix_hours),p.frozen?'已冻结':'试算']))+pager(estimates.length,projectionPage,35,'projections'):'<p>等待已配对的端点。</p>')+'</div>'+
+ '<div class="panel"><h2>主体与匹配对照的 NLL 排序</h2><p>差值取主体减对照，负值表示主体 NLL 较低。匹配清单为'+(c.controlOrder?.final_matching?'最终清单':'暂定清单')+'。</p>'+
+ (order.length?table(['主体 / 对照','关系','种子 / 累计 token','原差值','切换后差值','次序'],order.slice(orderPage*35,(orderPage+1)*35).map(r=>[modelButton(r.subject)+'<br>'+modelButton(r.control),esc(role[r.kind]||r.kind),r.seed+' / '+tok(r.tokens),r.original_gap.toFixed(5),r.switched_gap.toFixed(5),r.reversal?'互换':'保持']))+pager(order.length,orderPage,35,'order'):'<p>等待同种子、同曝光的主体与对照读数。</p>')+'</div>';
 }
 function jump(k,filters={}){HTMLFormElement.prototype.reset.call($('filters'));for(const [id,v] of Object.entries(filters))$(id).value=v;show(k)}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
@@ -223,8 +229,8 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
  else if(b.dataset.cal)jump('tasks',{stage:b.dataset.cal});
  else if(b.dataset.task!==undefined)openTask(Number(b.dataset.task));
  else if(b.dataset.model)openModel(b.dataset.model);
- else if(b.dataset.jump){if(b.dataset.jump==='control')show('matching');else jump('tasks',{stage:b.dataset.jump,group:b.dataset.jump==='b_confirmation'?'':'subjects'})}
- else if(b.dataset.page){const [kind,dir]=b.dataset.page.split('-');if(kind==='match'){matchPage+=dir==='next'?1:-1;matching()}else{page+=dir==='next'?1:-1;browse()}}
+ else if(b.dataset.jump){if(b.dataset.jump==='control')show('matching');else jump('tasks',{stage:b.dataset.jump,group:['b_confirmation','b-held'].includes(b.dataset.jump)?'':'subjects'})}
+ else if(b.dataset.page){const [kind,dir]=b.dataset.page.split('-');if(['pairs','order','projections'].includes(kind)){const d=dir==='next'?1:-1;if(kind==='pairs')pairPage+=d;else if(kind==='order')orderPage+=d;else projectionPage+=d;calibration()}else if(kind==='match'){matchPage+=dir==='next'?1:-1;matching()}else{page+=dir==='next'?1:-1;browse()}}
 });
 $('close').onclick=closeDialog;$('detail').onclick=e=>{if(e.target===$('detail')){const b=$('detail').getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)closeDialog()}};
 $('reset').onclick=()=>jump(view);for(const k of filterNames)$(k).addEventListener(k==='search'?'input':'change',()=>{page=0;browse()});
