@@ -113,4 +113,5 @@ def rows(area, status):
                                     frozen=bool(decision),rate=speed,suffix_hours=max(0,FORMAL-MI-suffix.get('done',0))/speed/3600))
     return cases,{**summary,'pairs':comparisons,'widths':lengths,'formalDone':states['b-suffix','completed'],
                   'formalPrefixes':states['b-prefix','completed'],'formalRunning':states['b-suffix','running'],
-                  'projections':projections,'controlOrder':ledger.get('control_order',{}),'milestones':[read(f) for f in sorted((area/'milestones').glob('*.json'))]}
+                  'projections':projections,'formalComparisons':list(ledger.get('formal_comparisons',{}).values()),
+                  'controlOrder':ledger.get('control_order',{}),'milestones':[read(f) for f in sorted((area/'milestones').glob('*.json'))]}

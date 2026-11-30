@@ -211,7 +211,7 @@ let pairPage=0, orderPage=0, projectionPage=0;
 function calibration(){
  const c=D.calibration||{}, list=c.pairs||[], lines=R.filter(r=>['cal-prefix','cal-short','cal-follow','b-prefix','b-suffix'].includes(r.phase));
  const n=lines.filter(r=>r.state==='running').length, widths=Object.entries(c.widths||{}).map(([w,k])=>w+' 芯片 × '+k+' 组').join('，');
- const order=c.controlOrder?.rows||[], estimates=c.projections||[];
+ const order=c.controlOrder?.rows||[], estimates=c.projections||[], full=c.formalComparisons||[];
  const tails=R.filter(r=>subject(r.model)&&!M[r.model].recipe&&['a1','a2','a3'].includes(r.phase)&&r.state!=='completed'&&Number.isFinite(r.finish)).sort((a,b)=>b.finish-a.finish);
  $('calibration').innerHTML='<div class="panel"><h2>A 收尾与分段训练</h2><p>A 完整验收目标 '+when(c.target)+'。主体选方 '+D.selected+' / 344，暂定对照完成 A3 '+number(c.provisional_controls)+' 个。校准与新 B 已登记 '+number(c.models)+' 个模型，'+n+' 组运行中 '+esc(widths)+'。最近采样已推进训练 '+number(c.training_chips)+' 颗，已预约 '+number(c.reserved_chips)+' 颗。</p>'+
  '<p>正式种子 2026112011 使用原 batch 训练前 1 Mi token。后段 11 Mi 按配对结果冻结，当前已冻结 '+number(c.decisions)+' 个，完成 '+number(c.formalDone)+' 个。原 B 端点继续作为配对基线。</p>'+
@@ -220,6 +220,7 @@ function calibration(){
  '<div class="panel"><h2>开发种子配对结果</h2>'+(list.length?table(['模型','种子','累计 token','全局 batch / 芯片','原 / 新 NLL','ΔNLL','原 / 新墙钟 token/s','新芯片时','每芯片峰值 GiB'],list.slice(pairPage*35,(pairPage+1)*35).map(p=>[modelButton(p.model),p.seed,tok(p.tokens),p.batch+' / '+p.ranks,p.baseline_nll.toFixed(4)+' / '+p.candidate_nll.toFixed(4),p.delta_nll.toFixed(4),number(p.baseline_rate)+' / '+number(p.candidate_rate),number(p.chip_hours),number(p.hbm_mib/1024)]))+pager(list.length,pairPage,35,'pairs'):'<p>首个端点增加 131,072 个训练 token。原 batch 和候选的相同曝光、文档顺序及 selection 窗口均验收后显示 ΔNLL。</p>')+'</div>'+
  '<div class="panel"><h2>实测速度折算的正式后段</h2><p>原配方剩余取最近一次原队列估算。新配方从 1 Mi 起算后段剩余，使用所列配置中较慢的实测种子，另计前缀、校准、等卡和留出评估。仅有一枚种子时为初估。</p>'+
  (estimates.length?table(['模型','原配方剩余','全局 batch / 芯片','配对种子数','新后段剩余','配方'],estimates.slice(projectionPage*35,(projectionPage+1)*35).map(p=>[modelButton(p.model),hours(p.old_remaining_hours),p.batch+' / '+p.ranks,p.seeds,hours(p.suffix_hours),p.frozen?'已冻结':'试算']))+pager(estimates.length,projectionPage,35,'projections'):'<p>等待已配对的端点。</p>')+'</div>'+
+ '<div class="panel"><h2>12 Mi 正式端点的同种子比较</h2>'+(full.length?table(['模型','原后端 / batch','新 batch / 芯片','原 / 新 selection NLL','ΔNLL'],full.map(r=>[modelButton(r.model),esc(r.old_backend)+' / '+r.old_batch,r.new_batch+' / '+r.ranks,r.old_nll.toFixed(5)+' / '+r.new_nll.toFixed(5),r.delta_nll.toFixed(5)])):'<p>等待同一主体的旧 B 和新 B 都完成 12 Mi。比较使用相同的 16,384 个 selection token。</p>')+'</div>'+
  '<div class="panel"><h2>主体与匹配对照的 NLL 排序</h2><p>差值取主体减对照，负值表示主体 NLL 较低。匹配清单为'+(c.controlOrder?.final_matching?'最终清单':'暂定清单')+'。</p>'+
  (order.length?table(['主体 / 对照','关系','种子 / 累计 token','原差值','切换后差值','次序'],order.slice(orderPage*35,(orderPage+1)*35).map(r=>[modelButton(r.subject)+'<br>'+modelButton(r.control),esc(role[r.kind]||r.kind),r.seed+' / '+tok(r.tokens),r.original_gap.toFixed(5),r.switched_gap.toFixed(5),r.reversal?'互换':'保持']))+pager(order.length,orderPage,35,'order'):'<p>等待同种子、同曝光的主体与对照读数。</p>')+'</div>';
 }

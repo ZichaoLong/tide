@@ -35,6 +35,20 @@ def segmented_steps(task, case, tokens):
     return boundary//(small*length)+(tokens-boundary)//(large*length)
 
 
+def wait_for_selection(out, plan, case, generation, tokens, rank, deadline):
+    """Peers enter the collective only after rank zero has finished its independent evaluation."""
+    marker=out/f'evaluated-g{generation}-t{tokens}.json'
+    identity=dict(plan=plan,case=case,generation=generation,tokens=tokens)
+    if rank==0:
+        write(marker,identity)
+    else:
+        while not marker.is_file():
+            require(time.time()<deadline and not (out/f'failure-g{generation}-r0.json').is_file(),
+                    'selection leader failed or its allocation expired')
+            time.sleep(.5)
+        require(read(marker)==identity,'selection readiness belongs to another generation')
+
+
 def run(args, area, plan, case, out):
     import torch
     import torch.distributed as dist
@@ -202,6 +216,8 @@ def run(args, area, plan, case, out):
                     write(out/f'selection-{tokens}.json',{**basis,'tokens':tokens,'steps':steps,'coverage':chain,
                           'stream_rng':digest_tree(stream.state_dict()['rng']),'selection':evaluation,
                           'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time()})
+                if world>1 and 'cloud_runtime' in plan:
+                    wait_for_selection(out,args.digest,args.case,args.generation,tokens,rank,plan['deadline'])
                 barrier()
             if stream.cursor==chunks*length and (tokens-last_saved>=131072 or tokens==limit):
                 save()

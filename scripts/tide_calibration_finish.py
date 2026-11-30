@@ -102,6 +102,7 @@ def control_order(ctl,rows):
     near=read(path if final else root/'early-control-full.json');e=ctl.state['endpoints'];d=ctl.state['decisions']
     values={}
     for mid,row in rows.items():
+        if mid in ctl.state.get('model_review',{}):continue
         dev=row.get('development_binding',row['binding']);ends=e.get(dev)
         if not ends:continue
         spec=ctl.spec(dev);rule=d.get(row['binding'],{})
@@ -139,11 +140,39 @@ def persistent_reversals(records):
     return {option for (s,c,_),seeds in votes.items() if seeds=={2026112001,2026112002} for option in (s,c)}
 
 
+def compare_formals(ctl,rows):
+    ledger=ctl.state;comparisons=ledger.setdefault('formal_comparisons',{})
+    complete=[]
+    for mid,row in rows.items():
+        h=row['binding'];rule=ledger['decisions'].get(h)
+        if not rule or mid in comparisons:continue
+        name=f"s2-g{rule['batch']}r{rule['ranks']}@{FORMAL}"
+        new=ledger['endpoints'].get(h,{}).get(name)
+        if new:complete.append((mid,h,new,rule))
+    if not complete:return
+    accepted=read(ctl.control/'state.json')['accepted']
+    for mid,h,new,rule in complete:
+        fp=rule['old_formal_sha256'];old=accepted.get(fp)
+        if not old or old.get('runq_status')!='completed':continue
+        task=read(old['task_path']);rec=read(old['result_path']);ev=rec['validation_final']
+        require(sha(old['task_path'])==fp==rec['task_sha256'] and rec['phase']=='b' and rec['status']=='completed'
+                and sha(old['result_path'])==read(old['receipt_path'])['artifacts']['result.json']['sha256']
+                and rec['model_id']==mid==new['model'] and rec['source_identity']==task['source_identity']
+                and task['seed']==new['seed']==2026112011 and task['target_tokens']==rec['training']['tokens']==new['tokens']==FORMAL
+                and ev['status']=='completed' and ev['split']=='selection' and ev['tokens']==new['selection_tokens']==16384,
+                'unaligned original formal endpoint '+mid)
+        comparisons[mid]=dict(model=mid,seed=new['seed'],old_task=fp,old_result=sha(old['result_path']),
+            source=ctl.spec(h)['source'],old_backend=task['device'].split(':')[0],old_batch=task['batch_size'],
+            new_batch=rule['batch'],ranks=rule['ranks'],old_nll=ev['nll'],new_nll=new['nll'],delta_nll=new['nll']-ev['nll'],
+            selection_tokens=ev['tokens'],tokens=FORMAL,old_initial=rec['initialization']['parameter_sha256'])
+
+
 def advance(ctl,rows,status):
     ledger=ctl.state;area=ctl.area;root=ctl.control/'campaign/campaign';nodes=ctl.nodes
     if not nodes:return
     if ledger['endpoints']:
         ledger['control_order']=control_order(ctl,rows)
+        compare_formals(ctl,rows)
     in_flight=sum(k.startswith('product:') for k in ctl.futures)
     for h,points in ledger['endpoints'].items():
         for entry,rec in points.items():
@@ -222,6 +251,7 @@ def advance(ctl,rows,status):
     if any(p.stem not in ctl.proved for p in (area/'specs').glob('*.json')):return
     final=dict(schema='tide-r3-segmented-final/v1',production_sha256=ctl.cfg['production'],model_manifest_sha256=seal['model_manifest_sha256'],
                stage_a_report_sha256=seal['stage_a_report_sha256'],confirmation_list_sha256=binding,formal=len(entries),
-               confirmed=len(results),matched_controls=seal['matched_controls'],repeats=0,results=results)
+               confirmed=len(results),matched_controls=seal['matched_controls'],repeats=0,results=results,
+               original_formal_comparisons=ledger.get('formal_comparisons',{}))
     archive_record(ctl.east,PREFIX+'/segmented/20261130/final.json',area/'final.json',final)
     immutable(root/'segmented-final.json',dict(sha256=sha(area/'final.json'),path=str(area/'final.json')))

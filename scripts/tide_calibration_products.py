@@ -130,8 +130,35 @@ def run_confirmation(area,seal_sha,mid,queue_key):
         install(out,wire(result))
 
 
+def withdraw_unstarted(work,area,p):
+    key=ident(p['key']);claim=read(area/'claims'/(key+'.json'));plan=read(area/'plan.json')
+    require(claim['key']==key and claim['job']==p['job'] and claim['allocation']==p['id'] and
+            claim['plan']==sha(area/'plan.json') and claim['binding']==p['binding'] and len(p['queue'])==len(claim['boards']),
+            'wrong waiting rank group')
+    sys.path.insert(0,str(work/'tools/runq'))
+    from runqlib.store import connect, lookup, write
+    from runqlib.runtime import change
+    root=work/'tide-runq-state';require((root/'queue.sqlite3').is_file(),'missing allocation queue')
+    db=connect(root)
+    try:
+        with write(db):
+            for i,observed in enumerate(p['queue']):
+                full=key+'-r'+str(i);row=lookup(db,full);argv=json.loads(row['spec'])['command']['argv']
+                launch_sha=(claim.get('coordination') or {}).get('tide_calibration_group_node.py',plan['bundle']['tide_calibration_node.py'])
+                require(row['job_key']==full and row['id']==observed['id'] and sha(argv[-7])==launch_sha and
+                        argv[-6:]==['rank',str(area),claim['case'],str(claim['until']),key,str(i)],'different runq rank command')
+                if row['state']!='queued' or row['generation']!=observed['generation'] or any(row[k] is not None for k in ('started','pid','ticks')):
+                    return {'withdrawn':False}
+            for q in p['queue']:
+                change(db,q['id'],'cancelled','segmented relocation before start',finished=time.time())
+    finally:db.close()
+    return {'withdrawn':True}
+
+
 def main(p):
     work,shared,reg,home=area_for(p)
+    if p['action']=='withdraw_unstarted':
+        return withdraw_unstarted(work,home/'models'/ident(p['binding']),p)
     if p['action']=='publish':
         area=home/'models'/ident(p['binding']);require(sha(area/'spec.json')==p['binding'],'changed model specification')
         return case_products(area,ident(p['case']),p['limit'],p['grants'])

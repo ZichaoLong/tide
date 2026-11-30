@@ -42,7 +42,8 @@ for name,text in v['files'].items():
    finally:tmp.unlink(missing_ok=True)
  assert hashlib.sha256(path.read_bytes()).hexdigest()==v['bundle'][name]
 sys.path.insert(0,str(release))
-if p['action'] in ('publish','submit_confirmation','read_confirmation'):import tide_calibration_products as node
+if p['action'] in ('publish','submit_confirmation','read_confirmation','withdraw_unstarted'):import tide_calibration_products as node
+elif p['action']=='submit' and p['claim'].get('coordination'):import tide_calibration_group_node as node
 else:import tide_calibration_node as node
 print(json.dumps(node.main(p)))'''
 
@@ -66,6 +67,21 @@ def remote(node, payload, files):
 def source_files():
     paths={k:TOOLS/k for k in FILES};paths['runtime_migration3.py']=TOOLS.parent/'pilotlab/runtime_migration3.py'
     return {k:p.read_text() for k,p in paths.items()}
+
+
+def coordination_release(area):
+    from tide_calibration_node import install
+    folder=area/'coordination';pointer=folder/'selection-v1.json'
+    if not pointer.is_file():
+        sources={'tide_calibration_group_node.py':'tide_calibration_node.py','tide_calibration_group_worker.py':'tide_segmented_worker.py'}
+        payload={k:(TOOLS/v).read_bytes() for k,v in sources.items()}
+        sums={k:hashlib.sha256(v).hexdigest() for k,v in payload.items()}
+        for name,body in payload.items():install(folder/digest(sums)/name,body)
+        install(pointer,raw(sums))
+    sums=read(pointer)
+    files={n:(folder/digest(sums)/n).read_text() for n in sums}
+    require(all(hashlib.sha256(v.encode()).hexdigest()==sums[n] for n,v in files.items()),'coordination release changed')
+    return sums,files
 
 
 def early_controls(root,state):
@@ -187,6 +203,7 @@ class Coordinator:
         self.cfg=read(area/'config.json');self.path=area/'dispatch.json';self.state=read(self.path) if self.path.exists() else {'claims':{},'decisions':{},'endpoints':{},'errors':{}}
         self.specs={};self.workers={};self.next_inventory=time.monotonic()+300;self.next_archive=0.;self.next_inputs=0.;self.next_observation=0.;self.futures={};self.proved=set();self.nodes={}
         self.pool=ThreadPoolExecutor(8);self.region=Store.named('guiyang');self.east=Store.named('east')
+        self.coordination,self.coordination_files=coordination_release(area)
 
     def save(self):write(self.path,self.state)
     def spec(self,h):
@@ -316,9 +333,13 @@ class Coordinator:
             own=[x for x in active if x['job']==n]
             for x in own:
                 keys=[x['key']+'-r'+str(i) for i in range(len(x['boards']))]
-                active_rows=[qstates[n].get(k,{}) for k in keys];x['queue']=[{k:r[k] for k in ('state','id','started','finished','chip') if k in r} for r in active_rows]
+                active_rows=[qstates[n].get(k,{}) for k in keys];x['queue']=[{k:r[k] for k in ('state','id','generation','started','finished','chip','reason') if k in r} for r in active_rows]
                 states=[r.get('state') for r in active_rows]
                 if not all(q=='running' for q in states):busy[n].update(x['boards'])
+                if all(r.get('state')=='cancelled' and r.get('reason')=='segmented relocation before start' and not r.get('started') for r in active_rows):
+                    x['terminal']='moved_before_start';continue
+                if all(r.get('state')=='queued' and r.get('id') is not None and r.get('generation') is not None for r in active_rows) and time.time()-x['at']>360:
+                    self.relocate_waiting(node,x)
                 if (not any(states) and x.get('submission_failures',0)>=3 and node['queue']['at']>x['at']+360
                         and x['key'] not in self.futures):
                     x['terminal']='submission_failed';continue
@@ -340,7 +361,7 @@ class Coordinator:
             if group:reps.setdefault(group,m)
         match_data=catalog or read(self.control/'campaign/campaign/early-control-full.json')
         priority_models=set(reps.values())|{m['control_id'] for m in match_data['matches'] if m['subject_id'] in (M388,M475)}
-        failures=Counter((x['binding'],x['case'],x['until']) for x in claims.values() if x.get('terminal') not in (None,'completed','allocation_ended'))
+        failures=Counter((x['binding'],x['case'],x['until']) for x in claims.values() if x.get('terminal') not in (None,'completed','allocation_ended','moved_before_start'))
         exhausted={key for key,n in failures.items() if n>=2}
         from tide_calibration_finish import persistent_reversals
         ranking=persistent_reversals(ledger.get('control_order',{}).get('rows',[]))
@@ -375,9 +396,10 @@ class Coordinator:
             row=rows[mid];h=row['binding'] if case.startswith('s2-') else row.get('development_binding',row['binding'])
             spec=self.spec(h);c=spec['cases'][case];world=c['ranks']
             if used+world>ceiling:continue
-            if used+world>width and (mid not in priority_models or a_chips>=cfg['stage_a_soft_width']
-                                     or sum(x['model']==mid for x in active)>=(2 if mid in (M388,M475) else 1)):continue
             previous=[x for x in claims.values() if (x['binding'],x['case'],x['until'])==(h,case,limit)]
+            sync_retry=world>1 and any(x.get('terminal')=='attempt_failed' and not x.get('coordination') for x in previous)
+            if used+world>width and not sync_retry and (mid not in priority_models or a_chips>=cfg['stage_a_soft_width']
+                                     or sum(x['model']==mid for x in active)>=(2 if mid in (M388,M475) else 1)):continue
             if (h,case,limit) in exhausted or any(x.get('terminal') in (None,'completed') for x in previous):continue
             if any(x['binding']==h and x['case']==case and not x.get('terminal') for x in active):continue
             if world not in canaries and any(len(x['boards'])==world for x in active):continue
@@ -389,22 +411,50 @@ class Coordinator:
                     chips=[v for w in node['queue']['workers'] for d in w['cards'].values() for v in d['chips'].values()]
                     idle=sum(not v['processes'] for v in chips);loads=sum(len(x['boards']) for x in active if x['job']==n)
                     slots={x['port_slot'] for x in active if x['job']==n};port=next((i for i in range(64) if i not in slots),None)
-                    if port is not None:placements.append((bool(previous and previous[-1]['job']==n),loads-idle,not n.endswith(('car-2r','car-4')),n,boards,port))
+                    last=max(previous,key=lambda x:x['generation'],default={})
+                    if port is not None:placements.append((bool(last.get('relocate_to') and last['relocate_to']!=n),last.get('job')==n,
+                                                           loads-idle,not n.endswith(('car-2r','car-4')),n,boards,port))
             if not placements:continue
-            _,_,_,n,boards,port=min(placements);gen=1+max([x['generation'] for x in claims.values() if x['binding']==h and x['case']==case] or [0]);key=key_for(h,case,limit,gen)
+            _,_,_,_,n,boards,port=min(placements);gen=1+max([x['generation'] for x in claims.values() if x['binding']==h and x['case']==case] or [0]);key=key_for(h,case,limit,gen)
             claim=dict(key=key,binding=h,case=case,until=limit,model=mid,generation=gen,job=n,allocation=self.nodes[n]['id'],boards=boards,
                        port_slot=port,priority=900000 if c['kind']=='formal' else 800000,seconds=max(600,int((limit-c['start'])/35)+600),at=time.time())
+            if world>1:
+                native=spec['bundle']['tide_segmented_worker.py']
+                require(native in ('413abbbecf5a2e7538a12273aaa1a8bad1b26ca842d04832b0d0d8e06809ddd3',self.coordination['tide_calibration_group_worker.py']),
+                        'unreviewed segmented trainer for collective coordination')
+                claim['coordination']=self.coordination
             claims[key]=claim;active.append(claim);busy[n].update(boards);used+=world;placed+=1;self.save();self.send(self.nodes[n],claim)
         from tide_calibration_finish import advance as advance_products
         advance_products(self,rows,st)
         self.save();self.report(st,rows)
 
+    def relocate_waiting(self,node,x):
+        if x.get('relocation_checked',0)>time.time()-120 or 'move:'+x['key'] in self.futures:return
+        if any(o.get('terminal')=='moved_before_start' and (o['binding'],o['case'],o['until'])==(x['binding'],x['case'],x['until'])
+               for o in self.state['claims'].values()):return
+        c=self.spec(x['binding'])['cases'][x['case']]
+        destinations=[]
+        for n,other in self.nodes.items():
+            if n==x['job']:continue
+            taken={b for o in self.state['claims'].values() if not o.get('terminal') and o['job']==n and
+                   not all(q.get('state')=='running' for q in (o.get('queue') or [{}])) for b in o['boards']}
+            if board_room(other,taken,c['hbm_mib'],c['ranks'],c['ram_mib']):
+                destinations.append((other['queue']['host_admission']['free_threads'],n))
+        if not destinations:return
+        x['relocation_checked']=time.time();x['relocate_to']=max(destinations)[1];self.save()
+        payload=dict(action='withdraw_unstarted',binding=x['binding'],key=x['key'],queue=x['queue'])
+        self.futures['move:'+x['key']]=self.pool.submit(self.artifact_rpc,node,payload,x['binding'])
+
     def send(self,node,x):
         spec=self.spec(x['binding']);c=spec['cases'][x['case']];p={k:x[k] for k in ('key','binding','model','case','until','generation','job','allocation','boards','port_slot','priority','seconds','at')}
+        files=self.files(x['binding'])
+        if x.get('coordination'):
+            require(x['coordination']==self.coordination,'different coordination for existing generation')
+            p['coordination']=x['coordination'];files={**files,**self.coordination_files}
         req=dict(action='submit',spec=spec,binding=x['binding'],claim=p)
         if c.get('parent'):req['grant']=signed_get(self.region,object_key(c['parent']['sha256']))
         if c['kind']=='formal':req['decision']=self.state['decisions'][x['binding']]
-        self.futures[x['key']]=self.pool.submit(remote,node,req,self.files(x['binding']))
+        self.futures[x['key']]=self.pool.submit(remote,node,req,files)
 
     def drain(self):
         for name,work in list(self.futures.items()):
@@ -443,7 +493,10 @@ class Coordinator:
                                     previous=[q for q in old.get('queue',[]) if q.get('started') and q.get('finished')]
                                     if previous:wall+=max(q['finished'] for q in previous)-min(q['started'] for q in previous)
                             result['wall_seconds']=wall+(prior['wall_seconds'] if prior else 0);result['rate']=(x['until']-case['start'])/result['wall_seconds'];result['chip_hours']=result['wall_seconds']*len(qs)/3600
+                            if x.get('coordination'):result['coordination']=x['coordination']
                             self.state['endpoints'].setdefault(x['binding'],{})[f"{x['case']}@{x['until']}"]=result;x['terminal']='completed'
+                elif name.startswith('move:') and data['withdrawn']:
+                    self.state['claims'][name[5:]]['terminal']='moved_before_start'
                 elif name in self.state['claims']:
                     self.state['claims'][name]['ack']=data
             except Exception as e:
@@ -484,6 +537,9 @@ class Coordinator:
         for p in (self.area/'workers').glob('*/*'):
             name=p.relative_to(self.area).as_posix()
             if name not in self.proved:self.east.put_file(prefix+name,p);self.proved.add(name)
+        for p in (self.area/'coordination').rglob('*'):
+            name=p.relative_to(self.area).as_posix()
+            if p.is_file() and name not in self.proved:self.east.put_file(prefix+name,p);self.proved.add(name)
         for name in ('campaign/campaign/early-control-full.json','cpu-thread-priorities.json'):
             if name not in self.proved:
                 self.east.put_file(PREFIX+'/control/'+name,self.control/name);self.proved.add(name)

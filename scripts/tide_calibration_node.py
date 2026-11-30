@@ -108,7 +108,12 @@ def rank(area,case,limit,claim,rank_no):
     for name,h in plan['bundle'].items():require(sha(release/name)==h,'different rank executable '+name)
     out=area/'out'/case;out.mkdir(parents=True,exist_ok=True)
     gen=owner['generation']
-    cmd=[sys.executable,'-B','-u',str(release/'tide_segmented_worker.py'),str(area),owner['plan'],case,str(rank_no),str(gen),'--until',str(limit)]
+    program=release/'tide_segmented_worker.py'
+    if owner.get('coordination'):
+        require(all(sha(release/name)==h for name,h in owner['coordination'].items()) and
+                sha(__file__)==owner['coordination']['tide_calibration_group_node.py'],'rank coordination release differs')
+        program=release/'tide_calibration_group_worker.py'
+    cmd=[sys.executable,'-B','-u',str(program),str(area),owner['plan'],case,str(rank_no),str(gen),'--until',str(limit)]
     with (chips/f'worker-{rank_no}.log').open('ab') as log:
         code=subprocess.run(cmd,stdout=log,stderr=subprocess.STDOUT).returncode
     if code:raise RuntimeError('segmented rank exited '+str(code))
@@ -195,7 +200,7 @@ def main(p):
         for v in ('OMP_NUM_THREADS=4','MKL_NUM_THREADS=4','OPENBLAS_NUM_THREADS=1',
                   f'HCCL_NPU_SOCKET_PORT_RANGE={ports}-{ports+23}',f'HCCL_HOST_SOCKET_PORT_RANGE={ports+24}-{ports+47}'):
             args.extend(['--env',v])
-        args+=['--',sys.executable,'-B','-u',str(release/'tide_calibration_node.py'),'rank',str(area),claim['case'],str(claim['until']),key,str(i)]
+        args+=['--',sys.executable,'-B','-u',str(Path(__file__).resolve()),'rank',str(area),claim['case'],str(claim['until']),key,str(i)]
         ids.append(json.loads(subprocess.check_output(args,timeout=25)))
     return dict(key=key,ids=ids,plan=owner['plan'],free_bytes=shutil.disk_usage(home).free)
 

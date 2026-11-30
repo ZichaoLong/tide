@@ -1,6 +1,9 @@
 from pathlib import Path
 import sys
 import time
+from contextlib import nullcontext
+from types import ModuleType
+import json
 
 import numpy as np
 import pytest
@@ -9,9 +12,9 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 from tide_calibration import Coordinator, board_room
 from tide_calibration_finish import archive_record, persistent_reversals, seal_cohort
 from tide_calibration_plan import MI, SCREEN, FOLLOW, FORMAL, SEEDS, freeze_rule, pairs, raw
-from tide_calibration_products import replay_documents
-from tide_portable import write
-from tide_segmented_worker import block_chain
+from tide_calibration_products import replay_documents, withdraw_unstarted
+from tide_portable import sha, write
+from tide_segmented_worker import block_chain,wait_for_selection
 
 
 def recipe():
@@ -136,3 +139,45 @@ def test_formal_document_replay_detects_another_training_stream():
     case=dict(start=8,batch=4);task=dict(sequence_length=2,stream_chunks=2)
     assert np.array_equal(replay_documents(s,task,case,rec,parent),block)
     with pytest.raises(ValueError,match='replay'):replay_documents(s,task,case,{**rec,'coverage':'changed'},parent)
+
+
+def test_slow_selection_has_its_own_generation_scoped_host_barrier(tmp_path,monkeypatch):
+    import tide_segmented_worker as worker
+    calls=[]
+    def finish(_):
+        calls.append('rank zero completed selection')
+        wait_for_selection(tmp_path,'plan','case',2,SCREEN,0,time.time()+2)
+    monkeypatch.setattr(worker.time,'sleep',finish)
+    wait_for_selection(tmp_path,'plan','case',1,SCREEN,0,time.time()+2)
+    wait_for_selection(tmp_path,'plan','case',2,SCREEN,1,time.time()+2)
+    assert len(calls)==1
+    with pytest.raises(ValueError,match='another generation'):
+        wait_for_selection(tmp_path,'different','case',2,SCREEN,1,time.time()+2)
+
+
+def test_relocating_queued_gang_leaves_every_started_rank_running(tmp_path,monkeypatch):
+    monkeypatch.setattr(sys,'path',list(sys.path))
+    db=type('DB',(),{'close':lambda self:None})()
+    entries={};changed=[]
+    for name in ('runqlib','runqlib.store','runqlib.runtime'):
+        monkeypatch.setitem(sys.modules,name,ModuleType(name))
+    store=sys.modules['runqlib.store']
+    store.connect=lambda _:db;store.lookup=lambda _,key:entries[key];store.write=lambda _:nullcontext()
+    sys.modules['runqlib.runtime'].change=lambda db,i,*args,**kwargs:changed.append(i)
+    work=tmp_path/'work';area=tmp_path/'model'
+    (work/'tide-runq-state').mkdir(parents=True);(work/'tide-runq-state/queue.sqlite3').touch()
+    script=tmp_path/'tide_calibration_node.py';script.write_text('frozen')
+    write(area/'plan.json',{'bundle':{script.name:sha(script)}})
+    key='sc30-example';claim=dict(key=key,job='node',allocation='id',binding='h',plan=sha(area/'plan.json'),boards=[0,1],case='s0-g16r2',until=SCREEN)
+    write(area/'claims'/(key+'.json'),claim)
+    observed=[]
+    for i in (0,1):
+        full=key+'-r'+str(i);obs=dict(id=i+1,generation=0)
+        observed.append(obs)
+        argv=[str(script),'rank',str(area),claim['case'],str(SCREEN),key,str(i)]
+        entries[full]=dict(**obs,job_key=full,state='queued',started=None,pid=None,ticks=None,spec=json.dumps({'command':{'argv':argv}}))
+    p=dict(key=key,binding='h',job='node',id='id',queue=observed)
+    entries[key+'-r1']['state']='starting'
+    assert not withdraw_unstarted(work,area,p)['withdrawn'] and not changed
+    entries[key+'-r1']['state']='queued'
+    assert withdraw_unstarted(work,area,p)['withdrawn'] and changed==[1,2]
