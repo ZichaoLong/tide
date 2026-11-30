@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
-from tide_calibration import Coordinator, board_room, own_progress, pending_boards
+from tide_calibration import Coordinator, board_room, calibration_load, own_progress, pending_boards
 from tide_calibration_finish import archive_record, persistent_reversals, seal_cohort
 from tide_calibration_plan import MI, SCREEN, FOLLOW, FORMAL, SEEDS, freeze_rule, pairs, raw
 from tide_calibration_products import replay_documents, withdraw_unstarted
@@ -151,6 +151,19 @@ def test_retry_cannot_inherit_a_prior_ranks_progress_before_its_first_update():
     assert not own_progress(claim,{**progress,'job':'8'})
     assert not own_progress(claim,{**progress,'at':99})
     assert not own_progress({**claim,'queue':[{}]},progress)
+
+
+def test_shared_chip_usage_counts_ranks_separately_from_distinct_allocation_chips():
+    def claim(job, allocation, rank, state):
+        return dict(job=job,allocation=allocation,binding='plan',case='s0-prefix',at=1,boards=[0],
+                    queue=[dict(id=rank,state=state,chip=dict(physical=1))],
+                    progress=dict(allocation=job,job=str(rank),case='s0-prefix',at=2,tokens=256))
+    jobs={rank:claim(job,allocation,rank,state) for rank,job,allocation,state in (
+          (10,'a','alpha','running'),(11,'a','alpha','running'),(12,'b','beta','running'),
+          (13,'b','beta','completed'),(14,'b','beta','queued'))}
+    load=calibration_load(jobs,lambda _:dict(cases={'s0-prefix':{'start':0}}))
+    assert load['training_chips']==2 and load['training_ranks']==3 and load['requested_ranks']==5
+    assert load['counts']=={'training':3,'checking':1,'submitted':1}
 
 
 def test_small_fill_preserves_the_large_boards_needed_together():

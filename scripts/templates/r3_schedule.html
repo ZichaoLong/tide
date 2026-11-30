@@ -213,7 +213,8 @@ function calibration(){
  const n=lines.filter(r=>r.state==='running').length, widths=Object.entries(c.widths||{}).map(([w,k])=>w+' 芯片 × '+k+' 组').join('，');
  const order=c.controlOrder?.rows||[], estimates=c.projections||[], full=c.formalComparisons||[];
  const tails=R.filter(r=>subject(r.model)&&!M[r.model].recipe&&['a1','a2','a3'].includes(r.phase)&&r.state!=='completed'&&Number.isFinite(r.finish)).sort((a,b)=>b.finish-a.finish);
- $('calibration').innerHTML='<div class="panel"><h2>A 收尾与分段训练</h2><p>A 完整验收目标 '+when(c.target)+'。主体选方 '+D.selected+' / 344，暂定对照完成 A3 '+number(c.provisional_controls)+' 个。校准与新 B 已登记 '+number(c.models)+' 个模型，'+n+' 组运行中 '+esc(widths)+'。最近采样已推进训练 '+number(c.training_chips)+' 颗，已预约 '+number(c.reserved_chips)+' 颗。</p>'+
+ const placement=c.training_ranks!=null?'最近采样有 '+number(c.training_ranks)+' 个已推进训练的 rank，共用 '+number(c.training_chips)+' 颗不同芯片。该队列合计申请 '+number(c.requested_ranks)+' 个 rank 名额。':'最近采样有 '+number(c.training_chips)+' 个训练 rank，合计申请 '+number(c.reserved_chips)+' 个 rank 名额。';
+ $('calibration').innerHTML='<div class="panel"><h2>A 收尾与分段训练</h2><p>A 完整验收目标 '+when(c.target)+'。主体选方 '+D.selected+' / 344，暂定对照完成 A3 '+number(c.provisional_controls)+' 个。校准与新 B 已登记 '+number(c.models)+' 个模型，'+n+' 组运行中 '+esc(widths)+'。'+placement+'</p>'+
  '<p>正式种子 2026112011 使用原 batch 训练前 1 Mi token。后段 11 Mi 按配对结果冻结，当前已冻结 '+number(c.decisions)+' 个，完成 '+number(c.formalDone)+' 个。原 B 端点继续作为配对基线。</p><p>加速候选须在两枚开发种子上都更快。每枚种子的 NLL 增量与该模型原 batch 的双种子差值比较，+0.02 仅供参考。代表模型与存在分歧的候选继续到 2 Mi，再核对质量与排序。</p>'+
  '<div class="controls"><button data-cal="cal-short">短程配对任务</button><button data-cal="cal-follow">双种子延长任务</button><button data-cal="b-prefix">正式前缀</button><button data-cal="b-suffix">正式后段</button><button data-cal="b-held">最终留出评估</button></div></div>'+
  '<div class="panel"><h2>A 主体剩余依赖</h2>'+table(['主体','梯级','运行剩余','含等待到端点'],tails.slice(0,12).map(r=>[modelButton(r.model),esc(T[r.phase]),hours(r.eta),hours(r.finish)]))+'</div>'+

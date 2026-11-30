@@ -237,6 +237,28 @@ def own_progress(claim,progress):
             and progress.get('at',0)>=claim['at'])
 
 
+def calibration_load(claims, spec):
+    counts=Counter();training_ranks=requested=0;chips=set()
+    for x in claims.values():
+        if x.get('terminal'):
+            counts[x['terminal']]+=1
+            continue
+        world=len(x['boards']);requested+=world
+        ranks=x.get('queue') or []
+        states=[q.get('state') for q in ranks]
+        progress=x.get('progress')
+        if x.get('closing'):phase='closing'
+        elif len(states)==world and all(s=='completed' for s in states):phase='checking'
+        elif (len(states)==world and all(s=='running' for s in states) and own_progress(x,progress)
+              and progress['tokens']>spec(x['binding'])['cases'][x['case']]['start']):
+            phase='training';training_ranks+=world
+            chips.update((x['allocation'],q['chip']['physical']) for q in ranks if q.get('chip'))
+        else:phase='starting' if any(s in ('running','starting','reserved') for s in states) else 'submitted'
+        counts[phase]+=1
+    return dict(counts=dict(counts),training_chips=len(chips),training_ranks=training_ranks,
+                requested_ranks=requested,reserved_chips=requested)
+
+
 class Coordinator:
     def __init__(self,area,control):
         self.area,self.control=area,control
@@ -579,16 +601,9 @@ class Coordinator:
                     x['submission_failures']=x.get('submission_failures',0)+1
 
     def report(self,status,rows):
-        claims=self.state['claims']
-        def phase(x):
-            if x.get('terminal'):return x['terminal']
-            tokens=(x.get('progress') or {}).get('tokens',0)
-            if tokens>self.spec(x['binding'])['cases'][x['case']]['start']:return 'training'
-            return 'starting' if any(q.get('state')=='running' for q in x.get('queue',[])) else 'submitted'
         snapshot=dict(schema='tide-calibration-status/v1',at=time.time(),started=self.cfg['started'],target=self.cfg['target'],
               production_sha256=self.cfg['production'],models=len(rows),selected_subjects=status['selected_subjects'],provisional_controls=sum(1 for _ in (self.control/'campaign/campaign/provisional-selections').glob('*.json')),
-              counts=dict(Counter(phase(x) for x in claims.values())),training_chips=sum(len(x['boards']) for x in claims.values() if phase(x)=='training'),
-              reserved_chips=sum(len(x['boards']) for x in claims.values() if not x.get('terminal')),
+              **calibration_load(self.state['claims'],self.spec),
               endpoints=sum(len(v) for v in self.state['endpoints'].values()),decisions=len(self.state['decisions']),
               held_completed=len(self.state.get('confirmation_results',{})),model_reviews=self.state.get('model_review',{}),errors=self.state['errors'])
         write(self.area/'status.json',snapshot)
