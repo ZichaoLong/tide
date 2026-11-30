@@ -1,22 +1,15 @@
-# R3 本机 Stage A 收尾与贵阳 B、校准
+# R3 已全部迁回本机
 
-11 月 30 日晚，剩余原生 Stage A 已迁到本机账户 runq。贵阳保留 `pool-car` 的 `tide-r3-20261129-car-4`，8 张物理卡、16 颗芯片，继续运行 B 基线和 A/B 校准。`pool-robot` 的 `20261128-1` 及 `pool-car` 的 `car-2r`、`car-3` 已释放 24 张物理卡。[本机接续凭证](evidence/pilot-r3-local-stage-a-npu-20261130.json) · [退作业记录](evidence/pilot-r3-guiyang-consolidation-20261130.json) · [交互工期表](../.local/modelarts-r3/stage-ab.html)
+2026-11-30 晚，贵阳最后一份作业 `tide-r3-20261129-car-4` 已确认 `Terminated`，释放 8 张物理板、16 颗芯片。21:35 的贵阳平台查询显示账户活动训练作业为 0。原生和分段控制器都已在本机接续，共用账户 runq。21:36 核对了更新控制器前后的全部 53 个在途 worker，其 PID、启动时钟与代次均一致。[迁回凭证](evidence/pilot-r3-local-return-20261130.json) · [运行入口](portable-execution.md#全批迁回本机) · [交互工期表](../.local/modelarts-r3/stage-ab.html)
 
 ## Stage A
 
-**343/344 个主体已完成正式选方。** 最后一个主体 timed-k8 的两个原生 A3 继续在本机 CPU 运行。终点评估在 2,097,152 个训练 token 后读取 16,384 个 selection token。四个独立贵阳端点均已完成。[端点与估时](evidence/pilot-r3-local-stage-a-npu-20261130.json)
+343/344 个主体已完成正式选方。最后一个主体 timed-k8 的两个原生 A3 使用本机 CPU runq 247、248。11 月 30 日 21:35 按最近 32 步和同种子评估耗时估算，两次 2 Mi 终评约在 21:45 和 23:02 结束。贵阳同种子的 batch 2、batch 4 四个独立端点已完成。暂定匹配覆盖 1,032 个关系，与此前窗口取并集共 123 个去重对照。正式匹配在原生双种子验收后重算。[k8 与对照接续](evidence/pilot-r3-local-stage-a-npu-20261130.json)
 
-| A3 种子 | 贵阳 batch 4 | 贵阳 batch 2 | 本机原生 CPU batch 2 |
-|---|---|---|---|
-| 2026112001 | 18:48 已完成 | 17:40 已完成 | runq 247，预计约 21:45 |
-| 2026112002 | 17:58 已完成 | 20:18 已完成 | runq 248，预计约 23:00 |
+两个 MoE 对照各余两次 A3。新增对照 `control-moe-abd6a65b96df9ecd` 已完成 12 项 A1 和 4 项 A2，本机 runq 413、415 训练预计 21:38 左右达到 2 Mi。较长的 `control-moe-2a2280dbdab7d354` 在 Device 5、7 上继续运行（runq 411、408）。21:35 按最近 50 次更新外推，训练约至 12 月 1 日 02:06–02:25，随后进行终评。最终对照清单和 Stage A 验收仍待原生结果。[本机 Stage A 接续](portable-execution.md#本机-stage-a-npu-接续)
 
-贵阳 batch 4 提前给出了 1,032 项暂定匹配。该投影含 122 个去重对照，与此前清单取并集为 123 个，其中 121 个已暂定选方。正式清单在 timed-k8 原生双种子验收后重算。新增的 `control-moe-abd6a65b96df9ecd` 已在 car-4 完成 12 项 A1，其 4 项 A2 在本机 Device 2、8、10、14 分别由 runq 409、410、407、412 从第 1,024 步接续，四项均通过第 1,025 步精确重载，随后按原配方筛选并派发两项 A3。[本机调度与恢复](portable-execution.md#本机-stage-a-npu-接续)
+## 基线、校准与新 B
 
-较长的 `control-moe-2a2280dbdab7d354` 双种子均已从贵阳终态检查点接续。种子 2026112001 的原 runq 560 保存到第 5,367 步，本机 Device 5 的 runq 411 已通过第 5,368 步的精确重载。种子 2026112002 的原 runq 566 保存到第 5,323 步，本机 Device 7 的 runq 408 已通过第 5,324 步的精确重载。两项各预约 4 GiB HBM、6 GiB 主存和 4 个主机线程，目标均为第 8,192 步。记录包含父检查点与首步摘要、正式训练速度及估时采样区间。[迁移凭证](evidence/pilot-r3-local-stage-a-npu-20261130.json)
+迁回时，旧 B 的 7 个 NPU 和 6 个 CPU 任务全部从源作业的最终检查点完成下一次更新，并精确重载本机刚保存的模型和优化器。m388 分段校准在 Device 14（runq 428）从最近共同检查点 1,441,792 token 恢复，云端最后观测到 1,465,344 token，需重算 23,552 token。15 个检查点或日志包共 2,716,656,625 字节，在贵阳 OBS、华东 OBS 及本机私有 SFS 均已校验。华东的 `control/local-retirement-20261130/local-first-updates.json` 留存逐任务凭证。[迁回凭证](evidence/pilot-r3-local-return-20261130.json)
 
-## 退作业移交与阶段 B
-
-三份退作业内的 134 次原生尝试已逐项核对。32 次自然完成，91 次旧 B 从检查点退出（83 个 NPU、8 个 CPU），10 个从未开工的 A 请求由 car-4 重新认领（7 个 A2、3 个 A3）。19:34 已从保留节点读回这 10 项各自的原生完成回执。另有 1 次此前失败的旧 B。保留节点已按 SHA-256 核实原始回执、日志及 12.52 GiB 终态检查点，并在独立的私有 SFS 目录保全。8 份中断的云 CPU 检查点也已全部在华东 OBS 和本机私有缓存按 SHA-256 回读，可随本机 CPU 空位接续。控制器通过 car-4 继续验收原生产者的结果、安排接续及其余华东归档。三项校准前缀自然完成，四项长校准保存了可恢复的 rank 检查点，其中一项为保留节点上的 k8 腾出了芯片。[移交凭证](evidence/pilot-r3-guiyang-consolidation-20261130.json)
-
-21:04 快照中，原 B 基线已完成 184 个主体，分段校准已验收 137 个端点。旧 CPU 基线 `exchange-d128-x_reverse-pool-26a8635043-b-2026112011` 在切换前以 SIGBUS 退出。第 49,152 和 48,964 步的两代检查点已存入贵阳和华东私有 OBS，并由本机 CPU 按冻结代码校验。最终评估仍待恢复。[当前待办](ROADMAP.md)
+21:35 快照中，旧 B 基线已准入 343 个主体、完成 186 个。A/B 校准累计验收 137 个端点。新 B 有 3 个正式种子的 1 Mi 前缀，12 Mi 端点和留出评估均为 0。另有一份此前因 SIGBUS 中止的旧 CPU 基线待恢复终评。后续数量和估时用 `python scripts/status.py` 与工期表查看。[待办](ROADMAP.md) · [交互工期表](../.local/modelarts-r3/stage-ab.html)

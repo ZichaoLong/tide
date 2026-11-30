@@ -1,7 +1,6 @@
 # R3 当前待办
 
-1. 收齐最后一个主体 timed-k8 的两份原生 CPU A3，再冻结正式匹配关系，复用同指纹回执，补齐最终对照。两枚长 MoE 对照 A3 在本机指定芯片续跑。暂定匹配新增的 MoE 已完成容量测量、初始化和全部 12 项 A1，本机账户 runq 承接 4 项 A2，待选方后继续两枚 A3。T+2、6、9、12 小时的快照保存在校准目录的 `milestones/`。[本机 Stage A 接续](portable-execution.md#本机-stage-a-npu-接续)
-2. 核对 timed-k8 两枚种子在 2 Mi 时的原生 CPU、NPU batch 2、NPU batch 4，重点看 selection NLL、活动量及其对选方和匹配的影响。服务会采集完整端点并将各份检查点归档到华东。[接续方法](portable-execution.md#timed-k8-的-a3-后段接续) · [工期表](../.local/modelarts-r3/stage-ab.html)
-3. A/B 校准继续比较 388、475、低活动、exchange、快模型及匹配对照。代表模型和双种子分歧较大的配置按计划延长到 2 Mi，比较质量、速度、显存和匹配排序。通过 A 审计的模型可各自开跑正式种子的小 batch 前缀。[配方校准](portable-execution.md#贵阳全批分段校准)
-4. 本机独立 m475 分支暂停在四个 rank 的共同检查点，索引在华东私有 OBS 的 `control/local-cpu-only-20261130/verified-pause.json`。贵阳原计划已完成的正式 1 Mi 前缀等待本模型后段配方冻结，再接续到 12 Mi 并与同种子原 B 比较。全名单封存后，为每个主体和去重对照评估 131,072 个留出 token。[分段派发](../scripts/tide_calibration.py) · [封存与留出](../scripts/tide_calibration_finish.py)
-5. 从已校验的第 49,152 步检查点恢复旧 CPU 基线 `exchange-d128-x_reverse-pool-26a8635043-b-2026112011` 的终点评估，核对评估曝光及原运行记录后更新旧 B 账本。[移交凭证](evidence/pilot-r3-guiyang-consolidation-20261130.json)
+1. 收齐 timed-k8 的两份原生 CPU A3，比较同种子的原生、NPU batch 2 和 batch 4 在 2 Mi 处的 selection NLL、活动量和匹配差异。完成两组 MoE 的 A3，按最终匹配目录复用同指纹回执，补齐变更对照并完成 Stage A 验收。[Stage A 接续](portable-execution.md#本机-stage-a-npu-接续) · [工期表](../.local/modelarts-r3/stage-ab.html)
+2. 本机原生控制器按账户 runq 的空位接续已保存的旧 B。对 `exchange-d128-x_reverse-pool-26a8635043-b-2026112011`，从已校验的第 49,152 步检查点补做此前 SIGBUS 中断的终评，核对评估曝光再更新基线账本。[异常恢复凭证](evidence/pilot-r3-guiyang-consolidation-20261130.json)
+3. 在本机继续 A/B 校准，覆盖 388、475、低活动、exchange、快模型及匹配对照。代表模型和双种子分歧较大的配置延长到 2 Mi，比较质量、速度、显存和匹配排序。独立的早期 m475 试验已暂停，其四个 rank 的共同检查点已保存在华东。[分段接续](portable-execution.md#全批迁回本机)
+4. 通过 A 审计的主体可各自开跑新 B 正式种子的小 batch 前缀，逐主体冻结后段配方，接续到 12 Mi 并与同种子旧 B 比较。在所有主体和最终去重对照的正式端点验收后，封存名单，每个端点评估 131,072 个留出 token。[逐模型端点与封存](../scripts/tide_calibration_finish.py)
