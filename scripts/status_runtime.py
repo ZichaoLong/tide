@@ -127,6 +127,12 @@ def observe_cloud(root):
         if fork:
             result["stage_a_k8_handoff"]=fork
             result["sources"].append(str(handoff))
+            short=sum(p.get("stage")=="short" for p in fork.get("pairs",[]))
+            arms=[rows for seed in fork.get("seeds",{}).values() for arm,rows in seed.items() if arm.startswith("npu-")]
+            advanced=sum((rows.get("progress") or {}).get("target")==2**21 for rows in arms)
+            finished=sum("full" in rows for rows in arms)
+            result["summary"]+=(f' · k8 A3 短程配对 {short}/4，独立 2 Mi 分支已推进 {advanced}、'
+                                f'已完成评估 {finished}，原生 CPU 端点 {len(fork.get("native_final",{}))}/2')
     calibration=root/".local/r3-calibration-20261130/status.json"
     if calibration.is_file():
         value,_=json_observation(calibration)

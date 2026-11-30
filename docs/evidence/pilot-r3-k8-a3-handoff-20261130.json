@@ -1,0 +1,853 @@
+{
+  "archive_short": {
+    "at": 1796021744.015653,
+    "checkpoints": [
+      {
+        "checkpoint_location": "guiyang",
+        "endpoint": "46f74ffcc8af149d4bac241fbe9edc81bbe84ed76377e88a2080099c2d57c0d9",
+        "object": "tide-learning-lab/production/r3-20261128/objects/sha256/a8d6206d2a6d5c791229787abf783ad3bd62d9b7dfe33cc6abbe25fbe1f643f1",
+        "sha256": "a8d6206d2a6d5c791229787abf783ad3bd62d9b7dfe33cc6abbe25fbe1f643f1",
+        "size": 229350431
+      },
+      {
+        "checkpoint_location": "guiyang",
+        "endpoint": "e9196daf3231d26c3770af3de466ba789f1d76fe3226e6640da6759c665b2d44",
+        "object": "tide-learning-lab/production/r3-20261128/objects/sha256/ebc1ac04a79d3221d77116309cbc4be862bc576690f65f1d88f2d0ee73db03bc",
+        "sha256": "ebc1ac04a79d3221d77116309cbc4be862bc576690f65f1d88f2d0ee73db03bc",
+        "size": 229350431
+      },
+      {
+        "checkpoint_location": "guiyang",
+        "endpoint": "aa7c38b2c738dcdd9bc6867d047cf27b32bba74fb2f13f5e6aa53831ab29735c",
+        "object": "tide-learning-lab/production/r3-20261128/objects/sha256/2123f3462221001eb3db7ff918ae2e4f169e2fc0ec8862a63b9b93bac0795863",
+        "sha256": "2123f3462221001eb3db7ff918ae2e4f169e2fc0ec8862a63b9b93bac0795863",
+        "size": 401416223
+      },
+      {
+        "checkpoint_location": "guiyang",
+        "endpoint": "34992d5237b6617da90082e0ffd3b98ae6c8bffe4676a97b3090d84cefbb115c",
+        "object": "tide-learning-lab/production/r3-20261128/objects/sha256/c0d14f2931f227e8013e920479c0369635b4514abb25e99a7e92ad27413a1e44",
+        "sha256": "c0d14f2931f227e8013e920479c0369635b4514abb25e99a7e92ad27413a1e44",
+        "size": 401416223
+      }
+    ],
+    "operation": "tide-k8-a3-20261130-short"
+  },
+  "area": "east:/tide-learning-lab/production/r3-20261128/stage-a-handoffs/k8-20261130/",
+  "at": 1796021960.166786,
+  "decisions": {
+    "npu-b2": {
+      "at": 1796021315.0237706,
+      "estimates": {
+        "2026112001": {
+          "at": 1796021315.0225716,
+          "candidate_rate": 18.99714294050761,
+          "cpu_seconds": 25775.113233860582,
+          "cpu_selection": 360.37486907467246,
+          "cpu_training": 25414.73836478591,
+          "estimated_periodic_saves": 112.37289521563798,
+          "measured_save": 1.45938824955374,
+          "native_rate": 10.06282245873336,
+          "npu_seconds": 14335.993284808239,
+          "npu_training": 13906.933312412119,
+          "overhead": 316.68707718048245,
+          "seconds_saved": 11439.119949052343
+        },
+        "2026112002": {
+          "at": 1796021315.0237348,
+          "candidate_rate": 17.00792177239963,
+          "cpu_seconds": 29196.770545799285,
+          "cpu_selection": 394.3099894709885,
+          "cpu_training": 28802.460556328297,
+          "estimated_periodic_saves": 147.5738843679428,
+          "measured_save": 1.537227962166071,
+          "native_rate": 9.990257583627823,
+          "npu_seconds": 17921.49040354695,
+          "npu_training": 17339.684644985944,
+          "overhead": 434.23187419306487,
+          "seconds_saved": 11275.280142252333
+        }
+      },
+      "full_seeds": [
+        2026112001,
+        2026112002
+      ],
+      "purpose": "independent A3 comparison with native CPU; no production replacement"
+    },
+    "npu-b4": {
+      "at": 1796021656.1417856,
+      "estimates": {
+        "2026112001": {
+          "at": 1796021656.1395733,
+          "candidate_rate": 19.208303975535035,
+          "cpu_seconds": 25452.986889060587,
+          "cpu_selection": 360.37486907467246,
+          "cpu_training": 25092.612019985914,
+          "estimated_periodic_saves": 182.48163629323244,
+          "measured_save": 2.4010741617530584,
+          "native_rate": 10.059375237578065,
+          "npu_seconds": 14236.401225070236,
+          "npu_training": 13754.05139029934,
+          "overhead": 299.8681984776631,
+          "seconds_saved": 11216.58566399035
+        },
+        "2026112002": {
+          "at": 1796021656.1417408,
+          "candidate_rate": 27.63134908031728,
+          "cpu_seconds": 28725.93684430793,
+          "cpu_selection": 394.3099894709885,
+          "cpu_training": 28331.62685483694,
+          "estimated_periodic_saves": 145.15274799615145,
+          "measured_save": 2.4602160677313805,
+          "native_rate": 10.029780550758826,
+          "npu_seconds": 11029.737670635805,
+          "npu_training": 10673.094503737986,
+          "overhead": 211.490418901667,
+          "seconds_saved": 17696.199173672125
+        }
+      },
+      "full_seeds": [
+        2026112001,
+        2026112002
+      ],
+      "purpose": "independent A3 comparison with native CPU; no production replacement"
+    }
+  },
+  "production": "d1f3c8fc0e2ec9dac307e84de3fb33f79d08a77a09a099823f14d02fd86fc8a7",
+  "regional_endpoints": {
+    "2026112001": {
+      "cpu-b2-short": {
+        "checkpoint_location": "east",
+        "endpoint": "7455dbc76faa9f8098100e56d0ca4e37d398983bfadacbb1d02826cad10eb0ea",
+        "object": "tide-learning-lab/production/r3-20261128/objects/sha256/2b8fb26d7c44b0b952df5951444c9c0d7f22a383b4e7b55d54d9fdf86f9ddb7b",
+        "sha256": "2b8fb26d7c44b0b952df5951444c9c0d7f22a383b4e7b55d54d9fdf86f9ddb7b",
+        "size": 229350177
+      },
+      "npu-b2-short": {
+        "checkpoint_location": "guiyang",
+        "endpoint": "46f74ffcc8af149d4bac241fbe9edc81bbe84ed76377e88a2080099c2d57c0d9",
+        "object": "tide-learning-lab/production/r3-20261128/objects/sha256/a8d6206d2a6d5c791229787abf783ad3bd62d9b7dfe33cc6abbe25fbe1f643f1",
+        "sha256": "a8d6206d2a6d5c791229787abf783ad3bd62d9b7dfe33cc6abbe25fbe1f643f1",
+        "size": 229350431
+      },
+      "npu-b4-short": {
+        "checkpoint_location": "guiyang",
+        "endpoint": "aa7c38b2c738dcdd9bc6867d047cf27b32bba74fb2f13f5e6aa53831ab29735c",
+        "object": "tide-learning-lab/production/r3-20261128/objects/sha256/2123f3462221001eb3db7ff918ae2e4f169e2fc0ec8862a63b9b93bac0795863",
+        "sha256": "2123f3462221001eb3db7ff918ae2e4f169e2fc0ec8862a63b9b93bac0795863",
+        "size": 401416223
+      }
+    },
+    "2026112002": {
+      "cpu-b2-short": {
+        "checkpoint_location": "east",
+        "endpoint": "06e68daacc5ae60497cb74372972acae13c17e896c002acf6d5deeee7016b4d1",
+        "object": "tide-learning-lab/production/r3-20261128/objects/sha256/bf327e15ace79750df5d06aa97a16efcc1e812d788c81061f41757d171a8d868",
+        "sha256": "bf327e15ace79750df5d06aa97a16efcc1e812d788c81061f41757d171a8d868",
+        "size": 229350177
+      },
+      "npu-b2-short": {
+        "checkpoint_location": "guiyang",
+        "endpoint": "e9196daf3231d26c3770af3de466ba789f1d76fe3226e6640da6759c665b2d44",
+        "object": "tide-learning-lab/production/r3-20261128/objects/sha256/ebc1ac04a79d3221d77116309cbc4be862bc576690f65f1d88f2d0ee73db03bc",
+        "sha256": "ebc1ac04a79d3221d77116309cbc4be862bc576690f65f1d88f2d0ee73db03bc",
+        "size": 229350431
+      },
+      "npu-b4-short": {
+        "checkpoint_location": "guiyang",
+        "endpoint": "34992d5237b6617da90082e0ffd3b98ae6c8bffe4676a97b3090d84cefbb115c",
+        "object": "tide-learning-lab/production/r3-20261128/objects/sha256/c0d14f2931f227e8013e920479c0369635b4514abb25e99a7e92ad27413a1e44",
+        "sha256": "c0d14f2931f227e8013e920479c0369635b4514abb25e99a7e92ad27413a1e44",
+        "size": 401416223
+      }
+    }
+  },
+  "schema": "tide-r3-stage-a-k8-checkpoint-review/v1",
+  "seed_evidence": {
+    "2026112001": {
+      "arms": {
+        "cpu-b2": {
+          "activity": {
+            "backbone_total_parameters": 3706125,
+            "mean_active_backbone_parameters": 3040817.0,
+            "measured_external_tokens": 256
+          },
+          "board": null,
+          "boundary": 1824768,
+          "checkpoint_sha256": "2b8fb26d7c44b0b952df5951444c9c0d7f22a383b4e7b55d54d9fdf86f9ddb7b",
+          "chip": null,
+          "memory": {
+            "cpu_rss_peak_bytes": 20881108992
+          },
+          "portable_fields": {
+            "model": true,
+            "optimizer": true,
+            "private_state": true,
+            "rng": true,
+            "steps": true,
+            "stream": true,
+            "tokens": true
+          },
+          "runq": 388,
+          "selection": {
+            "nll": 5.413565114140511,
+            "requested_tokens": 16384,
+            "seconds": 360.37486907467246,
+            "split": "selection",
+            "state_policy": "fixed article windows from cold state; training-state activity measured separately",
+            "status": "completed",
+            "tokens": 16384
+          },
+          "short_sha256": "7455dbc76faa9f8098100e56d0ca4e37d398983bfadacbb1d02826cad10eb0ea",
+          "site": "tide-r3-local-cpu",
+          "target": 1832960,
+          "timing": {
+            "from_tokens": 1824768,
+            "rate": 11.001420921785364,
+            "seconds": 744.6310852244496,
+            "to_tokens": 1832960
+          },
+          "updates": 32
+        },
+        "npu-b2": {
+          "activity": {
+            "backbone_total_parameters": 3706125,
+            "mean_active_backbone_parameters": 3048045.0,
+            "measured_external_tokens": 256
+          },
+          "board": "4",
+          "boundary": 1824768,
+          "checkpoint_sha256": "a8d6206d2a6d5c791229787abf783ad3bd62d9b7dfe33cc6abbe25fbe1f643f1",
+          "chip": "9",
+          "full": {
+            "chip": {
+              "board": 1,
+              "chip": 0,
+              "logic": 2,
+              "physical": 2
+            },
+            "finished": null,
+            "id": 486,
+            "job": "tide-r3-20261129-car-4",
+            "key": "k8a3-fca61487152bb7dd-npu-b2-full-g1",
+            "observed": 1796021898.9808693,
+            "restore_sha256": "a8d6206d2a6d5c791229787abf783ad3bd62d9b7dfe33cc6abbe25fbe1f643f1",
+            "started": 1796021321.0274067,
+            "state": "running",
+            "steps": 7216,
+            "target": 2097152,
+            "timing": {
+              "from_tokens": 1832960,
+              "rate": 25.19869759374769,
+              "seconds": 568.9182921722531,
+              "to_tokens": 1847296
+            },
+            "tokens": 1847296
+          },
+          "memory": {
+            "cpu_rss_peak_bytes": 2615173120,
+            "npu_peak_allocated_bytes": 16419464704,
+            "npu_peak_reserved_bytes": 19845349376
+          },
+          "portable_fields": {
+            "model": true,
+            "optimizer": true,
+            "private_state": true,
+            "rng": true,
+            "steps": true,
+            "stream": true,
+            "tokens": true
+          },
+          "runq": 463,
+          "selection": {
+            "nll": 5.407152600586414,
+            "requested_tokens": 16384,
+            "seconds": 215.26820874866098,
+            "split": "selection",
+            "state_policy": "fixed article windows from cold state; training-state activity measured separately",
+            "status": "completed",
+            "tokens": 16384
+          },
+          "short_sha256": "46f74ffcc8af149d4bac241fbe9edc81bbe84ed76377e88a2080099c2d57c0d9",
+          "site": "tide-r3-20261129-car-4",
+          "target": 1832960,
+          "timing": {
+            "from_tokens": 1824768,
+            "rate": 18.99714294050761,
+            "seconds": 431.222738369368,
+            "to_tokens": 1832960
+          },
+          "updates": 32
+        },
+        "npu-b4": {
+          "activity": {
+            "backbone_total_parameters": 3706125,
+            "mean_active_backbone_parameters": 3047083.0,
+            "measured_external_tokens": 512
+          },
+          "board": "3",
+          "boundary": 1824768,
+          "checkpoint_sha256": "2123f3462221001eb3db7ff918ae2e4f169e2fc0ec8862a63b9b93bac0795863",
+          "chip": "7",
+          "full": {
+            "chip": {
+              "board": 3,
+              "chip": 1,
+              "logic": 7,
+              "physical": 7
+            },
+            "finished": null,
+            "id": 1189,
+            "job": "tide-r3-20261129-car-2r",
+            "key": "k8a3-fca61487152bb7dd-npu-b4-full-g1",
+            "observed": 1796021902.034362,
+            "restore_sha256": "2123f3462221001eb3db7ff918ae2e4f169e2fc0ec8862a63b9b93bac0795863",
+            "started": 1796021669.316631,
+            "state": "running",
+            "steps": 7152,
+            "target": 2097152,
+            "timing": {
+              "from_tokens": 1832960,
+              "rate": 18.248813693361285,
+              "seconds": 224.452946302481,
+              "to_tokens": 1837056
+            },
+            "tokens": 1837056
+          },
+          "memory": {
+            "cpu_rss_peak_bytes": 2847182848,
+            "npu_peak_allocated_bytes": 32725292032,
+            "npu_peak_reserved_bytes": 35817259008
+          },
+          "portable_fields": {
+            "model": true,
+            "optimizer": true,
+            "private_state": true,
+            "rng": true,
+            "steps": true,
+            "stream": true,
+            "tokens": true
+          },
+          "runq": 1068,
+          "selection": {
+            "nll": 5.395197458565235,
+            "requested_tokens": 16384,
+            "seconds": 230.3911113832146,
+            "split": "selection",
+            "state_policy": "fixed article windows from cold state; training-state activity measured separately",
+            "status": "completed",
+            "tokens": 16384
+          },
+          "short_sha256": "aa7c38b2c738dcdd9bc6867d047cf27b32bba74fb2f13f5e6aa53831ab29735c",
+          "site": "tide-r3-20261129-car-2r",
+          "target": 1832960,
+          "timing": {
+            "from_tokens": 1824768,
+            "rate": 19.208303975535035,
+            "seconds": 426.48221365269274,
+            "to_tokens": 1832960
+          },
+          "updates": 16
+        }
+      },
+      "fingerprint": "c72af11f7fdfe37ffb9f956b59015264322ee2a4d8fde9ba7da060ad0a78196f",
+      "independent_document_replay": {
+        "endpoints": {
+          "1832960": {
+            "coverage": "2a6a2200667cf84b4949a190a590152d216aeb2b62b1a065c117086223b11497",
+            "stream_rng": "7c1a5a003486f529a7f73fb18186d2ca83bfc6d52073b7302e6bb71a5d5d6a5e"
+          },
+          "2097152": {
+            "coverage": "dd215954b47c7656b710699887e2c96efee63b22e34bc6e09a0c6db5bbf0b463",
+            "stream_rng": "8bb797346820f054511e293b071fb520b2744661a1f5b077cd3107719879cd65"
+          }
+        },
+        "parent": "c3ac8cb116ddf1db3cb6c5de01a0dd0e8f0bbd3c736917a4cc30262067a824e1"
+      },
+      "largest_cpu_npu_grad_difference": {
+        "clip": 1.0,
+        "cpu": 28.022586822509766,
+        "native": 1.4335273504257202,
+        "npu": 1.2931103706359863,
+        "step": 7153
+      },
+      "native_recent_window": {
+        "finite": true,
+        "from_step": 7186,
+        "from_time": 1796021127.7767298,
+        "step": 7218,
+        "steps": 32,
+        "tokens": 8192,
+        "tokens_per_second": 10.044511720890094,
+        "total_tokens": 1847808,
+        "until": 1796021943.3464885,
+        "wall_seconds": 815.5697586536407
+      },
+      "native_runq": 247,
+      "native_same_window": {
+        "max_grad_norm_delta": 26.589059472084045,
+        "max_loss_delta": 0.06533670425415039,
+        "rate": 10.125517718554114,
+        "state": "measured",
+        "steps": 32
+      },
+      "native_task": "low-activity-multiscale_timed-mixed-n16-d128-k8-c75f97de35-a3-2026112001-r2",
+      "parent": {
+        "sha256": "c3ac8cb116ddf1db3cb6c5de01a0dd0e8f0bbd3c736917a4cc30262067a824e1",
+        "size_bytes": 229350113,
+        "state_sha256": "9d1a1e8206ff3ac82709359a9de33b8b8adaed7ab0844891759ff859249286bd",
+        "steps": 7124,
+        "tokens": 1823744
+      },
+      "plan_sha256": "fca61487152bb7dd37b801299b580b7b9298a16f0cdab9299a16d50548184525"
+    },
+    "2026112002": {
+      "arms": {
+        "cpu-b2": {
+          "activity": {
+            "backbone_total_parameters": 3706125,
+            "mean_active_backbone_parameters": 3287505.0,
+            "measured_external_tokens": 256
+          },
+          "board": null,
+          "boundary": 1794048,
+          "checkpoint_sha256": "bf327e15ace79750df5d06aa97a16efcc1e812d788c81061f41757d171a8d868",
+          "chip": null,
+          "memory": {
+            "cpu_rss_peak_bytes": 20875796480
+          },
+          "portable_fields": {
+            "model": true,
+            "optimizer": true,
+            "private_state": true,
+            "rng": true,
+            "steps": true,
+            "stream": true,
+            "tokens": true
+          },
+          "runq": 389,
+          "selection": {
+            "nll": 5.317020863294601,
+            "requested_tokens": 16384,
+            "seconds": 394.3099894709885,
+            "split": "selection",
+            "state_policy": "fixed article windows from cold state; training-state activity measured separately",
+            "status": "completed",
+            "tokens": 16384
+          },
+          "short_sha256": "06e68daacc5ae60497cb74372972acae13c17e896c002acf6d5deeee7016b4d1",
+          "site": "tide-r3-local-cpu",
+          "target": 1802240,
+          "timing": {
+            "from_tokens": 1794048,
+            "rate": 10.497374362254815,
+            "seconds": 780.3856199942529,
+            "to_tokens": 1802240
+          },
+          "updates": 32
+        },
+        "npu-b2": {
+          "activity": {
+            "backbone_total_parameters": 3706125,
+            "mean_active_backbone_parameters": 3296189.0,
+            "measured_external_tokens": 256
+          },
+          "board": "3",
+          "boundary": 1794048,
+          "checkpoint_sha256": "ebc1ac04a79d3221d77116309cbc4be862bc576690f65f1d88f2d0ee73db03bc",
+          "chip": "7",
+          "full": {
+            "chip": {
+              "board": 7,
+              "chip": 1,
+              "logic": 15,
+              "physical": 15
+            },
+            "finished": null,
+            "id": 485,
+            "job": "tide-r3-20261129-car-4",
+            "key": "k8a3-d83dc52183f9a23c-npu-b2-full-g1",
+            "observed": 1796021914.779913,
+            "restore_sha256": "ebc1ac04a79d3221d77116309cbc4be862bc576690f65f1d88f2d0ee73db03bc",
+            "started": 1796021320.9535315,
+            "state": "running",
+            "steps": 7072,
+            "target": 2097152,
+            "timing": {
+              "from_tokens": 1802240,
+              "rate": 14.009870406500594,
+              "seconds": 584.7306050881743,
+              "to_tokens": 1810432
+            },
+            "tokens": 1810432
+          },
+          "memory": {
+            "cpu_rss_peak_bytes": 2616565760,
+            "npu_peak_allocated_bytes": 17035799552,
+            "npu_peak_reserved_bytes": 19730006016
+          },
+          "portable_fields": {
+            "model": true,
+            "optimizer": true,
+            "private_state": true,
+            "rng": true,
+            "steps": true,
+            "stream": true,
+            "tokens": true
+          },
+          "runq": 467,
+          "selection": {
+            "nll": 5.318825006484985,
+            "requested_tokens": 16384,
+            "seconds": 257.8459445498884,
+            "split": "selection",
+            "state_policy": "fixed article windows from cold state; training-state activity measured separately",
+            "status": "completed",
+            "tokens": 16384
+          },
+          "short_sha256": "e9196daf3231d26c3770af3de466ba789f1d76fe3226e6640da6759c665b2d44",
+          "site": "tide-r3-20261129-car-4",
+          "target": 1802240,
+          "timing": {
+            "from_tokens": 1794048,
+            "rate": 17.00792177239963,
+            "seconds": 481.6579068051651,
+            "to_tokens": 1802240
+          },
+          "updates": 32
+        },
+        "npu-b4": {
+          "activity": {
+            "backbone_total_parameters": 3706125,
+            "mean_active_backbone_parameters": 3279081.0,
+            "measured_external_tokens": 512
+          },
+          "board": "3",
+          "boundary": 1794048,
+          "checkpoint_sha256": "c0d14f2931f227e8013e920479c0369635b4514abb25e99a7e92ad27413a1e44",
+          "chip": "6",
+          "full": {
+            "chip": {
+              "board": 4,
+              "chip": 1,
+              "logic": 9,
+              "physical": 9
+            },
+            "finished": null,
+            "id": 489,
+            "job": "tide-r3-20261129-car-4",
+            "key": "k8a3-d83dc52183f9a23c-npu-b4-full-g1",
+            "observed": 1796021829.7194417,
+            "restore_sha256": "c0d14f2931f227e8013e920479c0369635b4514abb25e99a7e92ad27413a1e44",
+            "started": 1796021669.1925747,
+            "state": "running",
+            "steps": 7032,
+            "target": 2097152,
+            "timing": {
+              "from_tokens": 1802240,
+              "rate": 27.065593797779478,
+              "seconds": 151.33604792132974,
+              "to_tokens": 1806336
+            },
+            "tokens": 1806336
+          },
+          "memory": {
+            "cpu_rss_peak_bytes": 2832637952,
+            "npu_peak_allocated_bytes": 33902159872,
+            "npu_peak_reserved_bytes": 40363884544
+          },
+          "portable_fields": {
+            "model": true,
+            "optimizer": true,
+            "private_state": true,
+            "rng": true,
+            "steps": true,
+            "stream": true,
+            "tokens": true
+          },
+          "runq": 481,
+          "selection": {
+            "nll": 5.298089876770973,
+            "requested_tokens": 16384,
+            "seconds": 175.0985603109002,
+            "split": "selection",
+            "state_policy": "fixed article windows from cold state; training-state activity measured separately",
+            "status": "completed",
+            "tokens": 16384
+          },
+          "short_sha256": "34992d5237b6617da90082e0ffd3b98ae6c8bffe4676a97b3090d84cefbb115c",
+          "site": "tide-r3-20261129-car-4",
+          "target": 1802240,
+          "timing": {
+            "from_tokens": 1794048,
+            "rate": 27.63134908031728,
+            "seconds": 296.47484732605517,
+            "to_tokens": 1802240
+          },
+          "updates": 16
+        }
+      },
+      "fingerprint": "57f9516a148bca6fbdeb74acd98191e42f8003ea73aacc0077e703762dcc5c89",
+      "independent_document_replay": {
+        "endpoints": {
+          "1802240": {
+            "coverage": "d23bdc442cb414a22cc25201106d335241d973108899c865568c1b83e9e6ed08",
+            "stream_rng": "5dc875fbea1e2a0d3956f2dbc37bfabfd33ec33566f007b9c27cdbc8ea496b71"
+          },
+          "2097152": {
+            "coverage": "92c1f80fcfe8aa0e5abce56475e58ddf05e00c4c9009f640977dcdb618ab9fca",
+            "stream_rng": "37648b5eb56b12d5161528e030db7eec4b9a70c3173373aeb6827f184846d22a"
+          }
+        },
+        "parent": "87694ae9424e80a46c0a8156229da5a168ebee3a531511ceab3963cafe091f61"
+      },
+      "largest_cpu_npu_grad_difference": {
+        "clip": 1.0,
+        "cpu": 1.0290218591690063,
+        "native": 2.513317584991455,
+        "npu": 2.5247256755828857,
+        "step": 7018
+      },
+      "native_recent_window": {
+        "finite": true,
+        "from_step": 7062,
+        "from_time": 1796021135.8362565,
+        "step": 7094,
+        "steps": 32,
+        "tokens": 8192,
+        "tokens_per_second": 9.976895603917546,
+        "total_tokens": 1816064,
+        "until": 1796021956.9333518,
+        "wall_seconds": 821.0970952510834
+      },
+      "native_runq": 248,
+      "native_same_window": {
+        "max_grad_norm_delta": 1.4842957258224487,
+        "max_loss_delta": 0.022953033447265625,
+        "rate": 9.87840503843709,
+        "state": "measured",
+        "steps": 32
+      },
+      "native_task": "low-activity-multiscale_timed-mixed-n16-d128-k8-c75f97de35-a3-2026112002-r2",
+      "parent": {
+        "sha256": "87694ae9424e80a46c0a8156229da5a168ebee3a531511ceab3963cafe091f61",
+        "size_bytes": 229350113,
+        "state_sha256": "38f98a9c2b2d84e1641f7030990fb4c59bca18452479d612245d3c6f3ac36626",
+        "steps": 7006,
+        "tokens": 1793536
+      },
+      "plan_sha256": "d83dc52183f9a23ce4b453696c2a882968763a4714d3ea3b56b2f1266b96a181"
+    }
+  },
+  "short_pairs": [
+    {
+      "activity": 3048045.0,
+      "activity_sample_tokens": [
+        256,
+        256
+      ],
+      "batch": 2,
+      "candidate": "npu-b2",
+      "delta_nll": -0.006412513554096222,
+      "max_abs_update_deltas": {
+        "grad_norm": 26.72947645187378,
+        "loss": 0.06440114974975586
+      },
+      "nll": 5.407152600586414,
+      "ordered_documents": "2a6a2200667cf84b4949a190a590152d216aeb2b62b1a065c117086223b11497",
+      "peak_gib": 18.482421875,
+      "rate": 18.99714294050761,
+      "reference": "cpu-b2",
+      "reference_activity": 3040817.0,
+      "reference_batch": 2,
+      "reference_nll": 5.413565114140511,
+      "reference_rate": 11.001420921785364,
+      "relative_activity_change": 0.002376992762142649,
+      "seed": 2026112001,
+      "selection_tokens": 16384,
+      "speedup": 1.7267899370061248,
+      "stage": "short",
+      "tokens": 1832960
+    },
+    {
+      "activity": 3047083.0,
+      "activity_sample_tokens": [
+        256,
+        512
+      ],
+      "batch": 4,
+      "candidate": "npu-b4",
+      "delta_nll": -0.0119551420211792,
+      "max_abs_update_deltas": {},
+      "nll": 5.395197458565235,
+      "ordered_documents": "2a6a2200667cf84b4949a190a590152d216aeb2b62b1a065c117086223b11497",
+      "peak_gib": 33.357421875,
+      "rate": 19.208303975535035,
+      "reference": "npu-b2",
+      "reference_activity": 3048045.0,
+      "reference_batch": 2,
+      "reference_nll": 5.407152600586414,
+      "reference_rate": 18.99714294050761,
+      "relative_activity_change": -0.00031561213827224766,
+      "seed": 2026112001,
+      "selection_tokens": 16384,
+      "speedup": 1.0111154101271285,
+      "stage": "short",
+      "tokens": 1832960
+    },
+    {
+      "activity": 3296189.0,
+      "activity_sample_tokens": [
+        256,
+        256
+      ],
+      "batch": 2,
+      "candidate": "npu-b2",
+      "delta_nll": 0.0018041431903839111,
+      "max_abs_update_deltas": {
+        "grad_norm": 1.4957038164138794,
+        "loss": 0.016429901123046875
+      },
+      "nll": 5.318825006484985,
+      "ordered_documents": "d23bdc442cb414a22cc25201106d335241d973108899c865568c1b83e9e6ed08",
+      "peak_gib": 18.375,
+      "rate": 17.00792177239963,
+      "reference": "cpu-b2",
+      "reference_activity": 3287505.0,
+      "reference_batch": 2,
+      "reference_nll": 5.317020863294601,
+      "reference_rate": 10.497374362254815,
+      "relative_activity_change": 0.0026415168950313372,
+      "seed": 2026112002,
+      "selection_tokens": 16384,
+      "speedup": 1.620207223775371,
+      "stage": "short",
+      "tokens": 1802240
+    },
+    {
+      "activity": 3279081.0,
+      "activity_sample_tokens": [
+        256,
+        512
+      ],
+      "batch": 4,
+      "candidate": "npu-b4",
+      "delta_nll": -0.020735129714012146,
+      "max_abs_update_deltas": {},
+      "nll": 5.298089876770973,
+      "ordered_documents": "d23bdc442cb414a22cc25201106d335241d973108899c865568c1b83e9e6ed08",
+      "peak_gib": 37.591796875,
+      "rate": 27.63134908031728,
+      "reference": "npu-b2",
+      "reference_activity": 3296189.0,
+      "reference_batch": 2,
+      "reference_nll": 5.318825006484985,
+      "reference_rate": 17.00792177239963,
+      "relative_activity_change": -0.005190236360839706,
+      "seed": 2026112002,
+      "selection_tokens": 16384,
+      "speedup": 1.6246164258091362,
+      "stage": "short",
+      "tokens": 1802240
+    }
+  ],
+  "sites": {
+    "tide-r3-20261128-1": {
+      "allocation": "c4a30523-cc7d-42c6-9b60-0ef3f4143ccc",
+      "at": 1796021959.0749307,
+      "boards": 8,
+      "chip_reservations": [],
+      "chips": 16,
+      "empty_boards": [],
+      "empty_chips": [],
+      "queued_npu": 0,
+      "running": {
+        "npu": 59
+      }
+    },
+    "tide-r3-20261129-car-2r": {
+      "allocation": "7dea0b69-5b3a-4905-8258-01aa50beedc6",
+      "at": 1796021959.3695767,
+      "boards": 8,
+      "chip_reservations": [],
+      "chips": 16,
+      "empty_boards": [],
+      "empty_chips": [],
+      "queued_npu": 0,
+      "running": {
+        "cpu": 12,
+        "npu": 55
+      }
+    },
+    "tide-r3-20261129-car-3": {
+      "allocation": "7101089e-a940-405a-903e-b5b54d21a151",
+      "at": 1796021959.2005637,
+      "boards": 8,
+      "chip_reservations": [],
+      "chips": 16,
+      "empty_boards": [],
+      "empty_chips": [
+        11
+      ],
+      "queued_npu": 0,
+      "running": {
+        "cpu": 2,
+        "npu": 46
+      }
+    },
+    "tide-r3-20261129-car-4": {
+      "allocation": "894f37bd-7513-4023-877b-299ab6a5ebb2",
+      "at": 1796021958.8022122,
+      "boards": 8,
+      "chip_reservations": [],
+      "chips": 16,
+      "empty_boards": [],
+      "empty_chips": [],
+      "queued_npu": 0,
+      "running": {
+        "cpu": 20,
+        "npu": 21
+      }
+    }
+  },
+  "source_revision": "4c8e4232c4ff7283dd18e3f9a1ef3c10bdbcd226",
+  "stage_a": {
+    "control_tasks_accepted": {
+      "a1": 668,
+      "a2": 96,
+      "a3": 32,
+      "init": 366,
+      "preflight": 244
+    },
+    "errors": {},
+    "final_selected_controls": 0,
+    "gate_blockers": [],
+    "native_cpu": {
+      "247": "running",
+      "248": "running"
+    },
+    "provisional_controls": 122,
+    "provisional_relations": 1020,
+    "provisional_selections": 16,
+    "selected_subjects": 343,
+    "subjects": 344
+  },
+  "stage_b": {
+    "calibration": {
+      "decisions": 0,
+      "endpoints": 68,
+      "training_chips": 22,
+      "training_ranks": 25
+    },
+    "old_completed": 128,
+    "rolling": {
+      "active_prefix_attempts": 0,
+      "active_suffix_attempts": 0,
+      "admitted_models": 343,
+      "completed": 0,
+      "confirmed": 0,
+      "reused_prefixes": 0,
+      "trained_prefixes": 1
+    }
+  }
+}

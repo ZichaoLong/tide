@@ -1,5 +1,6 @@
 # R3 当前待办
 
-1. 推进剩余 4 个主体和 122 个暂定对照的 A1 至 A3。收齐 344 个主体的活动量后冻结 1,032 个最终关系，按任务指纹复用已完成的对照结果，对新增对照补齐原生选方。T+2、6、9、12 小时的自动快照记录逐主体尾项、对照各梯级、排队与实际端点。超过目标时间的尾项接续到验收。[Stage A 与 B 交接](portable-execution.md#贵阳全批分段校准)
-2. 核对两枚开发种子的同父短程配对，优先查看 388、475、低活动、exchange、快模型及其匹配对照。475 的四芯片端点已验收，待同种子原 batch 端点到齐后计算 ΔNLL。代表和有争议的配置继续至累计 2 Mi，记录 NLL、耗时、HBM 和主体与对照排序。[工期表](../.local/modelarts-r3/stage-ab.html) · [首轮故障证据](evidence/pilot-r3-guiyang-calibration-20261130.json)
-3. car-4 的 runq 407 正从正式种子的 963,072-token 检查点跑完前 1 Mi。各模型通过 A 审计后依次开跑，后段配方冻结后接续至 12 Mi。将已到达的同种子原 B 作为基线，逐项比较 selection NLL。全名单封存后运行每个主体及去重对照的 131,072-token confirmation，并核对华东端点归档。[分段派发](../scripts/tide_calibration.py) · [封存与留出](../scripts/tide_calibration_finish.py)
+1. 收齐最后一个主体 timed-k8 的两份原生 A3。四份贵阳作业继续给能解锁下一梯级的原配方对照补位。取得第 344 个主体的活动量后，重新匹配并冻结 1,032 个关系，复用同指纹回执，补齐最终对照。T+2、6、9、12 小时的快照保存在校准目录的 `milestones/`。[Stage A 接续](portable-execution.md#贵阳全批分段校准)
+2. 核对 timed-k8 两枚种子在 2 Mi 时的原生 CPU、NPU batch 2、NPU batch 4，重点看 selection NLL、活动量及其对选方和匹配的影响。服务会采集完整端点并将各份检查点归档到华东。[接续方法](portable-execution.md#timed-k8-的-a3-后段接续) · [工期表](../.local/modelarts-r3/stage-ab.html)
+3. A/B 校准继续比较 388、475、低活动、exchange、快模型及匹配对照。代表模型和双种子分歧较大的配置按计划延长到 2 Mi，比较质量、速度、显存和匹配排序。通过 A 审计的模型可各自开跑正式种子的小 batch 前缀。[配方校准](portable-execution.md#贵阳全批分段校准)
+4. 已完成的正式 1 Mi 前缀等待本模型后段配方冻结，再接续到 12 Mi 并与同种子原 B 比较。全名单封存后，为每个主体和去重对照评估 131,072 个留出 token。[分段派发](../scripts/tide_calibration.py) · [封存与留出](../scripts/tide_calibration_finish.py)
