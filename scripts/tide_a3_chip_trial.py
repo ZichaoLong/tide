@@ -14,6 +14,9 @@ from tide_portable import read, require, sha, write
 
 
 def rq(*argv):
+    if argv[0] == 'submit':
+        from tide_cloud_allocation import local_npu_enabled
+        require(local_npu_enabled(), 'R3 uses Guiyang for NPU training')
     return json.loads(subprocess.check_output(['runq', '--json', *map(str, argv)], timeout=30))
 
 

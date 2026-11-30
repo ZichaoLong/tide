@@ -83,6 +83,8 @@ def devices():
 
 
 def submit():
+    from tide_cloud_allocation import local_npu_enabled
+    require(local_npu_enabled(), 'R3 uses Guiyang for NPU training')
     os.chdir(REPO)
     for seed in SEEDS:
         prepare(seed)
@@ -291,6 +293,9 @@ def progress(folder,jobs):
 
 
 def watch():
+    from tide_cloud_allocation import local_npu_enabled
+    if not local_npu_enabled():
+        return
     from tide_a3_projection import update
     from tide_cpu_affinity import review
     parents=capture()

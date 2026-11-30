@@ -34,6 +34,7 @@ install_observer() {
         "$python" -B -u "$release/scripts/$entry" watch
 }
 install_observer tide-r3-k8-a3-20261130.service tide_a3_handoff_study.py "$area/controller.log"
-if [[ -f $area/local-full/2026112002/job-1.json ]]; then
+if [[ -f $area/local-full/2026112002/job-1.json ]] && \
+    PYTHONPATH="$repo/scripts" TIDE_CLOUD_PROJECT_ROOT="$repo" "$python" -B -c 'from tide_cloud_allocation import local_npu_enabled; raise SystemExit(not local_npu_enabled())'; then
     install_observer tide-r3-k8-local-full-20261130.service tide_a3_local_full.py "$area/local-full/controller.log"
 fi

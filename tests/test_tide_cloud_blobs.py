@@ -132,3 +132,25 @@ def test_allowlist_checks_and_stdin_are_applied_to_regional_readback(monkeypatch
             {"exit_code":0, "job_id":"job-id", "node":0, "stdout":json.dumps({"size":4,"sha256":h})}))
     monkeypatch.setattr(subprocess, "run", run)
     assert submit.verify_object(node,store,"store/" + h,h,4) == {"sha256":h,"size":4}
+
+
+def test_guiyang_checkpoint_can_skip_the_job_copy_only_with_matching_proof(tmp_path, monkeypatch):
+    from tide_cloud_dispatch import object_key, verified_regional_checkpoint
+    h = digest(b"file")
+    key = object_key(h)
+    proof = dict(sha256=h, verified_sha256=h, size=4, key=key, etag="verified-etag")
+    assert verified_regional_checkpoint(proof, h, 4)
+    for field, bad in (("sha256", "other"), ("verified_sha256", ""), ("size", 3), ("key", "other"), ("etag", None)):
+        assert not verified_regional_checkpoint({**proof, field:bad}, h, 4)
+    folder = tmp_path / "regional-objects"
+    folder.mkdir()
+    path = folder / (h + ".json")
+    path.write_text(json.dumps(proof))
+    node = {"prefix":"jobs/a"}
+    store = SimpleNamespace(head=lambda k: {"size":4, "sha256":h})
+    monkeypatch.setattr(blobs, "signed_get", lambda s,k:k)
+    with pytest.raises(ValueError, match="outside the frozen manifest"):
+        submit.grant_inputs(node, store, {h:4}, {}, {}, tmp_path)
+    assert submit.grant_inputs(node, store, {h:4}, {h:4}, {}, tmp_path) == {h:key}
+    path.write_text(json.dumps({**proof, "verified_sha256":""}))
+    assert submit.grant_inputs(node, store, {h:4}, {h:4}, {}, tmp_path) == {h:"jobs/a/inputs/objects/" + h}

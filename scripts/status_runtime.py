@@ -147,7 +147,10 @@ def observe_cloud(root):
                     fork["local_full"]=local
                     result["sources"].append(str(local_file))
                     seeds=local.get("seeds",{}).values()
-                    result["summary"]+=f' · 本机 NPU 双种子已开训 {sum(bool(s.get("tokens")) for s in seeds)}/2，完整验收 {sum(bool(s.get("finished")) for s in seeds)}/2'
+                    if local.get("site_policy") == "local_cpu_only":
+                        result["summary"]+=' · 本机计算使用 CPU，NPU 接续在贵阳'
+                    else:
+                        result["summary"]+=f' · 本机 NPU 双种子已开训 {sum(bool(s.get("tokens")) for s in seeds)}/2，完整验收 {sum(bool(s.get("finished")) for s in seeds)}/2'
     calibration=root/".local/r3-calibration-20261130/status.json"
     if calibration.is_file():
         value,_=json_observation(calibration)

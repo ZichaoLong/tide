@@ -33,6 +33,16 @@ BOARDS = 8
 FLAVORS = {boards: f"modelarts.pool.visual.{2 * boards}xlarge" for boards in (1, 2, 4, 8)}
 
 
+def local_npu_enabled():
+    control = REPO / ".local/modelarts-r3/control"
+    path = control / "local-placement.json"
+    if not path.exists():
+        return False
+    policy = read(path)
+    require(policy["production_sha256"] == sha(control / "payload/production.json"), "different R3 placement policy")
+    return "npu" in policy["local_backends"]
+
+
 def object_key(digest):
     return PREFIX + "/objects/sha256/" + digest
 

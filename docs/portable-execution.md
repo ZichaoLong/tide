@@ -108,9 +108,11 @@ done
 
 原生队列读取独立的 `campaign/campaign/early-control-k8.json`。两个端点到齐后，122 个早期对照之外新增的结构，可以从容量、初始化、A1 接续到 A3。相同请求沿用其训练指纹。原生主体先完成时，直接按正式目录派发。当原生 CPU 两枚结果和正式匹配目录都到齐，`projection/native-comparison.json` 记录全部关系的逐项差异、对照增减以及两枚种子的 NLL 和活动量。[原生派发](../pilotlab/cloud_campaign3.py) · [对照回执调度](../scripts/tide_cloud_controller.py)
 
-本机两枚种子还有一组较晚切换的 2 Mi 分支。每枚从自己的在途原生 CPU 检查点恢复，在下一个完整文档边界切至全局 batch 4，每颗芯片处理 2 个样本。每个种子的两个 rank 恢复同一份模型、Adam 和 RNG，并保留各自的终点检查点。华东归档包含独立的文档重放、两份 runq 完成回执、双 rank 参数一致性、活动量、16,384 个 selection token 的 NLL 及逐份回读的检查点。两个种子都验收后写 `early-control-k8-local.json`。两地暂定目录当中同 ID 的结构只进入一次原生队列，两个目录各自保留与最终原生匹配的逐项差异。原生 CPU 对照和贵阳批次的切换点分别记录。[本机双芯片接续与验收](../scripts/tide_a3_local_full.py)
+本项目在本机使用 CPU，NPU 任务派到贵阳。本机两个较晚切换的独立分支已停止，0/2 到达 2 Mi。它们的原始 CPU 检查点、切换边界和队列回执已封存。此前的单芯片、双芯片短测保留作性能和质量比较。贵阳的暂定匹配与本机原生 CPU 结果继续由 `bash scripts/tide_a3_handoff_service.sh` 从原账本接续。
 
-本机任务在 `.local/r3-k8-handoff-20261130/local-full/`，每枚种子的 `plan.json` 固定训练输入、绝对截止和全局 batch，`job-0.json` 与 `job-1.json` 记录队列号和物理芯片。`status.json` 给出进度及预计终点。`bash scripts/tide_a3_handoff_service.sh` 从现有账本接续贵阳与本机两个观察器。可用 `systemctl --user stop tide-r3-k8-local-full-20261130.service` 单独暂停本机观察，四个 rank 继续由 runq 管理。每份已封存结果在华东私有 OBS 的 `stage-a-handoffs/k8-20261130/local-full/<plan SHA>/`。[本机观察器](../scripts/tide_a3_handoff_service.sh)
+本轮场地配置是 `.local/modelarts-r3/control/local-placement.json`，本机的 R3 分段试验和 A3 NPU 派发入口均读取此配置。华东私有 OBS 的 `control/local-cpu-only-20261130/verified-pause.json` 记录 m475 在 2,228,224 token 的四份检查点及本机 A3 分支的两个切换边界。已完成的核绑定测量继续见本机运行记录。[本机调度与检查点](../scripts/tide_segmented_study.py)
+
+贵阳的原配方对照 A2、A3 可从区域私有 OBS 直接取已核验的父检查点。通过 SSH 给节点提交前按冻结描述符核对 SHA-256 和大小，节点从缓存、挂载或签名的区域对象读取并校验内容。仅通过作业挂载接单的节点仍使用作业目录内的副本。[贵阳原生派发](../scripts/tide_cloud_controller.py) · [节点取件](../scripts/tide_cloud_submit.py)
 
 保留原 CPU 配方时，可在在途进程上试验 NUMA 核绑定。`scripts/tide_cpu_affinity.py report <目录>` 读取实际训练速率，`restore <目录> --jobs ID` 按原 TID 和启动时钟恢复核集合。原始集合在修改前写入 `plan.json`。本轮的 `cpu-placement`、`b-cpu-placement` 和 `b-numa-placement` 分别记录两枚 A3、两个最长原 B，以及五个内存与计算线程原先分处不同 NUMA 节点的原 B。观察器按绑定前后各 16 次更新比较，实测速率提高至少 2% 时保留，其他情况自动恢复。[CPU 放置与逐项复核](../scripts/tide_cpu_affinity.py)
 

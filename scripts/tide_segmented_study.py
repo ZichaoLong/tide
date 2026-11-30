@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 import time
 
-from tide_cloud_allocation import PREFIX, REPO, Store
+from tide_cloud_allocation import PREFIX, REPO, Store, local_npu_enabled
 from tide_portable import read, require, sha, write
 from tide_segmented_archive import archive_endpoint, archive_inputs
 from tide_segmented_worker import segmented_steps
@@ -21,6 +21,8 @@ PREFIX_OBS=PREFIX+'/segmented/20261129'
 
 
 def rq(*args):
+    if args[0] == 'submit':
+        require(local_npu_enabled(), 'R3 uses Guiyang for NPU training')
     r=subprocess.run(['runq','--json',*map(str,args)],capture_output=True,text=True,timeout=45)
     if r.returncode:
         raise RuntimeError((r.stderr or r.stdout)[-550:])
@@ -367,6 +369,8 @@ def tick(area,plan,state):
 
 
 def serve(area):
+    if not local_npu_enabled():
+        return
     plan=read(area/'plan.json')
     east=Store.named('east')
     state=read(area/'dispatch.json') if (area/'dispatch.json').is_file() else dict(plan=sha(area/'plan.json'),submissions={})

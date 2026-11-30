@@ -27,7 +27,8 @@ from tide_cloud_allocation import (BOARDS, FLAVORS, MAFLOW, PREFIX, PROJECT, REP
 from tide_cloud_evidence import handoff_measurements, preparation_budget, snapshot_campaign
 from tide_cloud_dispatch import (CANARIES, descriptor, evaluation_budget_summary, known_objects, object_key,
                                  objects_needed, priority, publish_claim_files, reopen_b_evaluation_blocks,
-                                 reserve_claim, split_evaluation_budget, stage_objects, starting_budget)
+                                 reserve_claim, split_evaluation_budget, stage_objects, starting_budget,
+                                 verified_regional_checkpoint)
 from tide_cloud_results import archive_outputs, canary, ingest
 from tide_portable import read, require, sha, write
 from ma_jobs import status_ref, stop_ref
@@ -848,6 +849,8 @@ class Controller:
     def reconcile_staging_errors(self, rows, nodes):
         # An input can finish staging while its target node has no dispatch window.
         errors = self.state.get("errors", {})
+        delivered = {c["fingerprint"] for c in self.state.get("attempts", {}).values()
+                     if c["status"] in ("accepted", "dispatched")}
         for key in tuple(errors):
             kind, _, location = key.partition(":")
             if kind == "input":
@@ -861,6 +864,9 @@ class Controller:
             if kind != "staging":
                 continue
             name, _, fp = location.partition(":")
+            if fp in delivered and (name, fp) not in self.stage_futures:
+                del errors[key]
+                continue
             if name not in nodes or fp not in rows or (name, fp) in self.stage_futures:
                 continue
             try:
@@ -1023,11 +1029,16 @@ class Controller:
         objs = objects_needed(self.area, d)
         if not self.inputs(objs, available):
             return False
-        if not all((self.area / "staged" / name / h).is_file() for h in objs):
+        staging = {h:entry for h,entry in objs.items() if not (self.area / "staged" / name / h).is_file()}
+        if mode == "ssh" and row.get("full_control_wave") and row["phase"] in ("a2", "a3"):
+            # The authenticated relay can verify this parent directly from private regional OBS.
+            staging = {h:entry for h,entry in staging.items()
+                       if not verified_regional_checkpoint(available.get(h), h, entry[0])}
+        if staging:
             key = name, fp
             if key not in self.stage_futures and len(self.stage_futures) < 8:
                 self.stage_futures[key] = self.stage_pool.submit(
-                    stage_objects, self.area, self.region, node["prefix"], objs, name, available)
+                    stage_objects, self.area, self.region, node["prefix"], staging, name, available)
             return False
         try:
             claim = reserve_claim(self.area, self.east, self.state, row, d, plan, transport=mode)

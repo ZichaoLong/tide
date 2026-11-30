@@ -280,6 +280,12 @@ def objects_needed(area, d):
     return objects
 
 
+def verified_regional_checkpoint(proof, digest, size):
+    return bool(proof and proof.get("sha256") == proof.get("verified_sha256") == digest
+                and proof.get("size") == size and proof.get("key") == object_key(digest)
+                and proof.get("etag"))
+
+
 def stage_objects(area, region, job_prefix, objects, job, verified):
     cache = area / "staged" / job
     cache.mkdir(parents=True, exist_ok=True)

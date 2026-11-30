@@ -420,11 +420,17 @@ def ssh_ready(node):
         return False
 
 
-def grant_inputs(node, region, missing, allowed, grants):
+def grant_inputs(node, region, missing, allowed, grants, area=None):
     for digest, size in missing.items():
         blobs.validate(digest, size)
         relay.require(allowed.get(digest) == size, "node requested input outside the frozen manifest")
         if digest not in grants:
+            if area is not None:
+                from tide_cloud_dispatch import verified_regional_checkpoint
+                proof = relay.optional(Path(area) / "regional-objects" / (digest + ".json"))
+                if verified_regional_checkpoint(proof, digest, size):
+                    grants[digest] = blobs.signed_get(region, proof["key"])
+                    continue
             key = node["prefix"] + "/inputs/objects/" + digest
             metadata = region.head(key)
             if not metadata or metadata["size"] != size or metadata.get("sha256") not in (None, digest):
@@ -516,7 +522,7 @@ def deliver_batch(node, region, ready, results, area, refresh=False):
                     try:
                         d = relay.check_descriptor(base64.b64decode(c["delivery"]["body"], validate=True), c)
                         allowed = blobs.required_objects(Path(area) / "payload", d)
-                        scoped = grant_inputs(node, region, val["missing"], allowed, grants)
+                        scoped = grant_inputs(node, region, val["missing"], allowed, grants, area)
                         waiting.append({**c, "grants":scoped})
                     except (KeyError, ValueError, TypeError, OSError, RuntimeError, http.client.HTTPException) as exc:
                         results[c["attempt"]] = reply("retry", str(exc))
