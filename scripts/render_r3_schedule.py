@@ -463,7 +463,7 @@ def build(area):
     old = read(review["original_inputs"]["r07_selected"]["path"])
     selected.update({mid:old[mid] for mid,v in review["subjects"].items() if v["mode"]=="carry_recipe"})
     catalog = optional(rt/"control-catalog.json")
-    preview = optional(rt/"early-control-fill.json")
+    preview = optional(rt/"early-control-full.json") or optional(rt/"early-control-fill.json")
     if preview and preview["production_sha256"] != state["production_sha256"]:
         raise ValueError("candidate control catalog belongs to another production batch")
     matched = {m["id"] for m in catalog.get("models",[])}

@@ -55,7 +55,7 @@ def restart_route(row, changes, attempts):
         return source, move["job"]
 
 
-def slow_workers(report, claims, excluded):
+def slow_workers(report, claims, excluded, directed=()):
     eligible = []
     for row in report.get("tasks", []):
         key = row.get("attempt")
@@ -64,11 +64,12 @@ def slow_workers(report, claims, excluded):
         if (row["phase"] in ("a1","a2","a3","b","b_repeat") and row["backend"] == "cpu" and row["state"] == "running" and
                 claim.get("status") == "dispatched" and claim["row"]["threads"] == 4 and
                 not claim["row"].get("cpu_thread_policy") and claim["fingerprint"] not in excluded and
-                row["speed_source"] == "live_attempt_wall" and (row["hours"] or 0) > 72 and
+                row["speed_source"] == "live_attempt_wall" and ((row["hours"] or 0) > 72 or
+                claim["fingerprint"] in directed) and
                 window.get("finite") and window.get("checkpoint_steps", 0) > 0 and
                 window.get("cumulative_wall_seconds", 0) >= 120):
             eligible.append(row)
-    return sorted(eligible, key=lambda r: -r["hours"])
+    return sorted(eligible, key=lambda r: (claims[r["attempt"]]["fingerprint"] not in directed, -r["hours"]))
 
 
 def verify_successor(area, east, region, node, claim, move):
@@ -137,7 +138,13 @@ class CloudCpuRollout:
                 ctl.log_error("cpu-threads:"+name, exc)
         excluded = {m["fingerprint"] for m in ctl.state.get("cpu_performance_handoffs", {}).values()}
         excluded.update(c["fingerprint"] for c in (ctl.local_policy or {}).get("attempts", {}).values())
-        candidates = slow_workers(report, claims, excluded)
+        directed = {}
+        directive = ctl.area / "cpu-thread-priorities.json"
+        if directive.is_file():
+            request = read(directive)
+            require(request["production_sha256"] == ctl.state["production_sha256"], "different CPU priority campaign")
+            directed = request["fingerprints"]
+        candidates = slow_workers(report, claims, excluded, directed)
         for name, node in nodes.items():
             if (not node["ready"] or name in self.pending or now < self.after.get(name, 0) or
                     name in ctl.state["drained"] or name in ctl.state.get("expiring_allocations", {})):

@@ -710,6 +710,9 @@ class Controller:
                 retry = {**retry, "early_control_allocations": rows[fp].get("early_control_allocations")}
             rows[fp] = retry
         rows = {fp:r for fp,r in rows.items() if r["phase"] != "b_repeat"}
+        if (self.area / "campaign/campaign/early-control-full.json").is_file():
+            rows = {fp:r for fp,r in rows.items() if not r["phase"].startswith("b") or
+                    r.get("prior_results") or fp in self.state["accepted"]}
         moves = self.area/"relocations/plan.json"
         if moves.exists():
             plan = read(moves)
@@ -1001,7 +1004,9 @@ class Controller:
             usable = [k for k,n in ready.items() if counts[k,backend] - running[k,backend]
                       < queued_window(n, backend, row["threads"], npu_threads[k])]
             backfill = row.get("early_control_allocations")
-            if backfill:
+            if backfill and row.get("full_control_wave"):
+                usable = [k for k in usable if backfill.get(k) == ready[k]["id"]]
+            elif backfill:
                 usable = [k for k in usable if backfill.get(k) == ready[k]["id"] and idle[k]
                           and idle[k][-1] >= row["hbm_mib"]]
             if self.local_policy and backend == 'cpu':
@@ -1016,7 +1021,7 @@ class Controller:
                 chosen = started[0] if started and started[0] in usable else min(usable, key=lambda k:nodes[k]["platform"].get("started") or 0)
             else:
                 chosen = min(usable, key=lambda k:(loads[k,backend], counts[k,backend], k))
-            if backfill:
+            if backfill and not row.get("full_control_wave"):
                 # Reserve the empty chip for this attempt. The native scientific request is unchanged.
                 row = {**row, "hbm_mib": max(row["hbm_mib"], (idle[chosen][-1] // 1024) * 1024)}
             if self.send(row, ready[chosen], available):

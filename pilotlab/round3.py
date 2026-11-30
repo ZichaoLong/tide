@@ -483,15 +483,19 @@ class Campaign:
         for model in models:
             mid, recipe_id = model["id"], choices[model["id"]]
             selected_a3 = [task for task in a3 if task["model_id"] == mid]
-            self.selected[mid] = {"recipe_id": recipe_id, "init_recipe": "default",
+            choice = {"recipe_id": recipe_id, "init_recipe": "default",
                 "diagnostics": [self.evidence(t) for t in diagnostics if t["model_id"] == mid],
                 "selection_a1": [self.evidence(t) for t in kept1 if t["model_id"] == mid and t["recipe_id"] == recipe_id],
                 "selection_a2": [self.evidence(t) for t in kept2 if t["model_id"] == mid],
                 "confirmation": [self.evidence(t) for t in selected_a3],
                 "activity": mean_activity([third[t["id"]] for t in selected_a3], selected_a3)}
-            atomic_json(self.output/"selected.json", self.selected)
+            self.save_selection(mid, choice)
             if self.plan.get("retire_consumed_a_parents"):
                 self.retire_selected_parents(model)
+
+    def save_selection(self, mid, choice):
+        self.selected[mid] = choice
+        atomic_json(self.output/"selected.json", self.selected)
 
     def retire_selected_parents(self, model, *, source_identity=None):
         """Seal independent chain verification before retiring consumed A1/A2."""

@@ -268,3 +268,16 @@ def test_busy_dedicated_chip_can_reserve_a_measurement_without_displacing_worker
     assert cloud.idle_chip_envelope(resources)["hbm_mib"] == 61*1024
     chip["processes"][0]["unit"] = None
     assert cloud.idle_chip_envelope(resources) is None
+
+
+def test_provisional_selection_does_not_admit_a_formal_control(tmp_path):
+    campaign = object.__new__(cloud.CloudCampaign)
+    campaign.output, campaign.selected = tmp_path, {}
+    campaign.provisional_model = "candidate"
+    choice = {"recipe_id": "r2"}
+    campaign.save_selection("candidate", choice)
+    assert read(tmp_path / "provisional-selections/candidate.json") == choice
+    assert not campaign.selected and not (tmp_path / "selected.json").exists()
+    campaign.provisional_model = None
+    campaign.save_selection("candidate", choice)
+    assert read(tmp_path / "selected.json") == {"candidate": choice}

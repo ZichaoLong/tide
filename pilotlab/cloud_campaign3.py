@@ -293,9 +293,17 @@ class CloudCampaign(Campaign):
                                  **terms(task, self.resources, [measure] if measure else [], self.inherited_hbm)}
         return None
 
-    def run_flow(self, model, *, profile_only=False, early_allocations=None):
+    def save_selection(self, mid, choice):
+        if getattr(self, "provisional_model", None) == mid:
+            freeze_json(self.output / "provisional-selections" / (mid + ".json"), choice)
+        else:
+            super().save_selection(mid, choice)
+
+    def run_flow(self, model, *, profile_only=False, early_allocations=None, through="a1"):
         mid = model["id"]
         if mid in self.selected:
+            return
+        if early_allocations and (self.output / "provisional-selections" / (mid + ".json")).is_file():
             return
         review = self.review["subjects"].get(mid, {})
         active_plan = self.plan
@@ -305,10 +313,11 @@ class CloudCampaign(Campaign):
             [model], per_model_decisions=True, overlap_initialization=bool(review.get("historical_init_qualified")),
             a2_recipe_count=min(2, len(review.get("recipes", range(6)))))
         answers = None
+        self.provisional_model = mid if early_allocations else None
         try:
             while True:
                 wave = flow.send(answers)
-                if early_allocations and any(req["stage"] not in
+                if early_allocations and through == "a1" and any(req["stage"] not in
                         ("capacity-small", "capacity-cpu", "capacity-large", "init", "a1") for req in wave):
                     return
                 answers = {}
@@ -320,6 +329,8 @@ class CloudCampaign(Campaign):
                             waiting = True
                             if early_allocations:
                                 self.pending[task["id"]]["early_control_allocations"] = early_allocations
+                                if through == "a3":
+                                    self.pending[task["id"]]["full_control_wave"] = True
                         else:
                             answers[task["id"]] = result
                 if waiting:
@@ -330,6 +341,7 @@ class CloudCampaign(Campaign):
             self.blocked.append(f"{mid}: {exc}")
         finally:
             flow.close()
+            self.provisional_model = None
             self.plan = active_plan
 
     def run_all(self, tasks):
@@ -533,12 +545,12 @@ class CloudCampaign(Campaign):
             self.run_flow(model)
         phase = "stage-a-subjects"
         subjects_ready = all(m["id"] in self.selected for m in self.subjects)
-        early = read(self.output / "early-control-fill.json", {})
+        early = read(self.output / "early-control-full.json", {}) or read(self.output / "early-control-fill.json", {})
         if early and not subjects_ready:
             admitted = set(early["admitted"])
             for model in early["models"]:
                 if model["id"] in admitted:
-                    self.run_flow(model, early_allocations=early["allocations"])
+                    self.run_flow(model, early_allocations=early["allocations"], through=early["through"])
         if subjects_ready:
             try:
                 controls = self.controls()
@@ -569,6 +581,8 @@ class CloudCampaign(Campaign):
                 self.blocked.extend(str(v) for v in report["blocking_reasons"])
                 return self.response("stage-a-gate")
             freeze_json(report_path, report)
+        if early.get("through") == "a3":
+            return self.response("stage-b-segmented")
         if len(first) < len(self.models):
             return self.response("stage-b-formal")
         seal = freeze_json(self.output / "confirmation-list.json", {"repeat_status": "cancelled",

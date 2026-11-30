@@ -124,6 +124,9 @@ def test_checkpoint_retry_waits_for_native_receipt_and_uses_the_original_allocat
     c["status"]="dispatched"
     assert slow_workers({"tasks":[running]},{"parent":c},{"f"})==[]
     assert slow_workers({"tasks":[running]},{"parent":c},set())==[running]
+    tail={**running,"hours":24}
+    assert slow_workers({"tasks":[tail]},{"parent":c},set())==[]
+    assert slow_workers({"tasks":[tail]},{"parent":c},set(),["f"])==[tail]
     c["row"]["cpu_thread_policy"]="policy"
     assert slow_workers({"tasks":[running]},{"parent":c},set())==[]
 

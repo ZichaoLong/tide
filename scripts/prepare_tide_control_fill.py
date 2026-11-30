@@ -8,13 +8,13 @@ import time
 from tide_portable import read, require, sha
 
 
-def prepare(area, destinations, limit):
+def prepare(area, destinations, limit, through="a1"):
     from pilotlab.catalog3 import match_control_catalog
     from pilotlab.cloud_campaign3 import CloudCampaign
     from pilotlab.scheduler3 import freeze_json
 
     root = area / "campaign/campaign"
-    path = root / "early-control-fill.json"
+    path = root / ("early-control-full.json" if through == "a3" else "early-control-fill.json")
     if path.exists():
         return read(path)
     state = read(area / "state.json")
@@ -32,13 +32,14 @@ def prepare(area, destinations, limit):
         allocations[name] = node["id"]
     counts = Counter(m["control_id"] for m in catalog["matches"])
     ordered = sorted(catalog["controls"], key=lambda m: (-counts[m["id"]], m["id"]))
+    limit = len(ordered) if limit is None else limit
     require(0 < limit <= len(ordered) and allocations, "invalid backfill width or destinations")
     record = dict(schema="tide-r3-early-controls/v1", at=time.time(),
                   production_sha256=state["production_sha256"], allocations=allocations,
                   subjects=[m["id"] for m in subjects], models=catalog["controls"],
                   input_sha256=catalog["input_sha256"], catalog_sha256=catalog["resolved_catalog_sha256"],
                   matches=[{k:m[k] for k in ("subject_id","kind","control_id")} for m in catalog["matches"]],
-                  admitted=[m["id"] for m in ordered[:limit]], through="a1")
+                  admitted=[m["id"] for m in ordered[:limit]], through=through)
     freeze_json(path, record)
     return record
 
@@ -47,7 +48,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--control", type=Path, required=True)
     parser.add_argument("--allocation", action="append", required=True)
-    parser.add_argument("--models", type=int, required=True)
+    parser.add_argument("--models", type=int)
+    parser.add_argument("--through", choices=("a1", "a3"), default="a1")
     args = parser.parse_args()
     area = args.control.resolve()
     spec = read(area / "payload/production.json")
@@ -60,5 +62,5 @@ if __name__ == "__main__":
             require(sha(config) == spec["files"][str(config.relative_to(area / "payload"))], "different foundation")
             sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(base)]
             break
-    report = prepare(area, args.allocation, args.models)
+    report = prepare(area, args.allocation, args.models, args.through)
     print(f'{len(report["subjects"])} subjects, {len(report["models"])} candidate controls, {len(report["admitted"])} backfilled')
