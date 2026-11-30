@@ -225,6 +225,11 @@ def key_for(h,case,until,generation):
     return f'sc30-{h[:16]}-{case}-t{until}-g{generation}'
 
 
+def short_formal_resume(case, request):
+    return (case=='s2-prefix' and request.get('parent') is not None and
+            0 < MI-request['start'] <= SCREEN-MI)
+
+
 def own_progress(claim,progress):
     first=(claim.get('queue') or [{}])[0]
     return (bool(progress) and first.get('id') is not None and str(first['id'])==str(progress.get('job'))
@@ -303,7 +308,9 @@ class Coordinator:
             jobs.append((order,case,until))
         base_order=trial_order(mid,row)
         if row['formal']:
-            add('s2-prefix',MI,35+base_order if representative else 145+base_order)
+            order=35+base_order if representative else 145+base_order
+            if short_formal_resume('s2-prefix',formal['cases'].get('s2-prefix',{})):order=-180
+            add('s2-prefix',MI,order)
             if row['binding'] in decisions:
                 d=decisions[row['binding']]
                 add(f"s2-g{d['batch']}r{d['ranks']}",FORMAL,-250)
@@ -455,7 +462,8 @@ class Coordinator:
             paired_fill=(mid in priority_models and world==1 and native and c['kind'] in ('development','prefix')
                          and limit in (SCREEN,MI) and 0<native['wall_seconds']<=1800
                          and sum(bool(o.get('paired_fill')) for o in active)<2)
-            if used+world>width and not (replacing or paired_fill) and (mid not in priority_models or a_chips>=cfg['stage_a_soft_width']
+            warm_fill=short_formal_resume(case,c) and not any(o['case']=='s2-prefix' for o in active)
+            if used+world>width and not (replacing or paired_fill or warm_fill) and (mid not in priority_models or a_chips>=cfg['stage_a_soft_width']
                                      or sum(x['model']==mid for x in active)>=(2 if mid in (M388,M475) else 1)):continue
             if (h,case,limit) in exhausted or any(x.get('terminal') in (None,'completed') for x in previous):continue
             if any(x['binding']==h and x['case']==case and not x.get('terminal') for x in active):continue
@@ -485,6 +493,7 @@ class Coordinator:
                 claim['coordination']=self.coordination
             claim['standby']=standby
             if paired_fill:claim['paired_fill']=True
+            if warm_fill:claim['short_formal_resume']=True
             claims[key]=claim;active.append(claim);busy[n].update(boards);waiting_nodes.add(n);used+=world;placed+=1;self.save();self.send(self.nodes[n],claim)
         from tide_calibration_finish import advance as advance_products
         advance_products(self,rows,st)

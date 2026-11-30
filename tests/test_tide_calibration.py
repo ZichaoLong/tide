@@ -74,6 +74,18 @@ def test_exhausted_candidate_uses_the_audited_recipe_and_records_the_reason(tmp_
     assert {case for _,case,_ in jobs}=={'s2-prefix'}
 
 
+def test_audited_near_complete_formal_prefix_can_run_before_the_suffix_is_chosen(tmp_path):
+    c=Coordinator.__new__(Coordinator);c.area=tmp_path
+    spec=recipe();spec['cases']['s2-prefix']={'parent':{'sha256':'formal-parent'},'start':MI-85504}
+    c.spec=lambda _:spec
+    row=dict(binding='h',formal=True,family='tide',legacy_hours=52)
+    jobs=c.frontier('m',row,{},{})
+    assert min(jobs)[1:]==('s2-prefix',MI)
+    assert not any(name.startswith('s2-g') for _,name,_ in jobs)
+    spec['cases']['s2-prefix']['start']=MI//4
+    assert not min(c.frontier('m',row,{},{}))[1].startswith('s2-')
+
+
 def test_ranking_vote_requires_both_seeds_and_the_same_two_configurations():
     r=dict(subject='m',control='c',tokens=FOLLOW,subject_batch=16,subject_ranks=2,control_batch=32,control_ranks=1,
            original_gap=-.2,switched_gap=.05,reversal=True,seed=SEEDS[0])
