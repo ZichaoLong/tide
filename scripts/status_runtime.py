@@ -140,6 +140,14 @@ def observe_cloud(root):
                 result["summary"]+=f' · 暂定匹配 {match["relationships"]} 项，提前准入 {len(match["released_early"])} 个新对照'
                 if match["state"]=="reconciled":
                     result["summary"]+=f'，原生复核调整 {match["changed"]} 项关系'
+            local_file=handoff.parent/"local-full/status.json"
+            if local_file.is_file():
+                local,_=json_observation(local_file)
+                if local:
+                    fork["local_full"]=local
+                    result["sources"].append(str(local_file))
+                    seeds=local.get("seeds",{}).values()
+                    result["summary"]+=f' · 本机 NPU 双种子已开训 {sum(bool(s.get("tokens")) for s in seeds)}/2，完整验收 {sum(bool(s.get("finished")) for s in seeds)}/2'
     calibration=root/".local/r3-calibration-20261130/status.json"
     if calibration.is_file():
         value,_=json_observation(calibration)

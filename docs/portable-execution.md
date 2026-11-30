@@ -108,6 +108,12 @@ done
 
 原生队列读取独立的 `campaign/campaign/early-control-k8.json`。两个端点到齐后，122 个早期对照之外新增的结构，可以从容量、初始化、A1 接续到 A3。相同请求沿用其训练指纹。原生主体先完成时，直接按正式目录派发。当原生 CPU 两枚结果和正式匹配目录都到齐，`projection/native-comparison.json` 记录全部关系的逐项差异、对照增减以及两枚种子的 NLL 和活动量。[原生派发](../pilotlab/cloud_campaign3.py) · [对照回执调度](../scripts/tide_cloud_controller.py)
 
+本机两枚种子还有一组较晚切换的 2 Mi 分支。每枚从自己的在途原生 CPU 检查点恢复，在下一个完整文档边界切至全局 batch 4，每颗芯片处理 2 个样本。每个种子的两个 rank 恢复同一份模型、Adam 和 RNG，并保留各自的终点检查点。华东归档包含独立的文档重放、两份 runq 完成回执、双 rank 参数一致性、活动量、16,384 个 selection token 的 NLL 及逐份回读的检查点。两个种子都验收后写 `early-control-k8-local.json`。两地暂定目录当中同 ID 的结构只进入一次原生队列，两个目录各自保留与最终原生匹配的逐项差异。原生 CPU 对照和贵阳批次的切换点分别记录。[本机双芯片接续与验收](../scripts/tide_a3_local_full.py)
+
+本机任务在 `.local/r3-k8-handoff-20261130/local-full/`，每枚种子的 `plan.json` 固定训练输入、绝对截止和全局 batch，`job-0.json` 与 `job-1.json` 记录队列号和物理芯片。`status.json` 给出进度及预计终点。`bash scripts/tide_a3_handoff_service.sh` 从现有账本接续贵阳与本机两个观察器。可用 `systemctl --user stop tide-r3-k8-local-full-20261130.service` 单独暂停本机观察，四个 rank 继续由 runq 管理。每份已封存结果在华东私有 OBS 的 `stage-a-handoffs/k8-20261130/local-full/<plan SHA>/`。[本机观察器](../scripts/tide_a3_handoff_service.sh)
+
+保留原 CPU 配方时，可在在途进程上试验 NUMA 核绑定。`scripts/tide_cpu_affinity.py report <目录>` 读取实际训练速率，`restore <目录> --jobs ID` 按原 TID 和启动时钟恢复核集合。原始集合在修改前写入 `plan.json`。本轮的 `cpu-placement`、`b-cpu-placement` 和 `b-numa-placement` 分别记录两枚 A3、两个最长原 B，以及五个内存与计算线程原先分处不同 NUMA 节点的原 B。观察器按绑定前后各 16 次更新比较，实测速率提高至少 2% 时保留，其他情况自动恢复。[CPU 放置与逐项复核](../scripts/tide_cpu_affinity.py)
+
 本机独立测速使用种子 2026112001 的同一 CPU 检查点和本机 PyTorch 2.12 栈。单芯片在同一份 runq 预约内顺序测 batch 2、4、8。双芯片试验在两个空位获配后测全局 batch 8、每芯片 4。各配置重放到共同文档边界 1,826,816，再训练 8,192 token，评估相同的 16,384 个 selection token。训练计时包括同步和最后一步的采样，报告还保存分配器峰值和设备进程抽样。用 `python scripts/tide_a3_chip_trial.py report .local/r3-k8-handoff-20261130` 查看。试验的冻结计划、队列号、进程观测和每种 batch 的回执分别在 `same-chip/`、`two-chip/`，归档索引为 `chip-archive.json`。[试验入口](../scripts/tide_a3_chip_trial.py)
 
 工期表「概览」按作业显示整板与芯片空闲数，「分段校准与新 B」显示 k8 各分支的阶段、速度、显存、NLL 和活动量。运行 `python scripts/status.py --json` 查看 `runtime.stage_a_k8_handoff`，最近的派发或归档问题见 `.local/r3-k8-handoff-20261130/controller.json`。在本机用 `systemctl --user stop tide-r3-k8-a3-20261130.service` 暂停这个观察器和后续派发，已开工的 runq 任务继续至各自端点。用 `bash scripts/tide_a3_handoff_service.sh` 从同一账本接续。[交互工期表](../.local/modelarts-r3/stage-ab.html)

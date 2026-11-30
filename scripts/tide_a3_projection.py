@@ -68,7 +68,7 @@ def agreement(projected, actual):
                 projected_only=sorted(set(before.values())-set(after.values())))
 
 
-def project(root, control, parents, endpoints):
+def project(root, control, parents, endpoints, filename='early-control-k8.json'):
     from prepare_tide_control_fill import bind_catalog_runtime
     bind_catalog_runtime(control)
     from pilotlab.catalog3 import project_control_catalog
@@ -104,27 +104,36 @@ def project(root, control, parents, endpoints):
                 matcher_sha256=catalog['catalog_source_sha256'],input_sha256=catalog['input_sha256'],
                 projected_subject=mid,models=added,matches=relationships(catalog['matches']),
                 endpoints=points,native_first=mid in native)
-    return freeze_json(area/'early-control-k8.json',record)
+    return freeze_json(area/filename,record)
 
 
-def update(root,control,parents,queues,native_final):
+def update(root,control,parents,queues,native_final,*,local=False):
     from tide_a3_handoff_study import ARTIFACTS, Store
     campaign=control/'campaign/campaign'
-    source=campaign/'early-control-k8.json'
+    filename='early-control-k8-local.json' if local else 'early-control-k8.json'
+    source=campaign/filename
     final_file=campaign/'control-catalog.json'
     if not source.exists():
-        observed=[endpoint(root/seed,z,queues) for seed,z in parents['seeds'].items()]
+        if local:
+            from tide_a3_local_full import sealed_endpoint
+            observed=[sealed_endpoint(root/seed,z) for seed,z in parents['seeds'].items()]
+        else:
+            observed=[endpoint(root/seed,z,queues) for seed,z in parents['seeds'].items()]
         points=[p for p in observed if p]
         if len(points)!=len(observed):
             return dict(state='waiting_for_batch4',verified_seeds=[r['seed'] for r in points],
                         native_catalog=final_file.is_file())
-        project(root,control,parents,points)
+        project(root,control,parents,points,filename)
     draft=read(source)
     ids=sorted({r['control_id'] for r in draft['matches']})
     status=dict(state='waiting_for_native_catalog',verified_seeds=[p['seed'] for p in draft['endpoints']],
                 relationships=len(draft['matches']),controls=len(ids),new_controls=[m['id'] for m in draft['models']],
                 released_early=[] if draft['native_first'] else [m['id'] for m in draft['models']],
                 native_first=draft['native_first'],projection_sha256=sha(source))
+    other=campaign/('early-control-k8.json' if local else 'early-control-k8-local.json')
+    if other.exists():
+        status['shared_new_controls']=sorted(set(status['new_controls']) &
+                                             {m['id'] for m in read(other)['models']})
     observed={}
     if status['released_early']:
         for claim in read(control/'state.json')['attempts'].values():
@@ -162,7 +171,8 @@ def update(root,control,parents,queues,native_final):
     for path in archive:
         h=sha(path)
         if archived.get(path.name)!=h:
-            Store.named('east').put_file(f'{ARTIFACTS}/projection/{h}/{path.name}',path,sha256=h)
+            prefix=ARTIFACTS+'/local-full' if local else ARTIFACTS
+            Store.named('east').put_file(f'{prefix}/projection/{h}/{path.name}',path,sha256=h)
             archived[path.name]=h
             write(done,archived)
     return status

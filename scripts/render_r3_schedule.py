@@ -527,6 +527,7 @@ def build(area):
     return dict(at=time.time(), observation=status["observed_unix"], forecastAt=schedule["at"],
         owner=state["production_sha256"], models=groups, rows=[*original_rows,*studies,*calibrated],
         calibration=calibration, stageAHandoff=optional(area.parents[1]/"r3-k8-handoff-20261130/status.json"),
+        localA3=optional(area.parents[1]/"r3-k8-handoff-20261130/local-full/status.json"),
         sites=sites, localStudy=sum(c=="running" for c in seg.get("cases",{}).values()),
         matched=bool(catalog), projectedK8=bool(supplement), previewAt=preview.get("at"), previewSubjects=len(preview.get("subjects",[])),
         relations=(catalog or preview).get("matches",[]), stages=STAGES, timetable=schedule["summary"],

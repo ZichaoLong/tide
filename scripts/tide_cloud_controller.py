@@ -787,7 +787,9 @@ class Controller:
             if exc.name != "pilotlab.cloud_campaign3":
                 raise
             advance = None
-        version = (len(self.state["accepted"]), (self.area/"campaign/campaign/early-control-k8.json").is_file(),
+        catalog = self.area/"campaign/campaign"
+        version = (len(self.state["accepted"]), (catalog/"early-control-k8.json").is_file(),
+                   (catalog/"early-control-k8-local.json").is_file(),
                    tuple((k,n["ready"],n["terminal"]) for k,n in nodes.items()),
                    int(time.time()//300))
         if advance and self.dag_version != version:

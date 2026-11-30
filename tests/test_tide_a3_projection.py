@@ -79,6 +79,10 @@ def test_native_dispatch_adds_only_new_controls_and_reconciles_per_relationship(
     assert CloudCampaign.stages(owner,{})=='stage-a-subjects'
     assert calls==[('m',{}),('old',{'early_allocations':early['allocations'],'through':'a3'}),
                   ('new',{'early_allocations':early['allocations'],'through':'a3'})]
+    write(tmp_path/'early-control-k8-local.json',spec)
+    calls.clear()
+    assert CloudCampaign.stages(owner,{})=='stage-a-subjects'
+    assert [mid for mid,_ in calls]==['m','old','new']
     assert read(path)==early and not (tmp_path/'selected.json').exists()
     assert projected_extra(early,{**spec,'native_first':True},sha(path),['m'])==[]
     same=[{**r,'control_id':'old'} for r in matches]
@@ -126,3 +130,72 @@ def test_native_catalog_reconciliation_survives_restart_and_keeps_both_catalogs(
     assert rec['state']=='reconciled' and rec['changed']==1 and rec['native_added']==['final']
     assert update(root,control,parents,{},native)==rec and len(calls)==4
     assert read(path)==projected and read(area/'control-catalog.json')==frozen
+
+
+def test_local_pair_seals_both_ranks_and_binds_the_replayed_documents(tmp_path,monkeypatch):
+    import hashlib
+    import tide_a3_local_full as local
+    from tide_cloud_allocation import object_key
+    target=local.TARGET
+    start=target-1024
+    task=tmp_path/'task.json'
+    write(task,dict(id='t',seed=9,sequence_length=128,stream_chunks=1,batch_size=2,target_tokens=target))
+    src=dict(native_id='t',seed=9,fingerprint=sha(task),attempt='native',local_runq=247,
+             parent={'sha256':'parent'},task=str(task))
+    monkeypatch.setattr(local,'capture',lambda:{'seeds':{'9':src}})
+    case=dict(task='t',ranks=2,batch=4,start=start,target=target,parent=src['parent'],kind='full',milestone_eval_tokens=16384)
+    write(tmp_path/'plan.json',dict(cases={'c':case},tasks={'t':sha(task)}))
+    binding=sha(tmp_path/'plan.json')
+    docs={'coverage':'ordered-documents','stream_rng':'stream'}
+    write(tmp_path/'expected-documents.json',dict(parent='parent',endpoints={str(target):docs}))
+    out=tmp_path/'out/c'
+    check=out/'checkpoints'
+    check.mkdir(parents=True)
+    (check/'small-batch-boundary.pt').write_bytes(b'common Adam state')
+    write(out/'small-batch-boundary.json',{'sha256':sha(check/'small-batch-boundary.pt')})
+    jobs=[]
+    parts=[]
+    for i in range(2):
+        key=f'k8-local-full-{binding[:20]}-r{i}'
+        write(tmp_path/f'job-{i}.json',dict(id=i+1,key=key,card=i+4,plan=binding))
+        jobs.append(dict(id=i+1,job_key=key,physical_card=i+4,started=1.,finished=2.,state='completed',rc=0))
+        write(out/f'boundary-r{i}.json',dict(tokens=start,model='m',optimizer='adam',rng='data'))
+        common=dict(plan=binding,case='c',parent='parent',world=2,rank=i,batch=4,seed=9,physical_device=str(i+4),
+                    job=str(i+1),prefix_tokens=start,tokens=target,steps=local.segmented_steps(read(task),case,target))
+        write(out/f'done-{i}.json',common)
+        write(out/f'training-{i}.json',{**common,**docs,'activity':dict(
+            measured_external_tokens=256,mean_active_backbone_parameters=60+i*2,backbone_total_parameters=100)})
+        f=check/f'g1-t{target}-r{i}.pt'
+        f.write_bytes(bytes([10+i]))
+        parts.append(dict(path=str(f),sha256=sha(f),tokens=target,coverage=docs['coverage'],parameters='consensus'))
+    write(out/'resume.json',dict(plan=binding,case='c',tokens=target,ranks=parts,coverage=docs['coverage']))
+    ev=dict(status='completed',tokens=16384,split='selection',nll=4.8)
+    write(out/f'selection-{target}.json',dict(plan=binding,job='1',seed=9,tokens=target,selection=ev,**docs))
+    class Archive:
+        def __init__(self):
+            self.objects={}
+            self.verified=set()
+        def head(self,key):
+            return None
+        def put_bytes(self,key,data):
+            self.objects[key]=data
+        def put_file(self,key,path,sha256):
+            assert sha(path)==sha256
+            self.put_bytes(key,path.read_bytes())
+        def stream(self,key,expected):
+            data=self.objects[key]
+            assert hashlib.sha256(data).hexdigest()==expected
+            self.verified.add(key)
+            return {'size':len(data)}
+    store=Archive()
+    assert local.sealed_endpoint(tmp_path,src) is None
+    with pytest.raises(ValueError,match='runq completion'):
+        local.seal(tmp_path,src,[jobs[0],{**jobs[1],'rc':1}],store)
+    local.seal(tmp_path,src,jobs,store)
+    result=local.sealed_endpoint(tmp_path,src)
+    assert result['activity']['mean_active_backbone_parameters']==61
+    assert result['activity']['measured_external_tokens']==512
+    assert all(object_key(p['sha256']) in store.verified for p in parts)
+    write(tmp_path/'endpoint.json',{**result,'nll':0})
+    with pytest.raises(ValueError,match='unbound'):
+        local.sealed_endpoint(tmp_path,src)

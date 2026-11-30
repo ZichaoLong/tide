@@ -585,11 +585,16 @@ class CloudCampaign(Campaign):
             for model in early["models"]:
                 if model["id"] in admitted:
                     self.run_flow(model, early_allocations=early["allocations"], through=early["through"])
-            extra=read(self.output/"early-control-k8.json")
-            if extra:
-                for model in projected_extra(early,extra,sha256(self.output/"early-control-full.json"),
-                                             [m["id"] for m in self.subjects]):
-                    self.run_flow(model,early_allocations=early["allocations"],through="a3")
+            additions={}
+            for name in ("early-control-k8.json","early-control-k8-local.json"):
+                extra=read(self.output/name)
+                if extra:
+                    for model in projected_extra(early,extra,sha256(self.output/"early-control-full.json"),
+                                                 [m["id"] for m in self.subjects]):
+                        ident=model["id"]
+                        require(additions.setdefault(ident,model)==model,"different projected structures share an ID")
+            for model in additions.values():
+                self.run_flow(model,early_allocations=early["allocations"],through="a3")
         if subjects_ready:
             try:
                 controls = self.controls()

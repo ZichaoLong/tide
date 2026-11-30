@@ -238,6 +238,16 @@ function handoffPanel(){
  const comparisons=(h.pairs||[]).map(p=>[esc(p.seed),esc(p.reference)+' → '+esc(p.candidate),exact(p.tokens),
   p.delta_nll.toFixed(5),(100*p.relative_activity_change).toFixed(2)+'%',p.activity_sample_tokens?.join(' / ')??'—']);
  const m=h.control_projection, ch=h.chip_comparison;
+ const local=D.localA3;
+ const localRows=Object.entries(local?.seeds||{}).map(([seed,s])=>[esc(seed),s.jobs.map(j=>j.physical_card??'—').join(' / '),
+  s.jobs.map(j=>'#'+j.id+' '+esc(S[j.state]||j.state)).join(' / '),exact(s.tokens??s.start)+' / '+exact(s.target),
+  s.rate==null?'—':number(s.rate),s.nll?.toFixed(5)??'—',when(s.finished||s.estimated)]);
+ const lm=local?.control_projection;
+ const localMatch=lm?.relationships?'暂定关系 '+lm.relationships+' 项，新增候选对照 '+lm.new_controls.length+' 个。':
+  '本机两个完整端点已核验 '+(lm?.verified_seeds||[]).length+'/2。';
+ const cpuRows=Object.entries(local?.cpu_placement||{}).flatMap(([group,results])=>
+  Object.values(results).filter(r=>r?.before&&r.after).map(r=>[group==='cpu-placement'?'原生 A3':'原 B',
+   '#'+r.id,number(r.before.rate),number(r.after.rate),((r.speedup-1)*100).toFixed(1)+'%',r.decision==='kept'?'保留绑定':'已恢复']));
  let matching='';
  if(m?.state==='waiting_for_batch4')matching='两枚 batch 4 的完整 2 Mi 回执已核验 '+m.verified_seeds.length+'/2。';
  if(m?.relationships)matching='暂定匹配有 '+m.relationships+' 项关系、'+m.controls+' 个对照，新增 '+m.new_controls.length+' 个，其中 '+m.released_early.length+' 个准入提前派发，'+Object.keys(m.observed_early_attempts||{}).length+' 个已有原生队列记录。'+
@@ -254,6 +264,11 @@ function handoffPanel(){
   (comparisons.length?table(['种子','参考 → 候选','累计 token','ΔNLL','末次更新活跃骨干参数均值变化','活动量样本 token'],comparisons):'')+
   (estimates.length?table(['种子','配置','派发时估时','当时 CPU 剩余含评估','当时 NPU 剩余含启动、存盘与评估','当时预计节省','2 Mi 接续'],estimates):'')+
   (matching?'<p>'+matching+'</p>':'')+
+  (localRows.length?'<h3>本机双芯片 A3 后段</h3><p>每枚种子从较新的原生 CPU 检查点接续。全局 batch 4，每芯片 2，在 2 Mi 评估 16,384 个 selection token。'+localMatch+'</p>'+
+   table(['种子','本机设备','runq','累计 / 目标 token','训练 token/s','selection NLL','预计或实际评估完毕'],localRows):'')+
+  (cpuRows.length?'<h3>本机 CPU 核绑定</h3><p>同一在途进程绑定前后各取 16 次连续更新。实测速率提高至少 2% 时保留绑定。</p>'+
+   table(['阶段','runq','绑定前 token/s','绑定后 token/s','变化','处理'],cpuRows):'')+
+  (local?.error?'<p>'+esc(local.error)+'</p>':'')+
   (chipRows.length?'<h3>本机后段 batch 测速</h3><p>种子 '+ch.seed+'，从 '+exact(ch.boundary)+' 到 '+exact(ch.target)+' 个训练 token，评估 '+exact(ch.selection_tokens)+' 个 selection token。训练计时含同步，双芯片取两路中较慢一路。</p>'+
    table(['全局 batch','芯片数','本机设备','状态','训练 token/s','selection NLL','各芯片已保留 HBM 峰值或 OOM 读数 (GiB)','有其他进程的采样 / 总采样'],chipRows):'')+'</div>';
 }
