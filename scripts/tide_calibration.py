@@ -167,9 +167,14 @@ def prepare(area,control):
     return index
 
 
-def board_room(node, taken, hbm, world, ram):
+def board_room(node, taken, hbm, world, ram, *, standby=False):
     queue=node['queue'];host=queue.get('host_admission') or {}
-    if time.time()-queue['at']>210 or host.get('free_threads',0)<4*world or host.get('free_ram_mib',0)<ram*world:return []
+    threads=host.get('free_threads',0);memory=host.get('free_ram_mib',0)
+    if standby:
+        # One next-in-line group may request a position behind other queued work. Runq still admits every rank.
+        threads=host.get('running_free_threads',threads);memory=host.get('running_free_ram_mib',memory)
+        if world==1 and host.get('limits',{}).get('threads',0)>=4:threads=max(4,threads)
+    if time.time()-queue['at']>210 or threads<4*world or memory<ram*world:return []
     options=[]
     for w in queue['workers']:
         if w['state']!='serving' or w.get('sample_error'):continue
@@ -195,6 +200,13 @@ def trial_order(mid, row):
 
 def key_for(h,case,until,generation):
     return f'sc30-{h[:16]}-{case}-t{until}-g{generation}'
+
+
+def own_progress(claim,progress):
+    first=(claim.get('queue') or [{}])[0]
+    return (bool(progress) and first.get('id') is not None and str(first['id'])==str(progress.get('job'))
+            and progress.get('allocation')==claim['job'] and progress.get('case')==claim['case']
+            and progress.get('at',0)>=claim['at'])
 
 
 class Coordinator:
@@ -334,6 +346,9 @@ class Coordinator:
             for x in own:
                 keys=[x['key']+'-r'+str(i) for i in range(len(x['boards']))]
                 active_rows=[qstates[n].get(k,{}) for k in keys];x['queue']=[{k:r[k] for k in ('state','id','generation','started','finished','chip','reason') if k in r} for r in active_rows]
+                if x.get('progress') and (x['progress'].get('at',0)<x['at'] or x['progress'].get('allocation')!=n or
+                                          (active_rows[0].get('id') is not None and not own_progress(x,x['progress']))):
+                    x.pop('progress',None)
                 states=[r.get('state') for r in active_rows]
                 if not all(q=='running' for q in states):busy[n].update(x['boards'])
                 if all(r.get('state')=='cancelled' and r.get('reason')=='segmented relocation before start' and not r.get('started') for r in active_rows):
@@ -398,7 +413,14 @@ class Coordinator:
             if used+world>ceiling:continue
             previous=[x for x in claims.values() if (x['binding'],x['case'],x['until'])==(h,case,limit)]
             sync_retry=world>1 and any(x.get('terminal')=='attempt_failed' and not x.get('coordination') for x in previous)
-            if used+world>width and not sync_retry and (mid not in priority_models or a_chips>=cfg['stage_a_soft_width']
+            replacing=sync_retry or any(x.get('terminal')=='moved_before_start' for x in previous)
+            native_name=case.split('-')[0]+f"-g{spec['original_batch']}r1@{SCREEN}"
+            native=ends.get(h,{}).get(native_name)
+            if case=='s1-prefix':native=ends.get(h,{}).get('s0-prefix@'+str(MI))
+            paired_fill=(mid in priority_models and world==1 and native and c['kind'] in ('development','prefix')
+                         and limit in (SCREEN,MI) and 0<native['wall_seconds']<=1800
+                         and sum(bool(o.get('paired_fill')) for o in active)<2)
+            if used+world>width and not (replacing or paired_fill) and (mid not in priority_models or a_chips>=cfg['stage_a_soft_width']
                                      or sum(x['model']==mid for x in active)>=(2 if mid in (M388,M475) else 1)):continue
             if (h,case,limit) in exhausted or any(x.get('terminal') in (None,'completed') for x in previous):continue
             if any(x['binding']==h and x['case']==case and not x.get('terminal') for x in active):continue
@@ -407,15 +429,18 @@ class Coordinator:
             placements=[]
             for n,node in self.nodes.items():
                 boards=board_room(node,busy[n],c['hbm_mib'],world,c['ram_mib'])
+                standby=not boards
+                if standby and not busy[n] and (replacing or mid in priority_models or c['kind']=='formal'):
+                    boards=board_room(node,busy[n],c['hbm_mib'],world,c['ram_mib'],standby=True)
                 if boards:
                     chips=[v for w in node['queue']['workers'] for d in w['cards'].values() for v in d['chips'].values()]
                     idle=sum(not v['processes'] for v in chips);loads=sum(len(x['boards']) for x in active if x['job']==n)
                     slots={x['port_slot'] for x in active if x['job']==n};port=next((i for i in range(64) if i not in slots),None)
                     last=max(previous,key=lambda x:x['generation'],default={})
-                    if port is not None:placements.append((bool(last.get('relocate_to') and last['relocate_to']!=n),last.get('job')==n,
+                    if port is not None:placements.append((standby,bool(last.get('relocate_to') and last['relocate_to']!=n),last.get('job')==n,
                                                            loads-idle,not n.endswith(('car-2r','car-4')),n,boards,port))
             if not placements:continue
-            _,_,_,_,n,boards,port=min(placements);gen=1+max([x['generation'] for x in claims.values() if x['binding']==h and x['case']==case] or [0]);key=key_for(h,case,limit,gen)
+            standby,_,_,_,_,n,boards,port=min(placements);gen=1+max([x['generation'] for x in claims.values() if x['binding']==h and x['case']==case] or [0]);key=key_for(h,case,limit,gen)
             claim=dict(key=key,binding=h,case=case,until=limit,model=mid,generation=gen,job=n,allocation=self.nodes[n]['id'],boards=boards,
                        port_slot=port,priority=900000 if c['kind']=='formal' else 800000,seconds=max(600,int((limit-c['start'])/35)+600),at=time.time())
             if world>1:
@@ -423,6 +448,8 @@ class Coordinator:
                 require(native in ('413abbbecf5a2e7538a12273aaa1a8bad1b26ca842d04832b0d0d8e06809ddd3',self.coordination['tide_calibration_group_worker.py']),
                         'unreviewed segmented trainer for collective coordination')
                 claim['coordination']=self.coordination
+            claim['standby']=standby
+            if paired_fill:claim['paired_fill']=True
             claims[key]=claim;active.append(claim);busy[n].update(boards);used+=world;placed+=1;self.save();self.send(self.nodes[n],claim)
         from tide_calibration_finish import advance as advance_products
         advance_products(self,rows,st)
@@ -465,7 +492,7 @@ class Coordinator:
                 if name.startswith('inspect:'):
                     for key,r in data.items():
                         x=self.state['claims'][key]
-                        if r['progress']:x['progress']=r['progress']
+                        if own_progress(x,r['progress']):x['progress']=r['progress']
                         if r['error']:x['fault']=r['error']
                         if not r['result'] and all(q.get('state')=='completed' for q in x.get('queue',[]) or [{}]):
                             if time.time()-x.setdefault('missing_endpoint_since',time.time())>240:
@@ -487,12 +514,15 @@ class Coordinator:
                                            for q,j in zip(qs,result['runq'])))
                             if not valid:
                                 x.update(terminal='invalid_endpoint',fault='endpoint differs from bound allocation, parent, exposure or selection');continue
-                            wall=max(q['finished'] for q in qs)-min(q['started'] for q in qs)
+                            success=max(q['finished'] for q in qs)-min(q['started'] for q in qs)
+                            wall=success
                             for old in self.state['claims'].values():
                                 if (old['binding'],old['case'],old['until'])==(x['binding'],x['case'],x['until']) and old.get('terminal') and old['key']!=key:
                                     previous=[q for q in old.get('queue',[]) if q.get('started') and q.get('finished')]
                                     if previous:wall+=max(q['finished'] for q in previous)-min(q['started'] for q in previous)
                             result['wall_seconds']=wall+(prior['wall_seconds'] if prior else 0);result['rate']=(x['until']-case['start'])/result['wall_seconds'];result['chip_hours']=result['wall_seconds']*len(qs)/3600
+                            result['successful_seconds']=success+(prior.get('successful_seconds',prior['wall_seconds']) if prior else 0)
+                            result['retry_seconds']=result['wall_seconds']-result['successful_seconds']
                             if x.get('coordination'):result['coordination']=x['coordination']
                             self.state['endpoints'].setdefault(x['binding'],{})[f"{x['case']}@{x['until']}"]=result;x['terminal']='completed'
                 elif name.startswith('move:') and data['withdrawn']:

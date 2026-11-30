@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
-from tide_calibration import Coordinator, board_room
+from tide_calibration import Coordinator, board_room, own_progress
 from tide_calibration_finish import archive_record, persistent_reversals, seal_cohort
 from tide_calibration_plan import MI, SCREEN, FOLLOW, FORMAL, SEEDS, freeze_rule, pairs, raw
 from tide_calibration_products import replay_documents, withdraw_unstarted
@@ -124,6 +124,16 @@ def test_rank_placement_requires_distinct_boards_and_live_host_and_chip_capacity
     assert not board_room(node,set(),12000,2,17000)
     node['queue']['at']-=250
     assert not board_room(node,set(),12000,1,100)
+
+
+def test_retry_cannot_inherit_a_prior_ranks_progress_before_its_first_update():
+    claim=dict(job='car-4',case='s0-g32r4',at=100,queue=[{'id':9}])
+    progress=dict(allocation='car-4',case='s0-g32r4',job='9',at=102,tokens=SCREEN)
+    assert own_progress(claim,progress)
+    assert not own_progress(claim,{**progress,'allocation':'car-2r'})
+    assert not own_progress(claim,{**progress,'job':'8'})
+    assert not own_progress(claim,{**progress,'at':99})
+    assert not own_progress({**claim,'queue':[{}]},progress)
 
 
 def test_formal_document_replay_detects_another_training_stream():

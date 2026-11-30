@@ -257,6 +257,7 @@ if len(data['workers']) == 1 and pathlib.Path(data['workers'][0]['queue']) == wo
         ram = balance['available_ram_bytes']
         if limits['ram'] is not None:
             ram = min(ram, limits['ram'] - balance['committed_ram_bytes'])
+        running_free_threads,running_free_ram=threads,ram//2**20
         for j in balance['jobs']:
             if j['state'] not in ('queued','reserved','starting','running','stopping'):
                 continue
@@ -267,7 +268,8 @@ if len(data['workers']) == 1 and pathlib.Path(data['workers'][0]['queue']) == wo
                 threads -= req['threads'][backend]
                 ram -= req['ram'][backend]
         host = dict(at=balance['observed_at'], limits=limits, free_cpu_slots=slots,
-            free_threads=threads, free_ram_mib=ram//2**20, seen=[j['job_key'] for j in balance['jobs']])
+            free_threads=threads, free_ram_mib=ram//2**20, running_free_threads=running_free_threads,
+            running_free_ram_mib=running_free_ram, seen=[j['job_key'] for j in balance['jobs']])
     except (KeyError,ValueError,subprocess.SubprocessError):
         pass
 counts = {}
