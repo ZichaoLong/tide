@@ -66,6 +66,43 @@ def source_files():
     return {k:p.read_text() for k,p in paths.items()}
 
 
+def early_controls(root,state):
+    from pilotlab.prepare_resume3 import reference
+    catalog_file=root/'early-control-full.json'
+    if not catalog_file.exists():return {}
+    preview=read(catalog_file);frequency=Counter(m['control_id'] for m in preview['matches'])
+    choices={};seen=set()
+    for model in sorted(preview['models'],key=lambda m:(-frequency[m['id']],m['id'])):
+        mid=model['id'];family=model['model']['family']
+        decision=root/'decisions'/(mid+'-a1.json')
+        if family in seen or not decision.is_file():continue
+        top=read(decision)['selected'][0];anchors=[]
+        for tid in top['tasks']:
+            file=root/'tasks'/tid/'task.json';fp=sha(file);rec=state['accepted'][fp]
+            entry=dict(task_path=str(file),task_sha256=fp,result_path=rec['result_path'],
+                       runtime_plan=reference(rec['runtime_plan_path']),cloud_verdict=reference(rec['verdict_path']),
+                       cloud_receipt=reference(rec['receipt_path']),checkpoint_path=rec['checkpoint_path'])
+            if rec.get('checkpoint_receipt'):entry['checkpoint_receipt']=rec['checkpoint_receipt']
+            anchors.append(entry)
+        choices[mid]=dict(calibration_recipe=anchors[0],anchors=anchors,decision_sha256=sha(decision))
+        seen.add(family)
+    return choices
+
+
+def compatible_development(old,new,choice):
+    from pilotlab.worker3 import contract
+    if old['source']!=new['source'] or old['candidates']!=new['candidates'] or old['model']!=new['model']:return False
+    for i in (0,1):
+        seed=str(old['seed_order'][i]);key=next(k for k in old['tasks'] if k.endswith('-s'+seed))
+        if contract(old['tasks'][key],'npu')!=contract(new['tasks'][key],'npu'):return False
+        before=old['parents'].get(seed);after=new['parents'].get(seed)
+        if (before or {}).get('sha256')==(after or {}).get('sha256'):continue
+        if not before or not after or before['tokens']!=MI//4 or after['tokens']!=MI:return False
+        records=[read(e['task_path']) for e in choice.get('selection_a2',[])]
+        if not any(t['seed']==int(seed) and t.get('resume_checkpoint_sha256')==before['sha256'] for t in records):return False
+    return True
+
+
 def prepare(area,control):
     sys.path.insert(0,str(TOOLS.parent))
     from pilotlab.runtime_migration3 import TARGET
@@ -73,7 +110,8 @@ def prepare(area,control):
     root,choices,hours=catalog(control); state=read(control/'state.json');status=read(control/'status.json')
     index=read(area/'models.json') if (area/'models.json').is_file() else {}
     provisional={p.stem:read(p) for p in (root/'provisional-selections').glob('*.json')}
-    models=dict(provisional);models.update(choices)
+    initial_controls=early_controls(root,state)
+    models={**initial_controls,**provisional,**choices}
     initial=read(control/'payload/production.json');require(sha(control/'payload/production.json')==state['production_sha256'],'production input changed')
     config=area/'config.json'
     if not config.exists():
@@ -87,7 +125,7 @@ def prepare(area,control):
     for mid,choice in models.items():
         formal=(root/'model-admissions'/mid/'formal.json').is_file()
         if mid in index and (bool(index[mid]['formal'])==formal or not formal):continue
-        if not formal and mid not in provisional:continue
+        if not formal and mid not in provisional and mid not in initial_controls:continue
         try:
             spec=bind_model(control,root,mid,choice,state,bundle,TARGET,formal);h=digest(spec)
             path=area/'specs'/(h+'.json');path.parent.mkdir(parents=True,exist_ok=True)
@@ -97,7 +135,10 @@ def prepare(area,control):
             for k,v in files.items():
                 if not (release/k).is_file():(release/k).write_text(v)
                 require(sha(release/k)==bundle[k],'worker release differs')
-            index[mid]=dict(binding=h,formal=formal,source=spec['source'],family=spec['model_family'],original=spec['original_batch'],
+            old=index.get(mid,{})
+            dev=old.get('development_binding',old.get('binding'))
+            reusable=dev and compatible_development(read(area/'specs'/(dev+'.json')),spec,choice)
+            index[mid]=dict(binding=h,development_binding=dev if reusable else h,formal=formal,source=spec['source'],family=spec['model_family'],original=spec['original_batch'],
                             candidates=spec['candidates'],legacy_hours=hours.get(mid),parents={s:p['sha256'] for s,p in spec['parents'].items()},
                             predecessor=index.get(mid,{}).get('binding'))
         except (ValueError,KeyError,OSError) as e:errors[mid]=str(e)
@@ -181,12 +222,14 @@ class Coordinator:
             ma_oms.status(receipt)
 
     def frontier(self,mid,row,end,decisions):
-        spec=self.spec(row['binding']);results=end.get(row['binding'],{});small=spec['original_batch'];baseline=f'g{small}r1';options=[f'g{b}r{w}' for b,w in spec['candidates']]
+        dev=row.get('development_binding',row['binding']);spec=self.spec(dev);results=end.get(dev,{})
+        formal=self.spec(row['binding']);small=spec['original_batch'];baseline=f'g{small}r1';options=[f'g{b}r{w}' for b,w in spec['candidates']]
         jobs=[];representative=mid in (M388,M475) or row['family']!='tide' or (row['legacy_hours'] or 0)>72
         def add(case,until,order):
-            if case not in spec['cases'] or f'{case}@{until}' in results:return
-            parent=spec['cases'][case].get('prefix_case')
-            if parent and f'{parent}@{MI}' not in results:
+            table,accepted=(formal,end.get(row['binding'],{})) if case.startswith('s2-') else (spec,results)
+            if case not in table['cases'] or f'{case}@{until}' in accepted:return
+            parent=table['cases'][case].get('prefix_case')
+            if parent and f'{parent}@{MI}' not in accepted:
                 jobs.append((order,parent,MI));return
             jobs.append((order,case,until))
         base_order=trial_order(mid,row)
@@ -197,18 +240,24 @@ class Coordinator:
         pairs_short=pairs(spec,results,SCREEN,0)
         if pairs_short:
             best=max(pairs_short,key=lambda v:v['candidate_rate']); arm=f"g{best['batch']}r{best['ranks']}"
-            if representative or max(v['delta_nll'] for v in pairs_short)>0:
+            short_pairs_complete=all(len(pairs(spec,results,SCREEN,i))==len(options) for i in (0,1))
+            extend_all=any(p['delta_nll']>0 for p in pairs_short) or (short_pairs_complete and not freeze_rule(spec,results,SCREEN))
+            if representative or extend_all:
                 for i in (0,1):
-                    for name in (baseline,arm):
+                    for name in (baseline,*(options if extend_all or representative else [arm])):
                         case=f's{i}-{name}'
                         if f'{case}@{SCREEN}' in results:add(case,FOLLOW,80+base_order)
         if row['formal']:
             add('s2-prefix',MI,145+base_order)
             if row['binding'] not in decisions:
-                stage=FOLLOW if representative or any(p['delta_nll']>0 for p in pairs_short) else SCREEN
+                stage=FOLLOW if representative or (pairs_short and extend_all) else SCREEN
                 rule=freeze_rule(spec,results,stage)
+                if not rule and stage==FOLLOW and pairs_short:
+                    extended=[pairs(spec,results,FOLLOW,i) for i in (0,1)]
+                    if all(len(group)==len(options) for group in extended):
+                        rule=dict(batch=small,ranks=1,pairs=extended[0]+extended[1],basis='native_batch_after_paired_review',calibration_endpoint=FOLLOW)
                 if rule:
-                    decisions[row['binding']]={**rule,'model':mid,'old_formal_sha256':spec['formal_sha256'],
+                    decisions[row['binding']]={**rule,'model':mid,'old_formal_sha256':formal['formal_sha256'],'development_binding':dev,
                                                 'model_binding':row['binding'],'at':time.time()}
                     self.save()
             if row['binding'] in decisions:
@@ -243,16 +292,32 @@ class Coordinator:
             if own and 'inspect:'+n not in self.futures and now>=self.next_observation:
                 self.futures['inspect:'+n]=self.pool.submit(remote,node,{'action':'inspect','claims':{x['key']:{k:x[k] for k in ('binding','case','until','generation')} for x in own}},self.files(own[0]['binding']))
         if now>=self.next_observation:self.next_observation=now+24
-        alljobs=[]
+        alljobs=[];reps={};catalog=read(self.control/'campaign/campaign/control-catalog.json') if (self.control/'campaign/campaign/control-catalog.json').exists() else None
+        final_controls={m['id'] for m in catalog['models']} if catalog else None
+        for m,r in sorted(rows.items(),key=lambda item:(not bool(item[1]['parents'].get('2026112001')),-(item[1]['legacy_hours'] or 0),item[0])):
+            group=(m if m in (M388,M475) else r['family'] if r['family']!='tide' else 'low' if m.startswith('low-activity-') else
+                   'exchange' if m.startswith('exchange-') else 'fast' if 0<(r['legacy_hours'] or 0)<72 and not 'timed' in m else None)
+            if group:reps.setdefault(group,m)
+        priority_models=set(reps.values())
         for mid,row in rows.items():
-            for order,case,limit in self.frontier(mid,row,ends,decisions):alljobs.append((order,-(row['legacy_hours'] or 0),mid,case,limit))
+            if final_controls is not None and mid.startswith('control-') and mid not in final_controls:continue
+            for order,case,limit in self.frontier(mid,row,ends,decisions):
+                if mid in priority_models:order-=50 if any(x['model']==mid for x in active) else 130
+                alljobs.append((order,-(row['legacy_hours'] or 0),mid,case,limit))
         used=sum(len(x['boards']) for x in active); width=cfg['soft_width']
         # Width expands when the critical-path A queue has no ready NPU work.
         if st['phase'] not in ('stage-a-subjects','stage-a-controls','stage-a-control-capacity') or not st['pending_candidates']:width=32
-        placed=0;canaries={self.spec(x['binding'])['cases'][x['case']]['ranks'] for x in claims.values() if x.get('progress',{}).get('steps',0)>0}
+        source_claims=read(self.control/'state.json')['attempts']
+        a_chips=sum(len({q['chip']['physical'] for q in n['queue']['tasks'] if q.get('chip') and q['state']=='running' and
+                    source_claims.get(q['key'],{}).get('row',{}).get('phase') in ('preflight','init','a1','a2','a3')}) for n in self.nodes.values())
+        placed=0
+        canaries={len(x['boards']) for x in claims.values() if x.get('progress',{}).get('tokens',0)>self.spec(x['binding'])['cases'][x['case']]['start']}
         for _,_,mid,case,limit in sorted(alljobs):
-            if used>=width or placed>=8:break
-            row=rows[mid];h=row['binding'];spec=self.spec(h);c=spec['cases'][case];world=c['ranks']
+            if placed>=8 or used>=32:break
+            row=rows[mid];h=row['binding'] if case.startswith('s2-') else row.get('development_binding',row['binding'])
+            spec=self.spec(h);c=spec['cases'][case];world=c['ranks']
+            if used+world>width and (mid not in priority_models or a_chips>=cfg['stage_a_soft_width'] or used+world>32
+                                     or sum(x['model']==mid for x in active)>=(2 if mid in (M388,M475) else 1)):continue
             previous=[x for x in claims.values() if (x['binding'],x['case'],x['until'])==(h,case,limit)]
             if previous and (any(not x.get('terminal') or x.get('terminal')=='completed' for x in previous) or len(previous)>=2):continue
             if any(x['binding']==h and x['case']==case and not x.get('terminal') for x in active):continue

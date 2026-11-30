@@ -73,7 +73,7 @@ def bind_model(control, root, mid, choice, state, bundle, runtime, formal_ok=Tru
         proof=sha(gate)
         audited={r['task_sha256']:r['result_sha256'] for r in read(g['report_path'])['evidence']}
     else:
-        file=Path(choice['confirmation'][0]['task_path'])
+        file=Path((choice.get('calibration_recipe') or choice['confirmation'][0])['task_path'])
         task=read(file)
         proof=manifest_digest(choice)
     base=manifest_digest(task['source_identity'])
@@ -81,17 +81,18 @@ def bind_model(control, root, mid, choice, state, bundle, runtime, formal_ok=Tru
     require(base_file.is_file() and read(base_file)['identity']==base,'frozen base unavailable')
     original=task['batch_size']
     parents={}; peak=0
-    for e in choice['selection_a2']:
+    early='calibration_recipe' in choice
+    for e in choice['anchors'] if early else choice['selection_a2']:
         a,out,measured=read_evidence(e);cp=out['checkpoint']
         require((not formal_ok or audited.get(measured['task_sha256'])==measured['result_sha256']) and out['id']==a['id'] and
-                out['status']=='completed' and out['model_id']==mid and cp['tokens']==MI,'unbound A2 endpoint')
+                out['status']=='completed' and out['model_id']==mid and cp['tokens']==(MI//4 if early else MI),'unbound development endpoint')
         peak=max(peak, math.ceil(out.get('device_memory',{}).get('npu_peak_reserved_bytes',0)/2**20))
         if (a['source_identity']==task['source_identity'] and a['device'].startswith('npu') and a['batch_size']==original
                 and a['lr']==task['lr'] and a['seed'] in SEEDS[:2]):
             present=any((d/(cp['sha256']+'.json')).exists() for d in
                         (control/'regional-objects',control.parent/'storage/receipts/east',control/'east-objects'))
             if present:
-                parents[a['seed']]=dict(sha256=cp['sha256'],task_id=a['id'],tokens=MI,size=cp['size_bytes'],
+                parents[a['seed']]=dict(sha256=cp['sha256'],task_id=a['id'],tokens=cp['tokens'],size=cp['size_bytes'],
                                         path='objects/'+cp['sha256']+'.pt',result_sha256=measured['result_sha256'])
     if formal_ok and task['device'].startswith('npu'):
         for claim in state['attempts'].values():
@@ -148,9 +149,8 @@ def pairs(plan, endpoints, limit, seed):
     return values
 
 
-def freeze_rule(plan, endpoints, limit, matched=None):
+def freeze_rule(plan, endpoints, limit):
     # Both development seeds are paired. A positive shift can qualify inside this model's observed seed spread.
-    # Opposite-signed margins against its matched control are held for review by the caller.
     a,b=(pairs(plan,endpoints,limit,i) for i in (0,1))
     choices=[]
     for x in a:

@@ -500,9 +500,12 @@ def build(area):
             used=sum(bool(chip["processes"]) for chip in chips) if observed else None,
             npu=sum(j.get("backend")=="npu" for j in active),cpu=sum(j.get("backend")=="cpu" for j in active)))
     selected_subjects=sum(g["group"] in ("primary","deferred") and m in selected for m,g in groups.items())
+    from tide_calibration_report import rows as calibration_rows
+    calibrated, calibration = calibration_rows(area.parents[1]/"r3-calibration-20261130",status)
     sites.append(dict(name=LOCAL,cpu=status["local_cpu"]["counts"].get("running",0)))
     return dict(at=time.time(), observation=status["observed_unix"], forecastAt=schedule["at"],
-        owner=state["production_sha256"], models=groups, rows=[*inv.rows.values(),*planned,*studies],
+        owner=state["production_sha256"], models=groups, rows=[*inv.rows.values(),*planned,*studies,*calibrated],
+        calibration=calibration,
         sites=sites, localStudy=sum(c=="running" for c in seg.get("cases",{}).values()),
         matched=bool(catalog), previewAt=preview.get("at"), previewSubjects=len(preview.get("subjects",[])),
         relations=(catalog or preview).get("matches",[]), stages=STAGES, timetable=schedule["summary"],

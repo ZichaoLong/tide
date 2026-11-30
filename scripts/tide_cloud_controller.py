@@ -1094,6 +1094,9 @@ class Controller:
 
     def observe_local(self):
         raw = local_cpu.queue()
+        if (self.area/"campaign/campaign/early-control-full.json").is_file():
+            for key in local_cpu.withdraw_unstarted_formals(self.area,raw,self.state["attempts"]):
+                self.state["attempts"][key].update(status="not_started",reason="segmented_protocol",finished=time.time())
         self.local_snapshot = local_cpu.summary(raw, self.state["attempts"])
         pins=local_cpu.pin_dependencies(raw,self.state["attempts"],self.state.get("cpu_performance_handoffs",{}))
         if pins:

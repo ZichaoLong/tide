@@ -120,6 +120,13 @@ def observe_cloud(root):
             if report_html.is_file():
                 result["completion_plan"]["html"] = str(report_html)
     segment=root/".local/r3-segmented-20261129"
+    calibration=root/".local/r3-calibration-20261130/status.json"
+    if calibration.is_file():
+        value,_=json_observation(calibration)
+        if value:
+            result["calibration"]=value
+            result["sources"].append(str(calibration))
+            result["summary"]+=f' · 贵阳分段校准 {value["counts"]}，已冻结后段 {value["decisions"]}'
     if (segment/"status.json").is_file():
         study,_=json_observation(segment/"status.json")
         if study:

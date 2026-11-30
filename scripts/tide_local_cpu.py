@@ -32,6 +32,43 @@ def queue():
     return data
 
 
+def withdraw_unstarted_formals(area, observed, claims):
+    """Withdraw only untouched legacy CPU reservations. A racing worker keeps its owner."""
+    reason = "unstarted legacy B reservation returned for segmented training"
+    candidates = [(j,c) for j in observed["jobs"] if (c:=claims.get(j["job_key"])) and
+                  c["job"]==LOCAL_CPU and c["status"]=="dispatched" and c["row"]["phase"]=="b"
+                  and not c["row"].get("prior_results") and not c["row"].get("resume")
+                  and j["state"] in ("queued","cancelled") and j["id"]==c.get("local_runq_id")]
+    if not candidates:
+        return []
+    sys.path.insert(0,str(RUNQ.resolve().parent))
+    try:
+        from runqlib.store import connect, default_root, lookup, write as transaction
+        from runqlib.runtime import change
+    finally:
+        sys.path.pop(0)
+    db=connect(default_root())
+    released=[]
+    try:
+        with transaction(db):
+            for seen,c in candidates:
+                row=lookup(db,c["attempt"])
+                argv=json.loads(row["spec"])["command"]["argv"]
+                if (row["id"]!=seen["id"] or row["generation"]!=seen["generation"] or
+                    any(row[k] is not None for k in ("started","pid","ticks")) or
+                    "--fingerprint" not in argv or argv[argv.index("--fingerprint")+1]!=c["fingerprint"] or
+                    (area/"local-work/attempts"/c["attempt"]/"output").exists()):
+                    continue
+                if row["state"]=="queued":
+                    change(db,row["id"],"cancelled",reason,finished=time.time())
+                elif row["state"]!="cancelled" or row["reason"]!=reason:
+                    continue
+                released.append(c["attempt"])
+    finally:
+        db.close()
+    return released
+
+
 def summary(data, attempts):
     jobs = [j for j in data["jobs"] if (attempts.get(j["job_key"]) or {}).get("job") == LOCAL_CPU]
     limits = data["limits"]
