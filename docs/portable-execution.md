@@ -175,9 +175,15 @@ Stage A 包含原 270 个主体、74 个早期主体及匹配对照。4 个沿�
 
 活动检查点按经过 180 秒后的下一个完整更新保存，长步会拉长实际间隔。首步验证、阶段结束及请求保存退出各有独立保存点。活动文件留在执行地点，终态检查点和结果按摘要归档。迁回后的抽样中，周期保存附近的步间额外停顿中位数为 NPU 约 0.25 秒、CPU 约 0.16 秒，按观测训练时间加权约占 0.24% 和 0.40%。本次又从活动或已归档的检查点代次核对了 118 个 NPU 和 120 个本机 CPU 样本，步间停顿中位数分别为 0.44 秒和 0.24 秒。该口径包含相邻步间的其余工作。[保存与重载入口](../pilotlab/worker3.py) · [上线记录](evidence/pilot-r3-rolling-formal-20261129.json)
 
+## 本机 Stage A NPU 接续
+
+11 月 30 日晚，剩余原生 Stage A 转到本机账户 runq。华东批次的 `control/stage-a-local-npu.json` 将任务、芯片和资源量绑定到本机主机名及冻结批次。本机控制目录内的同名文件由控制器热读。两枚长 MoE 各用一个指定 Device，其他 A 的 NPU 任务从已登记的芯片中按实际 HBM、AICore 和 AICPU 选择。原生 A 的 CPU 请求也交给本机，timed-k8 双种子继续在原 CPU 进程中计算。贵阳继续承载 B、B 的容量测量及分段校准。
+
+迁移以原生产者的保存退出回执为准，核对正式任务指纹、检查点文件和状态摘要、累计步数及 token。每个任务由原有认领账本生成下一次尝试。账户 runq 固定物理芯片，训练进程使用逻辑 `npu:0`，按原 batch、优化器和数据游标继续，首步保存后在全新模型和优化器中重载。结果记录实际运行时、物理芯片、runq ID 和父检查点。本机优先读取已校验的私有缓存或已归档的华东对象，尚在贵阳的检查点可按同一摘要直读。本机输出经原项目验收并归档华东。查看 `python scripts/status.py --json` 的 `runtime.local_stage_a_npu` 和 `runq --json show ID`。[本机提交与验收](../scripts/tide_local_cpu.py) · [跨地点恢复](../pilotlab/runtime_migration3.py)
+
 ## 本机 CPU 交接
 
-本次活动标记在华东的 `control/cpu-handoff.json`。本机控制器持有唯一的任务 SHA 与尝试账本，原迁回清单的 CPU 请求交给本机账户 runq，后续 CPU 请求按各站点资源与实测派发，NPU 请求分给已经获配的贵阳节点。候选仍使用冻结任务中的设备类型、种子、线程数和科学预算。本机每项 CPU 作业申请 4 个线程和自己的主存，设置 `OMP_NUM_THREADS=4`、`MKL_NUM_THREADS=4`、`OPENBLAS_NUM_THREADS=1`。本机输出通过项目验收、上传华东并复核正文后，控制器回收活动检查点。[本机提交与验收](../scripts/tide_local_cpu.py) · [两地交接验收](evidence/pilot-r3-local-cpu-handoff-20261128.json)
+本次活动标记在华东的 `control/cpu-handoff.json`。本机控制器持有唯一的任务 SHA 与尝试账本，原迁回清单的 CPU 请求交给本机账户 runq，后续 CPU 请求按各站点资源与实测派发。原生 Stage A 的 NPU 请求按本机接续配置派发，其余 NPU 请求分给已经获配的贵阳节点。候选仍使用冻结任务中的设备类型、种子、线程数和科学预算。本机每项 CPU 作业申请 4 个线程和自己的主存，设置 `OMP_NUM_THREADS=4`、`MKL_NUM_THREADS=4`、`OPENBLAS_NUM_THREADS=1`。本机输出通过项目验收、上传华东并复核正文后，控制器回收活动检查点。[本机提交与验收](../scripts/tide_local_cpu.py) · [两地交接验收](evidence/pilot-r3-local-cpu-handoff-20261128.json)
 
 | 云端 CPU 的实际进度 | 本机如何开工 |
 |---|---|

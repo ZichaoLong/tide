@@ -150,6 +150,16 @@ def test_cpu_backfill_deducts_inflight_npu_ram_threads_and_respects_hot_slots(mo
     assert local == [rows[0],rows[-1]]
 
 
+def test_local_stage_a_successors_keep_their_backend_when_cloud_has_room():
+    from tide_cloud_controller import cpu_routes
+    cpu = dict(backend="cpu", threads=4, ram_mib=2048)
+    rows = [dict(cpu, id="control-a2", phase="a2", fingerprint="a"),
+            dict(cpu, id="control-preflight-stage-b-shape", phase="preflight", fingerprint="b")]
+    cloud, local = cpu_routes(rows, {"spare":{"ready":True}}, {}, set(), {"spare":[2,8,4096]}, local_stage_a=True)
+    assert local == [rows[0]]
+    assert cloud == [{**rows[1], "cpu_pilot_job":"spare"}]
+
+
 def test_checkpoint_wave_waits_for_release_and_one_live_successor(tmp_path,monkeypatch):
     import tide_checkpoint_wave as w
     now=w.time.time()

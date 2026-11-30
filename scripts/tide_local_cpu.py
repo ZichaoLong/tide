@@ -26,9 +26,8 @@ ARTIFACTS = ("project-verdict.json", "result.json", "runtime-first-update.json",
 LIVE = {"queued", "reserved", "starting", "running"}
 
 
-def stage_a_npu_row(row):
-    return (row["backend"] == "npu" and row["phase"] in {"preflight", "init", "a1", "a2", "a3"}
-            and "-stage-b-" not in row["id"])
+def stage_a_row(row):
+    return row["phase"] in {"preflight", "init", "a1", "a2", "a3"} and "-stage-b-" not in row["id"]
 
 
 def stage_a_placements(rows, policy, active, cards):
@@ -36,7 +35,7 @@ def stage_a_placements(rows, policy, active, cards):
     occupied = {c["row"]["local_chip"] for c in active}
     pinned = policy["pinned"]
     for row in sorted(rows, key=lambda r: (-r.get("priority", 0), r["id"])):
-        if not stage_a_npu_row(row):
+        if row["backend"] != "npu" or not stage_a_row(row):
             continue
         pin = pinned.get(row["id"])
         hbm = pin["hbm_mib"] if pin else max(row["hbm_mib"], policy["minimum_hbm_mib"])

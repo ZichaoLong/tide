@@ -143,7 +143,8 @@ def cpu_room(nodes, claims):
     return room
 
 
-def cpu_routes(rows, nodes, placements, retired, room=None, advice=None, local_open=0, restarts=None, attempts=None):
+def cpu_routes(rows, nodes, placements, retired, room=None, advice=None, local_open=0, restarts=None, attempts=None,
+               *, local_stage_a=False):
     cloud, local = [], []
     # The caller supplies one fresh, mutable resource balance per allocation.
     # A pre-existing directed trial can still be delivered with an OBS-only heartbeat.
@@ -160,6 +161,9 @@ def cpu_routes(rows, nodes, placements, retired, room=None, advice=None, local_o
     for row in rows:
         if row['backend'] != 'cpu':
             cloud.append(row)
+            continue
+        if local_stage_a and local_cpu.stage_a_row(row):
+            local.append(row)
             continue
         placement = placements.get(row['fingerprint'], {})
         node = nodes.get(placement.get('job'), {})
@@ -1617,9 +1621,10 @@ class Controller:
                 # Submit NPU claims first so unpublished NPU requests also consume their host threads and RAM.
                 npu_rows = [r for r in rows if r["backend"] == "npu"]
                 placement = self.area/"stage-a-local-npu.json"
-                if placement.is_file():
-                    self.dispatch_stage_a_npu([r for r in npu_rows if local_cpu.stage_a_npu_row(r)], read(placement))
-                    npu_rows = [r for r in npu_rows if not local_cpu.stage_a_npu_row(r)]
+                local_stage_a = placement.is_file()
+                if local_stage_a:
+                    self.dispatch_stage_a_npu([r for r in npu_rows if local_cpu.stage_a_row(r)], read(placement))
+                    npu_rows = [r for r in npu_rows if not local_cpu.stage_a_row(r)]
                 if not cloud_exhausted:
                     self.dispatch(nodes, npu_rows)
                 available_nodes = eligible_nodes if not cloud_exhausted else {}
@@ -1633,7 +1638,7 @@ class Controller:
                                                                  for c in self.state["attempts"].values())
                 cloud_rows, local_rows = cpu_routes([r for r in rows if r["backend"] == "cpu"], available_nodes,
                     self.fresh_cloud_cpu, retired, room, report.get("cpu_routes"), local_open,
-                    self.state.get("cloud_cpu_thread_restarts"), self.state["attempts"])
+                    self.state.get("cloud_cpu_thread_restarts"), self.state["attempts"], local_stage_a=local_stage_a)
                 cloud_rows.sort(key=lambda r: not bool(r.get("thread_restart_from")))
             if not cloud_exhausted:
                 self.dispatch(nodes, cloud_rows)
