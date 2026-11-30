@@ -19,6 +19,24 @@ def main(p):
     work,shared,reg,home=area_for(p)
     root=home/'a3-handoffs'/ident(p['binding'])
     out=root/('npu-b'+str(p['batch']))
+    if p['action']=='a3_handoff_protect':
+        require(sha(root/'plan.json')==p['binding'] and p['batch']==4 and
+                p['key']==f"k8a3-{p['binding'][:16]}-npu-b4-full-g1", 'unexpected protected arm')
+        runq=[os.environ['MAFLOW_RUNQ'],'--root',str(work/'tide-runq-state'),'--json']
+        job=json.loads(subprocess.check_output([*runq,'show',str(p['id_in_queue'])],timeout=15))
+        require(job['job_key']==p['key'] and job['id']==p['id_in_queue'], 'different runq worker')
+        before=job['request']['hbm']//2**20
+        result=dict(key=p['key'],id=job['id'],at=time.time(),state=job['state'],pid=job['pid'],
+                    chip=p['chip'],before_mib=before,held_mib=before)
+        if job['state']=='running':
+            require(job['chip']['physical']==p['chip'] and job['pid']==p['pid'],'worker placement changed')
+            goal=min(62*1024,before+max(0,p['free_mib']-32))
+            if goal-before>=256:
+                call=subprocess.run([*runq,'request',str(job['id']),'--hbm-mib',str(goal)],capture_output=True,timeout=20)
+                require(call.returncode in (0,3), 'runq reservation update failed: '+call.stderr.decode()[-300:])
+                ack=json.loads(call.stdout)
+                result.update(granted=ack['granted'],reason=ack['reason'],held_mib=goal if ack['granted'] else before)
+        return result
     if p['action']=='a3_handoff_inspect':
         files={n:read(out/n) for n in ('progress.json','short-training.json','short.json','full-training.json',
                                         'full.json','working.json') if (out/n).is_file()}

@@ -1,0 +1,64 @@
+"""Independent fork reports may add speculative work but cannot open the native gate."""
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+from pilotlab.cloud_campaign3 import CloudCampaign, projected_extra
+from tide_a3_projection import agreement, endpoint
+from tide_portable import read, sha, write
+
+
+def test_only_complete_bound_full_endpoint_enters_projection(tmp_path):
+    p=tmp_path
+    task=dict(seed=1,sequence_length=128,target_tokens=2**21)
+    write(p/'task.json',task)
+    ident=dict(seed=1,native_id='native',parent={'sha256':'parent'},fingerprint=sha(p/'task.json'))
+    write(p/'plan.json',dict(seed=1,task='native',parent=ident['parent'],fingerprint=ident['fingerprint']))
+    h=sha(p/'plan.json')
+    key=f'k8a3-{h[:16]}-npu-b4-full-g1'
+    write(p/(key+'.json'),dict(key=key,ack={'key':key},job='car',allocation='gui'))
+    queue={key:dict(state='completed',id=5,chip={'physical':2})}
+    docs=dict(coverage='blocks',stream_rng='rng')
+    write(p/'expected-documents.json',dict(parent='parent',endpoints={str(2**21):docs}))
+    r=dict(**docs,plan=h,parent='parent',seed=1,site='car',runq=5,chip='2',batch=4,backend='npu:0',target=2**21,finished=300,
+           timing=dict(to_tokens=2**21),checkpoint=dict(tokens=2**21,size_bytes=100,sha256='weights'),
+           activity=dict(measured_external_tokens=512),selection=dict(status='completed',split='selection',tokens=16384,nll=5.))
+    write(p/'npu-b4/full.json',r)
+    assert endpoint(p,ident,queue) is None
+    marker=dict(endpoint=sha(p/'npu-b4/full.json'),size=100,sha256='weights',
+                checkpoint_location='guiyang',object='r3/objects/sha256/weights')
+    write(p/'published/npu-b4-full.json',marker)
+    assert endpoint(p,ident,{}) is None
+    assert endpoint(p,ident,queue)['report_sha256']==marker['endpoint']
+    write(p/'expected-documents.json',dict(parent='parent',endpoints={str(2**21):{**docs,'coverage':'different'}}))
+    with pytest.raises(ValueError,match='provenance'):
+        endpoint(p,ident,queue)
+
+
+def test_native_dispatch_adds_only_new_controls_and_reconciles_per_relationship(tmp_path):
+    early=dict(through='a3',production_sha256='batch',models=[{'id':'old'}],allocations={'car':'uuid'},admitted=['old'])
+    path=tmp_path/'early-control-full.json'
+    write(path,early)
+    kinds=('dense_total','dense_active','moe_joint')
+    matches=[dict(subject_id='m',kind=k,control_id=c) for k,c in zip(kinds,('old','new','old'))]
+    spec=dict(schema='tide-r3-k8-control-projection/v1',native_first=False,production_sha256='batch',
+              early_sha256=sha(path),models=[{'id':'new'}],matches=matches)
+    write(tmp_path/'early-control-k8.json',spec)
+    calls=[]
+    owner=SimpleNamespace(output=tmp_path,subjects=[{'id':'m'}],selected={},models=[{'id':'m'}],
+                          run_flow=lambda model,**kw:calls.append((model['id'],kw)),
+                          report_forecast=lambda resources:None,manifest=lambda:{},
+                          rolling_formal=lambda *args:([],[]),response=lambda phase:phase)
+    assert CloudCampaign.stages(owner,{})=='stage-a-subjects'
+    assert calls==[('m',{}),('old',{'early_allocations':early['allocations'],'through':'a3'}),
+                  ('new',{'early_allocations':early['allocations'],'through':'a3'})]
+    assert read(path)==early and not (tmp_path/'selected.json').exists()
+    assert projected_extra(early,{**spec,'native_first':True},sha(path),['m'])==[]
+    same=[{**r,'control_id':'old'} for r in matches]
+    assert projected_extra(early,{**spec,'models':[],'matches':same},sha(path),['m'])==[]
+    diff=agreement(matches,same)
+    assert diff['unchanged']==2 and diff['projected_only']==['new'] and diff['changed'][0]['kind']=='dense_active'
+    assert agreement(matches,matches)['changed']==[]

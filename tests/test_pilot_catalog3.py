@@ -404,6 +404,25 @@ def global_catalog(global_inputs):
     return match_control_catalog(*global_inputs)
 
 
+def test_independent_pair_enters_only_the_dispatch_projection(global_inputs):
+    from pilotlab.catalog3 import project_control_catalog
+    from pilotlab.gate3 import combine_activity
+    subjects,native=global_inputs
+    subject=subjects[0]
+    model=subject["id"]
+    sample={k:native[model][k] for k in ("backbone_total_parameters","mean_active_backbone_parameters","measured_external_tokens")}
+    points=[dict(seed=s,activity=sample,target=2**21,batch=4,report_sha256=str(s)*64,checkpoint_sha256=str(s)*64)
+            for s in (1,2)]
+    fork=dict(**combine_activity([sample,sample]),aggregation="token-weighted independent NPU batch 4 A3 endpoints",endpoints=points)
+    projected=project_control_catalog([subject],{},model,fork)
+    actual=match_control_catalog([subject],{model:native[model]})
+    assert projected["structurally_covered"] and "qualified" not in projected
+    assert projected["matches"]==actual["matches"] and projected["controls"]==actual["controls"]
+    assert not match_control_catalog([subject],{model:fork})["qualified"]
+    with pytest.raises(ValueError,match="differs"):
+        project_control_catalog([subject],{},model,{**fork,"mean_active_backbone_parameters":1})
+
+
 def test_new_shannon_recipes_preserve_all_other_preparation_fields(subjects):
     from tide import ModelConfig
 

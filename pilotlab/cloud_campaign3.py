@@ -35,6 +35,22 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def projected_extra(early, supplement, early_sha, subject_ids):
+    if not supplement:
+        return []
+    require(supplement["schema"]=="tide-r3-k8-control-projection/v1" and
+            supplement["production_sha256"]==early["production_sha256"] and supplement["early_sha256"]==early_sha,
+            "control projection belongs to another early catalog")
+    relations={(r["subject_id"],r["kind"]):r["control_id"] for r in supplement["matches"]}
+    kinds=("dense_total","dense_active","moe_joint")
+    require(set(relations)=={(s,k) for s in subject_ids for k in kinds} and len(relations)==len(supplement["matches"]),
+            "incomplete projected relationship set")
+    added=set(relations.values())-{m["id"] for m in early["models"]}
+    models=supplement["models"]
+    require(added=={m["id"] for m in models} and len(added)==len(models), "unexpected projected control additions")
+    return [] if supplement["native_first"] else models
+
+
 def initial_sources(output):
     path = output / "original-inputs.json"
     if path.exists():
@@ -569,6 +585,11 @@ class CloudCampaign(Campaign):
             for model in early["models"]:
                 if model["id"] in admitted:
                     self.run_flow(model, early_allocations=early["allocations"], through=early["through"])
+            extra=read(self.output/"early-control-k8.json")
+            if extra:
+                for model in projected_extra(early,extra,sha256(self.output/"early-control-full.json"),
+                                             [m["id"] for m in self.subjects]):
+                    self.run_flow(model,early_allocations=early["allocations"],through="a3")
         if subjects_ready:
             try:
                 controls = self.controls()

@@ -229,12 +229,13 @@ def compare(reference,candidate):
                 ordered_documents=candidate['coverage'])
 
 
-def expected_documents(z):
+def expected_documents(z, root=None, *, short_only=False):
     """Reconstruct both data endpoints without consuming any optimizer updates."""
     from tide_portable import Frozen,module_binding
     from tide_segmented_worker import block_chain,switch_tokens
     frozen=Frozen(z['frozen'])
-    plan=read(ROOT/str(z['seed'])/'plan.json')
+    root = root or ROOT/str(z['seed'])
+    plan=read(root/'plan.json')
     task,_=frozen.request(z['native_id'],z['fingerprint'])
     sys.path[:0]=[str(frozen.directory/'source'),str(frozen.directory/'foundation/src')]
     from pilotlab import data3, worker3 as w
@@ -248,7 +249,9 @@ def expected_documents(z):
         batch=task['batch_size']
         length=task['sequence_length']
         bound=switch_tokens(cp['tokens'],batch,max(plan['batches']),length,task['stream_chunks'])
-        ends={bound+plan['timed_updates']*batch*length,task['target_tokens']}
+        ends={bound+plan['timed_updates']*batch*length}
+        if not short_only:
+            ends.add(task['target_tokens'])
         tokens=cp['tokens']
         chain='00'*32
         while tokens<max(ends):
@@ -259,7 +262,7 @@ def expected_documents(z):
             if tokens in ends:
                 result[str(tokens)]=dict(coverage=chain,stream_rng=w.digest_tree(stream.state_dict()['rng']))
     require(set(map(int,result))==ends,'document replay missed an exposure endpoint')
-    write(ROOT/str(z['seed'])/'expected-documents.json',dict(parent=z['parent']['sha256'],endpoints=result))
+    write(root/'expected-documents.json',dict(parent=z['parent']['sha256'],endpoints=result))
 
 
 def collect():
@@ -338,11 +341,14 @@ def collect():
                                  relative_activity_change=v['activity']['mean_active_backbone_parameters']/baseline['activity']-1))
         status['waiting'].update({p.stem:read(p) for p in (root/'waiting').glob('*.json')})
     status['decisions']={p.stem.removesuffix('-decision'):read(p) for p in ROOT.glob('npu-b*-decision.json')}
+    for key,name in (('control_projection','projection/status.json'),('chip_comparison','chip-comparison.json')):
+        if (ROOT/name).is_file():
+            status[key]=read(ROOT/name)
     write(ROOT/'status.json',status)
     return status
 
 
-def persist_endpoints(status):
+def persist_endpoints(status,arms=('cpu-b2','npu-b2','npu-b4')):
     from tide_calibration import remote
     from tide_calibration_finish import upload_grant
     cfg=read(REPO/'.local/r3-calibration-20261130/config.json')
@@ -351,7 +357,7 @@ def persist_endpoints(status):
     for seed,z in capture()['seeds'].items():
         root=ROOT/seed
         plan=root/'plan.json'
-        for arm in ('cpu-b2','npu-b2','npu-b4'):
+        for arm in arms:
             batch=int(arm[-1])
             for until in ('short','full'):
                 report=root/arm/(until+'.json')
@@ -471,6 +477,39 @@ def advance_study(status):
             submit_cloud(batch,'full',1,use)
 
 
+def protect_full():
+    from tide_calibration import remote
+    nodes=read(CONTROL/'status.json')['nodes']
+    cfg=read(REPO/'.local/r3-calibration-20261130/config.json')
+    path=ROOT/'protected-b4.json'
+    protected=read(path) if path.exists() else {}
+    for seed in SEEDS:
+        root=ROOT/str(seed)
+        binding=sha(root/'plan.json')
+        key=run_key(binding,'npu',4,'full',1)
+        if not (root/(key+'.json')).exists():
+            continue
+        claim=read(root/(key+'.json'))
+        node=nodes[claim['job']]
+        require(claim['allocation']==node['id'],'different protected allocation')
+        queue=node.get('queue') or {}
+        job=next((j for j in queue.get('tasks',[]) if j['key']==key),{})
+        if job.get('state')!='running' or not 0<=time.time()-queue['at']<180:
+            continue
+        chip=job['chip']
+        card=queue['workers'][0]['cards'][str(chip['board'])]
+        chip_info=card['chips'][str(chip['physical'])]
+        room=chip_info.get('admissible_bytes',0)//2**20
+        if key in protected and room<288:
+            continue
+        ack=remote({**node,'runq_sha256':cfg['runq']},dict(action='a3_handoff_protect',binding=binding,batch=4,
+                   key=key,id_in_queue=job['id'],pid=job['pid'],chip=chip['physical'],free_mib=room),cloud_files(seed))
+        previous=protected.get(key,{})
+        protected[key]={**ack,'initial_mib':previous.get('initial_mib',ack['before_mib']),'allocation':node['id']}
+        write(path,protected)
+    return protected
+
+
 def transfer_outputs():
     import ma_oms
     from tide_cloud_allocation import PROJECT
@@ -525,6 +564,8 @@ def transfer_outputs():
 
 
 def watch():
+    from tide_a3_projection import update as update_projection
+    from tide_a3_chip_trial import comparison
     with (ROOT/'controller.lock').open('a') as owner:
         fcntl.flock(owner,fcntl.LOCK_EX | fcntl.LOCK_NB)
         deadline=min(read(ROOT/str(s)/'plan.json')['deadline'] for s in SEEDS)+1800
@@ -532,7 +573,26 @@ def watch():
             try:
                 archive_inputs()
                 status=collect()
-                persist_endpoints(status)
+                persist_endpoints(status,('npu-b4',))
+                try:
+                    projection=update_projection(ROOT,CONTROL,capture(),status['queues'],status['native_final'])
+                except (OSError,RuntimeError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+                    projection=dict(state='retrying',error=str(exc)[-900:])
+                write(ROOT/'projection/status.json',projection)
+                status['control_projection']=projection
+                try:
+                    chip=comparison(ROOT)
+                    if chip:
+                        write(ROOT/'chip-comparison.json',chip)
+                        status['chip_comparison']=chip
+                except (OSError,ValueError,KeyError) as exc:
+                    status['chip_comparison_error']=str(exc)[-900:]
+                try:
+                    status['protected_batch4']=protect_full()
+                except (OSError,RuntimeError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+                    status['reservation_error']=str(exc)[-900:]
+                write(ROOT/'status.json',status)
+                persist_endpoints(status,('cpu-b2','npu-b2'))
                 advance_study(status)
                 transfer_outputs()
                 # Publish new paired results promptly even while the native CPU seeds are running.
@@ -543,7 +603,7 @@ def watch():
                 remote_pairs=f'{ARTIFACTS}/pairs/{sha(pairfile)}.json'
                 if not store.head(remote_pairs):
                     store.put_file(remote_pairs,pairfile)
-                if all((ROOT/('east-'+phase+'.json')).is_file() for phase in ('short','full')) and len(status['native_final'])==2:
+                if all((ROOT/('east-'+phase+'.json')).is_file() for phase in ('short','full')) and projection['state']=='reconciled':
                     final=dict(at=time.time(),state='completed',pairs=status['pairs'],native_final=status['native_final'])
                     write(ROOT/'final.json',final)
                     store.put_file(ARTIFACTS+'/final.json',ROOT/'final.json')
@@ -557,7 +617,7 @@ def watch():
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('action',choices=['prepare','cpu','npu','collect','watch','documents'])
+    p.add_argument('action',choices=['prepare','cpu','npu','collect','watch','documents','protect'])
     p.add_argument('--batch',type=int,choices=(2,4),default=2)
     p.add_argument('--until',choices=('short','full'),default='short')
     p.add_argument('--generation',type=int,default=1)
@@ -574,6 +634,8 @@ if __name__=='__main__':
         print(json.dumps({'at':status['at'],'pairs':status['pairs'],'failures':status['failures']},ensure_ascii=False))
     if args.action=='watch':
         watch()
+    if args.action=='protect':
+        print(json.dumps(protect_full()))
     if args.action=='documents':
         if len(args.seed or [])!=1:
             p.error('documents requires one --seed (one frozen import environment per replay)')

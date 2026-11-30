@@ -11,7 +11,7 @@ import tarfile
 import time
 from tempfile import NamedTemporaryFile
 
-from tide_portable import read
+from tide_portable import read, sha
 
 MI = 2**20
 FORMAL = 12 * MI
@@ -464,6 +464,15 @@ def build(area):
     selected.update({mid:old[mid] for mid,v in review["subjects"].items() if v["mode"]=="carry_recipe"})
     catalog = optional(rt/"control-catalog.json")
     preview = optional(rt/"early-control-full.json") or optional(rt/"early-control-fill.json")
+    supplement = optional(rt/"early-control-k8.json")
+    if supplement:
+        if (supplement["early_sha256"]!=sha(rt/"early-control-full.json") or
+                supplement["production_sha256"]!=state["production_sha256"]):
+            raise ValueError("k8 projection belongs to another campaign")
+        preview={**preview,"matches":supplement["matches"],"at":supplement["at"],
+                 "subjects":sorted({r["subject_id"] for r in supplement["matches"]}),
+                 "models":[*preview["models"],*supplement["models"]],
+                 "admitted":[*preview["admitted"],*(m["id"] for m in supplement["models"] if not supplement["native_first"])]}
     if preview and preview["production_sha256"] != state["production_sha256"]:
         raise ValueError("candidate control catalog belongs to another production batch")
     matched = {m["id"] for m in catalog.get("models",[])}
@@ -519,7 +528,7 @@ def build(area):
         owner=state["production_sha256"], models=groups, rows=[*original_rows,*studies,*calibrated],
         calibration=calibration, stageAHandoff=optional(area.parents[1]/"r3-k8-handoff-20261130/status.json"),
         sites=sites, localStudy=sum(c=="running" for c in seg.get("cases",{}).values()),
-        matched=bool(catalog), previewAt=preview.get("at"), previewSubjects=len(preview.get("subjects",[])),
+        matched=bool(catalog), projectedK8=bool(supplement), previewAt=preview.get("at"), previewSubjects=len(preview.get("subjects",[])),
         relations=(catalog or preview).get("matches",[]), stages=STAGES, timetable=schedule["summary"],
         selected=selected_subjects,
         budget={k:status["physical_budget"].get(k) for k in ("deadline_unix","remaining_device_seconds","allocated_physical_boards")},

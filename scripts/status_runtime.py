@@ -133,6 +133,13 @@ def observe_cloud(root):
             finished=sum("full" in rows for rows in arms)
             result["summary"]+=(f' · k8 A3 短程配对 {short}/4，独立 2 Mi 分支已推进 {advanced}、'
                                 f'已完成评估 {finished}，原生 CPU 端点 {len(fork.get("native_final",{}))}/2')
+            match=fork.get("control_projection",{})
+            if match.get("state")=="waiting_for_batch4":
+                result["summary"]+=f' · k8 暂定匹配等待双种子 2 Mi，已核验 {len(match["verified_seeds"])}/2'
+            elif match.get("relationships"):
+                result["summary"]+=f' · 暂定匹配 {match["relationships"]} 项，提前准入 {len(match["released_early"])} 个新对照'
+                if match["state"]=="reconciled":
+                    result["summary"]+=f'，原生复核调整 {match["changed"]} 项关系'
     calibration=root/".local/r3-calibration-20261130/status.json"
     if calibration.is_file():
         value,_=json_observation(calibration)

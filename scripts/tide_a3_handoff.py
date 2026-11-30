@@ -26,13 +26,17 @@ def run(args, plan, frozen, out):
             'unexpected fork placement')
     runtime = observed_runtime()
     original = task['source_identity']
-    if device == 'npu:0':
+    local_trial = plan.get('site') == 'local-npu-comparison'
+    if local_trial:
+        require(device == 'npu:0' and not os.getenv('MAFLOW_RUN') and args.until == 'short',
+                'local comparison requires a local NPU short run')
+    if device == 'npu:0' and not local_trial:
         import runtime_migration3 as migration
         image = read(Path(os.environ['MAFLOW_OBS'])/'inputs/runtime-allocation.json')
         migration.valid_allocation(image.get('manifest', image), os.environ['MAFLOW_RUN'])
         require(runtime == migration.TARGET, 'unexpected NPU runtime')
     else:
-        require(runtime == {'python':original['python_version'], **original['runtime_packages']}, 'unexpected CPU runtime')
+        require(runtime == {'python':original['python_version'], **original['runtime_packages']}, 'unexpected source runtime')
     identity = {**original, 'python_version':runtime['python'], 'runtime_packages':{k:runtime[k] for k in original['runtime_packages']}}
     w.validate_source_identity({**task, 'source_identity':identity}, frozen.directory/'data')
     parent = plan['parent']
@@ -46,8 +50,8 @@ def run(args, plan, frozen, out):
     target = short if args.until == 'short' else task['target_tokens']
     tag = dict(plan=args.binding, seed=task['seed'], batch=args.batch, backend=device, parent=parent['sha256'])
     fork_task = {**task, 'batch_size':args.batch, 'id':task['id']+'-fork-'+device.split(':')[0]+'-b'+str(args.batch)}
-    record = {**tag, 'runq':int(os.environ['RUNQ_JOB_ID']), 'site':os.getenv('MAFLOW_RUN','tide-r3-local-cpu'),
-              'chip':os.getenv('RUNQ_PHYSICAL_CHIP'), 'board':os.getenv('RUNQ_PHYSICAL_DEVICE'),
+    record = {**tag, 'runq':int(os.environ['RUNQ_JOB_ID']), 'site':plan['site'] if local_trial else os.getenv('MAFLOW_RUN','tide-r3-local-cpu'),
+              'chip':os.getenv('RUNQ_PHYSICAL_CHIP') or os.getenv('ASCEND_RT_VISIBLE_DEVICES'), 'board':os.getenv('RUNQ_PHYSICAL_DEVICE'),
               'runtime':runtime, 'boundary':boundary, 'started':time.time(), 'target':target}
     if args.until == 'full':
         screen = read(out/'short.json')

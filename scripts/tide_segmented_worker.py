@@ -126,11 +126,18 @@ def run(args, area, plan, case, out):
             ref = Path(parent['path'])
             if not ref.is_file() and not case.get('prefix_case'):
                 ref=area/'objects'/(parent['sha256']+'.pt')
-            cp = w._read_checkpoint(ref, parent['sha256'])
-            w.validate_checkpoint(cp, {**task,'target_tokens':task['schedule_tokens']}, dev)
+            if case.get('parent_backend')=='cpu':
+                from probe_cpu_npu_handoff import restore_cpu_parent
+                cp,_ = w.load_checkpoint(ref,task,'cpu',parent['sha256'])
+                require(task['device']=='cpu' and cp['rng']['npu'] is None and
+                        cp['state_sha256']==parent['state_sha256'], 'different CPU parent')
+                state,stream,_,_ = restore_cpu_parent(cp,model,opt,store,task,dev)
+            else:
+                cp = w._read_checkpoint(ref, parent['sha256'])
+                w.validate_checkpoint(cp, {**task,'target_tokens':task['schedule_tokens']}, dev)
+                state, stream = w.restore_owners(cp, model, opt, store, task, dev)
             require(cp['task_id'] == parent['task_id'] and cp['tokens'] == case['start'],
                     'wrong small-batch prefix')
-            state, stream = w.restore_owners(cp, model, opt, store, task, dev)
             init, steps, tokens = cp['initialization'], cp['steps'], cp['tokens']
             del cp
         # A live formal checkpoint may fall within a document. All ranks reproduce the
@@ -145,9 +152,18 @@ def run(args, area, plan, case, out):
                 (not tokens or stream.cursor == length*chunks), 'switch would discard an unfinished document')
         stream = StreamBatch(store,model_task,{'rng':stream.state_dict()['rng'],'cursor':0,'block':None})
         state = None
+    if case.get('parent_backend')=='cpu' and world>1:
+        tag=dict(model=digest_tree(model.state_dict()),optimizer=digest_tree(opt.state_dict()),
+                 rng=digest_tree(stream.state_dict()['rng']),tokens=tokens)
+        write(out/f'boundary-r{rank}.json',tag)
+        barrier()
+        require(all(read(out/f'boundary-r{i}.json')==tag for i in range(world)), 'rank boundary states disagree')
     wrapped = ParallelTide(model,dev) if world>1 else model
     local_batch = large//world
     local_rows = slice(rank*local_batch,(rank+1)*local_batch)
+    if case.get('parent_backend')=='cpu':
+        w.synchronize(dev)
+        barrier()
     started = time.monotonic()
     torch.npu.reset_peak_memory_stats(dev)
     basis = {'plan':args.digest,'case':args.case,'rank':rank,'world':world,'batch':large,'seed':task['seed'],
@@ -207,6 +223,10 @@ def run(args, area, plan, case, out):
             if steps<=prefix_steps+2 or steps%8==0:
                 progress()
             if tokens in milestones:
+                if case.get('parent_backend')=='cpu':
+                    write(out/f'training-{rank}.json',{**basis,'tokens':tokens,'steps':steps,'at':time.time(),
+                          'timed_seconds':time.monotonic()-started,'coverage':chain,
+                          'stream_rng':digest_tree(stream.state_dict()['rng']),'memory':w.device_memory(dev)})
                 require(stream.cursor==length*chunks,'evaluation point splits a document block')
                 count = case.get('milestone_eval_tokens') or (case['eval_tokens'] if tokens==case['target'] and case['kind']!='short' else 4096)
                 if rank == 0:
@@ -216,7 +236,7 @@ def run(args, area, plan, case, out):
                     write(out/f'selection-{tokens}.json',{**basis,'tokens':tokens,'steps':steps,'coverage':chain,
                           'stream_rng':digest_tree(stream.state_dict()['rng']),'selection':evaluation,
                           'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time()})
-                if world>1 and 'cloud_runtime' in plan:
+                if world>1 and ('cloud_runtime' in plan or case.get('parent_backend')=='cpu'):
                     wait_for_selection(out,args.digest,args.case,args.generation,tokens,rank,plan['deadline'])
                 barrier()
             if stream.cursor==chunks*length and (tokens-last_saved>=131072 or tokens==limit):

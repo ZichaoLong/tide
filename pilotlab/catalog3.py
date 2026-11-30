@@ -597,6 +597,32 @@ def match_control_catalog(subjects: list[dict], activities_by_id: dict, vocab_si
     execution or learning qualification. ``qualified`` means all structural relationships have a candidate;
     it does not open the stage-B gate or certify control training/activity.
     """
+    return _resolve_control_catalog(subjects, activities_by_id, vocab_size, window, available_controls)
+
+
+def project_control_catalog(subjects, native_activities, subject_id, fork_activity, *, window=128):
+    """Use one independent, measured A3 endpoint pair to schedule speculative control work."""
+    ids = {m["id"] for m in subjects}
+    if subject_id not in ids or set(native_activities) != ids - {subject_id}:
+        raise ValueError("one distinct projected subject and the remaining native activities required")
+    points = fork_activity.get("endpoints", [])
+    if (fork_activity.get("aggregation") != "token-weighted independent NPU batch 4 A3 endpoints"
+            or fork_activity.get("qualified") or len(points) != 2 or len({p["seed"] for p in points}) != 2
+            or any(p["target"] != 2**21 or p["batch"] != 4 or not p["report_sha256"]
+                   or not p["checkpoint_sha256"] for p in points)):
+        raise ValueError("independent endpoint pair required for dispatch projection")
+    from .gate3 import combine_activity
+    aggregate = combine_activity([p["activity"] for p in points])
+    if any(fork_activity.get(k)!=v for k,v in aggregate.items()):
+        raise ValueError("projected activity differs from its measured seed samples")
+    catalog = _resolve_control_catalog(subjects, {**native_activities, subject_id:fork_activity}, 8192,
+                                       window, (), projected_subject=subject_id)
+    catalog.update(schema="tide-r3-projected-control-catalog/v1", projected_subject=subject_id,
+                   structurally_covered=catalog.pop("qualified"), qualification_scope="provisional dispatch only")
+    return catalog
+
+
+def _resolve_control_catalog(subjects, activities_by_id, vocab_size, window, available_controls, *, projected_subject=None):
     if type(vocab_size) is not int or vocab_size < 2 or type(window) is not int or window < 1:
         raise ValueError("positive window and integer vocab_size >= 2 required")
     ordered = sorted(subjects, key=lambda row: row["id"])
@@ -632,6 +658,8 @@ def match_control_catalog(subjects: list[dict], activities_by_id: dict, vocab_si
                  and activity.get("aggregation") == "last prescribed sample of each fixed A3 seed"
                  and activity.get("method") == "actual-finish-controls-with-explicit-parameter-coverage"
                  and type(activity.get("measured_external_tokens")) is int and activity["measured_external_tokens"] > 0)
+        if sid == projected_subject:
+            valid = type(activity.get("measured_external_tokens")) is int and activity["measured_external_tokens"] > 0
         if not valid:
             result["reasons"].append({"subject_id": sid, "reason": "qualified actual A3 aggregate required; estimates/probes are not admission evidence"})
             continue

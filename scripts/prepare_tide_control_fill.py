@@ -44,14 +44,7 @@ def prepare(area, destinations, limit, through="a1"):
     return record
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--control", type=Path, required=True)
-    parser.add_argument("--allocation", action="append", required=True)
-    parser.add_argument("--models", type=int)
-    parser.add_argument("--through", choices=("a1", "a3"), default="a1")
-    args = parser.parse_args()
-    area = args.control.resolve()
+def bind_catalog_runtime(area):
     spec = read(area / "payload/production.json")
     require(sha(area / "initial-tasks.json") == spec["initial_tasks_sha256"], "different initial inventory")
     for r in read(area / "initial-tasks.json"):
@@ -61,6 +54,18 @@ if __name__ == "__main__":
             config = base / "tide/config.py"
             require(sha(config) == spec["files"][str(config.relative_to(area / "payload"))], "different foundation")
             sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(base)]
-            break
+            return
+    raise ValueError("frozen catalog runtime is missing")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--control", type=Path, required=True)
+    parser.add_argument("--allocation", action="append", required=True)
+    parser.add_argument("--models", type=int)
+    parser.add_argument("--through", choices=("a1", "a3"), default="a1")
+    args = parser.parse_args()
+    area = args.control.resolve()
+    bind_catalog_runtime(area)
     report = prepare(area, args.allocation, args.models, args.through)
     print(f'{len(report["subjects"])} subjects, {len(report["models"])} candidate controls, {len(report["admitted"])} backfilled')
