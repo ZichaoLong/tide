@@ -372,3 +372,21 @@ def test_native_node_preserves_its_queue_through_transient_mount_submit_status_a
     assert observed["good"] == 1 and observed["flaky"] == observed["finish"] == 2
     assert len(rejections) == 2 and rejections[0] == rejections[1]
     assert json.loads(rejections[0])["status"] == "failed" and (a.obs / "products/queue-receipt.json").is_file()
+
+
+def test_packaged_client_freezes_without_importing_installer_internals(tmp_path):
+    import hashlib
+    import json
+    from freeze_maflow_client import freeze
+    tool=tmp_path/'published'
+    tool.mkdir()
+    path=tool/'maflow'
+    path.write_bytes(b'client')
+    rev='a'*40
+    meta=dict(schema='maflow.tool.v1',tool='maflow',commit=rev,ancestors=[rev],
+              files={'maflow':hashlib.sha256(path.read_bytes()).hexdigest()})
+    (tool/'.maflow-tool.json').write_text(json.dumps(meta))
+    assert freeze(tool,tmp_path/'frozen',rev)==rev
+    path.write_bytes(b'changed')
+    with pytest.raises(ValueError,match='manifest'):
+        freeze(tool,tmp_path/'different',rev)
