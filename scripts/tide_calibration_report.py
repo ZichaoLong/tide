@@ -64,6 +64,8 @@ def rows(area, status):
                         if phase=='moved_before_start':state='not_started'
                         if phase=='allocation_checkpoint':state='interrupted'
                         done=max(0,min(limit,tokens)-prior);rids=[v['id'] for v in q if v.get('id') is not None]
+                        if phase=='allocation_checkpoint' and x.get('checkpoint_tokens') is not None:
+                            done=max(0,min(limit,x['checkpoint_tokens'])-prior)
                         used=[usage[site,i] for i in rids if (site,i) in usage]
                         obsrate=obs['rate'] if obs else (tokens-c['start'])/elapsed if elapsed and tokens>c['start'] else None
                         attempts.append(dict(key=x['key'],at=progress.get('at',x['at']),site=site,state=state,

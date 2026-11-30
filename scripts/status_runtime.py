@@ -58,7 +58,8 @@ def observe_cloud(root):
         for field in ("selected_controls", "initial_known_tasks", "original_signals", "native_ready_tasks", "pending_candidates",
                       "preparation_budget", "allocation_handoffs", "allocation_retention", "drained", "finished", "local_cpu", "local_first_updates",
                       "b_formal", "evaluation_budget", "local_dependency_pins", "cpu_performance_handoffs", "local_stage_a_npu",
-                      "cloud_cpu_thread_policy", "cloud_cpu_thread_restarts", "local_npu", "execution_site"):
+                      "cloud_cpu_thread_policy", "cloud_cpu_thread_restarts", "local_npu", "execution_site",
+                      "execution_scope", "stage_a_accepted", "held_candidates"):
             if field in snapshot:
                 result[field] = snapshot[field]
         phases = "、".join(n["secondary_phase"] or n["phase"] or "未知" for n in result["records"])
@@ -71,6 +72,8 @@ def observe_cloud(root):
         result["summary"] = (f'{site} {snapshot["phase"]} · 已选主体 {snapshot.get("selected_subjects")}/344{controls}'
                              f' · 作业 {phases} · 首步恢复 {len(snapshot["canaries"])}/2'
                              f' · {"本机队列" if local_execution else "平台"}采样于 {result["snapshot_observed_at"]}')
+        if snapshot.get("execution_scope") == "stage-a-only":
+            result["summary"] += " · 仅派发 Stage A，校准和 B 暂停"
         if snapshot.get("allocation_retention"):
             retention = snapshot["allocation_retention"]
             if not retention["verified"]:

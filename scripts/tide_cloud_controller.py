@@ -11,6 +11,7 @@ from itertools import zip_longest
 import fcntl
 import hashlib
 import http.client
+from itertools import islice
 import json
 import math
 from pathlib import Path
@@ -24,7 +25,7 @@ import tide_local_cpu as local_cpu
 from tide_cpu_rollout import CloudCpuRollout, restart_route
 
 from tide_cloud_allocation import (BOARDS, FLAVORS, MAFLOW, PREFIX, PROJECT, REPO, RETENTION_KEY, Store,
-                                   allocation_boards, consolidation_policy, registered_jobs, target_context, validate_retention, wire)
+                                   allocation_boards, consolidation_policy, registered_jobs, stage_a_only, target_context, validate_retention, wire)
 from tide_cloud_evidence import handoff_measurements, preparation_budget, snapshot_campaign
 from tide_cloud_dispatch import (CANARIES, descriptor, evaluation_budget_summary, known_objects, object_key,
                                  objects_needed, priority, publish_claim_files, reopen_b_evaluation_blocks,
@@ -537,6 +538,7 @@ def restore_input(area, source, h, size, east, region):
 class Controller:
     consolidation = None
     local_return = None
+    stage_a_only = False
     def __init__(self, area, cache):
         self.area, self.cache = area, cache
         self.spec = read(area / "payload/production.json")
@@ -1339,7 +1341,10 @@ class Controller:
         moves = dict(self.state.get("cpu_performance_handoffs",{}))
         if self.local_return:
             moves.update(self.local_return["native"])
-        pins=local_cpu.pin_dependencies(raw,self.state["attempts"],moves)
+        pin_claims = self.state["attempts"]
+        if self.stage_a_only:
+            pin_claims = {k:c for k,c in pin_claims.items() if local_cpu.stage_a_row(c["row"])}
+        pins=local_cpu.pin_dependencies(raw,pin_claims,moves)
         if pins:
             self.state.setdefault("local_dependency_pins",{}).update({str(k):time.time() for k in pins})
             self.local_snapshot=local_cpu.summary(local_cpu.queue(),self.state["attempts"])
@@ -1408,8 +1413,14 @@ class Controller:
                         if job["state"] in local_cpu.LIVE and job.get("physical_card") is not None:
                             occupied.add(job["physical_card"])
                     slots = self.account_queue["limits"]["cards"] - len(occupied | {c["row"]["local_chip"] for c in active})
-                pending.extend((r, None) for r in local_cpu.stage_a_placements(
-                    rows, policy, active, json.loads(sample)["cards"], returning=returning, occupied=occupied, extra_slots=slots))
+                cards = json.loads(sample)["cards"]
+                if self.stage_a_only:
+                    policy = {**policy,"other_chips":sorted(map(int,cards))}
+                placements = local_cpu.stage_a_placements(rows, policy, active, cards, returning=returning,
+                                                         occupied=occupied, extra_slots=slots)
+                if self.stage_a_only:
+                    placements = islice(placements, max(0,slots))
+                pending.extend((r, None) for r in placements)
                 self.state["errors"].pop("local-npu-devices", None)
             except (OSError, subprocess.SubprocessError, ValueError) as exc:
                 self.log_error("local-npu-devices", exc)
@@ -1450,6 +1461,8 @@ class Controller:
 
     def publish_local(self, candidates):
         for row,existing in candidates:
+            if self.stage_a_only and not local_cpu.stage_a_row(row):
+                continue
             if len(self.publications) >= PUBLISHERS:
                 break
             if existing and existing in self.publications:
@@ -1613,6 +1626,8 @@ class Controller:
                                                      {source:True},closing=False,relocate=True)
 
     def tick(self):
+        self.stage_a_only = stage_a_only(self.area, self.state["production_sha256"])
+        require(not self.stage_a_only or self.local_return, "stage-only dispatch requires the local R3 handoff")
         self.spec["jobs"] = registered_jobs(self.area, read(self.area / "payload/production.json"))
         nodes = observe_allocations(self.area, self.spec, self.region, use_terminal_receipts=bool(self.local_return))
         if self.local_policy:
@@ -1637,6 +1652,14 @@ class Controller:
                     self.log_error("archive-outputs", exc)
             self.archive_future = self.background.submit(archive_outputs, self.area, self.east)
         rows = self.candidates(nodes)
+        scope_finished = False
+        held_candidates = 0
+        if self.stage_a_only:
+            stage_a_report = self.area / "campaign/campaign/stage-a-report.json"
+            scope_finished = stage_a_report.is_file() and read(stage_a_report)["status"] == "passed"
+            allowed = [row for row in rows if local_cpu.stage_a_row(row)]
+            held_candidates = len(rows) - len(allowed)
+            rows = [] if scope_finished else allowed
         if self.science_future is None or self.science_future.done():
             if self.science_future is not None:
                 try:
@@ -1667,7 +1690,7 @@ class Controller:
                     self.state["preparation_stops"][key] = time.time()
         deadline = resources["deadline_unix"] - time.time()
         cloud_exhausted = resources["remaining_device_seconds"] <= 0
-        if deadline > 360 and not self.dag["finished"] and self.local_return:
+        if deadline > 360 and not self.dag["finished"] and not scope_finished and self.local_return:
             # Preserve the existing project authority and backend. There is no cloud dispatch in this mode.
             returns = {c["fingerprint"]: c for c in self.local_return["native"].values()}
             slots = read(self.area / "local-retirement-20261130/resources.json")
@@ -1680,7 +1703,7 @@ class Controller:
             if hasattr(self, "account_queue"):
                 self.dispatch_stage_a_npu(npu, read(self.area/"stage-a-local-npu.json"), returning=returns)
             self.dispatch_local([r for r in rows if r["backend"] == "cpu"])
-        elif deadline > 360 and not self.dag["finished"]:
+        elif deadline > 360 and not self.dag["finished"] and not scope_finished:
             cloud_rows, local_rows = rows, []
             if self.local_policy:
                 eligible_nodes = {k:n for k,n in nodes.items() if k not in self.state['drained']
@@ -1774,6 +1797,10 @@ class Controller:
                     "evaluation_budget": evaluation_budget_summary(self.state["budget"]),
                     "preparation_budget":prep, "allocation_handoffs":handoffs, "allocation_retention":retention,
                     "errors":self.state.get("errors",{}), "drained":self.state["drained"]}
+        if self.stage_a_only:
+            snapshot.update(execution_scope="stage-a-only", stage_a_accepted=scope_finished, held_candidates=held_candidates)
+            if scope_finished:
+                snapshot["phase"] = "stage-a-complete"
         if self.local_policy:
             snapshot.update(local_cpu=self.local_snapshot, local_first_updates=len(self.state.get("local_first_updates",{})))
             if (self.area/"stage-a-local-npu.json").is_file() or self.local_npu_snapshot.get("jobs"):
@@ -1802,6 +1829,10 @@ class Controller:
                    len(nodes) == len(self.spec["jobs"]) and all(n["terminal"] for n in nodes.values()) and
                    terminal and not self.collections and not self.relay_work and
                    all((self.area / "east-objects" / p.name).exists() for p in (self.area / "regional-objects").glob("*.json")))
+        if scope_finished and terminal and not self.collections and not self.relay_work:
+            self.science_future.result()
+            science = read(self.area / "science-snapshot.json")["files"]
+            return science.get("stage-a-report.json") == sha(stage_a_report)
         if settled:
             self.science_future.result()
             if self.dag["finished"]:

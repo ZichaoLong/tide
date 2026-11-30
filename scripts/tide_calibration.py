@@ -16,7 +16,7 @@ import time
 import zlib
 
 from tide_calibration_plan import FILES, MI, SCREEN, FOLLOW, FORMAL, M388, M475, bind_model, catalog, digest, freeze_rule, pairs, raw
-from tide_cloud_allocation import MAFLOW, PREFIX, PROJECT, Store, consolidation_policy, object_key
+from tide_cloud_allocation import MAFLOW, PREFIX, PROJECT, Store, consolidation_policy, object_key, stage_a_only
 from tide_cloud_blobs import signed_get
 from tide_cloud_submit import pinned_ssh
 from tide_portable import read, require, sha, write
@@ -719,8 +719,13 @@ def serve(area,control):
     area.mkdir(mode=0o700,parents=True,exist_ok=True)
     with (area/'controller.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        production=sha(control/'payload/production.json')
+        if stage_a_only(control, production):
+            return
         prepare(area,control);ctl=Coordinator(area,control)
         while time.time()<ctl.cfg['deadline']:
+            if stage_a_only(control, production):
+                return
             try:ctl.tick();ctl.state['errors'].pop('tick',None)
             except Exception as exc:
                 import traceback

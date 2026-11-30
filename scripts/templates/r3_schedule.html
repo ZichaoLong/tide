@@ -94,7 +94,7 @@ function overview(){
  $('overview').innerHTML='<div class="cards">'+cards+'</div><div class="grid2"><div class="panel"><h2>原配方正式训练长尾</h2>'+
   '<p class="note">预计结束从工期采样起算，包含前置任务及已排入的等待时间。</p>'+tail+'</div><div class="panel"><h2>各场地作业</h2>'+sites+
   '<p class="note">贵阳每板两颗逻辑芯片。空闲按采样时的设备进程表计，派发时另扣在途预约。另有本机分段试验 '+D.localStudy+' 项运行中。</p>'+
-  '<h3>批次资源</h3><p class="note">剩余 '+number(D.budget.remaining_device_seconds/3600)+' 物理板时 · 批次截止 '+when(D.budget.deadline_unix)+'</p></div></div>'+
+  '<h3>批次资源</h3><p class="note">'+(D.executionScope==='stage-a-only'?'仅派发 Stage A，验收后停止。校准与 B 暂停。':'')+'剩余 '+number(D.budget.remaining_device_seconds/3600)+' 贵阳物理板时 · 批次截止 '+when(D.budget.deadline_unix)+'</p></div></div>'+
   '<div class="panel"><h2>从选方到评估</h2>'+stages+'<p class="note">B-repeat 已取消。1 Mi = 1,048,576 token。工期采样于 '+when(D.forecastAt)+'。'+
   (D.matched?'完整对照关系已冻结。':'全批完工时间需补齐最终对照训练及留出评估。')+
   (gaps.length?'历史来源中有'+gaps.join('、')+'，对应实测栏保留空值。':'')+'</p></div>';

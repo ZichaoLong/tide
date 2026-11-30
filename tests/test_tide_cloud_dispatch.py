@@ -809,3 +809,28 @@ def test_returning_formals_use_measured_hbm_and_preserve_other_owners():
     cards["0"] = {**card,"aicpu_percent_chip":80}
     selected = list(stage_a_placements(rows,policy,[],cards,returning={"one":{"hbm_mib":11264}},occupied={1}))
     assert [(r["id"],r["local_chip"],r["hbm_mib"]) for r in selected] == [("return",3,11264)]
+
+
+def test_stage_scope_blocks_claim_replays_and_calibration_on_restart(tmp_path):
+    from tide_cloud_allocation import stage_a_only
+    from tide_cloud_controller import Controller
+    from tide_calibration import serve
+    control = tmp_path / "control"
+    production = control / "payload/production.json"
+    write(production, {})
+    binding = sha(production)
+    assert not stage_a_only(control, binding)
+    path = control / "execution-scope.json"
+    scope = dict(schema="tide-r3-execution-scope/v1", production_sha256=binding, stage="a")
+    write(path, scope)
+    assert stage_a_only(control, binding)
+    with pytest.raises(ValueError):
+        stage_a_only(control, "another-production")
+    ctl = Controller.__new__(Controller)
+    ctl.stage_a_only = True
+    ctl.publish_local([(dict(id="formal", phase="b"),"old"),
+                       (dict(id="model-preflight-stage-b-shape",phase="preflight"),None)])
+    serve(tmp_path / "calibration", control)
+    assert not (tmp_path / "calibration/dispatch.json").exists()
+    write(path, {**scope, "stage":"all"})
+    assert not stage_a_only(control, binding)

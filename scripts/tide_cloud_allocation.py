@@ -34,6 +34,32 @@ BOARDS = 8
 FLAVORS = {boards: f"modelarts.pool.visual.{2 * boards}xlarge" for boards in (1, 2, 4, 8)}
 
 
+def stage_a_only(area, production):
+    path = area / "execution-scope.json"
+    if not path.is_file():
+        return False
+    scope = read(path)
+    require(scope["schema"] == "tide-r3-execution-scope/v1" and scope["production_sha256"] == production
+            and scope["stage"] in ("a", "all"), "execution scope differs from this R3 production")
+    return scope["stage"] == "a"
+
+
+def set_execution_stage(area, stage):
+    path = area / "execution-scope.json"
+    binding = sha(area / "payload/production.json")
+    require(read(area / "local-execution.json")["production_sha256"] == binding, "different local campaign")
+    scope = {"schema":"tide-r3-execution-scope/v1","production_sha256":binding,"stage":stage,"created":time.time()}
+    if path.is_file() and stage_a_only(area, binding) == (stage == "a"):
+        scope = read(path)
+    write(path, scope)
+    east = Store.named("east")
+    key = PREFIX + "/control/execution-scope.json"
+    body = wire(scope)
+    east.put_bytes(key, body, overwrite=True)
+    require(east.get_bytes(key) == body, "East execution scope differs")
+    return scope
+
+
 def local_npu_enabled():
     control = REPO / ".local/modelarts-r3/control"
     path = control / "local-placement.json"
@@ -286,6 +312,7 @@ if __name__ == "__main__":
     cli.add_argument("--control", required=True, type=Path)
     cli.add_argument("--runq-manifest", type=Path)
     action = cli.add_mutually_exclusive_group()
+    action.add_argument("--execution-stage", choices=("a","all"), help="set the local R3 dispatch scope")
     action.add_argument("--freeze-only", action="store_true")
     action.add_argument("--add", nargs="+", metavar="JOB", help="Register additional independent allocations")
     action.add_argument("--retain-only", nargs="+", metavar="PLATFORM_ID",
@@ -294,7 +321,9 @@ if __name__ == "__main__":
     cli.add_argument("--spec", help="Guiyang maflow spec for additional allocations")
     cli.add_argument("--boards", type=int, choices=sorted(FLAVORS), help="Check physical boards per additional job")
     args = cli.parse_args()
-    if args.retain_only or args.clear_retention:
+    if args.execution_stage:
+        print(json.dumps(set_execution_stage(args.control.resolve(), args.execution_stage)))
+    elif args.retain_only or args.clear_retention:
         print(json.dumps(set_retention(args.control.resolve(), args.retain_only or []), ensure_ascii=False))
     elif args.runq_manifest is None:
         cli.error("--runq-manifest is required for provisioning or freezing")

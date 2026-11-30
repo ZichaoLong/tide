@@ -531,7 +531,7 @@ def build(area):
     if npu:
         sites.append(dict(name=npu["site"],observed=npu.get("observed_unix"),
                           npu=npu["counts"].get("running",0)+npu.get("calibration_running",0)))
-    return dict(at=time.time(), observation=status["observed_unix"], forecastAt=schedule["at"],
+    return dict(at=time.time(), observation=status["observed_unix"], forecastAt=schedule["at"], executionScope=status.get("execution_scope"),
         owner=state["production_sha256"], models=groups, rows=[*original_rows,*studies,*calibrated],
         calibration=calibration, stageAHandoff=optional(area.parents[1]/"r3-k8-handoff-20261130/status.json"),
         localA3=optional(area.parents[1]/"r3-k8-handoff-20261130/local-full/status.json"),
