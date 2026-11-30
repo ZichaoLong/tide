@@ -525,7 +525,12 @@ def build(area):
         for r in original_rows:
             if r["phase"]=="b_confirmation" and not r["attempts"]:
                 r["phase"]="b-held"
-    sites.append(dict(name=LOCAL,cpu=status["local_cpu"]["counts"].get("running",0)))
+    sites.append(dict(name=LOCAL,cpu=status["local_cpu"]["counts"].get("running",0),
+                      observed=status["local_cpu"].get("observed_unix")))
+    npu = status.get("local_npu", status.get("local_stage_a_npu", {}))
+    if npu:
+        sites.append(dict(name=npu["site"],observed=npu.get("observed_unix"),
+                          npu=npu["counts"].get("running",0)+npu.get("calibration_running",0)))
     return dict(at=time.time(), observation=status["observed_unix"], forecastAt=schedule["at"],
         owner=state["production_sha256"], models=groups, rows=[*original_rows,*studies,*calibrated],
         calibration=calibration, stageAHandoff=optional(area.parents[1]/"r3-k8-handoff-20261130/status.json"),

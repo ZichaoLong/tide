@@ -750,6 +750,12 @@ def test_restored_inputs_clear_only_their_node_error_even_with_a_full_queue(tmp_
     write(tmp_path / "staged/one/b", {"sha256":"b", "size":6, "key":"job-1/inputs/objects/b", "etag":"v3"})
     ctl.reconcile_staging_errors(rows, nodes)
     assert ctl.state["errors"] == {"staging:two:fp":"timeout", "publish:fp":"timeout"}
+    ctl.local_return = {"retire":{"two":"allocated"}}
+    nodes["two"].update(id="allocated",terminal=True)
+    ctl.state["attempts"] = {"a":{"fingerprint":"fp","job":"another","status":"interrupted"}}
+    ctl.reconcile_staging_errors(rows, nodes)
+    assert ctl.state["errors"] == {"publish:fp":"timeout"}
+    assert ctl.state["retired_staging_errors"]["staging:two:fp"]["allocation"] == "allocated"
 
 
 def test_output_hash_uses_a_pinned_cloud_body_with_a_local_fallback(monkeypatch):

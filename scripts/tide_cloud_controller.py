@@ -978,6 +978,13 @@ class Controller:
             if kind != "staging":
                 continue
             name, _, fp = location.partition(":")
+            node = nodes.get(name, {})
+            if (self.local_return and node.get("terminal") and self.local_return["retire"].get(name) == node["id"]
+                    and (name, fp) not in self.stage_futures and not any(
+                        c["job"] == name and c["fingerprint"] == fp for c in self.state["attempts"].values())):
+                self.state.setdefault("retired_staging_errors", {})[key] = {
+                    "error":errors.pop(key), "allocation":node["id"], "at":time.time()}
+                continue
             if fp in delivered and (name, fp) not in self.stage_futures:
                 del errors[key]
                 continue
@@ -1341,8 +1348,21 @@ class Controller:
         npu_jobs = [{**{k:j.get(k) for k in ("job_key","id","state","physical_card","started","finished")},
                      "task":c["task"], "phase":c["row"]["phase"]} for key,j in jobs.items()
                     if (c:=self.state["attempts"].get(key)) and c["job"] == local_cpu.LOCAL_NPU]
+        native_keys = {j["job_key"] for j in npu_jobs}
+        other_cards = set()
+        for j in raw["jobs"]:
+            if j["job_key"] in native_keys or j["state"] not in local_cpu.LIVE:
+                continue
+            if j.get("physical_card") is not None:
+                other_cards.add(j["physical_card"])
+            elif str(j.get("target")).startswith("npu:"):
+                other_cards.add(int(j["target"][4:]))
         self.local_npu_snapshot = {"site":local_cpu.LOCAL_NPU, "observed_unix":raw["observed_at"],
-                                   "counts":dict(Counter(j["state"] for j in npu_jobs)), "jobs":npu_jobs}
+                                   "counts":dict(Counter(j["state"] for j in npu_jobs)), "jobs":npu_jobs,
+                                   "auto_card_limit":raw["limits"]["cards"],
+                                   "other_reserved_cards":sorted(other_cards),
+                                   "calibration_running":sum((j["job_key"] or "").startswith("sc30-")
+                                                             and j["state"]=="running" for j in raw["jobs"])}
         markers = self.state.setdefault("local_first_updates", {})
         for key,c in list(self.state["attempts"].items()):
             if c["job"] not in local_cpu.LOCAL_BACKENDS or c["status"] != "dispatched" or key not in jobs:
@@ -1764,6 +1784,8 @@ class Controller:
                                                  "counts":dict(Counter(j["state"] for j in a_jobs))}
             if self.local_return:
                 snapshot["execution_site"] = "local"
+                snapshot["platform_observed_unix"] = min(samples, default=None)
+                snapshot["observed_unix"] = self.local_snapshot.get("observed_unix") or snapshot["published_unix"]
             snapshot.update(local_dependency_pins=self.state.get("local_dependency_pins",{}),
                             cpu_performance_handoffs=self.state.get("cpu_performance_handoffs",{}),
                             cloud_cpu_thread_restarts=self.state.get("cloud_cpu_thread_restarts",{}),

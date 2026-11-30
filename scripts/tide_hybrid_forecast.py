@@ -177,7 +177,7 @@ def production_windows(area, status, claims):
     local = jobs(LOCAL, status.get("local_cpu", {}).get("jobs", []), "job_key")
     with ThreadPoolExecutor(max_workers=6) as pool:
         futures = {pool.submit(sample_files, area/"local-work/attempts", local): LOCAL}
-        npu = status.get("local_stage_a_npu", {})
+        npu = status.get("local_npu", status.get("local_stage_a_npu", {}))
         if npu.get("jobs"):
             local_npu = jobs(npu["site"], npu["jobs"], "job_key")
             futures[pool.submit(sample_files, area/"local-work/attempts", local_npu)] = npu["site"]
@@ -197,9 +197,13 @@ def report(area):
     status, state = read(area/"status.json"), read(area/"state.json")
     claims = state["attempts"]
     locations, windows, sharing, errors = {}, {}, {}, {}
-    sample = status["local_cpu"]
-    local = {r["job_key"]:claims[r["job_key"]]["task"] for r in sample["jobs"]
+    npu = status.get("local_npu", status.get("local_stage_a_npu", {}))
+    rows = [*status["local_cpu"]["jobs"], *npu.get("jobs", [])]
+    local = {r["job_key"]:claims[r["job_key"]]["task"] for r in rows
              if r["state"] == "running" and r.get("job_key") in claims}
+    for r in npu.get("jobs", []):
+        if r["job_key"] in local and r.get("physical_card") is not None:
+            locations[r["job_key"]] = (npu["site"], r["physical_card"], r["physical_card"])
     windows.update(sample_files(area/"local-work/attempts", local))
     for name, node in status["nodes"].items():
         if not node["ready"]:

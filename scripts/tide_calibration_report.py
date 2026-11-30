@@ -62,6 +62,7 @@ def rows(area, status):
                         elapsed=progress.get('elapsed_seconds');phase=x.get('terminal');site=x['job']
                         state='completed' if phase=='completed' else 'failed' if phase else 'running' if any(v.get('state')=='running' for v in q) or tokens>prior else 'queued' if x.get('ack') else 'claimed'
                         if phase=='moved_before_start':state='not_started'
+                        if phase=='allocation_checkpoint':state='interrupted'
                         done=max(0,min(limit,tokens)-prior);rids=[v['id'] for v in q if v.get('id') is not None]
                         used=[usage[site,i] for i in rids if (site,i) in usage]
                         obsrate=obs['rate'] if obs else (tokens-c['start'])/elapsed if elapsed and tokens>c['start'] else None

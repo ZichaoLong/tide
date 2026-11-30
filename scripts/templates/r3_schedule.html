@@ -41,7 +41,7 @@ const when=t=>t?new Date(t*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai
 const hours=n=>Number.isFinite(n)?number(n)+'\u00a0h':'待测';
 const tok=n=>Number.isFinite(n)?(n>=MI?number(n/MI)+' Mi':number(n)):'待定';
 const exact=n=>Number.isFinite(n)?number(n):'待定';
-const site=n=>n==='tide-r3-local-cpu'?'本机 CPU':(n||'待定').replace('tide-r3-20261129-','贵阳 ').replace('tide-r3-20261128-','贵阳 11/28 · ');
+const site=n=>n==='tide-r3-local-cpu'?'本机 CPU':n==='tide-r3-local-npu'?'本机 NPU':(n||'待定').replace('tide-r3-20261129-','贵阳 ').replace('tide-r3-20261128-','贵阳 11/28 · ');
 const sources={live_attempt_wall:'当前尝试墙钟',same_model_A3_wall:'同模型 A3',same_model_current_A_shape:'同模型在途 A 外推',same_model_selection_eval_proxy:'同模型 selection 评估外推',frozen_request_estimate:'冻结请求估时',matched_native_A3_adjusted_to_site:'本机 A3 按场地校正',provisional_profile_shape:'容量测量外推',profile_rate:'容量实测外推',awaiting_measurement:'待实测'};
 const amount=r=>r.target==null?null:r.target-(r.start||0);
 const chipCount=r=>r.chips??(r.backend==='npu'?1:r.backend==='cpu'?0:null);
@@ -243,7 +243,7 @@ function handoffPanel(){
   s.jobs.map(j=>'#'+j.id+' '+esc(S[j.state]||j.state)).join(' / '),exact(s.tokens??s.start)+' / '+exact(s.target),
   s.rate==null?'—':number(s.rate),s.nll?.toFixed(5)??'—',when(s.finished||s.estimated)]);
  const lm=local?.control_projection;
- const localMatch=local?.site_policy==='local_cpu_only'?'本机 NPU 已释放，贵阳负责后续 NPU 计算。':
+ const localMatch=local?.site_policy==='local_cpu_only'?'本机 k8 双芯片试验已暂停，原生双种子在 CPU 上接续。':
   lm?.relationships?'暂定关系 '+lm.relationships+' 项，新增候选对照 '+lm.new_controls.length+' 个。':
   '本机两个完整端点已核验 '+(lm?.verified_seeds||[]).length+'/2。';
  const cpuRows=Object.entries(local?.cpu_placement||{}).flatMap(([group,results])=>

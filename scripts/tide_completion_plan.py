@@ -45,9 +45,15 @@ def reference_rates(choice):
 def resources_by_site(status, claims):
     pools = {}
     local = status.get("local_cpu", {})
-    if local.get("cpu_slots"):
-        live=sum(j["state"]=="running" for j in local.get("jobs",[]))
-        pools[LOCAL, "cpu"] = min(max(live,local["cpu_slots"]), local["threads"] // 4)
+    if "cpu_slots" in local:
+        pools[LOCAL, "cpu"] = min(local["cpu_slots"], local["threads"] // 4)
+    npu = status.get("local_npu", status.get("local_stage_a_npu", {}))
+    if npu.get("site"):
+        running_cards = {j["physical_card"] for j in npu.get("jobs", []) if j["state"] == "running"}
+        width = len(running_cards)
+        if status.get("execution_site") == "local" and "auto_card_limit" in npu:
+            width = max(0, npu["auto_card_limit"] - len(npu["other_reserved_cards"]))
+        pools[npu["site"], "npu"] = width
     for name, node in status["nodes"].items():
         if not node["ready"]:
             continue
@@ -116,23 +122,29 @@ def timeline(work, pools):
     clocks = {k: [0.] * v for k,v in pools.items()}
     items = {r["id"]: r for r in work}
     ends = {}
-    pinned = sorted((r for r in work if r["state"] == "running"), key=lambda r: r["id"])
+    def remaining(row):
+        duration = row.get("site_hours", {}).get(row["site"], row["hours"])
+        return float("inf") if duration is None else duration
+    pinned = sorted((r for r in work if r["state"] == "running"), key=lambda r: (-remaining(r),r["id"]))
     pending = {r["id"] for r in work if r["state"] != "running"}
     def finish(row, owner, slot, start):
         duration = row.get("site_hours", {}).get(owner[0], row["hours"])
         end = start + duration
         row.update(schedule_site=owner[0], wait_hours=round(start, 3), finish_hours=round(end, 3),
                    schedule_slot=slot,scheduled_run_hours=round(duration,3))
-        clocks[owner][slot] = end
+        if slot is not None:
+            clocks[owner][slot] = end
         ends[row["id"]] = end
     # Do not put an unmeasured live owner or its dependants at time zero.
+    occupied = Counter()
     for row in pinned:
         owner = row["site"], row["backend"]
-        if owner not in clocks:
-            continue
-        slot = min(range(len(clocks[owner])), key=clocks[owner].__getitem__)
+        # When manual jobs exceed the refill limit, the shortest ones finish without replacement.
+        slot = occupied[owner] if occupied[owner] < pools.get(owner, 0) else None
+        occupied[owner] += 1
         if row["hours"] is None:
-            clocks[owner][slot]=float("inf")
+            if slot is not None:
+                clocks[owner][slot]=float("inf")
             continue
         finish(row, owner, slot, 0.)
     while pending:
@@ -379,7 +391,8 @@ def refresh(area):
     states,windows,errors=production_windows(area,status,state["attempts"])
     report=build(area,status,state,inventory,states,windows,errors)
     local_width=report["schedule"]["site_workers"].get(f"{LOCAL}/cpu",0)
-    committed=[r for r in report["tasks"] if r["site"]==LOCAL and r["state"]!="completed"]
+    committed=[r for r in report["tasks"] if r["site"]==LOCAL and r["state"]!="completed"
+               and not (r["state"]=="running" and r.get("finish_hours") is not None and r.get("schedule_slot") is None)]
     free=[0.] * local_width
     for row in sorted(committed,key=lambda r:(r["state"]!="running",-(r["hours"] or 0))):
         if not free or row["hours"] is None:

@@ -97,6 +97,23 @@ def test_cloud_slots_include_host_cpu_and_exclude_unowned_npu_trials():
     assert pools=={('n','npu'):2,('n','cpu'):3,(LOCAL,'cpu'):2}
 
 
+def test_local_handoff_counts_live_jobs_beyond_the_refill_limit():
+    site = 'tide-r3-local-npu'
+    status = dict(execution_site='local', nodes={}, local_npu=dict(site=site, auto_card_limit=2,
+                  other_reserved_cards=[9], jobs=[dict(state='running', physical_card=i) for i in (0,1,2)]))
+    pools = resources_by_site(status, {})
+    assert pools == {(site, 'npu'):1}
+    rows = [dict(id=str(i), phase='b', backend='npu', state='running', site=site, hours=h, depends_on=[])
+            for i,h in enumerate((1,4,2))]
+    pending = dict(id='new', phase='b', backend='npu', state='ready', site=None, hours=1, depends_on=[])
+    timeline([*rows, pending], pools)
+    assert [r['finish_hours'] for r in rows] == [1,4,2]
+    assert pending['wait_hours'] == 4
+    status['local_npu']['auto_card_limit'] = 0
+    pending = dict(pending, id='next')
+    assert timeline([*rows,pending], resources_by_site(status, {}))['unplaced'] == ['next']
+
+
 def test_manual_stage_a_pins_deduct_waiting_npu_and_leave_other_work_alone(monkeypatch):
     import tide_local_cpu as host
     from types import SimpleNamespace

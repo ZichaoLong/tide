@@ -63,10 +63,14 @@ def observe_cloud(root):
                 result[field] = snapshot[field]
         phases = "、".join(n["secondary_phase"] or n["phase"] or "未知" for n in result["records"])
         controls = f' · 已选对照 {snapshot["selected_controls"]}' if snapshot.get("selected_controls") is not None else ""
-        site = "本机" if snapshot.get("execution_site") == "local" else "贵阳"
+        local_execution = snapshot.get("execution_site") == "local"
+        site = "本机" if local_execution else "贵阳"
+        if local_execution:
+            result["next_check"] = "runq --json status"
+            result["platform_observed_unix"] = snapshot.get("platform_observed_unix")
         result["summary"] = (f'{site} {snapshot["phase"]} · 已选主体 {snapshot.get("selected_subjects")}/344{controls}'
                              f' · 作业 {phases} · 首步恢复 {len(snapshot["canaries"])}/2'
-                             f' · 平台数据采于 {result["snapshot_observed_at"]}')
+                             f' · {"本机队列" if local_execution else "平台"}采样于 {result["snapshot_observed_at"]}')
         if snapshot.get("allocation_retention"):
             retention = snapshot["allocation_retention"]
             if not retention["verified"]:
@@ -76,7 +80,12 @@ def observe_cloud(root):
         if snapshot.get("local_cpu"):
             local = snapshot["local_cpu"]
             result["summary"] += f' · 本机 CPU {local["counts"]} · 本机首步 {snapshot.get("local_first_updates",0)}'
-        if "local_stage_a_npu" in snapshot:
+        if local_execution and snapshot.get("local_npu"):
+            npu = snapshot["local_npu"]
+            result["summary"] += f' · 本机原生 NPU {npu["counts"].get("running", 0)} 个在跑'
+            if "calibration_running" in npu:
+                result["summary"] += f'，分段 NPU {npu["calibration_running"]} 个在跑'
+        elif "local_stage_a_npu" in snapshot:
             result["summary"] += f' · 本机 Stage A NPU {snapshot["local_stage_a_npu"].get("counts", {})}'
         if snapshot.get("b_formal"):
             b = snapshot["b_formal"]
