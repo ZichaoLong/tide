@@ -21,6 +21,18 @@ def test_ready_control_a3_precedes_short_a1_while_long_scarce_work_and_subjects_
     assert stage_a_priority(subject) > stage_a_priority(scarce) > stage_a_priority(a3) > stage_a_priority(a1)
 
 
+def test_completed_ranks_awaiting_evidence_free_native_slots_and_other_running_jobs_do_not_hide_waiters():
+    from tide_cloud_controller import native_queue_loads
+    tasks = [dict(key=k, state=s) for k, s in (("collected-later","completed"),("native","running"),
+             ("waiting","queued"),("external","running"),("ownership-uncertain","unconfirmed"))]
+    nodes = {"car": {"queue": {"tasks": tasks}}}
+    claims = {k: dict(status="dispatched", job="car", backend="npu", row={"threads":4}) for k in
+              ("native", "collected-later", "waiting", "not-visible", "ownership-uncertain")}
+    counts, waiting, cost, threads = native_queue_loads(nodes, claims, lambda row: 10)
+    assert (counts["car","npu"], waiting["car","npu"], cost["car","npu"], threads["car"]) == (4, 3, 40, 4)
+    assert claims["collected-later"]["status"] == "dispatched"
+
+
 def test_relocate_only_the_verified_checkpoint_of_the_named_attempt(tmp_path):
     from tide_cloud_controller import place_checkpoint_retries
     retry=dict(prior_results=[str(tmp_path/'original/result.json')], resume={'sha256':'checkpoint'},backend='npu',hbm_mib=1024)

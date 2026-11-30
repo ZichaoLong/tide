@@ -439,6 +439,29 @@ def queued_window(node, backend, threads, running_npu_threads=0):
     return max(1, chips)
 
 
+def native_queue_loads(nodes, attempts, cost):
+    states = {(name, row["key"]): row["state"] for name, node in nodes.items() for row in node["queue"]["tasks"]}
+    counts, waiting, loads, npu_threads = Counter(), Counter(), Counter(), Counter()
+    for key, claim in attempts.items():
+        if claim["status"] not in ACTIVE:
+            continue
+        name, backend = claim["job"], claim["backend"]
+        if name not in nodes:
+            continue
+        state = states.get((name, key))
+        # Results awaiting scientific acceptance keep their task identity. Their runq slot is free.
+        if state in ("completed", "failed", "cancelled", "blocked"):
+            continue
+        slot = name, backend
+        counts[slot] += 1
+        loads[slot] += cost(claim["row"])
+        if state != "running":
+            waiting[slot] += 1
+        elif backend == "npu":
+            npu_threads[name] += claim["row"]["threads"]
+    return counts, waiting, loads, npu_threads
+
+
 def restore_input(area, source, h, size, east, region):
     key = object_key(h)
     if not region.head(key):
@@ -1000,22 +1023,7 @@ class Controller:
                     and not (self.local_policy and c["backend"]=="cpu" and a in self.local_policy["attempts"])):
                 self.send(c["row"], ready[c["job"]], available, a)
         ready = {k:v for k,v in ready.items() if k not in self.state.get("expiring_allocations", {})}
-        counts, loads = Counter(), Counter()
-        running, npu_threads = Counter(), Counter()
-        for name,node in ready.items():
-            for task in node["queue"]["tasks"]:
-                backend = task.get("backend")
-                if task["state"] != "running" or not backend:
-                    continue
-                running[name,backend] += 1
-                claim = self.state["attempts"].get(task["key"])
-                if backend == "npu" and claim:
-                    npu_threads[name] += claim["row"]["threads"]
-        for c in self.state["attempts"].values():
-            if c["status"] in ACTIVE:
-                slot = c["job"], c["backend"]
-                counts[slot] += 1
-                loads[slot] += self.cost(c["row"])
+        counts, waiting, loads, npu_threads = native_queue_loads(ready, self.state["attempts"], self.cost)
         idle = {name: empty_chip_budgets(node, self.state["attempts"]) for name,node in ready.items()
                 if any(r.get("early_control_allocations") for r in rows)}
         for row in sorted(rows, key=lambda r: bool(r.get("early_control_allocations"))):
@@ -1024,7 +1032,7 @@ class Controller:
             backend = row["backend"]
             # Keep at most one hardware-width wave waiting behind active workers.
             # Longer-running attempts stay on their owner while late nodes can claim unassigned work.
-            usable = [k for k,n in ready.items() if counts[k,backend] - running[k,backend]
+            usable = [k for k,n in ready.items() if waiting[k,backend]
                       < queued_window(n, backend, row["threads"], npu_threads[k])]
             backfill = row.get("early_control_allocations")
             if backfill and row.get("full_control_wave"):
@@ -1051,6 +1059,7 @@ class Controller:
                 if idle.get(chosen) and backend == "npu":
                     idle[chosen].pop()
                 counts[chosen,backend] += 1
+                waiting[chosen,backend] += 1
                 loads[chosen,backend] += self.cost(row)
                 self.deliver(nodes)
 
