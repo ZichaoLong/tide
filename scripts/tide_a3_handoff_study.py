@@ -294,11 +294,17 @@ def collect():
             arm=arm_id('npu',batch)
             node={**nodes[claim['job']],'runq_sha256':cfg['runq']}
             q=next((j for j in (node.get('queue') or {}).get('tasks',[]) if j['key']==claim['key']),{})
-            status['queues'][claim['key']]={k:q.get(k) for k in ('id','state','chip','started','finished')}
+            status['queues'][claim['key']]={k:q.get(k) for k in ('id','key','state','rc','chip','started','finished')}
             if arm in arms:
                 continue
-            r=remote(node,dict(action='a3_handoff_inspect',binding=sha(plan),batch=batch),cloud_files(seed))
             saved=root/arm
+            marker=root/'published'/(arm+'-full.json')
+            if marker.is_file():
+                require(read(marker)['endpoint']==sha(saved/'full.json'),'published endpoint changed on the client')
+                arms[arm]={p.stem:read(p) for p in saved.glob('*.json') if p.stem in
+                           ('progress','short-training','short','full-training','full','working')}
+                continue
+            r=remote(node,dict(action='a3_handoff_inspect',binding=sha(plan),batch=batch),cloud_files(seed))
             for name,body in r['files'].items():
                 require(body['plan']==sha(plan),'remote observation belongs to another seed')
                 write(saved/name,body)
@@ -368,6 +374,7 @@ def persist_endpoints(status,arms=('cpu-b2','npu-b2','npu-b4')):
                 cp=r['checkpoint']
                 h=cp['sha256']
                 obj=object_key(h)
+                proof={}
                 require(r['plan']==sha(plan) and cp['tokens']==r['target'],'invalid endpoint identity')
                 if arm.startswith('cpu'):
                     cpu=read(root/'cpu-submission.json')
@@ -382,16 +389,26 @@ def persist_endpoints(status,arms=('cpu-b2','npu-b2','npu-b4')):
                 else:
                     key=run_key(sha(plan),'npu',batch,until,1)
                     node={**nodes[r['site']],'runq_sha256':cfg['runq']}
-                    if (status['queues'].get(key) or {}).get('state')!='completed':
+                    job=status['queues'].get(key) or {}
+                    if job.get('state')!='completed':
                         continue
+                    require(job['key']==key and job['rc']==0 and job['id']==r['runq'] and
+                            job['chip']['physical']==int(r['chip']),'different runq completion receipt')
                     res=remote(node,dict(action='a3_handoff_publish',binding=sha(plan),batch=batch,until=until,checksum=h,
                                upload=None if region.head(obj) else upload_grant(region,h)),cloud_files(seed))
                     require(res['sha256']==h and res['size']==cp['size_bytes'] and region.head(obj)['size']==cp['size_bytes'],
                             'missing regional endpoint checkpoint')
                     location='guiyang'
+                    if until=='full':
+                        from tide_cloud_results import readback
+                        observed=readback(region,obj,h,cp['size_bytes'],node)
+                        proof=dict(queue=job,etag=observed['etag'],verified_sha256=h)
                 east.put_file(f'{ARTIFACTS}/{seed}/plan.json',plan)
                 east.put_file(f'{ARTIFACTS}/{seed}/{arm}/{until}.json',report)
-                record=dict(endpoint=sha(report),sha256=h,size=cp['size_bytes'],checkpoint_location=location,object=obj)
+                record=dict(endpoint=sha(report),sha256=h,size=cp['size_bytes'],checkpoint_location=location,object=obj,**proof)
+                if proof:
+                    from tide_cloud_allocation import wire
+                    east.put_bytes(f'{ARTIFACTS}/{seed}/{arm}/{until}-receipt.json',wire(record))
                 write(marker,record)
 
 
@@ -565,7 +582,7 @@ def transfer_outputs():
 
 def watch():
     from tide_a3_projection import update as update_projection
-    from tide_a3_chip_trial import comparison
+    from tide_a3_chip_trial import advance_pair, comparison
     with (ROOT/'controller.lock').open('a') as owner:
         fcntl.flock(owner,fcntl.LOCK_EX | fcntl.LOCK_NB)
         deadline=min(read(ROOT/str(s)/'plan.json')['deadline'] for s in SEEDS)+1800
@@ -581,11 +598,12 @@ def watch():
                 write(ROOT/'projection/status.json',projection)
                 status['control_projection']=projection
                 try:
+                    status['two_chip_admission']=advance_pair(ROOT)
                     chip=comparison(ROOT)
                     if chip:
                         write(ROOT/'chip-comparison.json',chip)
                         status['chip_comparison']=chip
-                except (OSError,ValueError,KeyError) as exc:
+                except (OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
                     status['chip_comparison_error']=str(exc)[-900:]
                 try:
                     status['protected_batch4']=protect_full()

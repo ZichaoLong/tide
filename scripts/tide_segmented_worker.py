@@ -213,8 +213,9 @@ def run(args, area, plan, case, out):
             x,y,reset = stream.next()
             if reset:
                 chain = block_chain(chain,stream.block)
+            measure_fork = case.get('parent_backend')=='cpu' and tokens+large*length in milestones
             u = w.train_update(wrapped,opt,x[local_rows],y[local_rows],None if reset else state,dev,model_task,
-                               tokens + (large-local_batch)*length)
+                               tokens + (large-local_batch)*length,sample=measure_fork)
             w.synchronize(dev)
             state = u['state']
             tokens += large*length
@@ -224,8 +225,10 @@ def run(args, area, plan, case, out):
                 progress()
             if tokens in milestones:
                 if case.get('parent_backend')=='cpu':
+                    from pilotlab.gate3 import last_activity
                     write(out/f'training-{rank}.json',{**basis,'tokens':tokens,'steps':steps,'at':time.time(),
                           'timed_seconds':time.monotonic()-started,'coverage':chain,
+                          'activity':last_activity({'work':[{'work':u['work']}]}),
                           'stream_rng':digest_tree(stream.state_dict()['rng']),'memory':w.device_memory(dev)})
                 require(stream.cursor==length*chunks,'evaluation point splits a document block')
                 count = case.get('milestone_eval_tokens') or (case['eval_tokens'] if tokens==case['target'] and case['kind']!='short' else 4096)

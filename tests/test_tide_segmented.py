@@ -51,6 +51,28 @@ def test_switch_is_at_natural_reset_and_keeps_replica_independent_coverage():
         segmented_steps(task,case,2**20+128)
 
 
+def test_parallel_logits_keep_rank_local_measured_work_outside_the_gradient_return(monkeypatch):
+    import torch
+    import benchmark_tide_data_parallel as bench
+    from pilotlab.models import LMOutput
+    class Model(torch.nn.Module):
+        def forward(self,x,state,record_work=False):
+            return LMOutput(x*2,state+x,{'tokens':len(x)} if record_work else None)
+    class LocalDDP(torch.nn.Module):
+        def __init__(self,module,**kwargs):
+            super().__init__()
+            self.module=module
+        def forward(self,*args):
+            return self.module(*args)
+    monkeypatch.setattr(bench,'DistributedDataParallel',LocalDDP)
+    m=bench.ParallelTide(Model(),torch.device('cpu'))
+    x=torch.ones(4,requires_grad=True)
+    sample=m(x,x,record_work=True)
+    sample.logits.sum().backward()
+    assert torch.all(x.grad==2) and not sample.state.requires_grad and sample.work=={'tokens':4}
+    assert m(x,x).work is None
+
+
 def rank_files(area):
     key='m388-s1-candidate'
     case=dict(task='m388-s1',kind='candidate',family='388',start=study.MI,target=study.MI*2,batch=4,ranks=2,

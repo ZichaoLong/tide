@@ -14,14 +14,16 @@ def endpoint(directory, original, queues):
     binding=sha(plan)
     p=read(plan)
     key=f'k8a3-{binding[:16]}-npu-b4-full-g1'
-    job=queues.get(key,{})
+    ref=read(marker)
+    job=ref.get('queue') or queues.get(key,{})
     if job.get('state')!='completed':
         return None
+    require(job['key']==key and job['rc']==0 and ref['verified_sha256']==ref['sha256'],
+            'missing completed runq or checkpoint readback')
     claim=read(directory/(key+'.json'))
     require(claim['key']==claim['ack']['key']==key and p['parent']['sha256']==original['parent']['sha256']
             and p['task']==original['native_id'] and p['fingerprint']==original['fingerprint'],
             'different full fork or native source')
-    ref=read(marker)
     report=directory/'npu-b4/full.json'
     r=read(report)
     task=read(directory/'task.json')

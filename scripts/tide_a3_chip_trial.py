@@ -103,7 +103,7 @@ def run(area,binding):
 
 
 def submit_pair(area, cards):
-    from tide_a3_handoff_study import capture
+    from tide_a3_handoff_study import capture, REPO
     from tide_segmented_worker import switch_tokens
     z=capture()['seeds']['2026112001']
     area.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -129,6 +129,7 @@ def submit_pair(area, cards):
         if not (area/'frozen').exists():
             (area/'frozen').symlink_to(frozen,target_is_directory=True)
         write(planfile,dict(cases={case_id:case},tasks={z['native_id']:z['fingerprint']},deadline=int(time.time())+3600,
+              project_root=str(REPO),
               collective_timeout_seconds=360,freeze_sha256=sha(frozen/'freeze.json'),baseline=baseline,
               cards=cards,code={n:sha(area/n) for n in code}))
     plan=read(planfile)
@@ -146,6 +147,29 @@ def submit_pair(area, cards):
     return replies
 
 
+def advance_pair(root):
+    area=root/'two-chip'
+    single=root/'same-chip'
+    if not (single/'plan.json').is_file():
+        return {}
+    if all((area/f'rank-{i}.json').exists() for i in range(2)):
+        return dict(state='submitted',cards=read(area/'plan.json')['cards'])
+    if time.time()>=read(single/'plan.json')['deadline']:
+        return dict(state='admission_deadline')
+    if not (single/'b4/short.json').is_file():
+        return dict(state='waiting_for_measured_microbatch4')
+    if (area/'plan.json').exists():
+        cards=read(area/'plan.json')['cards']
+    else:
+        devices=rq('devices')['cards']
+        cards=[i for i in (2,4,5) if (c:=devices.get(str(i),{})).get('health')=='OK' and
+               c.get('processes')==[] and c['total']-c['used']>60000*2**20][:2]
+        if len(cards)<2:
+            return dict(state='waiting_for_two_empty_chips',available=cards)
+    submit_pair(area,cards)
+    return dict(state='submitted',cards=cards)
+
+
 def run_rank(area,binding,rank):
     plan=read(area/'plan.json')
     require(sha(area/'plan.json')==binding and all(sha(area/n)==h for n,h in plan['code'].items()),
@@ -155,6 +179,7 @@ def run_rank(area,binding,rank):
             'different paired chip allocation')
     job=rq('show',os.environ['RUNQ_JOB_ID'])
     case_id=next(iter(plan['cases']))
+    os.chdir(plan['project_root'])
     command=['/bin/bash',area/'tide_segmented_local.sh',area,binding,case_id,str(rank),'1','45120']
     record=dict(binding=binding,runq=job['id'],unit=job['unit'],card=card,batch=8,rank=rank)
     observe(command,area/f'observations-{rank}.json',record,card,job['unit'])
@@ -245,9 +270,57 @@ def comparison(root):
                 single_plan=binding,rows=rows)
 
 
+def archive(root):
+    from tide_a3_handoff_study import ARTIFACTS, Store, object_key
+    summary=comparison(root)
+    require(summary and all(r['state'] in ('completed','capacity_error','failed') for r in summary['rows']),
+            'chip measurements still running')
+    east=Store.named('east')
+    ledger=root/'chip-archive.json'
+    manifest=read(ledger) if ledger.exists() else {}
+    def publish(path, key, checksum):
+        if manifest.get(key)==checksum:
+            return
+        east.put_file(key,path,sha256=checksum)
+        if key.startswith(object_key('')):
+            head=east.head(key)
+            east.stream(key,expected=checksum,etag=head['etag'])
+        manifest[key]=checksum
+        write(ledger,manifest)
+    for name in ('same-chip','two-chip'):
+        area=root/name
+        if not (area/'plan.json').is_file():
+            continue
+        plan=read(area/'plan.json')
+        prefix=f"{ARTIFACTS}/chip-trials/{sha(area/'plan.json')}"
+        observations=(list(area.glob('b[248]/observations.json')) if name=='same-chip'
+                      else list(area.glob('observations-*.json')))
+        require(len(observations)==(len(plan['batches']) if name=='same-chip' else 2) and
+                all('rc' in read(p) for p in observations),'waiting for final chip process samples')
+        if name=='same-chip':
+            for batch in plan['batches']:
+                report=area/('b'+str(batch))/'short.json'
+                if report.is_file():
+                    cp=read(report)['checkpoint']
+                    publish(Path(cp['path']),object_key(cp['sha256']),cp['sha256'])
+        else:
+            for path in (area/'out').glob('*/resume.json'):
+                for cp in read(path)['ranks']:
+                    publish(Path(cp['path']),object_key(cp['sha256']),cp['sha256'])
+        paths=[*area.glob('*.json'),*(area/n for n in plan['code'])]
+        for folder in (area.glob('b[248]') if name=='same-chip' else (area/'out').glob('*')):
+            paths.extend(folder.glob('*.json'))
+        for path in paths:
+            publish(path,f"{prefix}/{path.relative_to(area).as_posix()}",sha(path))
+    file=root/'chip-comparison-final.json'
+    write(file,summary)
+    publish(file,f"{ARTIFACTS}/chip-trials/reports/{sha(file)}.json",sha(file))
+    return dict(objects=len(manifest),comparison_sha256=sha(file))
+
+
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('action',choices=('submit','pair','worker','rank','documents','report'))
+    p.add_argument('action',choices=('submit','pair','worker','rank','documents','report','archive'))
     p.add_argument('area',type=Path)
     p.add_argument('--card',type=int)
     p.add_argument('--cards',type=int,nargs=2)
@@ -262,6 +335,8 @@ if __name__=='__main__':
     elif a.action=='documents':
         from tide_a3_handoff_study import capture,expected_documents
         expected_documents(capture()['seeds']['2026112001'],area,short_only=True)
+    elif a.action=='archive':
+        print(json.dumps(archive(area)))
     elif a.action=='report':
         print(json.dumps(comparison(area),ensure_ascii=False))
     elif a.action=='rank':

@@ -20,7 +20,7 @@ def test_only_complete_bound_full_endpoint_enters_projection(tmp_path):
     h=sha(p/'plan.json')
     key=f'k8a3-{h[:16]}-npu-b4-full-g1'
     write(p/(key+'.json'),dict(key=key,ack={'key':key},job='car',allocation='gui'))
-    queue={key:dict(state='completed',id=5,chip={'physical':2})}
+    queue={key:dict(key=key,state='completed',rc=0,id=5,chip={'physical':2})}
     docs=dict(coverage='blocks',stream_rng='rng')
     write(p/'expected-documents.json',dict(parent='parent',endpoints={str(2**21):docs}))
     r=dict(**docs,plan=h,parent='parent',seed=1,site='car',runq=5,chip='2',batch=4,backend='npu:0',target=2**21,finished=300,
@@ -28,11 +28,13 @@ def test_only_complete_bound_full_endpoint_enters_projection(tmp_path):
            activity=dict(measured_external_tokens=512),selection=dict(status='completed',split='selection',tokens=16384,nll=5.))
     write(p/'npu-b4/full.json',r)
     assert endpoint(p,ident,queue) is None
-    marker=dict(endpoint=sha(p/'npu-b4/full.json'),size=100,sha256='weights',
+    marker=dict(endpoint=sha(p/'npu-b4/full.json'),size=100,sha256='weights',verified_sha256='weights',
                 checkpoint_location='guiyang',object='r3/objects/sha256/weights')
     write(p/'published/npu-b4-full.json',marker)
     assert endpoint(p,ident,{}) is None
     assert endpoint(p,ident,queue)['report_sha256']==marker['endpoint']
+    write(p/'published/npu-b4-full.json',{**marker,'queue':queue[key]})
+    assert endpoint(p,ident,{})['report_sha256']==marker['endpoint']
     write(p/'expected-documents.json',dict(parent='parent',endpoints={str(2**21):{**docs,'coverage':'different'}}))
     with pytest.raises(ValueError,match='provenance'):
         endpoint(p,ident,queue)

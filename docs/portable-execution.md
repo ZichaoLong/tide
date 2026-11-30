@@ -104,6 +104,12 @@ done
 
 独立控制器在两个种子的同曝光短测到齐后，对每个候选分别比较原生 CPU 剩余时间和 NPU 从短端点到 2 Mi 的用时。两地都计入实测终点评估用时，NPU 另计提交开工及每三分钟存盘的开销。预计可在 12 月 1 日 00:44 前提早完成的分支继续计算。两种 batch 的结果和原生 CPU 最终端点分别保留，生产选方使用原生 A 回执。两地检查点按 SHA 归档，小型结果在 `east:/tide-learning-lab/production/r3-20261128/stage-a-handoffs/k8-20261130/`。最终比较或 01:14 截止后，独立控制器退出。
 
+两枚贵阳 batch 4 长程在原 runq 作业内提高 HBM 预约，预约随任务退出释放。客户端核对每枚种子的 runq 完成回执、2,097,152 token 终点、文档顺序和数据 RNG、selection 评估、检查点 SHA-256 与贵阳对象回读，再按末次更新的实际 token 数加权汇总活动量。该汇总与另外 343 个主体的原生 A3 活动量一起进入同一套全局结构匹配。查 `.local/r3-k8-handoff-20261130/projection/status.json` 可见双端点等待、暂定匹配或原生复核状态。[端点核验与匹配](../scripts/tide_a3_projection.py)
+
+原生队列读取独立的 `campaign/campaign/early-control-k8.json`。两个端点到齐后，122 个早期对照之外新增的结构，可以从容量、初始化、A1 接续到 A3。相同请求沿用其训练指纹。原生主体先完成时，直接按正式目录派发。当原生 CPU 两枚结果和正式匹配目录都到齐，`projection/native-comparison.json` 记录全部关系的逐项差异、对照增减以及两枚种子的 NLL 和活动量。[原生派发](../pilotlab/cloud_campaign3.py) · [对照回执调度](../scripts/tide_cloud_controller.py)
+
+本机独立测速使用种子 2026112001 的同一 CPU 检查点和本机 PyTorch 2.12 栈。单芯片在同一份 runq 预约内顺序测 batch 2、4、8。双芯片试验在两个空位获配后测全局 batch 8、每芯片 4。各配置重放到共同文档边界 1,826,816，再训练 8,192 token，评估相同的 16,384 个 selection token。训练计时包括同步和最后一步的采样，报告还保存分配器峰值和设备进程抽样。用 `python scripts/tide_a3_chip_trial.py report .local/r3-k8-handoff-20261130` 查看。试验的冻结计划、队列号、进程观测和每种 batch 的回执分别在 `same-chip/`、`two-chip/`，归档索引为 `chip-archive.json`。[试验入口](../scripts/tide_a3_chip_trial.py)
+
 工期表「概览」按作业显示整板与芯片空闲数，「分段校准与新 B」显示 k8 各分支的阶段、速度、显存、NLL 和活动量。运行 `python scripts/status.py --json` 查看 `runtime.stage_a_k8_handoff`，最近的派发或归档问题见 `.local/r3-k8-handoff-20261130/controller.json`。在本机用 `systemctl --user stop tide-r3-k8-a3-20261130.service` 暂停这个观察器和后续派发，已开工的 runq 任务继续至各自端点。用 `bash scripts/tide_a3_handoff_service.sh` 从同一账本接续。[交互工期表](../.local/modelarts-r3/stage-ab.html)
 
 ### 分段 batch 与全量工期

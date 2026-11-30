@@ -31,11 +31,12 @@ class TideLogits(nn.Module):
         super().__init__()
         self.model = model
 
-    def forward(self, inputs, state):
-        output = self.model(inputs, state, record_work=False)
+    def forward(self, inputs, state, record_work=False):
+        output = self.model(inputs, state, record_work=record_work)
         if getattr(output, "auxiliary_loss", None) is not None:
             raise ValueError("this benchmark covers the Tide language objective only")
         self.history = detach_state(output.state)
+        self.work = output.work if record_work else None
         return output.logits
 
 
@@ -48,10 +49,8 @@ class ParallelTide(nn.Module):
         )
 
     def forward(self, inputs, state, record_work=False):
-        if record_work:
-            raise ValueError("only ordinary training steps are measured")
-        logits = self.ddp(inputs, state)
-        return LMOutput(logits, self.ddp.module.history)
+        logits = self.ddp(inputs, state, record_work)
+        return LMOutput(logits, self.ddp.module.history, self.ddp.module.work)
 
 
 def compare_tensors(reference, observed):
