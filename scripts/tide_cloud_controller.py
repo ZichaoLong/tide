@@ -37,6 +37,14 @@ ACTIVE = {"claimed", "awaiting_submission", "dispatched"}
 PUBLISHERS = 8
 
 
+def stage_a_priority(row):
+    value = priority(row)
+    subject = not row["id"].startswith("control-")
+    # Finishing A3 makes the control's selected recipe available to all matching subjects.
+    finish_bonus = 1800 if not subject and row["phase"] == "a3" else 0
+    return max(value, 1000000 + 50000 * subject + min(value + finish_bonus, 40000))
+
+
 def mix_stages(rows):
     """Expose pending A dependencies and formal trajectories together, preserving priority within each."""
     stage_a = [r for r in rows if not r["phase"].startswith("b")]
@@ -745,8 +753,7 @@ class Controller:
         for i,r in enumerate(ready):
             if segmented and r["phase"] in ("init","preflight","a1","a2","a3"):
                 # Unblock the final A match before development gangs use the same available chips.
-                subject=not r["id"].startswith("control-")
-                r={**r,"priority":max(priority(r),1000000+int(subject)*50000+min(priority(r),40000))}
+                r={**r,"priority":stage_a_priority(r)}
                 ready[i]=r
             if r["fingerprint"] in local_bound:
                 # Wait for East verification of the stopped prefix before admitting its local successor.

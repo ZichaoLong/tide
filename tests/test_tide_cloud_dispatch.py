@@ -12,6 +12,15 @@ from tide_cloud_node import hydrate
 from tide_portable import Frozen, sha, write
 
 
+def test_ready_control_a3_precedes_short_a1_while_long_scarce_work_and_subjects_keep_priority():
+    from tide_cloud_controller import stage_a_priority
+    a1 = dict(id="control-a1", phase="a1", estimated_seconds=554, hbm_mib=4096)
+    a3 = dict(id="control-a3", phase="a3", estimated_seconds=776, hbm_mib=4096)
+    scarce = {**a1, "hbm_mib": 48 * 1024}
+    subject = {**a1, "id": "remaining-subject-a1"}
+    assert stage_a_priority(subject) > stage_a_priority(scarce) > stage_a_priority(a3) > stage_a_priority(a1)
+
+
 def test_relocate_only_the_verified_checkpoint_of_the_named_attempt(tmp_path):
     from tide_cloud_controller import place_checkpoint_retries
     retry=dict(prior_results=[str(tmp_path/'original/result.json')], resume={'sha256':'checkpoint'},backend='npu',hbm_mib=1024)
