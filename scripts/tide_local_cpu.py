@@ -30,16 +30,25 @@ def stage_a_row(row):
     return row["phase"] in {"preflight", "init", "a1", "a2", "a3"} and "-stage-b-" not in row["id"]
 
 
-def stage_a_placements(rows, policy, active, cards):
-    """Choose one account worker per eligible local chip, preserving pinned long jobs."""
-    occupied = {c["row"]["local_chip"] for c in active}
+def stage_a_placements(rows, policy, active, cards, *, returning=None, occupied=(), extra_slots=0):
+    """Place local continuations on measured chips, preserving the Stage A owners."""
+    occupied = set(occupied) | {c["row"]["local_chip"] for c in active}
     pinned = policy["pinned"]
-    for row in sorted(rows, key=lambda r: (-r.get("priority", 0), r["id"])):
-        if row["backend"] != "npu" or not stage_a_row(row):
+    def order(row):
+        return (not stage_a_row(row), row.get("fingerprint") not in (returning or {}),
+                -row.get("priority", 0), -row.get("hbm_mib", 0), row["id"])
+    for row in sorted(rows, key=order):
+        is_a = stage_a_row(row)
+        returned = (returning or {}).get(row.get("fingerprint"))
+        if row["backend"] != "npu" or (not is_a and returning is None):
+            continue
+        if not (is_a or returned) and extra_slots <= 0:
             continue
         pin = pinned.get(row["id"])
         hbm = pin["hbm_mib"] if pin else max(row["hbm_mib"], policy["minimum_hbm_mib"])
-        allowed = [pin["chip"]] if pin else policy["other_chips"]
+        if returned and returned.get("hbm_mib"):
+            hbm = max(returned["hbm_mib"], policy["minimum_hbm_mib"])
+        allowed = [pin["chip"]] if pin else policy["other_chips"] if is_a else map(int, cards)
         choices = []
         for chip in allowed:
             info = cards.get(str(chip), {})
@@ -50,10 +59,11 @@ def stage_a_placements(rows, policy, active, cards):
             free = info["total"] - info["used"]
             if (core is not None and aicpu is not None and core <= policy["max_aicore_percent"]
                     and aicpu <= policy["max_aicpu_percent"] and free >= hbm * 2**20):
-                choices.append((core, aicpu, -free, chip))
+                choices.append((not is_a and chip in policy["other_chips"], core, aicpu, -free if is_a else free, chip))
         if choices:
             chip = min(choices)[-1]
             occupied.add(chip)
+            extra_slots -= 1
             yield {**row, "local_chip": chip, "hbm_mib": hbm, "reserve_chip": False,
                    "ram_mib": max(row["ram_mib"], policy["minimum_ram_mib"])}
 

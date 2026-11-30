@@ -790,3 +790,16 @@ def test_local_stage_a_keeps_long_seeds_apart_and_excludes_stage_b():
     selected = list(stage_a_placements(rows, policy, [], cards))
     assert [(r["id"],r["local_chip"],r["hbm_mib"]) for r in selected] == [("long",5,4096),("short",7,4096)]
     assert list(stage_a_placements(rows, policy, [{"row":r} for r in selected], cards)) == []
+
+
+def test_returning_formals_use_measured_hbm_and_preserve_other_owners():
+    from tide_local_cpu import stage_a_placements
+    card = dict(core=0, aicpu_percent_chip=0, health="OK", processes=[], total=64*2**30, used=22*2**30)
+    policy = dict(pinned={}, other_chips=[2], minimum_hbm_mib=4096, minimum_ram_mib=6144,
+                  max_aicore_percent=15, max_aicpu_percent=20)
+    row = dict(backend="npu", phase="b", hbm_mib=60416, ram_mib=6144, id="return", fingerprint="one")
+    rows = [dict(row,id="older",fingerprint="two",hbm_mib=8192),row]
+    cards = {str(i):card for i in range(4)}
+    cards["0"] = {**card,"aicpu_percent_chip":80}
+    selected = list(stage_a_placements(rows,policy,[],cards,returning={"one":{"hbm_mib":11264}},occupied={1}))
+    assert [(r["id"],r["local_chip"],r["hbm_mib"]) for r in selected] == [("return",3,11264)]

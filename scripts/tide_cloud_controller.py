@@ -197,11 +197,13 @@ def cpu_routes(rows, nodes, placements, retired, room=None, advice=None, local_o
     return cloud, local
 
 
-def formal_queue_counts(claims, nodes, local):
+def formal_queue_counts(claims, nodes, local, npu=None):
     queues = {name: [(q["key"], q["state"]) for q in (node.get("queue") or {}).get("tasks", [])]
               for name, node in nodes.items() if node["ready"]}
     if local:
         queues[local_cpu.LOCAL_CPU] = [(j["job_key"], j["state"]) for j in local["jobs"]]
+    if npu:
+        queues[local_cpu.LOCAL_NPU] = [(j["job_key"], j["state"]) for j in npu["jobs"]]
     counts = {"cpu": Counter(), "npu": Counter()}
     for owner, rows in queues.items():
         for key, state in rows:
@@ -524,6 +526,7 @@ def restore_input(area, source, h, size, east, region):
 
 class Controller:
     consolidation = None
+    local_return = None
     def __init__(self, area, cache):
         self.area, self.cache = area, cache
         self.spec = read(area / "payload/production.json")
@@ -539,6 +542,12 @@ class Controller:
         binding = sha(area / "payload/production.json")
         require(self.state["project"] == PROJECT and self.state.setdefault("production_sha256", binding) == binding,
                 "restored authority state belongs to a different campaign")
+        returned = area / "local-execution.json"
+        if returned.is_file():
+            self.local_return = read(returned)
+            require(self.local_return["schema"] == "tide-r3-local-execution/v1"
+                    and self.local_return["host"] == socket.gethostname()
+                    and self.local_return["production_sha256"] == binding, "local return has another owner")
         policy_path = area / "consolidation/plan.json"
         if not policy_path.is_file() and self.state.get("consolidation"):
             write(policy_path, self.state["consolidation"])
@@ -679,6 +688,18 @@ class Controller:
     def released_receipts(self, node, claims, pending):
         """Consume the handoff after the producer's runq and SSH endpoint disappear."""
         name = node["name"]
+        if self.local_return and self.local_return["retire"].get(name) == node["id"]:
+            record = read(self.area / "local-retirement-20261130/verified.json")
+            require(record["allocation"] == node["id"] and record["production_sha256"] == self.state["production_sha256"]
+                    and set(record["native"]) == set(self.local_return["native"]), "local handoff membership differs")
+            for attempt, item in record["native"].items():
+                claim = claims[attempt]
+                require(claim["fingerprint"] == item["fingerprint"] and claim["task"] == item["task"],
+                        "local handoff fingerprint differs")
+                if claim["status"] in ACTIVE | {"unconfirmed"} and attempt not in self.collections:
+                    source = dict(claim, needs_relay=False, receipt_sha256=item["receipt_sha256"])
+                    pending[attempt] = (claim.get("submitted", 0), self.collect, (node["prefix"], source))
+            return set(record["native"])
         policy = self.consolidation
         folder = self.area / "consolidation"
         release = folder / (name + "-release.json")
@@ -1293,18 +1314,22 @@ class Controller:
 
     def observe_local(self):
         raw = local_cpu.queue()
+        self.account_queue = raw
         if (self.area/"campaign/campaign/early-control-full.json").is_file():
             for key in local_cpu.withdraw_unstarted_formals(self.area,raw,self.state["attempts"]):
                 self.state["attempts"][key].update(status="not_started",reason="segmented_protocol",finished=time.time())
         self.local_snapshot = local_cpu.summary(raw, self.state["attempts"])
-        pins=local_cpu.pin_dependencies(raw,self.state["attempts"],self.state.get("cpu_performance_handoffs",{}))
+        moves = dict(self.state.get("cpu_performance_handoffs",{}))
+        if self.local_return:
+            moves.update(self.local_return["native"])
+        pins=local_cpu.pin_dependencies(raw,self.state["attempts"],moves)
         if pins:
             self.state.setdefault("local_dependency_pins",{}).update({str(k):time.time() for k in pins})
             self.local_snapshot=local_cpu.summary(local_cpu.queue(),self.state["attempts"])
         jobs = {j["job_key"]:j for j in raw["jobs"]}
         self.local_finished = {}
         npu_jobs = [{**{k:j.get(k) for k in ("job_key","id","state","physical_card","started","finished")},
-                     "task":c["task"]} for key,j in jobs.items()
+                     "task":c["task"], "phase":c["row"]["phase"]} for key,j in jobs.items()
                     if (c:=self.state["attempts"].get(key)) and c["job"] == local_cpu.LOCAL_NPU]
         self.local_npu_snapshot = {"site":local_cpu.LOCAL_NPU, "observed_unix":raw["observed_at"],
                                    "counts":dict(Counter(j["state"] for j in npu_jobs)), "jobs":npu_jobs}
@@ -1335,7 +1360,7 @@ class Controller:
             self.handoff_future = self.handoff_pool.submit(apply,self.area,self.local_policy,running=len(markers)>=2)
             self.handoff_after = time.monotonic()+90
 
-    def dispatch_stage_a_npu(self, rows, policy):
+    def dispatch_stage_a_npu(self, rows, policy, *, returning=None):
         require(policy["schema"] == "tide-r3-stage-a-local-npu/v1"
                 and policy["production_sha256"] == self.state["production_sha256"]
                 and policy["host"] == socket.gethostname(), "local NPU placement belongs to another batch or host")
@@ -1344,7 +1369,17 @@ class Controller:
         if rows and len(self.publications) < PUBLISHERS:
             try:
                 sample = subprocess.check_output([str(local_cpu.RUNQ), "--json", "devices", "--utilization"], timeout=60)
-                pending.extend((r, None) for r in local_cpu.stage_a_placements(rows, policy, active, json.loads(sample)["cards"]))
+                occupied = set()
+                slots = 0
+                if returning is not None:
+                    for job in self.account_queue["jobs"]:
+                        if job["state"] in local_cpu.LIVE and job["target"].startswith("npu:"):
+                            occupied.add(int(job["target"][4:]))
+                        if job["state"] in local_cpu.LIVE and job.get("physical_card") is not None:
+                            occupied.add(job["physical_card"])
+                    slots = self.account_queue["limits"]["cards"] - len(occupied | {c["row"]["local_chip"] for c in active})
+                pending.extend((r, None) for r in local_cpu.stage_a_placements(
+                    rows, policy, active, json.loads(sample)["cards"], returning=returning, occupied=occupied, extra_slots=slots))
                 self.state["errors"].pop("local-npu-devices", None)
             except (OSError, subprocess.SubprocessError, ValueError) as exc:
                 self.log_error("local-npu-devices", exc)
@@ -1360,6 +1395,10 @@ class Controller:
         priority_ids = {2197,2198,2199,2200}
         returning = {c["fingerprint"] for c in self.state["attempts"].values() if c.get("initial_handoff")}
         transferred = {c["fingerprint"] for c in self.local_policy["attempts"].values()}
+        if self.local_return:
+            returned = {c["fingerprint"] for c in self.local_return["native"].values()}
+            returning.update(returned)
+            transferred.update(returned)
         transferred.update(c["fingerprint"] for c in self.state.get("cpu_performance_handoffs",{}).values())
         def urgent(r):
             return r.get("legacy_id") in priority_ids or r["fingerprint"] in returning
@@ -1597,7 +1636,20 @@ class Controller:
                     self.state["preparation_stops"][key] = time.time()
         deadline = resources["deadline_unix"] - time.time()
         cloud_exhausted = resources["remaining_device_seconds"] <= 0
-        if deadline > 360 and not self.dag["finished"]:
+        if deadline > 360 and not self.dag["finished"] and self.local_return:
+            # Preserve the existing project authority and backend. There is no cloud dispatch in this mode.
+            returns = {c["fingerprint"]: c for c in self.local_return["native"].values()}
+            slots = read(self.area / "local-retirement-20261130/resources.json")
+            require(slots["production_sha256"] == self.state["production_sha256"], "different local resource bindings")
+            returns = {fp: {**c, **slots["requests"].get(fp, {})} for fp,c in returns.items()}
+            retiring = any(self.state["attempts"][a]["status"] in ACTIVE | {"unconfirmed"}
+                           for a in self.local_return["native"])
+            npu = [r for r in rows if r["backend"] == "npu" and
+                   (not retiring or local_cpu.stage_a_row(r) or r["fingerprint"] in returns)]
+            if hasattr(self, "account_queue"):
+                self.dispatch_stage_a_npu(npu, read(self.area/"stage-a-local-npu.json"), returning=returns)
+            self.dispatch_local([r for r in rows if r["backend"] == "cpu"])
+        elif deadline > 360 and not self.dag["finished"]:
             cloud_rows, local_rows = rows, []
             if self.local_policy:
                 eligible_nodes = {k:n for k,n in nodes.items() if k not in self.state['drained']
@@ -1694,14 +1746,20 @@ class Controller:
         if self.local_policy:
             snapshot.update(local_cpu=self.local_snapshot, local_first_updates=len(self.state.get("local_first_updates",{})))
             if (self.area/"stage-a-local-npu.json").is_file() or self.local_npu_snapshot.get("jobs"):
-                snapshot["local_stage_a_npu"] = self.local_npu_snapshot
+                snapshot["local_npu"] = self.local_npu_snapshot
+                a_jobs = [j for j in self.local_npu_snapshot.get("jobs", []) if
+                          local_cpu.stage_a_row({"id":j["task"], "phase":j["phase"]})]
+                snapshot["local_stage_a_npu"] = {**self.local_npu_snapshot, "jobs":a_jobs,
+                                                 "counts":dict(Counter(j["state"] for j in a_jobs))}
+            if self.local_return:
+                snapshot["execution_site"] = "local"
             snapshot.update(local_dependency_pins=self.state.get("local_dependency_pins",{}),
                             cpu_performance_handoffs=self.state.get("cpu_performance_handoffs",{}),
                             cloud_cpu_thread_restarts=self.state.get("cloud_cpu_thread_restarts",{}),
                             cloud_cpu_thread_policy=self.cpu_threads.policy)
         if snapshot["b_formal"]:
             snapshot["b_formal"] = {**snapshot["b_formal"], "queues":formal_queue_counts(
-                self.state["attempts"], nodes, self.local_snapshot)}
+                self.state["attempts"], nodes, self.local_snapshot, self.local_npu_snapshot)}
         write(self.area / "state.json", self.state)
         write(self.area / "status.json", snapshot)
         self.update_completion()

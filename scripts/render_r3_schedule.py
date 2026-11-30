@@ -162,7 +162,7 @@ def native_inventory(area, schedule, state, status, groups, inputs, plans, selec
     queues = {q["key"]:q for n in status["nodes"].values() for q in (n.get("queue") or {}).get("tasks",[])}
     queues.update({j["job_key"]:j for j in status.get("local_cpu",{}).get("jobs",[]) if j.get("job_key")})
     queues.update({j["job_key"]:{**j, "chip":{"physical":j["physical_card"]}} for j in
-                   status.get("local_stage_a_npu",{}).get("jobs",[]) if j.get("job_key")})
+                   status.get("local_npu",status.get("local_stage_a_npu",{})).get("jobs",[]) if j.get("job_key")})
     work = read(area/"work-inventory.json")["rows"]
     for fp, request in work.items():
         inv.task(request["path"], fp)

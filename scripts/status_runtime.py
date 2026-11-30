@@ -58,12 +58,13 @@ def observe_cloud(root):
         for field in ("selected_controls", "initial_known_tasks", "original_signals", "native_ready_tasks", "pending_candidates",
                       "preparation_budget", "allocation_handoffs", "allocation_retention", "drained", "finished", "local_cpu", "local_first_updates",
                       "b_formal", "evaluation_budget", "local_dependency_pins", "cpu_performance_handoffs", "local_stage_a_npu",
-                      "cloud_cpu_thread_policy", "cloud_cpu_thread_restarts"):
+                      "cloud_cpu_thread_policy", "cloud_cpu_thread_restarts", "local_npu", "execution_site"):
             if field in snapshot:
                 result[field] = snapshot[field]
         phases = "、".join(n["secondary_phase"] or n["phase"] or "未知" for n in result["records"])
         controls = f' · 已选对照 {snapshot["selected_controls"]}' if snapshot.get("selected_controls") is not None else ""
-        result["summary"] = (f'贵阳 {snapshot["phase"]} · 已选主体 {snapshot.get("selected_subjects")}/344{controls}'
+        site = "本机" if snapshot.get("execution_site") == "local" else "贵阳"
+        result["summary"] = (f'{site} {snapshot["phase"]} · 已选主体 {snapshot.get("selected_subjects")}/344{controls}'
                              f' · 作业 {phases} · 首步恢复 {len(snapshot["canaries"])}/2'
                              f' · 平台数据采于 {result["snapshot_observed_at"]}')
         if snapshot.get("allocation_retention"):
