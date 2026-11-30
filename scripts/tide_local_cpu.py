@@ -221,6 +221,7 @@ def launch(area, east, claim, d):
             return Path(original)
         path = root / "inputs" / h
         if not path.is_file():
+            source = east
             regional = area / "regional-objects" / (h + ".json")
             if d["job"] == LOCAL_NPU and regional.is_file():
                 location = read(regional)
@@ -228,10 +229,10 @@ def launch(area, east, claim, d):
                 cached = Path(location["path"])
                 if cached.is_file() and cached.stat().st_size == size and sha(cached) == h:
                     return cached
-                Store.named("guiyang").download(location["key"], path, sha256=h)
-            else:
-                east.download(object_key(h), path, sha256=h)
-        require(path.stat().st_size == size and sha(path) == h, "invalid restored East input")
+                if not (area / "east-objects" / (h + ".json")).is_file():
+                    source = Store.named("guiyang")
+            source.download(object_key(h), path, sha256=h)
+        require(path.stat().st_size == size and sha(path) == h, "invalid restored input")
         return path
     bases = area / ("additional-bases/bases" if d.get("base_manifest") else "payload/bases")
     frozen = hydrate(root, None, d, bases=bases, resolve_blob=blob)
