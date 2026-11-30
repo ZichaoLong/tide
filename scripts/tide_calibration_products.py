@@ -68,9 +68,11 @@ def replay_documents(store,task,case,rec,parent):
     return last
 
 
-def run_confirmation(area,seal_sha,mid,queue_key):
+def run_confirmation(area,seal_sha,mid,queue_key,*,account=False):
     import numpy as np
     import torch
+    if account:
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'pilotlab'))
     import runtime_migration3 as migration
     guard=area.parents[1]/'confirmation'/seal_sha
     seal_file=guard/'list.json';require(sha(seal_file)==seal_sha,'confirmation list changed')
@@ -89,8 +91,20 @@ def run_confirmation(area,seal_sha,mid,queue_key):
     from pilotlab.models3 import build_model
     from pilotlab.worker import causality_check, digest_tree
     task,_=frozen.request(case['task'],plan['tasks'][case['task']]);part=rec['checkpoints'][0]
-    image=read(Path(os.environ['MAFLOW_OBS'])/'inputs/runtime-allocation.json');migration.valid_allocation(image.get('manifest',image),os.environ['MAFLOW_RUN'])
-    runtime=observed_runtime();require(runtime==migration.TARGET==plan['cloud_runtime'] and os.environ['RUNQ_DEVICE']=='npu:0','confirmation runtime or device changed')
+    runtime=observed_runtime()
+    require(os.environ['RUNQ_DEVICE']=='npu:0' and os.environ['RUNQ_JOB_ID'].isdigit(),'missing runq assignment')
+    if account:
+        require(runtime==migration.SOURCE==migration.source_runtime(task),'local confirmation runtime changed')
+        allocation=migration.LOCAL_NPU
+        chip=int(os.environ['ASCEND_RT_VISIBLE_DEVICES'])
+        deadline=plan['deadline']
+    else:
+        image=read(Path(os.environ['MAFLOW_OBS'])/'inputs/runtime-allocation.json')
+        allocation=os.environ['MAFLOW_RUN']
+        migration.valid_allocation(image.get('manifest',image),allocation)
+        require(runtime==migration.TARGET==plan['cloud_runtime'],'confirmation runtime changed')
+        chip=int(os.environ['RUNQ_PHYSICAL_CHIP'])
+        deadline=min(plan['deadline'],read(Path(os.environ['MAFLOW_WORK'])/'runq-project.json')['deadline'])
     with contextlib.ExitStack() as stack:
         for module in (w,data3):stack.enter_context(module_binding(module,'Path',frozen.path))
         identity=task['source_identity'];declared={**identity,'python_version':runtime['python'],'runtime_packages':{k:runtime[k] for k in identity['runtime_packages']}}
@@ -120,11 +134,11 @@ def run_confirmation(area,seal_sha,mid,queue_key):
             del cp
         require(digest_tree(model.state_dict())==part['parameters'],'held-out model weights differ')
         causality=causality_check(model,store,task,dev)
-        obs=w.evaluate(model,store,task,dev,min(plan['deadline'],read(Path(os.environ['MAFLOW_WORK'])/'runq-project.json')['deadline']),split='confirmation',tokens=131072)
+        obs=w.evaluate(model,store,task,dev,deadline,split='confirmation',tokens=131072)
         require(obs['status']=='completed' and obs['split']=='confirmation' and obs['tokens']==131072 and math.isfinite(obs['nll']) and obs['nll']>=0,'incomplete held-out result')
         result=dict(model=mid,seal=seal_sha,parent=part['sha256'],formal=spec['formal_sha256'],binding=area.name,plan=entry['plan'],
-                    seed=entry['seed'],training_tokens=0,confirmation=obs,job=os.environ['MAFLOW_RUN'],runq=os.environ['RUNQ_JOB_ID'],
-                    chip=int(os.environ['RUNQ_PHYSICAL_CHIP']),queue_key=queue_key,coverage=rec['coverage'],finite_parameters=True,
+                    seed=entry['seed'],training_tokens=0,confirmation=obs,job=allocation,runq=os.environ['RUNQ_JOB_ID'],
+                    chip=chip,queue_key=queue_key,coverage=rec['coverage'],finite_parameters=True,
                     initial_parameter_sha256=initialization['parameter_sha256'],
                     causality=causality,memory=w.device_memory(dev),at=time.time())
         install(out,wire(result))
@@ -180,4 +194,4 @@ def main(p):
     return replies
 
 
-if __name__=='__main__':run_confirmation(Path(sys.argv[1]),sys.argv[2],sys.argv[3],ident(sys.argv[4]))
+if __name__=='__main__':run_confirmation(Path(sys.argv[1]),sys.argv[2],sys.argv[3],ident(sys.argv[4]),account=sys.argv[5:]==['--account'])

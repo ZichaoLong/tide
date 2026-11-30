@@ -264,6 +264,7 @@ def calibration_load(claims, spec):
 
 
 class Coordinator:
+    local=None
     def __init__(self,area,control):
         self.area,self.control=area,control
         self.cfg=read(area/'config.json');self.path=area/'dispatch.json';self.state=read(self.path) if self.path.exists() else {'claims':{},'decisions':{},'endpoints':{},'errors':{}}
@@ -271,6 +272,25 @@ class Coordinator:
         self.specs={};self.workers={};self.next_inventory=time.monotonic()+300;self.next_archive=0.;self.next_inputs=0.;self.next_observation=0.;self.futures={};self.proved=set();self.nodes={}
         self.pool=ThreadPoolExecutor(8);self.region=Store.named('guiyang');self.east=Store.named('east')
         self.coordination,self.coordination_files=coordination_release(area)
+        self.local=None
+        if (control/'local-execution.json').exists():
+            from tide_calibration_local import LocalCalibration
+            self.local=LocalCalibration(self)
+
+    def rank_rpc(self,node,payload,files):
+        if not node.get('local'):
+            return remote(node,payload,files)
+        if payload['action']=='inspect':
+            return self.local.inspect(payload['claims'])
+        if payload['action']=='submit':
+            return self.local.submit(payload)
+        require(payload['action']=='cancel','unknown local calibration operation')
+        from tide_local_cpu import RUNQ
+        for key in payload['keys']:
+            claim=self.state['claims'][key.rsplit('-r',1)[0]]
+            require(claim['allocation']==node['id'] and claim['job']==node['name'],'wrong rank cancellation owner')
+            subprocess.run([str(RUNQ),'--json','cancel',key],check=True,capture_output=True,timeout=30)
+        return {}
 
     def save(self):write(self.path,self.state)
     def spec(self,h):
@@ -284,6 +304,9 @@ class Coordinator:
             require(all(hashlib.sha256(v.encode()).hexdigest()==bundle[n] for n,v in files.items()),'frozen executables changed');self.workers[key]=files
         return self.workers[key]
     def artifact_rpc(self,node,payload,h):
+        if node.get('local'):
+            require(payload['action'] in ('submit_confirmation','read_confirmation'),'unexpected local artifact request')
+            return self.local.confirmation(node,payload)
         path=TOOLS/'tide_calibration_products.py'
         if payload['action'] in ('submit_confirmation','read_confirmation'):
             checksum=payload['seal']['confirmation_worker_sha256']
@@ -391,10 +414,20 @@ class Coordinator:
         rows=read(self.area/'models.json');st=read(self.control/'status.json');cfg=self.cfg;ledger=self.state
         self.nodes={n:{**v,'runq_sha256':cfg['runq']} for n,v in st['nodes'].items() if v['ready'] and cfg['jobs'].get(n)==v['id'] and not v['terminal']}
         admitting={n:v for n,v in self.nodes.items() if not self.consolidation or self.consolidation['keep'].get(n)==v['id']}
+        returning=set()
+        if self.local:
+            node=self.local.node()
+            self.nodes=admitting={node['name']:node}
+            for key,item in self.local.handoff['segments'].items():
+                source=ledger['claims'][key]
+                require((source['job'],source['allocation'],source['binding'],source['case'])==
+                        (item['job'],item['allocation'],item['binding'],item['case']), 'different returning calibration')
+                source.update(terminal='allocation_checkpoint',checkpoint_tokens=item['resume']['tokens'])
+                returning.add((item['binding'],item['case'],source['until']))
         pauses=self.control/'consolidation/calibration-pauses.json'
         paused=read(pauses) if self.consolidation and pauses.exists() else {}
         claims=ledger['claims'];ends=ledger['endpoints'];decisions=ledger['decisions']
-        if now>=self.next_inputs and 'inputs' not in self.futures:
+        if not self.local and now>=self.next_inputs and 'inputs' not in self.futures:
             self.futures['inputs']=self.pool.submit(self.inputs,rows);self.next_inputs=now+65
         for x in claims.values():
             if x.get('terminal')=='attempt_failed' and len(x['boards'])>1 and not own_progress(x,x.get('progress')):
@@ -435,11 +468,11 @@ class Coordinator:
                                        any(not q.get('started') for q in active_rows) else 'attempt_failed')
                         continue
                     if 'cancel:'+x['key'] not in self.futures:
-                        self.futures['cancel:'+x['key']]=self.pool.submit(remote,node,{'action':'cancel','keys':[k for k,s in zip(keys,states) if s and s not in END]},self.files(x['binding']))
+                        self.futures['cancel:'+x['key']]=self.pool.submit(self.rank_rpc,node,{'action':'cancel','keys':[k for k,s in zip(keys,states) if s and s not in END]},self.files(x['binding']))
                 if x.get('closing') or x.get('ack') or x['key'] in self.futures:continue
                 if n in admitting and not evidence and time.time()>=x.get('retry_after',0):self.send(node,x)
             if own and 'inspect:'+n not in self.futures and now>=self.next_observation:
-                self.futures['inspect:'+n]=self.pool.submit(remote,node,{'action':'inspect','claims':{x['key']:{k:x[k] for k in ('binding','case','until','generation')} for x in own}},self.files(own[0]['binding']))
+                self.futures['inspect:'+n]=self.pool.submit(self.rank_rpc,node,{'action':'inspect','claims':{x['key']:{k:x[k] for k in ('binding','case','until','generation')} for x in own}},self.files(own[0]['binding']))
         if now>=self.next_observation:self.next_observation=now+24
         alljobs=[];reps={};catalog=read(self.control/'campaign/campaign/control-catalog.json') if (self.control/'campaign/campaign/control-catalog.json').exists() else None
         final_controls={m['id'] for m in catalog['models']} if catalog else None
@@ -469,7 +502,13 @@ class Coordinator:
                     reviews[mid]='formal trajectory requires recovery: '+case
                 if (owner,case,limit) in recover_groups:order-=400
                 if mid in priority_models:order-=75 if any(x['model']==mid for x in active) else 130
+                if (owner,case,limit) in returning:order=-1000000
                 alljobs.append((order,-(row['legacy_hours'] or 0),mid,case,limit))
+        if self.local:
+            outstanding={(x['binding'],x['case'],x['until']) for x in active}
+            for h,case,limit in returning-outstanding:
+                if case+'@'+str(limit) not in ends.get(h,{}):
+                    alljobs.append((-1000001,0,self.spec(h)['model'],case,limit))
         used=sum(len(x['boards']) for x in active); width=cfg['soft_width']
         # Width expands when the critical-path A queue has no ready NPU work.
         capacity=sum(1 for node in admitting.values() for w in node['queue']['workers'] for c in w['cards'].values() for chip in c['chips'].values() if chip['health']=='OK')
@@ -479,7 +518,14 @@ class Coordinator:
         ceiling=min(capacity,max(width,capacity-cfg['stage_a_soft_width'])) if during_a else capacity
         source_claims=read(self.control/'state.json')['attempts']
         spare={}
-        if self.consolidation and during_a:
+        native_returning=False
+        if self.local:
+            pending={c['fingerprint'] for c in self.local.policy['native'].values() if c['backend']=='npu'}
+            placed_local={c['fingerprint'] for c in source_claims.values() if c['job']==node['name']
+                          and c['status'] in ('accepted','dispatched')}
+            native_returning=bool(pending-placed_local)
+            ceiling=used+max(node['slots'],len(returning))
+        elif self.consolidation and during_a:
             from tide_cloud_controller import stage_a_chip_room
             for n,node in admitting.items():
                 spare[n]=stage_a_chip_room(node,source_claims,self.consolidation['stage_a_spare_chips'])
@@ -493,6 +539,8 @@ class Coordinator:
             if placed>=8 or used>=ceiling:break
             row=rows[mid];h=row['binding'] if case.startswith('s2-') else row.get('development_binding',row['binding'])
             spec=self.spec(h);c=spec['cases'][case];world=c['ranks']
+            restoring=(h,case,limit) in returning
+            if self.local and not restoring and (native_returning or placed+world>node['slots']):continue
             if used+world>ceiling:continue
             previous=[x for x in claims.values() if (x['binding'],x['case'],x['until'])==(h,case,limit)]
             sync_retry=world>1 and any(x.get('terminal')=='admission_incomplete' or
@@ -510,7 +558,7 @@ class Coordinator:
             if (h,case,limit) in exhausted or any(x.get('terminal') in (None,'completed') for x in previous):continue
             if any(x['binding']==h and x['case']==case and not x.get('terminal') for x in active):continue
             if world not in canaries and any(len(x['boards'])==world for x in active):continue
-            if c.get('parent') and not (self.area/'inputs'/(c['parent']['sha256']+'.json')).exists():continue
+            if not self.local and c.get('parent') and not (self.area/'inputs'/(c['parent']['sha256']+'.json')).exists():continue
             placements=[]
             for n,node in admitting.items():
                 if n in spare and spare[n]<world:continue
@@ -530,7 +578,7 @@ class Coordinator:
             if n in spare:spare[n]-=world
             claim=dict(key=key,binding=h,case=case,until=limit,model=mid,generation=gen,job=n,allocation=self.nodes[n]['id'],boards=boards,
                        port_slot=port,priority=900000 if c['kind']=='formal' else 800000,seconds=max(600,int((limit-c['start'])/35)+600),at=time.time())
-            if world>1:
+            if world>1 and not self.local:
                 native=spec['bundle']['tide_segmented_worker.py']
                 require(native in ('413abbbecf5a2e7538a12273aaa1a8bad1b26ca842d04832b0d0d8e06809ddd3',self.coordination['tide_calibration_group_worker.py']),
                         'unreviewed segmented trainer for collective coordination')
@@ -566,9 +614,9 @@ class Coordinator:
             require(x['coordination']==self.coordination,'different coordination for existing generation')
             p['coordination']=x['coordination'];files={**files,**self.coordination_files}
         req=dict(action='submit',spec=spec,binding=x['binding'],claim=p)
-        if c.get('parent'):req['grant']=signed_get(self.region,object_key(c['parent']['sha256']))
+        if c.get('parent') and not self.local:req['grant']=signed_get(self.region,object_key(c['parent']['sha256']))
         if c['kind']=='formal':req['decision']=self.state['decisions'][x['binding']]
-        self.futures[x['key']]=self.pool.submit(remote,node,req,files)
+        self.futures[x['key']]=self.pool.submit(self.rank_rpc,node,req,files)
 
     def drain(self):
         for name,work in list(self.futures.items()):
@@ -610,6 +658,12 @@ class Coordinator:
                             result['wall_seconds']=wall+(prior['wall_seconds'] if prior else 0);result['rate']=(x['until']-case['start'])/result['wall_seconds'];result['chip_hours']=result['wall_seconds']*len(qs)/3600
                             result['successful_seconds']=success+(prior.get('successful_seconds',prior['wall_seconds']) if prior else 0)
                             result['retry_seconds']=result['wall_seconds']-result['successful_seconds']
+                            if self.local and x['job']==self.local.node_name:
+                                result['site']='local'
+                                result['wall_seconds']=max(result['wall_seconds'],result['loop_seconds'])
+                                result['rate']=(x['until']-case['start'])/result['wall_seconds']
+                                result['chip_hours']=result['wall_seconds']*len(qs)/3600
+                                result['retry_seconds']=result['wall_seconds']-result['successful_seconds']
                             if x.get('coordination'):result['coordination']=x['coordination']
                             self.state['endpoints'].setdefault(x['binding'],{})[f"{x['case']}@{x['until']}"]=result;x['terminal']='completed'
                 elif name.startswith('move:') and data['withdrawn']:
@@ -628,6 +682,7 @@ class Coordinator:
               **calibration_load(self.state['claims'],self.spec),
               endpoints=sum(len(v) for v in self.state['endpoints'].values()),decisions=len(self.state['decisions']),
               held_completed=len(self.state.get('confirmation_results',{})),model_reviews=self.state.get('model_review',{}),errors=self.state['errors'])
+        if self.local:snapshot['execution_site']='local'
         write(self.area/'status.json',snapshot)
         for hour in self.cfg['check_hours']:
             path=self.area/'milestones'/f'{hour}h.json'

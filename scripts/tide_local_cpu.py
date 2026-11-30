@@ -232,13 +232,13 @@ def launch(area, east, claim, d):
         if not path.is_file():
             source = east
             regional = area / "regional-objects" / (h + ".json")
-            if d["job"] == LOCAL_NPU and regional.is_file():
+            if regional.is_file():
                 location = read(regional)
                 require(verified_regional_checkpoint(location, h, size), "regional checkpoint has no verified body")
                 cached = Path(location["path"])
                 if cached.is_file() and cached.stat().st_size == size and sha(cached) == h:
                     return cached
-                if not (area / "east-objects" / (h + ".json")).is_file():
+                if d["job"] == LOCAL_NPU and not (area / "east-objects" / (h + ".json")).is_file():
                     source = Store.named("guiyang")
             source.download(object_key(h), path, sha256=h)
         require(path.stat().st_size == size and sha(path) == h, "invalid restored input")

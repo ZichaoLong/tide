@@ -344,7 +344,7 @@ print(json.dumps(dict(at=time.time(), counts=counts, workers=data['workers'], ta
         return None
 
 
-def observe_allocations(area, spec, region):
+def observe_allocations(area, spec, region, *, use_terminal_receipts=False):
     def observe(name):
         directory = area / "allocations" / name
         manifest = directory / "runtime-allocation.json"
@@ -357,13 +357,19 @@ def observe_allocations(area, spec, region):
         platform_seen = None
         queue, queue_source = None, None
         try:
-            with target_context("guiyang"):
-                platform = status_ref(receipt["id"])
+            cached = read(previous) if use_terminal_receipts and previous.is_file() else {}
+            if cached.get("id")==receipt["id"] and cached.get("phase")=="Terminated":
+                platform = cached
+                platform_seen = previous.stat().st_mtime
+            else:
+                with target_context("guiyang"):
+                    platform = status_ref(receipt["id"])
             require(platform["id"] == receipt["id"] and platform["name"] == name and platform["nodes"] == 1
                     and platform["flavor"] == FLAVORS[boards] and platform["accelerators"] == 2 * boards,
                     "allocation identity differs")
-            platform_seen = time.time()
-            write(previous, platform)
+            if platform_seen is None:
+                platform_seen = time.time()
+                write(previous, platform)
         except (ValueError, OSError, RuntimeError, KeyError, http.client.HTTPException) as exc:
             platform = read(previous) if previous.is_file() else {"phase":"Unknown", "id":receipt["id"], "name":name}
             platform_seen = previous.stat().st_mtime if previous.is_file() else None
@@ -411,7 +417,7 @@ def allocation_until(node, spec, budget, now):
     return min(bounds)
 
 
-def stage_resource_report(area, spec, nodes, local=None):
+def stage_resource_report(area, spec, nodes, local=None, account_queue=None):
     sizes = {k:n.get("physical_boards", spec.get("boards_per_job", BOARDS)) for k,n in nodes.items()}
     spent = sum(n["elapsed_seconds"] * sizes[k] for k,n in nodes.items())
     active = sum(n["ready"] for n in nodes.values())
@@ -426,6 +432,10 @@ def stage_resource_report(area, spec, nodes, local=None):
                               for k,v in nodes.items()}}
     if local is not None:
         data["local_cpu"] = {k:v for k,v in local.items() if k != "jobs"}
+    if account_queue and not account_queue.get("sample_error"):
+        data["account_chip_headroom"] = {"at":account_queue["device_sample_at"], "host":socket.gethostname(),
+            "available_mib":{chip:card["available_bytes"]//2**20 for chip,card in account_queue["cards"].items()
+                             if not card["active_workers"]}}
     write(area / "campaign/resources.json", data)
     return data
 
@@ -1584,7 +1594,7 @@ class Controller:
 
     def tick(self):
         self.spec["jobs"] = registered_jobs(self.area, read(self.area / "payload/production.json"))
-        nodes = observe_allocations(self.area, self.spec, self.region)
+        nodes = observe_allocations(self.area, self.spec, self.region, use_terminal_receipts=bool(self.local_return))
         if self.local_policy:
             try:
                 self.observe_local()
@@ -1593,7 +1603,8 @@ class Controller:
                 self.local_snapshot = {"site":local_cpu.LOCAL_CPU,"cpu_slots":0,"threads":0,"counts":{},"jobs":[],
                                        "observed_unix":time.time(),"error":str(exc)}
                 self.log_error("local-runq",exc)
-        resources = stage_resource_report(self.area, self.spec, nodes, self.local_snapshot)
+        resources = stage_resource_report(self.area, self.spec, nodes, self.local_snapshot,
+                                          getattr(self,"account_queue",None) if self.local_return else None)
         handoffs = self.allocation_handoffs(nodes, resources)
         self.receipts(nodes)
         self.deliver(nodes)

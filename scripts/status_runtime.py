@@ -180,7 +180,8 @@ def observe_cloud(root):
                     "confirmed":len(ledger.get("confirmation_results",{}))}
             result["calibration"]=value
             result["sources"].append(str(calibration))
-            result["summary"]+=f' · 贵阳分段校准 {value["counts"]}，已冻结后段 {value["decisions"]}'
+            site="本机" if value.get("execution_site")=="local" else "贵阳"
+            result["summary"]+=f' · {site}分段校准 {value["counts"]}，已冻结后段 {value["decisions"]}'
             if "new_b_formal" in value:
                 b=value["new_b_formal"]
                 result["summary"]+=f' · 新 B 前缀完成 {b["trained_prefixes"]+b["reused_prefixes"]}，12 Mi 完成 {b["completed"]}，留出完成 {b["confirmed"]}'

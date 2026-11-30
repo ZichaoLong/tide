@@ -42,6 +42,38 @@ def recipe():
     return dict(original_batch=2,candidates=[(16,2)],formal_sha256='native',cases=cases)
 
 
+def test_local_calibration_keeps_same_plan_and_latest_recoverable_rank(tmp_path):
+    from types import SimpleNamespace
+    from tide_calibration_local import LocalCalibration
+    from tide_portable import read
+    study=LocalCalibration.__new__(LocalCalibration)
+    study.cache=tmp_path/'cache'
+    study.cache.mkdir()
+    blob=tmp_path/'rank.pt'
+    blob.write_bytes(b'checkpoint')
+    checksum=sha(blob)
+    blob.rename(study.cache/checksum)
+    study.ctl=SimpleNamespace(area=tmp_path)
+    area=tmp_path/'model'
+    write(area/'plan.json',{'model':'a'})
+    claim=dict(binding='h',case='s0',until=100)
+    rank=dict(sha256=checksum,task_id='task',tokens=70,coverage='docs',path='/cloud/rank.pt')
+    saved=dict(plan=sha(area/'plan.json'),case='s0',tokens=70,coverage='docs',ranks=[rank])
+    study.saved={('h','s0'):[dict(saved,tokens=65),saved]}
+    case=dict(start=50,ranks=1,task='task')
+    study.install_resume(area,claim,case)
+    path=area/'out/s0/resume.json'
+    local=read(path)
+    assert local==dict(saved,ranks=[dict(rank,path=str(study.cache/checksum))])
+    write(path,dict(local,tokens=75))
+    study.install_resume(area,claim,case)
+    assert read(path)['tokens']==75
+    path.unlink()
+    study.saved[('h','s0')]=[dict(saved,plan='different')]
+    with pytest.raises(ValueError,match='different calibration parent'):
+        study.install_resume(area,claim,case)
+
+
 def sample(limit):
     points={}
     for i,seed in enumerate(SEEDS[:2]):

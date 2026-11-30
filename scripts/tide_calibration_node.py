@@ -52,7 +52,7 @@ def link(source,dest):
     except OSError:shutil.copyfile(source,dest)
 
 
-def prepare(work,shared,home,spec,binding,release):
+def prepare(work,shared,home,spec,binding,release,*,local_inputs=None):
     area=home/'models'/binding
     area.mkdir(mode=0o700,parents=True,exist_ok=True)
     if (area/'plan.json').is_file():return area
@@ -69,8 +69,11 @@ def prepare(work,shared,home,spec,binding,release):
             if not (base/'ready').is_file():
                 for name,record in manifest['files'].items():
                     dest=relative(base,name); h=record['sha256']
-                    choices=[relative(original,name), shared/'tide-r3/objects'/h,
-                             Path(os.environ['MAFLOW_OBS'])/'inputs/objects'/h]
+                    choices=[relative(original,name)]
+                    if local_inputs is None:
+                        choices.extend((shared/'tide-r3/objects'/h, Path(os.environ['MAFLOW_OBS'])/'inputs/objects'/h))
+                    elif h in local_inputs:
+                        choices.append(local_inputs[h])
                     if not dest.is_file() or sha(dest)!=h:
                         src=next((v for v in choices if v.is_file() and v.stat().st_size==record['size'] and sha(v)==h),None)
                         require(src is not None,'missing base input '+name)

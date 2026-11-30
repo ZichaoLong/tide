@@ -6,6 +6,7 @@ import hashlib
 import math
 import os
 from pathlib import Path
+import socket
 import sys
 import time
 import traceback
@@ -68,7 +69,21 @@ def run(args, area, plan, case, out):
     if world > 1:
         # A rank-local backward retry cannot replay an HCCL collective on its peers.
         model_task['backward_range_retry'] = False
-    if 'cloud_runtime' in plan:
+    account = getattr(args, 'account_claim', None)
+    if account:
+        from tide_portable import observed_runtime
+        identity = task['source_identity']
+        chip = int(os.environ['ASCEND_RT_VISIBLE_DEVICES'])
+        require(account['host']==socket.gethostname() and account['job']=='tide-r3-local-npu'
+                and account['plan']==args.digest and account['case']==args.case
+                and account['until']==args.until and account['generation']==args.generation
+                and account['boards'][rank]==chip and sha(__file__)==account['worker_sha256']
+                and os.environ['RUNQ_JOB_ID'].isdigit(), 'local rank owner differs from submission')
+        runtime = observed_runtime()
+        require(runtime=={'python':identity['python_version'],**identity['runtime_packages']},
+                'local rank runtime differs from the frozen source')
+        w.validate_source_identity(task, args.frozen.directory/'data')
+    elif 'cloud_runtime' in plan:
         from tide_portable import observed_runtime
         import runtime_migration3 as migration
         image = read(Path(os.environ['MAFLOW_OBS'])/'inputs/runtime-allocation.json')
@@ -108,17 +123,22 @@ def run(args, area, plan, case, out):
     prefix_steps = prefix // (small * length)
     chain = '00' * 32
     prior_wall = 0.
+    resumed_sha = None
     if resume_file.exists():
         rec = read(resume_file)
         require(rec['plan'] == args.digest and rec['case'] == args.case and len(rec['ranks']) == world,
                 'different segmented trajectory')
         part = rec['ranks'][rank]
+        resumed_sha = part['sha256']
         cp = w._read_checkpoint(Path(part['path']), part['sha256'])
         tokens, steps = cp['tokens'], cp['steps']
         require(cp['contract'] == w.contract(model_task, str(dev)) and cp['source_identity'] == task['source_identity']
                 and cp['task_id'] == key and tokens == rec['tokens'] and steps==segmented_steps(task,case,tokens),
                 'segmented exposure or recipe differs')
         state, stream = w.restore_owners(cp, model, opt, store, model_task, dev)
+        if account:
+            require(part['coverage']==rec['coverage'] and part['tokens']==tokens and part['task_id']==key
+                    and digest_tree(model.state_dict())==part['parameters'], 'local restored rank differs')
         init, chain, prior_wall = cp['initialization'], rec['coverage'], rec['elapsed_seconds']
         del cp
     else:
@@ -191,9 +211,12 @@ def run(args, area, plan, case, out):
     basis = {'plan':args.digest,'case':args.case,'rank':rank,'world':world,'batch':large,'seed':task['seed'],
              'prefix_tokens':prefix,'prefix_steps':prefix_steps,'parent':parent['sha256'] if parent else None,
              'job':os.environ['RUNQ_JOB_ID'],'physical_device':os.environ['ASCEND_RT_VISIBLE_DEVICES']}
-    if 'cloud_runtime' in plan:
+    if account:
+        basis.update(allocation=account['job'],chip=chip,runtime=runtime,worker_sha256=account['worker_sha256'])
+    elif 'cloud_runtime' in plan:
         basis.update(allocation=os.environ['MAFLOW_RUN'],chip=int(os.environ['RUNQ_PHYSICAL_CHIP']))
     last_saved = tokens
+    start_tokens = tokens
     milestones = set(case['milestones'])
     limit = args.until or case['target']
     require(limit in milestones and tokens <= limit, 'unregistered training endpoint')
@@ -243,6 +266,10 @@ def run(args, area, plan, case, out):
             tokens += large*length
             steps += 1
             require(math.isfinite(u['loss']) and math.isfinite(u['grad_norm']), 'nonfinite optimizer update')
+            if account and tokens==start_tokens+large*length:
+                write(out/f'first-g{args.generation}-r{rank}.json', {**basis,'steps':steps,'tokens':tokens,
+                      'from_tokens':start_tokens,'resume_sha256':resumed_sha,
+                      'loss':u['loss'],'grad_norm':u['grad_norm'],'coverage':chain})
             if steps<=prefix_steps+2 or steps%8==0:
                 progress()
             if tokens in milestones:
@@ -284,10 +311,15 @@ def main():
     p.add_argument('rank',type=int)
     p.add_argument('generation',type=int)
     p.add_argument('--until', type=int)
+    p.add_argument('--account-claim', type=Path)
     args=p.parse_args()
     area=args.area.resolve()
     require(sha(area/'plan.json')==args.digest,'segmented plan digest differs')
     plan=read(area/'plan.json')
+    if args.account_claim:
+        owner=args.account_claim.resolve(strict=True)
+        require(owner.parent==area/'claims','local claim belongs to another model')
+        args.account_claim=read(owner)
     out=area/'out'/args.case
     out.mkdir(parents=True,exist_ok=True)
     limit = args.until or plan['cases'][args.case]['target']

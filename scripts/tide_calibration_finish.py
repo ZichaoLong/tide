@@ -44,6 +44,8 @@ def upload_grant(region,checksum):
 
 
 def publish(ctl,node,h,case,limit,rec):
+    if node.get('local'):
+        return ctl.local.publish(h,case,limit,rec)
     hashes=[r['sha256'] for r in rec['checkpoints']]
     grants={v:upload_grant(ctl.region,v) for v in hashes if not ctl.region.head(object_key(v))}
     result=ctl.artifact_rpc(node,{'action':'publish','binding':h,'case':case,'limit':limit,'grants':grants},h)

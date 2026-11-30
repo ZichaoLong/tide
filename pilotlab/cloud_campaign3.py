@@ -668,6 +668,12 @@ class CloudCampaign(Campaign):
 def idle_chip_envelope(resources):
     if not resources or time.time() - resources.get("observed_unix", 0) > 180:
         return None
+    local = resources.get("account_chip_headroom")
+    if local and 0 <= time.time()-local["at"] < 180 and local["available_mib"]:
+        chip,free=max(local["available_mib"].items(),key=lambda item:item[1])
+        if free>0:
+            return dict(hbm_mib=free,observed_on_job=local["host"],physical_board=chip,logical_chip=chip,
+                        observed_unix=local["at"],scope="account runq free HBM after outstanding reservations")
     choices, after_release = [], []
     for job, node in resources.get("node_capacity", {}).items():
         if node.get("phase", "").lower() != "running":
