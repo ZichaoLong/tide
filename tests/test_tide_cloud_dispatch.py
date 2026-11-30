@@ -19,6 +19,7 @@ def test_ready_control_a3_precedes_short_a1_while_long_scarce_work_and_subjects_
     scarce = {**a1, "hbm_mib": 48 * 1024}
     subject = {**a1, "id": "remaining-subject-a1"}
     assert stage_a_priority(subject) > stage_a_priority(scarce) > stage_a_priority(a3) > stage_a_priority(a1)
+    assert stage_a_priority(scarce) > stage_a_priority(a3, 1) > stage_a_priority(a1, 1) > stage_a_priority(a1, 2)
 
 
 def test_completed_ranks_awaiting_evidence_free_native_slots_and_other_running_jobs_do_not_hide_waiters():
@@ -630,6 +631,8 @@ def test_early_control_fill_observes_processes_and_counts_pending_reservations_o
         {"key":"wait","backend":"npu","state":"starting"}]}}
     claims = {k:{"attempt":k,"job":"n","backend":"npu","status":"dispatched"} for k in ("wait","inflight")}
     assert empty_chip_budgets(node, claims) == [63*1024]*2
+    chips["2"]["admissible_bytes"] = 2*2**30
+    assert empty_chip_budgets(node, claims) == [2*1024, 63*1024]
     node["queue"]["workers"][0]["cards"]["0"]["process_table_observed"] = False
     assert empty_chip_budgets(node, claims) == []
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_left
 from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
 from datetime import datetime
@@ -37,11 +38,19 @@ ACTIVE = {"claimed", "awaiting_submission", "dispatched"}
 PUBLISHERS = 8
 
 
-def stage_a_priority(row):
+def control_rung(row):
+    phase = row["phase"]
+    if phase in ("a1", "a2", "a3") and row["id"].startswith("control-"):
+        return row["id"].rsplit("-" + phase + "-", 1)[0], phase
+
+
+def stage_a_priority(row, remaining=None):
     value = priority(row)
     subject = not row["id"].startswith("control-")
     # Finishing A3 makes the control's selected recipe available to all matching subjects.
     finish_bonus = 1800 if not subject and row["phase"] == "a3" else 0
+    if remaining == 1:
+        finish_bonus += 4800
     return max(value, 1000000 + 50000 * subject + min(value + finish_bonus, 40000))
 
 
@@ -63,7 +72,7 @@ def empty_chip_budgets(node, claims):
     waiting.update(c["attempt"] for c in claims.values() if c["job"] == node["name"] and
                    c["backend"] == "npu" and c["status"] in ACTIVE | {"unconfirmed"} and c["attempt"] not in visible)
     occupied = {j["chip"]["physical"] for j in queue["tasks"] if j.get("chip") and j["state"] == "running"}
-    free = sorted((chip["total"] - chip["used"]) // 2**20
+    free = sorted(min(chip["total"] - chip["used"], chip.get("admissible_bytes", chip["total"])) // 2**20
                   for worker in queue["workers"] if worker["state"] == "serving" and not worker.get("sample_error")
                   for card in worker["cards"].values() if card.get("process_table_observed")
                   for number, chip in card["chips"].items() if int(number) not in occupied and
@@ -773,10 +782,14 @@ class Controller:
         moves=self.state.get("cpu_performance_handoffs",{})
         local_bound={m["fingerprint"] for m in moves.values()}
         ready=[r for k,r in rows.items() if k not in skip]
+        # Include in-flight siblings until their result is accepted. Only the last
+        # missing seed/recipe releases the next rung of this particular control.
+        remaining = Counter(control_rung(r) for r in self.dag["tasks"]
+                            if segmented and control_rung(r) and r["fingerprint"] not in self.state["accepted"])
         for i,r in enumerate(ready):
             if segmented and r["phase"] in ("init","preflight","a1","a2","a3"):
                 # Unblock the final A match before development gangs use the same available chips.
-                r={**r,"priority":stage_a_priority(r)}
+                r={**r,"priority":stage_a_priority(r, remaining.get(control_rung(r)))}
                 ready[i]=r
             if r["fingerprint"] in local_bound:
                 # Wait for East verification of the stopped prefix before admitting its local successor.
@@ -1047,6 +1060,11 @@ class Controller:
             usable = [k for k in usable if k not in row.get("unstarted_on", ())] or usable
             if row.get("preferred_job") in usable:
                 usable = [row["preferred_job"]]
+            if backfill and row.get("full_control_wave") and backend == "npu":
+                # Take a measured free chip first. Sharing stays available when
+                # no otherwise eligible allocation can start on an empty chip.
+                immediate = [k for k in usable if idle.get(k) and idle[k][-1] >= row["hbm_mib"]]
+                usable = immediate or usable
             if len(self.state["canaries"]) < len(CANARIES):
                 started = [c["job"] for c in self.state["attempts"].values() if c["row"].get("legacy_id") in CANARIES]
                 chosen = started[0] if started and started[0] in usable else min(usable, key=lambda k:nodes[k]["platform"].get("started") or 0)
@@ -1057,7 +1075,9 @@ class Controller:
                 row = {**row, "hbm_mib": max(row["hbm_mib"], (idle[chosen][-1] // 1024) * 1024)}
             if self.send(row, ready[chosen], available):
                 if idle.get(chosen) and backend == "npu":
-                    idle[chosen].pop()
+                    index = bisect_left(idle[chosen], row["hbm_mib"])
+                    if index < len(idle[chosen]):
+                        idle[chosen].pop(index)
                 counts[chosen,backend] += 1
                 waiting[chosen,backend] += 1
                 loads[chosen,backend] += self.cost(row)
