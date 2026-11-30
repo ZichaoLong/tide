@@ -84,6 +84,20 @@ done
 
 253 的两个 1 Mi NPU 验证沿用正式模型的 batch 2、12 Mi 学习率日程和两个已有 A2 种子。原 A2 的任务、结果与初始化摘要已归档为 CPU 参考。本机 runq 283、284 完成后，各自向华东 `time-to-completion/20261129/backend-253/` 发布结果、检查点和配对回执；`runtime.time_to_completion_trials.backend_1mi` 给出逐种子差值。正式作业中后续三项迁移的限时分配表在 `control/checkpoint-wave-20261129.json`，本机进度在 `.local/modelarts-r3/control/relocations/wave-status.json`。[有限迁移队列](../scripts/tide_checkpoint_wave.py)
 
+### 贵阳全批分段校准
+
+本批于北京时间 2026-11-30 12:44 开始，完整 A 目标为 12-01 00:44。A 继续使用原生双种子选方与活动量测量。根据已完成的 340 个主体提前计算了 1,020 个暂定匹配关系，四个既有作业均可接续 122 个去重对照的容量、初始化、A1、A2 和 A3。对照 A3 可提前于短 A1 派发，保留主体和长时高显存任务的优先级。暂定选方写入 `provisional-selections/`。全部 344 个主体到齐后重新全局匹配，复用同指纹的任务和检查点，验收最终去重对照及三类共 1,032 个关系。T+2、6、9、12 小时的自动检查存于校准目录的 `milestones/`，12 小时后继续推进尾项。[原生阶段推进](../pilotlab/cloud_campaign3.py) · [运行证据](evidence/pilot-r3-guiyang-calibration-20261130.json)
+
+贵阳校准使用两枚开发种子 2026112001、2026112002。每枚种子的原 batch 和候选均从该种子的同一个 1 Mi 检查点分叉，保留 Adam 状态、token 学习率和文档顺序。先增加 131,072 个训练 token，评估相同的 16,384 个 selection token。代表模型和短程质量有争议的配置延长到累计 2 Mi。配对核对父检查点、模型、种子、文档顺序、数据 RNG 和曝光量。NLL 差值取切换后减原配方。自动选择要求两枚种子均加快，最差 NLL 增量在该主体原 batch 两枚种子的 NLL 跨度内。0.02 nat/token 保留作读数参考。两枚种子在同一组配置下持续出现匹配排名互换时，后段冻结会考虑该证据。报告保留后来到达的比较和排序。[冻结输入与判据](../scripts/tide_calibration_plan.py) · [排名与封存](../scripts/tide_calibration_finish.py)
+
+每份贵阳作业的 runq 统一核算原生 A、在途基线与分段任务的线程、主存和每颗芯片的 HBM。runq 报告计算结束后，原生控制器即可用空位派发下一项。原任务的身份和科学预算保留至结果验收，归档期间可继续补位。A 收尾时以 32 颗芯片作为 A 的容量目标。校准通常申请 24 个 rank 名额，代表、短配对和临近切换点的正式前缀可补位至 32 个。看板分别显示已推进训练的 rank 数和实际占用的去重芯片数。小单路任务优先选能容纳它的较小余量。多路任务须在同一作业中找到不同物理板，每颗芯片扣除实占和未用预约后均须容纳该 rank。runq 已将等待任务预约到一颗芯片时，同板另一颗可独立派发。整板预约覆盖该板两颗芯片。[分段调度](../scripts/tide_calibration.py)
+
+队列中整组尚未开工且其他作业有余量时，可原子撤回并迁移。已开工的完整团队继续训练，未能组齐的尝试单独记账。主 rank 评估期间，同伴在 SFS 等待该代次的完成标记，随后一同进入 HCCL 同步。每个端点均核对全部 rank、检查点和对应 runq 终态。某个候选反复失败时，优先采纳可完成配对的配置，或沿用通过 A 审计的原 batch。[训练与同步](../scripts/tide_segmented_worker.py) · [端点验收](../scripts/tide_calibration_node.py)
+
+通过 A 审计的模型可先运行正式种子 2026112011 的小 batch 前 1 Mi。已有同种子检查点距切换点至多 131,072 token 时，可用一个校准空位优先跑完前缀。后段配方逐主体冻结，再训练 11 Mi。完成的原 B 提供同种子、同 selection 窗口的基线。全部主体及最终去重对照的新正式端点到齐后封存名单，独立核对 12 Mi 数据流、权重和因果性，每个端点评估 131,072 个 confirmation token。B-repeat 已取消。研究账本在 `.local/r3-calibration-20261130/`。贵阳 OBS 保存各 rank 按 SHA 寻址的检查点，OMS 传至华东。华东的 `segmented/20261130/` 保存模型请求、运行版本、端点回执和确认名单。[端点归档与留出评估](../scripts/tide_calibration_products.py)
+
+查看运行状态用 `python scripts/status.py --json`，交互页面的「分段校准与新 B」提供逐模型的新旧预计工期、配对读数、匹配排序和各尝试的实际配置。重新安装本轮校准控制器使用 `bash scripts/tide_segmented_service.sh .local/r3-calibration-20261130 --cloud`，原生控制器使用 `bash scripts/tide_cloud_service.sh`。两个命令从当前提交安装独立快照，已有云 rank 持有自己的输入和可执行版本。[交互工期表](../.local/modelarts-r3/stage-ab.html)
+
 ### 分段 batch 与全量工期
 
 用 `python scripts/status.py --json` 查 `runtime.segmented_batch` 和 `runtime.completion_plan`。逐任务表在 `.local/modelarts-r3/control/completion-plan.json`，贵阳控制器每 10 分钟重新采集。表中有 270 个主线主体、74 个早期主体，以及每个主体的总参数稠密、活跃参数稠密、联合 MoE 三个对照关系。全局名单生成后按模型 ID 去重。本批已取消 B-repeat。全部正式端点完成后冻结确认名单，每个正式端点评估 131,072 个 confirmation token。尚未确定的依赖在表中保留条件，逐任务的预计运行、排队和预计结束时间分别记为小时。[工期表生成器](../scripts/tide_completion_plan.py)
@@ -96,15 +110,15 @@ done
 maflow fs cp east:/tide-learning-lab/production/r3-20261128/reports/stage-ab.html ./stage-ab.html
 ```
 
-本轮补位取 339 个已选主体的真实 A3 活动量，使用正式匹配器生成暂定清单，选取匹配关系数最多的 24 个去重对照。两份指定作业按现场进程表、可用显存及在途预约提供空芯片，执行原生容量、初始化和 A1。全体 344 个主体的活动量到齐后冻结正式清单，命中相同任务 SHA 的检查点和回执可直接接续。暂定关系和最终关系分别保留。[补位清单](../scripts/prepare_tide_control_fill.py) · [原生阶段推进](../pilotlab/cloud_campaign3.py)
+首次补位取 339 个已选主体的真实 A3 活动量，使用正式匹配器生成暂定清单，选取匹配关系数最多的 24 个去重对照。两份指定作业按现场进程表、可用显存及在途预约提供空芯片，执行原生容量、初始化和 A1。全体 344 个主体的活动量到齐后冻结正式清单，命中相同任务 SHA 的检查点和回执可直接接续。暂定关系和最终关系分别保留。[补位清单](../scripts/prepare_tide_control_fill.py) · [原生阶段推进](../pilotlab/cloud_campaign3.py)
 
 工期优先使用同一尝试的连续优化器记录，含相邻步间实际发生的验证与存盘。缺少实时步速时使用同模型 A3、原请求估时或当前 A 形状，逐项登记来源。核算贵阳 CPU 时还按当地与本机同 batch 实测的速度比校正。调度模拟固定当时的各站点并发宽度。转移情景让原任务工作到目标槽位可用，传输时间尚待实测。完整对照清单或某项依赖待定时，整批工期留空。单条剩余时长和条件情景均有自己的采样时间。[跨站步速](../scripts/tide_hybrid_forecast.py)
 
 本机控制器先给 NPU 分配线程和主存，再按贵阳节点 runq 的 CPU 名额、线程和 RAM 给待派 CPU 任务分配地点。账户本机有线程和主存余量时，可把已经排队的 A 依赖和经核准迁入的 CPU 尝试按原 ID 定向到 CPU。运行中的 NPU、待开工的 NPU 请求、已定向的 CPU 都计入预约。当前批四份保留作业持续接单。慢云 CPU 与本机有同模型、同 batch 数据且实测窗口超过 10 分钟时，控制器比较两地预计完工时间。当前配方剩余超过 72 小时、迁移收益达到两倍并至少节省 24 小时，本机预期半小时内有空位或实有可定向资源，才对单个已保存检查点的源进程请求保存退出。控制器取得终态和已在华东核验的检查点后提交后继，验证本机第一步后才办理下一项。单一尝试账本记录源、目的地与预算。[生产派发](../scripts/tide_cloud_controller.py) · [本机放行](../scripts/tide_local_cpu.py)
 
-分段试验从两枚种子各自原配方的 1 Mi token 检查点分叉。388 从全局 batch 1 切到 4，用两颗芯片。475 从 2 切到 4，用四颗芯片。切换选在完整文档流重置处，保留权重、Adam 状态和按 token 计的学习率。增大 batch 后，每次更新处理的 token 增加，同曝光量的优化器步数相应减少。两主体的稠密总参数对照由同一匹配器产生，各自沿用主体的学习率、原 batch 和种子。原方案的 2 Mi 端点来自本批已经审计过的 A3。短端点在切换后增加 8 Ki 训练 token，用 4,096 个 selection token 评估。2 Mi 和 12 Mi 端点各用 16,384 个。每对核对父摘要、有序训练文档与数据 RNG。[冻结试验](../scripts/prepare_tide_segmented.py) · [分段训练](../scripts/tide_segmented_worker.py)
+11 月 29 日本机分段试验从两枚种子各自原配方的 1 Mi token 检查点分叉。388 从全局 batch 1 切到 4，用两颗芯片。475 从 2 切到 4，用四颗芯片。切换选在完整文档流重置处，保留权重、Adam 状态和按 token 计的学习率。增大 batch 后，每次更新处理的 token 增加，同曝光量的优化器步数相应减少。两主体的稠密总参数对照由同一匹配器产生，各自沿用主体的学习率、原 batch 和种子。原方案的 2 Mi 端点来自本批已经审计过的 A3。短端点在切换后增加 8 Ki 训练 token，用 4,096 个 selection token 评估。2 Mi 和 12 Mi 端点各用 16,384 个。每对核对父摘要、有序训练文档与数据 RNG。[冻结试验](../scripts/prepare_tide_segmented.py) · [分段训练](../scripts/tide_segmented_worker.py)
 
-正式验证至多占用一个代表名额。主体和对应对照的两枚种子在 2 Mi 的 NLL 增量须各自不超过 0.02 nat/token。按 runq 首个 rank 开工至最后一个 rank 退出估算切换后 11 Mi 的耗时，优先选择两枚种子均在 72 小时内的主体。对略超目标的主体，冻结的补充判据要求两枚种子均不超过 96 小时，比已观察到的较快原配方至少快 1.5 倍且节省 24 小时，并能在研究截止前完成剩余前缀和正式后段。12 Mi 比较等待同正式种子的原生产结果，逐项核验初始化、数据、曝光、selection 窗口和终态权重，标注明显接近或互换的排名。计时从有检查点的切换点起，新种子从零开工还需计入小 batch 前缀。通过研究判据的配方保留独立结果，正式训练版本由批次显式冻结。[晋级与配对](../scripts/tide_segmented_study.py) · [12 Mi 审核](../scripts/tide_segmented_formal.py)
+11 月 29 日本机试验的正式验证设一个代表名额。主体和对应对照的两枚种子在 2 Mi 的 NLL 增量须各自不超过 0.02 nat/token。按 runq 首个 rank 开工至最后一个 rank 退出估算切换后 11 Mi 的耗时，优先选择两枚种子均在 72 小时内的主体。对略超目标的主体，冻结的补充判据要求两枚种子均不超过 96 小时，比已观察到的较快原配方至少快 1.5 倍且节省 24 小时，并能在研究截止前完成剩余前缀和正式后段。12 Mi 比较等待同正式种子的原生产结果，逐项核验初始化、数据、曝光、selection 窗口和终态权重，标注明显接近或互换的排名。计时从有检查点的切换点起，新种子从零开工还需计入小 batch 前缀。通过研究判据的配方保留独立结果，正式训练版本由批次显式冻结。[晋级与配对](../scripts/tide_segmented_study.py) · [12 Mi 审核](../scripts/tide_segmented_formal.py)
 
 服务 `tide-r3-segmented-20261129.service` 使用 `.local/r3-segmented-20261129/plan.json` 的绝对截止。恢复本机调度用 `bash scripts/tide_segmented_service.sh .local/r3-segmented-20261129`，贵阳控制器用 `bash scripts/tide_cloud_service.sh`。两者从维护分支当前提交安装控制器快照，运行中的训练使用自己的冻结源码。华东归档保存研究输入、每个已完成端点的所有 rank 检查点、选择读数和队列计时。将已封存端点读到新的空目录可运行下列命令。研究中的 12 Mi 验证和生产 B 的原始记录可独立到达，贵阳控制器持续对齐两者。[恢复程序](../scripts/tide_segmented_archive.py)
 
