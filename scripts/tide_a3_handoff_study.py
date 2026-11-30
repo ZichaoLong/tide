@@ -265,7 +265,7 @@ def expected_documents(z, root=None, *, short_only=False):
     write(root/'expected-documents.json',dict(parent=z['parent']['sha256'],endpoints=result))
 
 
-def collect():
+def collect(*, publish=True):
     from tide_calibration import remote
     from tide_local_cpu import queue
     cfg=read(REPO/'.local/r3-calibration-20261130/config.json')
@@ -350,7 +350,8 @@ def collect():
     for key,name in (('control_projection','projection/status.json'),('chip_comparison','chip-comparison.json')):
         if (ROOT/name).is_file():
             status[key]=read(ROOT/name)
-    write(ROOT/'status.json',status)
+    if publish:
+        write(ROOT/'status.json',status)
     return status
 
 
@@ -368,7 +369,9 @@ def persist_endpoints(status,arms=('cpu-b2','npu-b2','npu-b4')):
             for until in ('short','full'):
                 report=root/arm/(until+'.json')
                 marker=root/'published'/(arm+'-'+until+'.json')
-                if marker.exists() or not report.exists():
+                prior=read(marker) if marker.exists() else {}
+                if not report.exists() or (prior and (until!='full' or arm.startswith('cpu') or
+                        (prior.get('queue') and prior.get('verified_sha256')==prior['sha256']))):
                     continue
                 r=read(report)
                 cp=r['checkpoint']
@@ -376,6 +379,9 @@ def persist_endpoints(status,arms=('cpu-b2','npu-b2','npu-b4')):
                 obj=object_key(h)
                 proof={}
                 require(r['plan']==sha(plan) and cp['tokens']==r['target'],'invalid endpoint identity')
+                if prior:
+                    require(prior['endpoint']==sha(report) and prior['sha256']==h and prior['object']==obj and
+                            prior['size']==cp['size_bytes'],'different archived endpoint')
                 if arm.startswith('cpu'):
                     cpu=read(root/'cpu-submission.json')
                     if (status['queues'].get(cpu['key']) or {}).get('state')!='completed':
@@ -589,7 +595,7 @@ def watch():
         while time.time()<deadline:
             try:
                 archive_inputs()
-                status=collect()
+                status=collect(publish=False)
                 persist_endpoints(status,('npu-b4',))
                 try:
                     projection=update_projection(ROOT,CONTROL,capture(),status['queues'],status['native_final'])

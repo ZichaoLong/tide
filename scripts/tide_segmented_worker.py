@@ -142,12 +142,34 @@ def run(args, area, plan, case, out):
             del cp
         # A live formal checkpoint may fall within a document. All ranks reproduce the
         # remaining native small-batch updates before they start partitioning rows.
-        while tokens < prefix:
+        share_boundary = case.get('parent_backend')=='cpu' and world>1
+        while tokens < prefix and (not share_boundary or rank==0):
             x,y,reset = stream.next()
             u = w.train_update(model,opt,x,y,None if reset else state,dev,task,tokens)
             state = u['state']
             tokens += y.numel()
             steps += 1
+        if share_boundary:
+            # All replicas start DDP with one measured small-batch trajectory,
+            # including Adam moments and RNG, even when independent replays drift.
+            file=checkpoints/'small-batch-boundary.pt'
+            if rank==0:
+                require(tokens==prefix and stream.cursor==length*chunks,'incomplete small-batch boundary')
+                payload=w.checkpoint_payload(model,opt,state,stream,task,dev,tokens,steps,init)
+                w.atomic_torch_save(file,payload)
+                write(out/'small-batch-boundary.json',dict(plan=args.digest,parent=parent['sha256'],
+                      tokens=tokens,steps=steps,sha256=sha(file),state_sha256=payload['state_sha256']))
+                del payload
+            barrier()
+            ref=read(out/'small-batch-boundary.json')
+            require(ref['plan']==args.digest and ref['parent']==parent['sha256'] and ref['tokens']==prefix,
+                    'unrelated rank boundary')
+            cp=w._read_checkpoint(file,ref['sha256'])
+            w.validate_checkpoint(cp,task,dev)
+            require(cp['state_sha256']==ref['state_sha256'] and cp['task_id']==key,'wrong replayed state')
+            tokens,steps,init=cp['tokens'],cp['steps'],cp['initialization']
+            state,stream=w.restore_owners(cp,model,opt,store,task,dev)
+            del cp
         require(tokens == prefix and steps == prefix_steps and
                 (not tokens or stream.cursor == length*chunks), 'switch would discard an unfinished document')
         stream = StreamBatch(store,model_task,{'rng':stream.state_dict()['rng'],'cursor':0,'block':None})

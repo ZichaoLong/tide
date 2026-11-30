@@ -64,3 +64,43 @@ def test_native_dispatch_adds_only_new_controls_and_reconciles_per_relationship(
     diff=agreement(matches,same)
     assert diff['unchanged']==2 and diff['projected_only']==['new'] and diff['changed'][0]['kind']=='dense_active'
     assert agreement(matches,matches)['changed']==[]
+
+
+def test_native_catalog_reconciliation_survives_restart_and_keeps_both_catalogs(tmp_path,monkeypatch):
+    import tide_a3_handoff_study as study
+    from tide_a3_projection import update
+    root=tmp_path/'study'
+    control=tmp_path/'control'
+    area=control/'campaign/campaign'
+    parents={'seeds':{'1':{},'2':{}}}
+    assert update(root,control,parents,{},{})['verified_seeds']==[]
+    for name in ('inputs.json','matching.json'):
+        write(root/'projection'/name,{'test':name})
+    matches=[dict(subject_id='m',kind=k,control_id='first') for k in ('dense_total','dense_active','moe_joint')]
+    projected=dict(models=[],matches=matches,native_first=False,
+                   endpoints=[dict(seed=s,nll=5.1,activity={'measured_external_tokens':512}) for s in (1,2)])
+    path=area/'early-control-k8.json'
+    write(path,projected)
+    calls=[]
+    class Archive:
+        def put_file(self,key,path,sha256):
+            assert sha(path)==sha256
+            calls.append(key)
+    monkeypatch.setattr(study,'Store',SimpleNamespace(named=lambda name:Archive()))
+    assert update(root,control,parents,{},{})['state']=='waiting_for_native_catalog'
+    assert len(calls)==3 and not (area/'control-catalog.json').exists()
+    native_matches=[{**r,'control_id':'final'} if r['kind']=='dense_active' else r for r in matches]
+    native_report=area/'control-matching.json'
+    models=[{'id':'first'},{'id':'final'}]
+    write(native_report,dict(qualified=True,matches=native_matches,controls=models))
+    frozen=dict(matching_report=str(native_report),matching_report_sha256=sha(native_report),models=models,matches=native_matches)
+    write(area/'control-catalog.json',frozen)
+    native={}
+    for s in ('1','2'):
+        result=root/s/'native.json'
+        write(result,{'seed':s})
+        native[s]=dict(native_result=str(result),nll=5.0,activity=100,measured_tokens=256)
+    rec=update(root,control,parents,{},native)
+    assert rec['state']=='reconciled' and rec['changed']==1 and rec['native_added']==['final']
+    assert update(root,control,parents,{},native)==rec and len(calls)==4
+    assert read(path)==projected and read(area/'control-catalog.json')==frozen

@@ -16,7 +16,7 @@ def endpoint(directory, original, queues):
     key=f'k8a3-{binding[:16]}-npu-b4-full-g1'
     ref=read(marker)
     job=ref.get('queue') or queues.get(key,{})
-    if job.get('state')!='completed':
+    if job.get('state')!='completed' or 'verified_sha256' not in ref:
         return None
     require(job['key']==key and job['rc']==0 and ref['verified_sha256']==ref['sha256'],
             'missing completed runq or checkpoint readback')

@@ -307,6 +307,9 @@ def archive(root):
             for path in (area/'out').glob('*/resume.json'):
                 for cp in read(path)['ranks']:
                     publish(Path(cp['path']),object_key(cp['sha256']),cp['sha256'])
+            for path in (area/'out').glob('*/small-batch-boundary.json'):
+                h=read(path)['sha256']
+                publish(path.parent/'checkpoints/small-batch-boundary.pt',object_key(h),h)
         paths=[*area.glob('*.json'),*(area/n for n in plan['code'])]
         for folder in (area.glob('b[248]') if name=='same-chip' else (area/'out').glob('*')):
             paths.extend(folder.glob('*.json'))
