@@ -1,0 +1,232 @@
+{
+  "calibration_checkpoint_tokens": {
+    "sc30-12f504dc154f645d-s0-g2r1-t2097152-g2": 1441792,
+    "sc30-1fab82fe4e36474e-s0-prefix-t1048576-g1": 655360,
+    "sc30-25bca90edb73bf88-s0-prefix-t1048576-g1": 786432,
+    "sc30-b27ede609c36c5b9-s0-g2r1-t2097152-g2": 1441792
+  },
+  "calibration_endpoints": 135,
+  "calibration_on_retired": {
+    "allocation_checkpoint": 3,
+    "completed": 3
+  },
+  "checkpoint_bytes": 13439004441,
+  "cpu_checkpoint_transfer": {
+    "at": "2026-11-30T19:32:59+08:00",
+    "objects": 8,
+    "oms": [
+      "261193816817026"
+    ]
+  },
+  "formal_baseline_completed": 175,
+  "interrupted_b_by_backend": {
+    "cpu": 8,
+    "npu": 83
+  },
+  "jobs": {
+    "tide-r3-20261128-1": {
+      "calibration": {
+        "completed": 2
+      },
+      "handoff_sha256": "31cb0aa5cf472d615847f7aea6c79835530caafe6fa328cfe0bd8d08ed387fbe",
+      "id": "c4a30523-cc7d-42c6-9b60-0ef3f4143ccc",
+      "native": {
+        "completed": 2,
+        "interrupted": 50
+      },
+      "phase": "Terminated",
+      "physical_cards": 8,
+      "platform_read_at": "2026-11-30T19:21:35+08:00",
+      "pool": "pool-robot"
+    },
+    "tide-r3-20261129-car-2r": {
+      "calibration": {},
+      "handoff_sha256": "cb835109704f38d575ea3a83633e5cb6f3d3aeb633311d576c5e832ad2fea250",
+      "id": "7dea0b69-5b3a-4905-8258-01aa50beedc6",
+      "native": {
+        "completed": 25,
+        "failed_with_recoverable_checkpoint": 1,
+        "interrupted": 10,
+        "not_started": 9
+      },
+      "phase": "Terminated",
+      "physical_cards": 8,
+      "platform_read_at": "2026-11-30T19:21:22+08:00",
+      "pool": "pool-car"
+    },
+    "tide-r3-20261129-car-3": {
+      "calibration": {
+        "allocation_checkpoint": 3,
+        "completed": 1
+      },
+      "handoff_sha256": "2f0330a67bf45d8c95f422bae04e5dc682f9a842bdc5f66aae5d21ba5cc87885",
+      "id": "7101089e-a940-405a-903e-b5b54d21a151",
+      "native": {
+        "completed": 5,
+        "interrupted": 31,
+        "not_started": 1
+      },
+      "phase": "Terminated",
+      "physical_cards": 8,
+      "platform_read_at": "2026-11-30T19:21:25+08:00",
+      "pool": "pool-car"
+    },
+    "tide-r3-20261129-car-4": {
+      "id": "894f37bd-7513-4023-877b-299ab6a5ebb2",
+      "phase": "Running",
+      "physical_cards": 8,
+      "platform_read_at": "2026-11-30T19:21:24+08:00",
+      "pool": "pool-car"
+    }
+  },
+  "k8_endpoint_times": {
+    "2026112001": {
+      "native-cpu-b2": {
+        "state": "estimated",
+        "time": "2026-11-30T21:42:01+08:00"
+      },
+      "npu-b2": {
+        "state": "completed",
+        "time": "2026-11-30T17:40:44+08:00"
+      },
+      "npu-b4": {
+        "state": "completed",
+        "time": "2026-11-30T18:48:44+08:00"
+      }
+    },
+    "2026112002": {
+      "native-cpu-b2": {
+        "state": "estimated",
+        "time": "2026-11-30T22:55:00+08:00"
+      },
+      "npu-b2": {
+        "state": "estimated",
+        "time": "2026-11-30T20:30:23+08:00"
+      },
+      "npu-b4": {
+        "state": "completed",
+        "time": "2026-11-30T17:58:29+08:00"
+      }
+    }
+  },
+  "keeper_active": {
+    "running/cpu": 7,
+    "running/npu": 17
+  },
+  "keeper_sample": "2026-11-30T19:29:19+08:00",
+  "keeper_stage_a": {
+    "control-moe-2a2280dbdab7d354-a3-2026112001-r2": {
+      "board": 0,
+      "chip": 0,
+      "co_tenants": [],
+      "hbm_mib": 61952,
+      "observed_processes": 1,
+      "runq": 560,
+      "state": "running",
+      "steps": 4134,
+      "target_tokens": 2097152,
+      "tokens": 1058304
+    },
+    "control-moe-2a2280dbdab7d354-a3-2026112002-r2": {
+      "board": 1,
+      "chip": 2,
+      "co_tenants": [],
+      "hbm_mib": 61952,
+      "observed_processes": 1,
+      "runq": 566,
+      "state": "running",
+      "steps": 4114,
+      "target_tokens": 2097152,
+      "tokens": 1053184
+    },
+    "k8a3-d83dc52183f9a23c-npu-b2-full-g1": {
+      "board": 7,
+      "chip": 15,
+      "co_tenants": [],
+      "hbm_mib": 62682,
+      "observed_processes": 1,
+      "runq": 485,
+      "state": "running"
+    }
+  },
+  "local_allowed_backends": [
+    "cpu"
+  ],
+  "local_native_a3": [
+    {
+      "backend": "cpu",
+      "runq": 247,
+      "state": "running",
+      "task": "low-activity-multiscale_timed-mixed-n16-d128-k8-c75f97de35-a3-2026112001-r2"
+    },
+    {
+      "backend": "cpu",
+      "runq": 248,
+      "state": "running",
+      "task": "low-activity-multiscale_timed-mixed-n16-d128-k8-c75f97de35-a3-2026112002-r2"
+    }
+  ],
+  "local_running_by_backend": {
+    "cpu": 35
+  },
+  "native_authority_status_at_sample": {
+    "accepted": 26,
+    "dispatched": 51,
+    "failed": 1,
+    "interrupted": 46,
+    "not_started": 10
+  },
+  "native_handoff_counts": {
+    "completed": 32,
+    "failed_with_recoverable_checkpoint": 1,
+    "interrupted": 91,
+    "not_started": 10
+  },
+  "native_selection_total": 344,
+  "observed": "2026-11-30T19:33:30+08:00",
+  "previous_cpu_failure": {
+    "checkpoint_sha256": {
+      "current": "e71a83663e2ab3654d0677ae10ca4203a3755feeef90789c8fea732a9cd1057d",
+      "previous": "4f41d52edd8b670d2e60e1a84ce8b12dcdd05eb63f7595a6105192ff891755a0"
+    },
+    "checkpoint_steps": {
+      "current": 49152,
+      "previous": 48964
+    },
+    "exit": -7,
+    "recovery_sha256": "cc1bdb94ab2d9633bc844def7e3f8c9d281bacb4ca62e422e56a7b2d58e8af22",
+    "status": "pending_endpoint_evaluation",
+    "task": "exchange-d128-x_reverse-pool-26a8635043-b-2026112011"
+  },
+  "production_sha256": "d1f3c8fc0e2ec9dac307e84de3fb33f79d08a77a09a099823f14d02fd86fc8a7",
+  "projected_added_controls": [
+    "control-moe-abd6a65b96df9ecd"
+  ],
+  "projected_control_capacity": [
+    {
+      "native": "completed",
+      "runq": 555,
+      "task": "control-moe-abd6a65b96df9ecd-preflight-2026112021-capacity-small"
+    }
+  ],
+  "proof_prefix": "east:/tide-learning-lab/production/r3-20261128/control/consolidation/",
+  "provisional_control_selections": 108,
+  "released_physical_cards": 24,
+  "remaining_chips": 16,
+  "remaining_physical_cards": 8,
+  "schema": "tide-r3-guiyang-consolidation-report/v1",
+  "selected_subjects": 343,
+  "stage_a_chip_target": 8,
+  "unstarted_a_by_phase": {
+    "a2": 7,
+    "a3": 3
+  },
+  "unstarted_successor_runq": {
+    "native_completed": 9,
+    "observed": "2026-11-30T19:32:16+08:00",
+    "running": 1
+  },
+  "unstarted_successors": {
+    "tide-r3-20261129-car-4": 10
+  }
+}

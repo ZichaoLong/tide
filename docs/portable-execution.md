@@ -6,12 +6,12 @@
 
 贵阳正式作业各自申请单机，每张物理板有两颗逻辑芯片。每份作业用 `python3 -B -u tide_cloud_node.py serve` 启动自己的 runq。统一项目 ID 为 `tide-learning-lab-c1dd49b83311`。11 月 28 日的初始清单还记录了原路径别名 `tide-learning-lab-eb9313f37e43`。换池时保留了运行时限、镜像、runq 和冻结输入。原 car-2 在首次开工前退队，同规格的 car-2r 已获配。[初始登记](evidence/pilot-r3-guiyang-production-20261128.json) · [换池回执](evidence/pilot-r3-pool-car-20261129.json) · [碎片申请与获配证据](evidence/pilot-r3-batch-fragments-20261129.json)
 
-| 贵阳作业 | 逻辑资源池 | 物理板 | 平台 ID | 获配后最长运行时间 |
-|---|---|---:|---|---:|
-| tide-r3-20261128-1 | pool-robot | 8 | `c4a30523-cc7d-42c6-9b60-0ef3f4143ccc` | 365 小时 |
-| tide-r3-20261129-car-2r | pool-car | 8 | `7dea0b69-5b3a-4905-8258-01aa50beedc6` | 365 小时 |
-| tide-r3-20261129-car-3 | pool-car | 8 | `7101089e-a940-405a-903e-b5b54d21a151` | 181 小时 |
-| tide-r3-20261129-car-4 | pool-car | 8 | `894f37bd-7513-4023-877b-299ab6a5ebb2` | 181 小时 |
+| 贵阳作业 | 逻辑资源池 | 物理板 | 平台 ID | 获配后最长运行时间 | 11 月 30 日缩容后 |
+|---|---|---:|---|---:|---|
+| tide-r3-20261128-1 | pool-robot | 8 | `c4a30523-cc7d-42c6-9b60-0ef3f4143ccc` | 365 小时 | 已退（Terminated） |
+| tide-r3-20261129-car-2r | pool-car | 8 | `7dea0b69-5b3a-4905-8258-01aa50beedc6` | 365 小时 | 已退（Terminated） |
+| tide-r3-20261129-car-3 | pool-car | 8 | `7101089e-a940-405a-903e-b5b54d21a151` | 181 小时 | 已退（Terminated） |
+| tide-r3-20261129-car-4 | pool-car | 8 | `894f37bd-7513-4023-877b-299ab6a5ebb2` | 181 小时 | 保留运行 |
 
 四板正式申请 car-half1（`ef41a752-07d6-4467-b149-b26a669484b4`）曾排第 2。旧节点的 32 项待派 NPU 任务已由两个新节点接收，余下未认领的 101 项均需 CPU，正式节点仍有 6 颗芯片可用。这份申请在首次启动前退出，后方的一板质量试验随后升至第 2。[排队记录](evidence/pilot-r3-batch-fragments-20261129.json)
 
@@ -25,7 +25,7 @@
 
 新增节点就绪后自动领取未分配任务。如果全局没有适合的未分配任务，控制器也可从旧节点取回尚在排队的任务。旧 runq 在同一写事务内核对任务键、队列 ID、代次和原命令，并确认没有开始记录、进程或尝试目录。如果原节点已开始启动，当前 worker 继续执行。只有原节点的终态和 SFS 证据均确认从未启动，控制器才在新节点登记下一次尝试并沿用原评估预约。[改派事务](../scripts/tide_cloud_submit.py) · [原节点证据](../scripts/tide_cloud_relay.py)
 
-**正式作业保留。** 上表四个作业 ID 由用户指定保留。队列空闲、待审阅、确认阶段收尾或全批完成时，控制器都让这些节点的项目 runq 继续服务，后续可以热追加任务。保留持续到用户解除。平台租期、runq 截止、项目物理板时和全批截止决定最晚交接时间。其余正式节点按原规则在连续空闲 10 分钟后缩减，一台就绪的保留节点即可承担后继派发。独立测量作业使用各自的收尾策略。[释放判定](../scripts/tide_cloud_controller.py)
+**正式作业保留与移交。** 11 月 30 日起仅保留 `pool-car` 的 `car-4`。云端原生队列、配方校准和新 B 共用该作业的 runq。Stage A 优先使用 8 颗芯片，已占用的 A 芯片计入其中。两枚长 MoE A3 各预约 61,952 MiB。训练进程以原生回执和检查点移交，未启动请求以原 runq 的取消回执和 SFS 检查确认零曝光。保留节点可以从同一私有 SFS 读取退作业的输出。正式结果仍由原项目校验器逐份验收。三份退作业的证据在华东批次前缀下的 `control/consolidation/<作业名>-release.json`，未开工凭证在 `withdrawals/<作业名>/`，异常恢复凭证在 `failed-attempts/`。作业 ID 和生产摘要均须与 `control/allocation-consolidation.json` 核对。[本轮移交记录](evidence/pilot-r3-guiyang-consolidation-20261130.json) · [回收判定](../scripts/tide_cloud_controller.py)
 
 保留清单绑定本批生产清单摘要、作业名和平台 ID。控制器每轮读取华东 `control/allocation-retention.json`。`python scripts/status.py --json` 的 `runtime.allocation_retention` 给出来源、最近一次回读是否成功及实际匹配的作业。读取失败时继续派发，在重新核实配置前暂缓主动释放。更新名单可运行 `.venv-pilot-r3/bin/python scripts/tide_cloud_allocation.py --control .local/modelarts-r3/control --retain-only 平台ID1 平台ID2`，列出本次要保留的全部 ID。用户明确解除全部保留时，同一命令使用 `--clear-retention`。配置在下轮生效。在 `maflow job queue status` 中，`mode=project` 的项目经自己的控制器向节点 runq 提交，`accepting` 描述 maflow 的公共追加入口。[保留配置入口](../scripts/tide_cloud_allocation.py) · [项目热派发](../scripts/tide_cloud_submit.py)
 
@@ -47,7 +47,7 @@ maflow fs cp east:/tide-learning-lab/production/r3-20261128/control/status.json 
 maflow fs cp east:/tide-learning-lab/production/r3-20261128/science/current.json ./tide-science.json --verify sha256
 ```
 
-恢复已追加的登记时，先恢复同一批初始 `payload/production.json` 和尝试账本，在恢复目录运行下列命令。控制器发现最后落盘的登记文件后会验证原批和各文件摘要。[登记验证](../scripts/tide_cloud_allocation.py)
+恢复已追加的登记时，先恢复同一批初始 `payload/production.json` 和尝试账本，在恢复目录运行下列命令。接续本次缩容时，把华东批次的 `control/allocation-consolidation.json` 恢复到本机控制目录的 `consolidation/plan.json`，从华东 `control/consolidation/` 同名恢复三份退作业回执及其 `withdrawals/`、`failed-attempts/` 凭证。控制器会核对原批、作业 ID 和逐项摘要。[登记验证](../scripts/tide_cloud_allocation.py)
 
 ```bash
 R3_CONTROL=.local/modelarts-r3/control
@@ -86,11 +86,11 @@ done
 
 ### 贵阳全批分段校准
 
-本批于北京时间 2026-11-30 12:44 开始，完整 A 目标为 12-01 00:44。A 继续使用原生双种子选方与活动量测量。根据已完成的 340 个主体提前计算了 1,020 个暂定匹配关系，四个既有作业均可接续 122 个去重对照的容量、初始化、A1、A2 和 A3。对照 A3 可提前于短 A1 派发，保留主体和长时高显存任务的优先级。暂定选方写入 `provisional-selections/`。全部 344 个主体到齐后重新全局匹配，复用同指纹的任务和检查点，验收最终去重对照及三类共 1,032 个关系。T+2、6、9、12 小时的自动检查存于校准目录的 `milestones/`，12 小时后继续推进尾项。[原生阶段推进](../pilotlab/cloud_campaign3.py) · [运行证据](evidence/pilot-r3-guiyang-calibration-20261130.json)
+本批于北京时间 2026-11-30 12:44 开始，完整 A 目标为 12-01 00:44。A 继续使用原生双种子选方与活动量测量。根据已完成的 340 个主体提前计算了 1,020 个暂定匹配关系，缩容后的 car-4 接续这 122 个去重对照及随后由 timed-k8 暂定匹配新增的一个 MoE 对照，覆盖容量、初始化、A1、A2 和 A3。对照 A3 可提前于短 A1 派发，保留主体和长时高显存任务的优先级。暂定选方写入 `provisional-selections/`。全部 344 个主体到齐后重新全局匹配，复用同指纹的任务和检查点，验收最终去重对照及三类共 1,032 个关系。T+2、6、9、12 小时的自动检查存于校准目录的 `milestones/`，12 小时后继续推进尾项。[原生阶段推进](../pilotlab/cloud_campaign3.py) · [运行证据](evidence/pilot-r3-guiyang-calibration-20261130.json)
 
 贵阳校准使用两枚开发种子 2026112001、2026112002。每枚种子的原 batch 和候选均从该种子的同一个 1 Mi 检查点分叉，保留 Adam 状态、token 学习率和文档顺序。先增加 131,072 个训练 token，评估相同的 16,384 个 selection token。代表模型和短程质量有争议的配置延长到累计 2 Mi。配对核对父检查点、模型、种子、文档顺序、数据 RNG 和曝光量。NLL 差值取切换后减原配方。自动选择要求两枚种子均加快，最差 NLL 增量在该主体原 batch 两枚种子的 NLL 跨度内。0.02 nat/token 保留作读数参考。两枚种子在同一组配置下持续出现匹配排名互换时，后段冻结会考虑该证据。报告保留后来到达的比较和排序。[冻结输入与判据](../scripts/tide_calibration_plan.py) · [排名与封存](../scripts/tide_calibration_finish.py)
 
-每份贵阳作业的 runq 统一核算原生 A、在途基线与分段任务的线程、主存和每颗芯片的 HBM。runq 报告计算结束后，原生控制器即可用空位派发下一项。原任务的身份和科学预算保留至结果验收，归档期间可继续补位。A 收尾时以 32 颗芯片作为 A 的容量目标。校准通常申请 24 个 rank 名额，代表、短配对和临近切换点的正式前缀可补位至 32 个。看板分别显示已推进训练的 rank 数和实际占用的去重芯片数。小单路任务优先选能容纳它的较小余量。多路任务须在同一作业中找到不同物理板，每颗芯片扣除实占和未用预约后均须容纳该 rank。runq 已将等待任务预约到一颗芯片时，同板另一颗可独立派发。整板预约覆盖该板两颗芯片。[分段调度](../scripts/tide_calibration.py)
+每份贵阳作业的 runq 统一核算原生 A、在途基线与分段任务的线程、主存和每颗芯片的 HBM。runq 报告计算结束后，原生控制器即可用空位派发下一项。原任务的身份和科学预算保留至结果验收，归档期间可继续补位。缩容前的 Stage A 容量目标为 32 颗芯片。缩容后的 car-4 共有 16 颗芯片，Stage A 的目标为 8 颗，校准和 B 根据已有 A 的占用及实时资源余量补位。看板分别显示已推进训练的 rank 数和实际占用的去重芯片数。小单路任务优先选能容纳它的较小余量。多路任务须在同一作业中找到不同物理板，每颗芯片扣除实占和未用预约后均须容纳该 rank。runq 已将等待任务预约到一颗芯片时，同板另一颗可独立派发。整板预约覆盖该板两颗芯片。[分段调度](../scripts/tide_calibration.py)
 
 队列中整组尚未开工且其他作业有余量时，可原子撤回并迁移。已开工的完整团队继续训练，未能组齐的尝试单独记账。主 rank 评估期间，同伴在 SFS 等待该代次的完成标记，随后一同进入 HCCL 同步。每个端点均核对全部 rank、检查点和对应 runq 终态。某个候选反复失败时，优先采纳可完成配对的配置，或沿用通过 A 审计的原 batch。[训练与同步](../scripts/tide_segmented_worker.py) · [端点验收](../scripts/tide_calibration_node.py)
 
