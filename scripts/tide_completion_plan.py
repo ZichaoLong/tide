@@ -204,12 +204,12 @@ def build(area, status, state, inventory, queue_states, windows, sample_errors):
     for fp in set(accepted)-existing.keys():
         e = accepted[fp]
         existing[fp] = {"path":e["task_path"]}
-    rows, active_a, formals, repeats, confirms = [], defaultdict(list), {}, defaultdict(list), {}
+    rows, active_a, formals, confirms = [], defaultdict(list), {}, {}
     train_windows = defaultdict(Counter)
     for fp,row in existing.items():
         task = read(row["path"])
         mid,phase = task["model_id"],task["phase"]
-        if mid not in models or (phase not in (*A_ORDER,"b","b_repeat","b_confirmation")):
+        if mid not in models or (phase not in (*A_ORDER,"b","b_confirmation")):
             continue
         if phase in A_ORDER and (mid in selected or fp in accepted):
             continue
@@ -264,8 +264,6 @@ def build(area, status, state, inventory, queue_states, windows, sample_errors):
             active_a[mid].append(item)
         if phase=="b":
             formals[mid]=item
-        elif phase=="b_repeat":
-            repeats[mid].append(item)
         elif phase=="b_confirmation":
             confirms[task["id"]]=item
         rows.append(item)
@@ -320,26 +318,14 @@ def build(area, status, state, inventory, queue_states, windows, sample_errors):
             formals[mid]=planned(mid,mid+"/formal","b",FORMAL,reference,deps)
             formals[mid]["seed"]=2026112011
 
-    repeat_file = root/"repeat-selection.json"
-    selection = read(repeat_file) if repeat_file.is_file() else None
-    chosen = set(selection["model_ids"]) if selection else set()
     formal_inputs = [r["id"] for r in formals.values() if r["state"]!="completed"]
-    for mid in chosen:
-        for seed in (2026112012,2026112013):
-            if not any(r["seed"]==seed for r in repeats[mid]):
-                r=planned(mid,f"{mid}-b_repeat-{seed}","b_repeat",FORMAL,formals[mid],formal_inputs)
-                r["seed"]=seed
-                repeats[mid].append(r)
-    global_gate = [r["id"] for group in repeats.values() for r in group if r["state"]!="completed"]
-    if not selection:
-        global_gate.append("global_repeat_selection_and_endpoints")
+    if not catalog_file.is_file():
+        formal_inputs = ["complete_matched_control_catalog_and_formals"]
     for mid,formal in formals.items():
-        for parent in [formal,*repeats[mid]]:
-            key = parent["id"]+"-confirmation"
-            if key not in confirms:
-                confirms[key] = planned(mid,key,"b_confirmation",HELD_OUT,parent,
-                    global_gate + ([parent["id"]] if parent["state"]!="completed" else []))
-                confirms[key]["seed"] = parent["seed"]
+        key = formal["id"]+"-confirmation"
+        if key not in confirms:
+            confirms[key] = planned(mid,key,"b_confirmation",HELD_OUT,formal,formal_inputs)
+            confirms[key]["seed"] = formal["seed"]
     work = [r for r in rows if r["state"]!="completed"]
     pools=resources_by_site(status,claims)
     cpu_ratios=cpu_times(work,refs_by_model,pools,status.get("cloud_cpu_thread_policy"))
@@ -361,18 +347,17 @@ def build(area, status, state, inventory, queue_states, windows, sample_errors):
     durations = sorted(r["hours"] for r in formal if r["hours"] is not None and r["state"]!="completed")
     formal_end = [r["finish_hours"] for r in formal if r.get("finish_hours") is not None]
     summary = dict(subjects=len(owners), selected_subjects=len(set(owners)&set(selected)), independent_controls=len(catalog["models"]),
-        unresolved_control_roles=sum(r["control"] is None for r in relations), roles=len(relations), selected_representatives=selection and selection["representatives"],
+        unresolved_control_roles=sum(r["control"] is None for r in relations), roles=len(relations), repeat_status="cancelled",
         formal_duration_bands={k:sum(lo<h<=hi for h in durations) for k,lo,hi in (
             ("up_to_24h",-1,24),("24_to_72h",24,72),("72_to_168h",72,168),("above_168h",168,float("inf")))},
         formal_without_rate=sum(r["hours"] is None for r in formal), active_live_rates={k:dict(v) for k,v in train_windows.items()},
         formal_known_schedule_hours=max(formal_end,default=None), formal_without_schedule=sum(r.get("finish_hours") is None for r in formal),
-        whole_campaign_estimate_hours=schedule["makespan_hours"] if selection and catalog_file.is_file() and not schedule["unplaced"] else None,
-        schedule_basis="constant current site concurrency; active wall speed or frozen/profile estimate; excludes unbound controls, ranking and publication latency",
+        whole_campaign_estimate_hours=schedule["makespan_hours"] if catalog_file.is_file() and not schedule["unplaced"] else None,
+        schedule_basis="constant site concurrency; observed wall speed or proxy; unbound controls and publication latency excluded",
         longest_remaining_formal=sorted(({"model":r["model"],"hours":r["hours"],"site":r["site"],"source":r["speed_source"]}
             for r in formal if r["hours"] is not None), key=lambda r:-r["hours"])[:10])
     per_model={mid:dict(group=group, stage_a_selected=mid in selected, stage_a_pending=all_a[mid],
-                   formal=formals[mid]["id"], repeat={"seeds":[2026112012,2026112013],"state":
-                   ("selected" if mid in chosen else "outside_selection") if selection else "conditional_on_six_subjects_and_their_controls"},
+                   formal=formals[mid]["id"], repeat={"seeds":[],"state":"cancelled"},
                    confirmation_tokens_per_endpoint=HELD_OUT) for mid,group in models.items()}
     routes={r["fingerprint"]:r["schedule_site"] for r in work if r.get("fingerprint") and r.get("site_hours")
             and r.get("schedule_site") and not r["site"]}

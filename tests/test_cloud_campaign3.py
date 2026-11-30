@@ -132,9 +132,12 @@ def test_portable_frontier_reaches_all_native_phases(simulation, monkeypatch):
                 write_json(result["result_path"], answers[mid])
             c.records[mid] = {k: result[k] for k in ("task_path","result_path")}
     assert set(phases) == {"stage-a-subjects", "stage-a-control-capacity", "stage-a-controls",
-                           "stage-b-formal", "stage-b-repeat", "stage-b-confirmation", "completed"}
+                           "stage-b-formal", "stage-b-confirmation", "completed"}
     final = read(c.output / "report.json")
-    assert final["formal"] == 9 and final["repeats"] == 18 and final["confirmed"] == 27
+    assert final["formal"] == final["confirmed"] == 9 and final["repeats"] == 0
+    seal = read(c.output / "confirmation-list.json")
+    assert set(seal["allowed_task_ids"]) == {t + "-confirmation" for t in seal["formal_evidence"]}
+    assert not (c.output / "repeat-selection.json").exists()
     assert partial_grant and gate3.sha256(partial_grant[0]) == partial_grant[1]
     assert read(c.output/"forecast.json")["fits"] is False
 

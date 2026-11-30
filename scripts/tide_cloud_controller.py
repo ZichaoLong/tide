@@ -44,6 +44,25 @@ def mix_stages(rows):
     return [r for pair in zip_longest(stage_a, stage_b) for r in pair if r is not None]
 
 
+def empty_chip_budgets(node, claims):
+    """Idle chip headroom after outstanding NPU reservations, including other studies."""
+    queue = node["queue"]
+    if abs(time.time() - queue.get("at", 0)) > 150:
+        return []
+    waiting = {j["key"] for j in queue["tasks"] if j.get("backend") == "npu" and
+               j["state"] in ("queued", "starting", "reserved")}
+    visible = {j["key"] for j in queue["tasks"]}
+    waiting.update(c["attempt"] for c in claims.values() if c["job"] == node["name"] and
+                   c["backend"] == "npu" and c["status"] in ACTIVE | {"unconfirmed"} and c["attempt"] not in visible)
+    occupied = {j["chip"]["physical"] for j in queue["tasks"] if j.get("chip") and j["state"] == "running"}
+    free = sorted((chip["total"] - chip["used"]) // 2**20
+                  for worker in queue["workers"] if worker["state"] == "serving" and not worker.get("sample_error")
+                  for card in worker["cards"].values() if card.get("process_table_observed")
+                  for number, chip in card["chips"].items() if int(number) not in occupied and
+                  chip["health"] == "OK" and chip.get("processes") == [])
+    return free[:max(0, len(free) - len(waiting))]
+
+
 def place_checkpoint_retries(rows, attempts, nodes, plan):
     for key, placement in plan['attempts'].items():
         c = attempts.get(key, {})
@@ -684,7 +703,13 @@ class Controller:
         for t in self.dag["tasks"]:
             row = normalized(t)
             rows.setdefault(row["fingerprint"], row)
-        rows.update(self.state["retries"])
+        for fp, retry in self.state["retries"].items():
+            if retry.get("early_control_allocations"):
+                if fp not in rows:
+                    continue
+                retry = {**retry, "early_control_allocations": rows[fp].get("early_control_allocations")}
+            rows[fp] = retry
+        rows = {fp:r for fp,r in rows.items() if r["phase"] != "b_repeat"}
         moves = self.area/"relocations/plan.json"
         if moves.exists():
             plan = read(moves)
@@ -965,7 +990,9 @@ class Controller:
                 slot = c["job"], c["backend"]
                 counts[slot] += 1
                 loads[slot] += self.cost(c["row"])
-        for row in rows:
+        idle = {name: empty_chip_budgets(node, self.state["attempts"]) for name,node in ready.items()
+                if any(r.get("early_control_allocations") for r in rows)}
+        for row in sorted(rows, key=lambda r: bool(r.get("early_control_allocations"))):
             if time.monotonic() >= next_observation:
                 break
             backend = row["backend"]
@@ -973,6 +1000,10 @@ class Controller:
             # Longer-running attempts stay on their owner while late nodes can claim unassigned work.
             usable = [k for k,n in ready.items() if counts[k,backend] - running[k,backend]
                       < queued_window(n, backend, row["threads"], npu_threads[k])]
+            backfill = row.get("early_control_allocations")
+            if backfill:
+                usable = [k for k in usable if backfill.get(k) == ready[k]["id"] and idle[k]
+                          and idle[k][-1] >= row["hbm_mib"]]
             if self.local_policy and backend == 'cpu':
                 usable = [k for k in usable if k == row.get('cpu_pilot_job')]
             if not usable:
@@ -985,7 +1016,12 @@ class Controller:
                 chosen = started[0] if started and started[0] in usable else min(usable, key=lambda k:nodes[k]["platform"].get("started") or 0)
             else:
                 chosen = min(usable, key=lambda k:(loads[k,backend], counts[k,backend], k))
+            if backfill:
+                # Reserve the empty chip for this attempt. The native scientific request is unchanged.
+                row = {**row, "hbm_mib": max(row["hbm_mib"], (idle[chosen][-1] // 1024) * 1024)}
             if self.send(row, ready[chosen], available):
+                if idle.get(chosen) and backend == "npu":
+                    idle[chosen].pop()
                 counts[chosen,backend] += 1
                 loads[chosen,backend] += self.cost(row)
                 self.deliver(nodes)

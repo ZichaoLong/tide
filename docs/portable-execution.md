@@ -86,7 +86,7 @@ done
 
 ### 分段 batch 与全量工期
 
-用 `python scripts/status.py --json` 查 `runtime.segmented_batch` 和 `runtime.completion_plan`。逐任务表在 `.local/modelarts-r3/control/completion-plan.json`，贵阳控制器每 10 分钟重新采集。表中有 270 个主线主体、74 个早期主体，以及每个主体的总参数稠密、活跃参数稠密、联合 MoE 三个对照关系。全局名单生成后按模型 ID 去重。六个复跑主体及其匹配对照由正式端点确定，每个入选模型再跑两枚种子。每个正式、复跑端点最后各评估 131,072 个 confirmation token。尚未确定的依赖在表中保留条件，逐任务的预计运行、排队和预计结束时间分别记为小时。[工期表生成器](../scripts/tide_completion_plan.py)
+用 `python scripts/status.py --json` 查 `runtime.segmented_batch` 和 `runtime.completion_plan`。逐任务表在 `.local/modelarts-r3/control/completion-plan.json`，贵阳控制器每 10 分钟重新采集。表中有 270 个主线主体、74 个早期主体，以及每个主体的总参数稠密、活跃参数稠密、联合 MoE 三个对照关系。全局名单生成后按模型 ID 去重。本批已取消 B-repeat。全部正式端点完成后冻结确认名单，每个正式端点评估 131,072 个 confirmation token。尚未确定的依赖在表中保留条件，逐任务的预计运行、排队和预计结束时间分别记为小时。[工期表生成器](../scripts/tide_completion_plan.py)
 
 工期优先使用同一尝试的连续优化器记录，含相邻步间实际发生的验证与存盘。缺少实时步速时使用同模型 A3、原请求估时或当前 A 形状，逐项登记来源。核算贵阳 CPU 时还按当地与本机同 batch 实测的速度比校正。调度模拟固定当时的各站点并发宽度。转移情景让原任务工作到目标槽位可用，另列传输耗时尚未计入。全局对照、复跑排名或未定阶段尚缺时，整批工期留空。单条剩余时长和条件情景均有自己的采样时间。[跨站步速](../scripts/tide_hybrid_forecast.py)
 
@@ -126,7 +126,7 @@ Stage A 包含原 270 个主体、74 个早期主体及匹配对照。4 个沿�
 
 交接时沿用同一任务的未用预约；有终态证据的重试按实际已评估量和剩余固定观测点计算新增预约。超出原计划的重试开销单列。可用 `python scripts/status.py --json` 查看 `runtime.evaluation_budget` 中 A 的累计预约、B 各阶段已预约的任务数、token 和重试开销。单项实际评分量见原生结果的 `evaluation` 字段。[派发记账](../scripts/tide_cloud_dispatch.py) · [断点后的剩余评估量](../pilotlab/runtime_migration3.py)
 
-只有一台获配时，这台就能接续 A 和 B。剩余工期和卡时预测写入 `forecast.json` 供调整优先级。已经消耗的评估 token、实际物理卡时、单节点租期与绝对截止继续记账。云端物理卡时耗尽时，本机 CPU 可以在全批实际截止前继续运行。完整匹配对照要用全体主体的 A3 活动量。正式训练结果齐备后，按既定排名和覆盖规则选 6 个主体与对应对照进行多种子 B-repeat，再对冻结清单中的每个正式与复跑终态做 B-confirmation。[完整比较和后续阶段](../pilotlab/cloud_campaign3.py)
+只有一台获配时，这台就能接续 A 和 B。剩余工期和卡时预测写入 `forecast.json` 供调整优先级。已经消耗的评估 token、实际物理卡时、单节点租期与绝对截止继续记账。云端物理卡时耗尽时，本机 CPU 可以在全批实际截止前继续运行。完整匹配对照要用全体主体的 A3 活动量。正式训练结果齐备后直接冻结名单，对每个主体及去重对照的正式终态做 B-confirmation。[完整比较和后续阶段](../pilotlab/cloud_campaign3.py)
 
 活动检查点按经过 180 秒后的下一个完整更新保存，长步会拉长实际间隔。首步验证、阶段结束及请求保存退出各有独立保存点。活动文件留在执行地点，终态检查点和结果按摘要归档。迁回后的抽样中，周期保存附近的步间额外停顿中位数为 NPU 约 0.25 秒、CPU 约 0.16 秒，按观测训练时间加权约占 0.24% 和 0.40%。本次又从活动或已归档的检查点代次核对了 118 个 NPU 和 120 个本机 CPU 样本，步间停顿中位数分别为 0.44 秒和 0.24 秒。该口径包含相邻步间的其余工作。[保存与重载入口](../pilotlab/worker3.py) · [上线记录](evidence/pilot-r3-rolling-formal-20261129.json)
 

@@ -21,7 +21,7 @@ from .checkpoint_archive3 import archive_proofs, checkpoint_reads
 from .hbm_profile3 import DEFAULT_POLICY, HbmProfile, hbm_shape, reservation
 from .io import atomic_json, sha256
 from .prepare_resume3 import reference
-from .round3 import Campaign, DIAGNOSTIC_SEEDS, FORMAL_SEED, REPEAT_SEEDS, REPEAT_SLOTS, repeat_representatives
+from .round3 import Campaign, FORMAL_SEED
 from .scheduler3 import Blocked, freeze_json, read
 from .source_migration3 import read_bound
 
@@ -206,7 +206,9 @@ class CloudCampaign(Campaign):
         return super().controls()
 
     def manifest(self):
-        return {**super().manifest(), "stage_a_dispositions": self.inputs["review"],
+        return {**super().manifest(), "repeat_seeds": [], "repeat_coverage_slots": [],
+                "repeat_selection_rule": None, "repeat_status": "cancelled",
+                "stage_a_dispositions": self.inputs["review"],
                 **({"checkpoint_archives": self.archives} if self.archives else {})}
 
     def remember_measurement(self, task, result, evidence=None):
@@ -291,7 +293,7 @@ class CloudCampaign(Campaign):
                                  **terms(task, self.resources, [measure] if measure else [], self.inherited_hbm)}
         return None
 
-    def run_flow(self, model, *, profile_only=False):
+    def run_flow(self, model, *, profile_only=False, early_allocations=None):
         mid = model["id"]
         if mid in self.selected:
             return
@@ -306,6 +308,9 @@ class CloudCampaign(Campaign):
         try:
             while True:
                 wave = flow.send(answers)
+                if early_allocations and any(req["stage"] not in
+                        ("capacity-small", "capacity-cpu", "capacity-large", "init", "a1") for req in wave):
+                    return
                 answers = {}
                 waiting = False
                 for request in wave:
@@ -313,6 +318,8 @@ class CloudCampaign(Campaign):
                         result = self.resolution(task)
                         if result is None:
                             waiting = True
+                            if early_allocations:
+                                self.pending[task["id"]]["early_control_allocations"] = early_allocations
                         else:
                             answers[task["id"]] = result
                 if waiting:
@@ -525,7 +532,14 @@ class CloudCampaign(Campaign):
         for model in self.subjects:
             self.run_flow(model)
         phase = "stage-a-subjects"
-        if all(m["id"] in self.selected for m in self.subjects):
+        subjects_ready = all(m["id"] in self.selected for m in self.subjects)
+        early = read(self.output / "early-control-fill.json", {})
+        if early and not subjects_ready:
+            admitted = set(early["admitted"])
+            for model in early["models"]:
+                if model["id"] in admitted:
+                    self.run_flow(model, early_allocations=early["allocations"])
+        if subjects_ready:
             try:
                 controls = self.controls()
             except (Blocked, ValueError, KeyError, OSError) as exc:
@@ -557,27 +571,14 @@ class CloudCampaign(Campaign):
             freeze_json(report_path, report)
         if len(first) < len(self.models):
             return self.response("stage-b-formal")
-        contract = stage_source_contract(manifest, self.selected)
-        reps = repeat_representatives(self.subjects, first)
-        repeated_ids = set(reps) | {m["control_id"] for m in self.matches if m["subject_id"] in reps}
-        repeat_gate = self.output / "stage-b-repeat-gate.json"
-        repeated = self.formal_tasks([m for m in self.models if m["id"] in repeated_ids], REPEAT_SEEDS,
-                                     "b_repeat", repeat_gate, contract)
-        selection = freeze_json(self.output / "repeat-selection.json", {"representatives": reps,
-            "model_ids": sorted(repeated_ids), "task_ids": [t["id"] for t in repeated], "coverage_slots": REPEAT_SLOTS,
-            "formal_evidence": {t["id"]: self.evidence(t) for t in formal}})
-        self.permit(repeat_gate, "repeat", repeated, manifest_path, report_path)
-        second = self.run_granted(repeated, resources, "repeat")
-        if len(second) < len(repeated):
-            return self.response("stage-b-repeat")
-        parents = formal + repeated
-        seal = freeze_json(self.output / "confirmation-list.json", {"repeat_selection_path": str(selection),
-            "repeat_selection_sha256": sha256(selection), "allowed_task_ids": [t["id"] + "-confirmation" for t in parents]})
+        seal = freeze_json(self.output / "confirmation-list.json", {"repeat_status": "cancelled",
+            "formal_evidence": {t["id"]: self.evidence(t) for t in formal},
+            "allowed_task_ids": [t["id"] + "-confirmation" for t in formal]})
         auth = {"manifest_path": str(seal), "manifest_sha256": sha256(seal), "allowed_task_ids": read(seal)["allowed_task_ids"]}
         gate = self.output / "stage-b-confirmation-gate.json"
         confirmed = []
-        for parent in parents:
-            cp = (first if parent["phase"] == "b" else second)[parent["id"]]["checkpoint"]
+        for parent in formal:
+            cp = first[parent["id"]]["checkpoint"]
             path = gate_path_for_source(gate, parent["source_identity"], self.identity)
             confirmed.append({**parent, "id": parent["id"] + "-confirmation", "phase": "b_confirmation",
                 "gate_file": str(path), "allow_confirmation": True, "confirmation_tokens": 131072,
@@ -588,7 +589,7 @@ class CloudCampaign(Campaign):
         if len(final) < len(confirmed):
             return self.response("stage-b-confirmation")
         freeze_json(self.output / "report.json", dict(schema="pilot-r3-cloud-final-v1", status="completed",
-            stage_a_report=reference(report_path), formal=len(first), repeats=len(second), confirmed=len(final),
+            stage_a_report=reference(report_path), formal=len(first), repeats=0, confirmed=len(final),
             subjects=len(self.subjects), controls=len(controls),
             confirmation_evidence={t["id"]: self.evidence(t) for t in confirmed}))
         return self.response("completed")
@@ -769,21 +770,17 @@ def cloud_forecast(selected, resources, unselected=None, accepted=None):
     if sum(n["boards"] for n in node_evidence.values()) != boards or len(nodes) != resources.get("active_nodes"):
         reasons.append("fresh runq chip maps and physical allocation counts disagree")
     def duration(index, rate):
-        formal, repeats = defaultdict(list), defaultdict(list)
+        formal = defaultdict(list)
         for model, value in rates.items():
             seconds = MI / value[rate]
             backend = value["backend"]
             formal[backend].append((21.25 if model in (unselected or {}) else 13) * seconds)
-            repeats[backend].append(12.25 * seconds)
         for backend in formal:
             if widths[backend][index] <= 0:
                 reasons.append("no observed execution capacity for " + backend)
         def wave(rows, backend):
             return max(max(rows), sum(rows) / max(.01, widths[backend][index]))
-        first = max((wave(rows, b) for b, rows in formal.items()), default=0.)
-        # The two repeats of a model are independent, but start after formal ranking.
-        second = max((wave(sorted(rows, reverse=True)[:24]*2, b) for b, rows in repeats.items()), default=0.)
-        return 1.5 * (first + second)
+        return 1.5 * max((wave(rows, b) for b, rows in formal.items()), default=0.)
     upper = duration(0, "slow_rate")
     lower = duration(1, "fast_rate")
     wall, remaining = resources["deadline_unix"] - now, resources["remaining_device_seconds"]
