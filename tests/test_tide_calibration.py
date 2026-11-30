@@ -17,6 +17,23 @@ from tide_portable import sha, write
 from tide_segmented_worker import block_chain,wait_for_selection
 
 
+def test_inspect_allocation_during_a_missing_queue_observation(monkeypatch):
+    import base64
+    import subprocess
+    import zlib
+    import tide_calibration as calibration
+    node = dict(name='allocation', id='platform', runq_sha256='frozen', queue=None)
+    monkeypatch.setattr(calibration, 'pinned_ssh', lambda _: ['ssh'])
+    def run(cmd, *, input, **kwargs):
+        request = json.loads(zlib.decompress(base64.b64decode(input)))
+        assert request['payload']['runq'] == 'frozen'
+        return subprocess.CompletedProcess(cmd, 0, b'{"read":true}', b'')
+    monkeypatch.setattr(calibration.subprocess, 'run', run)
+    assert calibration.remote(node, {'action':'a3_handoff_inspect'}, {}) == {'read':True}
+    with pytest.raises(ValueError, match='runq identity'):
+        calibration.remote({**node, 'queue':{'runq_sha256':'other'}}, {'action':'a3_handoff_inspect'}, {})
+
+
 def recipe():
     cases={f's{i}-g{b}r{w}':{'prefix_case':None} for i in range(3) for b,w in ((2,1),(16,2))}
     cases['s2-prefix']={}

@@ -51,8 +51,11 @@ print(json.dumps(node.main(p)))'''
 
 def remote(node, payload, files):
     bundle={k:hashlib.sha256(v.encode()).hexdigest() for k,v in files.items()}
+    queue_sha=(node.get('queue') or {}).get('runq_sha256')
+    runq_sha=node.get('runq_sha256') or queue_sha
+    require(runq_sha and (not queue_sha or queue_sha==runq_sha),'missing or inconsistent project runq identity')
     packet={'files':files,'bundle':bundle,'release':digest(bundle),'payload':{**payload,'job':node['name'],'id':node['id'],
-            'runq':node['queue']['runq_sha256'] if 'runq_sha256' in node['queue'] else node['runq_sha256']}}
+            'runq':runq_sha}}
     body=base64.b64encode(zlib.compress(raw(packet)))
     cmd=['python3','-I','-B','-c',SSH_BOOT]; pin=pinned_ssh(node)
     argv=[*pin,shlex.join(cmd)] if pin else [str(MAFLOW),'job','exec','--json','--node','0','guiyang/'+node['id'],'--',*cmd]

@@ -20,8 +20,8 @@ python="$repo/.venv-pilot-r3/bin/python"
 seconds=$("$python" -B -c 'import json,sys,time; print(max(1,int(json.load(open(sys.argv[1]))["deadline"]-time.time())+2400))' "$area/2026112001/plan.json")
 install_observer() {
     local unit=$1 entry=$2 log=$3
-    if systemctl --user -q is-active "$unit"; then
-        if systemctl --user show "$unit" -p ExecStart --value | grep -Fq -- "$release/scripts/$entry"; then
+    if [[ $(systemctl --user show "$unit" -p LoadState --value) == loaded ]]; then
+        if systemctl --user -q is-active "$unit" && systemctl --user show "$unit" -p ExecStart --value | grep -Fq -- "$release/scripts/$entry"; then
             return
         fi
         systemctl --user stop "$unit"
