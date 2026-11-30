@@ -5,15 +5,14 @@ repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 area="$repo/.local/r3-k8-handoff-20261130"
 rev=$(git -C "$repo" rev-parse HEAD)
 tool=$(dirname "$(realpath "$(command -v maflow)")")
-tool_rev=$(git -C "$tool" rev-parse HEAD)
+tool_rev=$("$repo/.venv-pilot-r3/bin/python" -B "$repo/scripts/freeze_maflow_client.py" "$tool")
 release="$area/controllers/$rev-$tool_rev"
 mkdir -p "$area/controllers"
 if [[ ! -d $release ]]; then
     tmp=$(mktemp -d "$area/controllers/new-XXXXXXXX")
     trap 'rm -rf -- "$tmp"' EXIT
     git -C "$repo" archive "$rev" scripts pilotlab | tar -x -C "$tmp"
-    mkdir "$tmp/maflow"
-    git -C "$tool" archive "$tool_rev" | tar -x -C "$tmp/maflow"
+    "$repo/.venv-pilot-r3/bin/python" -B "$repo/scripts/freeze_maflow_client.py" "$tool" --expected "$tool_rev" --copy "$tmp/maflow"
     mv -T "$tmp" "$release"
     trap - EXIT
 fi

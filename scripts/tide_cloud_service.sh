@@ -7,15 +7,14 @@ python="$repo/.venv-pilot-r3/bin/python"
 maflow=$(realpath "$(command -v maflow || echo "$HOME/.local/bin/maflow")")
 tool=$(dirname "$maflow")
 rev=$(git -C "$repo" rev-parse HEAD)
-ma_rev=$(git -C "$tool" rev-parse HEAD)
+ma_rev=$("$repo/.venv-pilot-r3/bin/python" -B "$repo/scripts/freeze_maflow_client.py" "$tool")
 release="$control/releases/$rev-$ma_rev"
 mkdir -p "$control/releases"
 if [[ ! -d $release ]]; then
     tmp=$(mktemp -d "$control/releases/new-XXXXXXXX")
     trap 'rm -rf -- "$tmp"' EXIT
     git -C "$repo" archive "$rev" pilotlab scripts | tar -x -C "$tmp"
-    mkdir "$tmp/maflow-tool"
-    git -C "$tool" archive "$ma_rev" | tar -x -C "$tmp/maflow-tool"
+    "$repo/.venv-pilot-r3/bin/python" -B "$repo/scripts/freeze_maflow_client.py" "$tool" --expected "$ma_rev" --copy "$tmp/maflow-tool"
     mv -T "$tmp" "$release"
     trap - EXIT
 fi
