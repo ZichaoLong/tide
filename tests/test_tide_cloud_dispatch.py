@@ -43,6 +43,40 @@ def test_finished_dependencies_across_nodes_precede_unrelated_receipts():
     assert [v[0] for v in ordered]==['m-a3-2','control-c-a2-1-r2','control-a-a1-1-r0','control-d-a1-1-r2']
 
 
+def test_receipt_window_completes_groups_including_inflight_members():
+    from tide_cloud_controller import receipt_order
+    rows=[dict(id=f'control-{mid}-a1-{i}',phase='a1') for i in (1,2) for mid in 'bac']
+    remaining={('control-'+m,'a1'):n for m,n in zip('abc',(2,2,3))}
+    ready={('control-'+m,'a1'):n for m,n in zip('abc',(1,2,3))}
+    order=sorted(rows,key=lambda r:receipt_order(r,0,remaining,ready))
+    assert [r['id'].split('-')[1] for r in order]==list('bbccaa')
+
+
+def test_receipt_batch_commits_before_local_cleanup_and_retries_write(tmp_path,monkeypatch):
+    from concurrent.futures import Future
+    import tide_cloud_controller as ctl
+    owner=ctl.Controller.__new__(ctl.Controller)
+    owner.area=tmp_path
+    owner.collections={}
+    owner.state=dict(attempts={},accepted={},retries={})
+    for k in ('a','b'):
+        f=Future()
+        f.set_result((dict(job=ctl.local_cpu.LOCAL_CPU,status='accepted',attempt=k),
+                      dict(accepted={k:'verified'},retries={})))
+        owner.collections[k]=f
+    events=[]
+    monkeypatch.setattr(ctl.local_cpu,'cleanup',lambda area,c:events.append(c['attempt']))
+    def fail(*args):
+        raise OSError('disk')
+    monkeypatch.setattr(ctl,'write',fail)
+    with pytest.raises(OSError):
+        owner.finish_collections()
+    assert set(owner.collections)=={'a','b'} and not events
+    monkeypatch.setattr(ctl,'write',lambda path,value:events.append(sorted(value['accepted'])))
+    owner.finish_collections()
+    assert events==[['a','b'],'a','b'] and not owner.collections
+
+
 def test_relocate_only_the_verified_checkpoint_of_the_named_attempt(tmp_path):
     from tide_cloud_controller import place_checkpoint_retries
     retry=dict(prior_results=[str(tmp_path/'original/result.json')], resume={'sha256':'checkpoint'},backend='npu',hbm_mib=1024)

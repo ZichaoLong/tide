@@ -36,6 +36,8 @@ import ma_oms
 
 ACTIVE = {"claimed", "awaiting_submission", "dispatched"}
 PUBLISHERS = 8
+RECEIPT_WORKERS = 18
+RECEIPT_WINDOW = 3 * RECEIPT_WORKERS
 
 
 def control_rung(row):
@@ -54,14 +56,18 @@ def stage_a_priority(row, remaining=None):
     return max(value, 1000000 + 50000 * subject + min(value + finish_bonus, 40000))
 
 
-def receipt_order(row, finished, remaining):
+def receipt_order(row, finished, remaining, available=None):
+    rung = control_rung(row)
+    count = remaining.get(rung)
     if row['phase']=='a3' and not row['id'].startswith('control-'):
-        tier=0
-    elif row['phase']=='a3' or remaining.get(control_rung(row))==1:
-        tier=1
-    else:
-        tier=2
-    return tier, finished, row['id']
+        return 0, finished, row['id']
+    if row['phase']=='a3' or count==1:
+        return 1, finished, row['id']
+    if count:
+        # Complete a small outstanding group before opening another of equal size.
+        can_finish = available is None or available.get(rung,0)>=count
+        return 2, not can_finish, count, row['phase']!='a2', rung[0], finished, row['id']
+    return 3, finished, row['id']
 
 
 def mix_stages(rows):
@@ -529,7 +535,7 @@ class Controller:
         self.prestage_futures = {}
         self.stage_pool = ThreadPoolExecutor(max_workers=4)
         self.stage_futures = {}
-        self.collect_pool = ThreadPoolExecutor(max_workers=6)
+        self.collect_pool = ThreadPoolExecutor(max_workers=RECEIPT_WORKERS)
         self.collections = {}
         self.local_finished = {}
         self.relay_work = {}
@@ -583,15 +589,16 @@ class Controller:
         self.cpu_threads = CloudCpuRollout()
 
 
-    def receipts(self, nodes):
-        state, area = self.state, self.area
+    def finish_collections(self):
+        state = self.state
+        finished = []
         for attempt, future in list(self.collections.items()):
             if not future.done():
                 continue
-            del self.collections[attempt]
             try:
                 updated, evidence = future.result()
             except Exception as exc:
+                del self.collections[attempt]
                 self.log_error("collect:" + attempt, exc)
                 if state["attempts"][attempt]["job"] != local_cpu.LOCAL_CPU and isinstance(exc, (KeyError, FileNotFoundError, ValueError)):
                     state["attempts"][attempt]["needs_relay"] = True
@@ -601,10 +608,20 @@ class Controller:
             state["retries"].update(evidence["retries"])
             state.get("errors", {}).pop("collect:" + attempt, None)
             state.get("errors", {}).pop("local:" + attempt,None)
-            write(area / "state.json", state)
+            finished.append(attempt)
+        if finished:
+            # Keep the futures replayable and local checkpoint generations intact
+            # until the complete set of verdicts has reached durable storage.
+            write(self.area / "state.json", state)
+        for attempt in finished:
+            del self.collections[attempt]
+            updated = state["attempts"][attempt]
             if updated["job"] == local_cpu.LOCAL_CPU and updated["status"] in {"accepted","interrupted"}:
-                local_cpu.cleanup(area, updated)
+                local_cpu.cleanup(self.area, updated)
 
+    def receipts(self, nodes):
+        state, area = self.state, self.area
+        self.finish_collections()
         for attempt, future in list(self.relay_work.items()):
             if future.done():
                 claim = state["attempts"][attempt]
@@ -623,8 +640,9 @@ class Controller:
                 self.log_error("receipts:" + name, exc)
         remaining=Counter(rung for r in self.dag['tasks'] if (rung:=control_rung(r))
                           and r['fingerprint'] not in state['accepted'])
-        ordered=sorted(pending,key=lambda k:receipt_order(state['attempts'][k]['row'],pending[k][0],remaining))
-        for attempt in ordered[:max(0,12-len(self.collections))]:
+        available=Counter(control_rung(state['attempts'][k]['row']) for k in (*pending,*self.collections))
+        ordered=sorted(pending,key=lambda k:receipt_order(state['attempts'][k]['row'],pending[k][0],remaining,available))
+        for attempt in ordered[:max(0,RECEIPT_WINDOW-len(self.collections))]:
             _,function,args=pending[attempt]
             self.collections[attempt]=self.collect_pool.submit(function,*args)
 
