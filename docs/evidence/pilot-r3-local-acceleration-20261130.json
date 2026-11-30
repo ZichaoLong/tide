@@ -1,0 +1,1128 @@
+{
+  "baseline_m475": {
+    "global_batch": 4,
+    "jobs": [
+      {
+        "backend": "npu",
+        "finished": null,
+        "id": 382,
+        "job_key": "r3-segmented-m475-s2026112011-full-g1-r0",
+        "pid": 3889314,
+        "same_original_pid_ticks": true,
+        "started": 1796002784.5623808,
+        "state": "running",
+        "target": "npu:6",
+        "ticks": 2358895526
+      },
+      {
+        "backend": "npu",
+        "finished": null,
+        "id": 383,
+        "job_key": "r3-segmented-m475-s2026112011-full-g1-r1",
+        "pid": 3892022,
+        "same_original_pid_ticks": true,
+        "started": 1796002808.3428054,
+        "state": "running",
+        "target": "npu:7",
+        "ticks": 2358897904
+      },
+      {
+        "backend": "npu",
+        "finished": null,
+        "id": 384,
+        "job_key": "r3-segmented-m475-s2026112011-full-g1-r2",
+        "pid": 3890347,
+        "same_original_pid_ticks": true,
+        "started": 1796002792.2739635,
+        "state": "running",
+        "target": "npu:9",
+        "ticks": 2358896298
+      },
+      {
+        "backend": "npu",
+        "finished": null,
+        "id": 385,
+        "job_key": "r3-segmented-m475-s2026112011-full-g1-r3",
+        "pid": 3891489,
+        "same_original_pid_ticks": true,
+        "started": 1796002801.0138292,
+        "state": "running",
+        "target": "npu:10",
+        "ticks": 2358897172
+      }
+    ],
+    "observed_unix": 1796027693.0021863,
+    "ranks": 4,
+    "rate": 49.5679308279314,
+    "remaining_training_hours": 57.72908134988474,
+    "since_reference": {
+      "seconds": 732.6638069152832,
+      "tokens": 36864
+    },
+    "target": 12582912,
+    "tokens": 2281472
+  },
+  "beijing": "2026-11-30T16:35:34",
+  "cloud_observation": {
+    "nodes": {
+      "tide-r3-20261128-1": {
+        "error": null,
+        "platform_at": 1796027382.8097382,
+        "queue_at": 1796027403.5522442,
+        "queue_source": "OBS heartbeat"
+      },
+      "tide-r3-20261129-car-2r": {
+        "error": null,
+        "platform_at": 1796027382.7974172,
+        "queue_at": 1796027406.4118292,
+        "queue_source": "OBS heartbeat"
+      },
+      "tide-r3-20261129-car-3": {
+        "error": null,
+        "platform_at": 1796027383.7316556,
+        "queue_at": 1796027405.547378,
+        "queue_source": "OBS heartbeat"
+      },
+      "tide-r3-20261129-car-4": {
+        "error": null,
+        "platform_at": 1796027379.3050861,
+        "queue_at": 1796027386.606343,
+        "queue_source": "job-local runq via maflow SSH"
+      }
+    },
+    "observed": 1796027379.3050861,
+    "published": 1796027467.734693
+  },
+  "cloud_projection": {
+    "native_catalog": false,
+    "state": "waiting_for_batch4",
+    "verified_seeds": []
+  },
+  "code_revision": "5ed06626bc431c833ebe0d2648fa20ae10f30b38",
+  "cpu_decision_basis": {
+    "minimum_retained_speedup": 1.02,
+    "updates_after": 16,
+    "updates_before": 16
+  },
+  "cpu_placement": {
+    "b-cpu-placement": {
+      "258": {
+        "cpus": [
+          108,
+          109,
+          110,
+          111
+        ],
+        "decision": {
+          "after": {
+            "at": 1796027712.813408,
+            "from_step": 742,
+            "from_time": 1796026621.815159,
+            "rate": 15.01743932017087,
+            "seconds": 1090.9982488155365,
+            "step": 758,
+            "tokens": 16384
+          },
+          "at": 1796027721.1693778,
+          "before": {
+            "at": 1796026553.0101383,
+            "from_step": 725,
+            "from_time": 1796025173.5308769,
+            "rate": 11.8769454956447,
+            "seconds": 1379.4792613983154,
+            "step": 741,
+            "tokens": 16384
+          },
+          "cpus": [
+            108,
+            109,
+            110,
+            111
+          ],
+          "decision": "kept",
+          "id": 258,
+          "speedup": 1.2644193177174887
+        },
+        "home_page_fraction": 0.9381141016468648,
+        "node": 2,
+        "observed": {
+          "after": {
+            "at": 1796027712.813408,
+            "from_step": 742,
+            "from_time": 1796026621.815159,
+            "rate": 15.01743932017087,
+            "seconds": 1090.9982488155365,
+            "step": 758,
+            "tokens": 16384
+          },
+          "before": 11.8769454956447,
+          "restored": false,
+          "steps": 16
+        },
+        "owner": {
+          "backend": "cpu",
+          "finished": null,
+          "id": 258,
+          "job_key": "r3-8a006d418d098d05da1ab3d1d5bec08690ad13430604ccdec3d5179d23338464-1",
+          "pid": 3938475,
+          "same_original_pid_ticks": true,
+          "started": 1795964219.0158684,
+          "state": "running",
+          "target": "auto",
+          "ticks": 2355038972
+        },
+        "prior": {
+          "at": 1796026553.0101383,
+          "from_step": 725,
+          "from_time": 1796025173.5308769,
+          "rate": 11.8769454956447,
+          "seconds": 1379.4792613983154,
+          "step": 741,
+          "tokens": 16384
+        },
+        "remaining_training_hours_at_fixed_rate": {
+          "after": 218.38905918130445,
+          "before": 276.1353452069892
+        },
+        "task": "multiscale_timed-d256-x_reverse-mixed9-e7d7132220-b-2026112011"
+      },
+      "285": {
+        "cpus": [
+          232,
+          233,
+          234,
+          235
+        ],
+        "decision": {
+          "after": {
+            "at": 1796027665.4097536,
+            "from_step": 886,
+            "from_time": 1796026646.1676002,
+            "rate": 16.074688380231635,
+            "seconds": 1019.2421534061432,
+            "step": 902,
+            "tokens": 16384
+          },
+          "at": 1796027685.2063756,
+          "before": {
+            "at": 1796026582.6515865,
+            "from_step": 869,
+            "from_time": 1796025563.3983247,
+            "rate": 16.07451318918739,
+            "seconds": 1019.2532618045807,
+            "step": 885,
+            "tokens": 16384
+          },
+          "cpus": [
+            232,
+            233,
+            234,
+            235
+          ],
+          "decision": "restored",
+          "id": 285,
+          "speedup": 1.0000108986842826
+        },
+        "home_page_fraction": 0.9932445279246837,
+        "node": 5,
+        "observed": {
+          "after": {
+            "at": 1796027665.4097536,
+            "from_step": 886,
+            "from_time": 1796026646.1676002,
+            "rate": 16.074688380231635,
+            "seconds": 1019.2421534061432,
+            "step": 902,
+            "tokens": 16384
+          },
+          "before": 16.07451318918739,
+          "restored": true,
+          "steps": 16
+        },
+        "owner": {
+          "backend": "cpu",
+          "finished": null,
+          "id": 285,
+          "job_key": "r3-c24add331b450e753d0c08fdfffd95c166895dfa842e370e3b3ae91a20731748-1",
+          "pid": 160044,
+          "same_original_pid_ticks": true,
+          "started": 1795968167.3871384,
+          "state": "running",
+          "target": "auto",
+          "ticks": 2355433809
+        },
+        "prior": {
+          "at": 1796026582.6515865,
+          "from_step": 869,
+          "from_time": 1796025563.3983247,
+          "rate": 16.07451318918739,
+          "seconds": 1019.2532618045807,
+          "step": 885,
+          "tokens": 16384
+        },
+        "remaining_training_hours_at_fixed_rate": {
+          "after": 201.459581884183,
+          "before": 201.46177752856164
+        },
+        "task": "multiscale_timed-d256-s-mixed9-b15cc248ef-b-2026112011"
+      }
+    },
+    "b-numa-placement": {
+      "138": {
+        "cpus": [
+          224,
+          225,
+          226,
+          227
+        ],
+        "decision": {
+          "after": {
+            "at": 1796027308.316735,
+            "from_step": 5689,
+            "from_time": 1796026930.2241166,
+            "rate": 21.66664885775641,
+            "seconds": 378.0926184654236,
+            "step": 5705,
+            "tokens": 8192
+          },
+          "at": 1796027321.4227855,
+          "before": {
+            "at": 1796026905.53442,
+            "from_step": 5672,
+            "from_time": 1796026519.552007,
+            "rate": 21.223764925435248,
+            "seconds": 385.9824130535126,
+            "step": 5688,
+            "tokens": 8192
+          },
+          "cpus": [
+            224,
+            225,
+            226,
+            227
+          ],
+          "decision": "kept",
+          "id": 138,
+          "speedup": 1.0208673594848572
+        },
+        "home_page_fraction": 0.9333852603419026,
+        "node": 5,
+        "observed": {
+          "after": {
+            "at": 1796027714.99605,
+            "from_step": 5689,
+            "from_time": 1796026930.2241166,
+            "rate": 21.529821955509558,
+            "seconds": 784.7719333171844,
+            "step": 5722,
+            "tokens": 16896
+          },
+          "before": 21.223764925435248,
+          "restored": false,
+          "steps": 33
+        },
+        "owner": {
+          "backend": "cpu",
+          "finished": null,
+          "id": 138,
+          "job_key": "r3-60d72b6252100cc0386ab6a06b9013102f7a545a354482a86de1e1a7c129ed27-1",
+          "pid": 4049323,
+          "same_original_pid_ticks": true,
+          "started": 1795885263.4753275,
+          "state": "running",
+          "target": "auto",
+          "ticks": 2347143418
+        },
+        "prior": {
+          "at": 1796026905.53442,
+          "from_step": 5672,
+          "from_time": 1796026519.552007,
+          "rate": 21.223764925435248,
+          "seconds": 385.9824130535126,
+          "step": 5688,
+          "tokens": 8192
+        },
+        "remaining_training_hours_at_fixed_rate": {
+          "after": 123.75969146783153,
+          "before": 126.3422294394258
+        },
+        "task": "low-activity-multiscale_timed-memory_k-n16-d128-k4-dd13764416-b-2026112011"
+      },
+      "162": {
+        "cpus": [
+          136,
+          137,
+          138,
+          139
+        ],
+        "decision": {
+          "after": {
+            "at": 1796027251.2666938,
+            "from_step": 6245,
+            "from_time": 1796026929.0281582,
+            "rate": 25.422161206334653,
+            "seconds": 322.2385356426239,
+            "step": 6261,
+            "tokens": 8192
+          },
+          "at": 1796027284.680485,
+          "before": {
+            "at": 1796026910.367284,
+            "from_step": 6228,
+            "from_time": 1796026593.196501,
+            "rate": 25.828356324017918,
+            "seconds": 317.1707830429077,
+            "step": 6244,
+            "tokens": 8192
+          },
+          "cpus": [
+            136,
+            137,
+            138,
+            139
+          ],
+          "decision": "restored",
+          "id": 162,
+          "speedup": 0.9842732881416251
+        },
+        "home_page_fraction": 0.851288284148185,
+        "node": 3,
+        "observed": {
+          "after": {
+            "at": 1796027271.5406072,
+            "from_step": 6245,
+            "from_time": 1796026929.0281582,
+            "rate": 25.412215015100205,
+            "seconds": 342.5124490261078,
+            "step": 6262,
+            "tokens": 8704
+          },
+          "before": 25.828356324017918,
+          "restored": true,
+          "steps": 17
+        },
+        "owner": {
+          "backend": "cpu",
+          "finished": null,
+          "id": 162,
+          "job_key": "r3-90290a186bbec61ddae4f4c5da9953e9165aae9a93fcda615ae96a1bb9de022d-1",
+          "pid": 344490,
+          "same_original_pid_ticks": true,
+          "started": 1795889252.4783647,
+          "state": "running",
+          "target": "auto",
+          "ticks": 2347542318
+        },
+        "prior": {
+          "at": 1796026910.367284,
+          "from_step": 6228,
+          "from_time": 1796026593.196501,
+          "rate": 25.828356324017918,
+          "seconds": 317.1707830429077,
+          "step": 6244,
+          "tokens": 8192
+        },
+        "remaining_training_hours_at_fixed_rate": {
+          "after": 102.33311274261938,
+          "before": 100.72374936494562
+        },
+        "task": "low-activity-multiscale_timed-memory_k-n16-d128-k8-c199013e65-b-2026112011"
+      },
+      "188": {
+        "cpus": [
+          316,
+          317,
+          318,
+          319
+        ],
+        "decision": {
+          "after": {
+            "at": 1796027316.7509472,
+            "from_step": 5749,
+            "from_time": 1796026931.9358826,
+            "rate": 21.28814787189715,
+            "seconds": 384.8150646686554,
+            "step": 5765,
+            "tokens": 8192
+          },
+          "at": 1796027321.7155304,
+          "before": {
+            "at": 1796026911.3878477,
+            "from_step": 5732,
+            "from_time": 1796026533.2844398,
+            "rate": 21.6660305876892,
+            "seconds": 378.10340785980225,
+            "step": 5748,
+            "tokens": 8192
+          },
+          "cpus": [
+            316,
+            317,
+            318,
+            319
+          ],
+          "decision": "restored",
+          "id": 188,
+          "speedup": 0.9825587472397105
+        },
+        "home_page_fraction": 0.9838982246352158,
+        "node": 7,
+        "observed": {
+          "after": {
+            "at": 1796027316.7509472,
+            "from_step": 5749,
+            "from_time": 1796026931.9358826,
+            "rate": 21.28814787189715,
+            "seconds": 384.8150646686554,
+            "step": 5765,
+            "tokens": 8192
+          },
+          "before": 21.6660305876892,
+          "restored": true,
+          "steps": 16
+        },
+        "owner": {
+          "backend": "cpu",
+          "finished": null,
+          "id": 188,
+          "job_key": "r3-85a807d2076465f8e122c9fd3032b82f1d4c7d24acf1c02e31314f357d609f66-1",
+          "pid": 789000,
+          "same_original_pid_ticks": true,
+          "started": 1795893398.6676135,
+          "state": "running",
+          "target": "auto",
+          "ticks": 2347956937
+        },
+        "prior": {
+          "at": 1796026911.3878477,
+          "from_step": 5732,
+          "from_time": 1796026533.2844398,
+          "rate": 21.6660305876892,
+          "seconds": 378.10340785980225,
+          "step": 5748,
+          "tokens": 8192
+        },
+        "remaining_training_hours_at_fixed_rate": {
+          "after": 125.5592764823387,
+          "before": 123.36936540481118
+        },
+        "task": "low-activity-multiscale_timed-singleton-n16-d128-k4-a02c4514ac-b-2026112011"
+      },
+      "204": {
+        "cpus": [
+          164,
+          165,
+          166,
+          167
+        ],
+        "decision": {
+          "after": {
+            "at": 1796027330.4140096,
+            "from_step": 5062,
+            "from_time": 1796026928.440956,
+            "rate": 20.379475513549284,
+            "seconds": 401.9730534553528,
+            "step": 5078,
+            "tokens": 8192
+          },
+          "at": 1796027359.102672,
+          "before": {
+            "at": 1796026903.6053782,
+            "from_step": 5045,
+            "from_time": 1796026499.170859,
+            "rate": 20.255442139785497,
+            "seconds": 404.4345190525055,
+            "step": 5061,
+            "tokens": 8192
+          },
+          "cpus": [
+            164,
+            165,
+            166,
+            167
+          ],
+          "decision": "restored",
+          "id": 204,
+          "speedup": 1.0061234592119894
+        },
+        "home_page_fraction": 0.9849003148976826,
+        "node": 4,
+        "observed": {
+          "after": {
+            "at": 1796027357.4336996,
+            "from_step": 5062,
+            "from_time": 1796026928.440956,
+            "rate": 20.289387482750623,
+            "seconds": 428.99274349212646,
+            "step": 5079,
+            "tokens": 8704
+          },
+          "before": 20.255442139785497,
+          "restored": true,
+          "steps": 17
+        },
+        "owner": {
+          "backend": "cpu",
+          "finished": null,
+          "id": 204,
+          "job_key": "r3-30a67c407afd79bfa21183ae9405a4d705de57c9c744be25597280dca17eca38-1",
+          "pid": 1017347,
+          "same_original_pid_ticks": true,
+          "started": 1795895642.7179534,
+          "state": "running",
+          "target": "auto",
+          "ticks": 2348181342
+        },
+        "prior": {
+          "at": 1796026903.6053782,
+          "from_step": 5045,
+          "from_time": 1796026499.170859,
+          "rate": 20.255442139785497,
+          "seconds": 404.4345190525055,
+          "step": 5061,
+          "tokens": 8192
+        },
+        "remaining_training_hours_at_fixed_rate": {
+          "after": 135.95901089265942,
+          "before": 136.79155035036305
+        },
+        "task": "low-activity-multiscale_timed-shannon-n16-d128-k4-f0cc52e3c1-b-2026112011"
+      },
+      "256": {
+        "cpus": [
+          116,
+          117,
+          118,
+          119
+        ],
+        "decision": {
+          "after": {
+            "at": 1796027708.1457682,
+            "from_step": 1327,
+            "from_time": 1796026962.0364015,
+            "rate": 21.95924717236295,
+            "seconds": 746.1093666553497,
+            "step": 1343,
+            "tokens": 16384
+          },
+          "at": 1796027721.4313593,
+          "before": {
+            "at": 1796026914.547534,
+            "from_step": 1310,
+            "from_time": 1796026154.4363966,
+            "rate": 21.55474271335496,
+            "seconds": 760.1111373901367,
+            "step": 1326,
+            "tokens": 16384
+          },
+          "cpus": [
+            116,
+            117,
+            118,
+            119
+          ],
+          "decision": "restored",
+          "id": 256,
+          "speedup": 1.018766378443356
+        },
+        "home_page_fraction": 0.9901699917653023,
+        "node": 2,
+        "observed": {
+          "after": {
+            "at": 1796027708.1457682,
+            "from_step": 1327,
+            "from_time": 1796026962.0364015,
+            "rate": 21.95924717236295,
+            "seconds": 746.1093666553497,
+            "step": 1343,
+            "tokens": 16384
+          },
+          "before": 21.55474271335496,
+          "restored": true,
+          "steps": 16
+        },
+        "owner": {
+          "backend": "cpu",
+          "finished": null,
+          "id": 256,
+          "job_key": "r3-994d868420cc34e73f07eb59d9334c9a83480a928d41cd5d12ba54f09da32ec9-1",
+          "pid": 3283410,
+          "same_original_pid_ticks": true,
+          "started": 1795957412.551546,
+          "state": "running",
+          "target": "auto",
+          "ticks": 2354358325
+        },
+        "prior": {
+          "at": 1796026914.547534,
+          "from_step": 1310,
+          "from_time": 1796026154.4363966,
+          "rate": 21.55474271335496,
+          "seconds": 760.1111373901367,
+          "step": 1326,
+          "tokens": 16384
+        },
+        "remaining_training_hours_at_fixed_rate": {
+          "after": 141.77373295213198,
+          "before": 144.434312478039
+        },
+        "task": "multiscale_timed-d256-x_reverse-singleton7-7307401cb8-b-2026112011"
+      }
+    },
+    "cpu-placement": {
+      "247": {
+        "cpus": [
+          296,
+          297,
+          298,
+          299
+        ],
+        "decision": {
+          "after": {
+            "at": 1796026703.7673268,
+            "from_step": 7391,
+            "from_time": 1796026313.031549,
+            "rate": 10.482787172667994,
+            "seconds": 390.73577785491943,
+            "step": 7407,
+            "tokens": 4096
+          },
+          "at": 1796026944.3685145,
+          "before": {
+            "at": 1796026287.9540105,
+            "from_step": 7374,
+            "from_time": 1796025872.1304834,
+            "rate": 9.850332492219957,
+            "seconds": 415.823527097702,
+            "step": 7390,
+            "tokens": 4096
+          },
+          "cpus": [
+            296,
+            297,
+            298,
+            299
+          ],
+          "decision": "kept",
+          "id": 247,
+          "speedup": 1.0642064296761116
+        },
+        "home_page_fraction": 0.9784411886417769,
+        "node": 7,
+        "observed": {
+          "after": {
+            "at": 1796027732.6370034,
+            "from_step": 7391,
+            "from_time": 1796026313.031549,
+            "rate": 10.4592441185048,
+            "seconds": 1419.6054544448853,
+            "step": 7449,
+            "tokens": 14848
+          },
+          "before": 9.850332492219957,
+          "restored": false,
+          "steps": 58
+        },
+        "owner": {
+          "backend": "cpu",
+          "finished": null,
+          "id": 247,
+          "job_key": "r3-c72af11f7fdfe37ffb9f956b59015264322ee2a4d8fde9ba7da060ad0a78196f-1",
+          "pid": 1711182,
+          "same_original_pid_ticks": true,
+          "started": 1795941469.3716779,
+          "state": "running",
+          "target": "auto",
+          "ticks": 2352764007
+        },
+        "prior": {
+          "at": 1796026287.9540105,
+          "from_step": 7374,
+          "from_time": 1796025872.1304834,
+          "rate": 9.850332492219957,
+          "seconds": 415.823527097702,
+          "step": 7390,
+          "tokens": 4096
+        },
+        "remaining_training_hours_at_fixed_rate": {
+          "after": 5.0402201900382835,
+          "before": 5.3638347332220935
+        },
+        "task": "low-activity-multiscale_timed-mixed-n16-d128-k8-c75f97de35-a3-2026112001-r2"
+      },
+      "248": {
+        "cpus": [
+          188,
+          189,
+          190,
+          191
+        ],
+        "decision": {
+          "after": {
+            "at": 1796026745.137217,
+            "from_step": 7263,
+            "from_time": 1796026331.7409406,
+            "rate": 9.908168585687834,
+            "seconds": 413.396276473999,
+            "step": 7279,
+            "tokens": 4096
+          },
+          "at": 1796026946.0965173,
+          "before": {
+            "at": 1796026304.1221395,
+            "from_step": 7246,
+            "from_time": 1796025889.2539468,
+            "rate": 9.87301526687814,
+            "seconds": 414.8681926727295,
+            "step": 7262,
+            "tokens": 4096
+          },
+          "cpus": [
+            188,
+            189,
+            190,
+            191
+          ],
+          "decision": "restored",
+          "id": 248,
+          "speedup": 1.0035605453713443
+        },
+        "home_page_fraction": 0.9884539638233124,
+        "node": 4,
+        "observed": {
+          "after": {
+            "at": 1796026923.4649153,
+            "from_step": 7263,
+            "from_time": 1796026331.7409406,
+            "rate": 9.950585495438116,
+            "seconds": 591.7239747047424,
+            "step": 7286,
+            "tokens": 5888
+          },
+          "before": 9.87301526687814,
+          "restored": true,
+          "steps": 23
+        },
+        "owner": {
+          "backend": "cpu",
+          "finished": null,
+          "id": 248,
+          "job_key": "r3-57f9516a148bca6fbdeb74acd98191e42f8003ea73aacc0077e703762dcc5c89-1",
+          "pid": 1796765,
+          "same_original_pid_ticks": true,
+          "started": 1795942207.634703,
+          "state": "running",
+          "target": "auto",
+          "ticks": 2352837834
+        },
+        "prior": {
+          "at": 1796026304.1221395,
+          "from_step": 7246,
+          "from_time": 1796025889.2539468,
+          "rate": 9.87301526687814,
+          "seconds": 414.8681926727295,
+          "step": 7262,
+          "tokens": 4096
+        },
+        "remaining_training_hours_at_fixed_rate": {
+          "after": 6.279891352686617,
+          "before": 6.302251190774971
+        },
+        "task": "low-activity-multiscale_timed-mixed-n16-d128-k8-c75f97de35-a3-2026112002-r2"
+      }
+    }
+  },
+  "local_projection": {
+    "native_catalog": false,
+    "state": "waiting_for_batch4",
+    "verified_seeds": []
+  },
+  "local_running": {
+    "a3": 2,
+    "b": 37,
+    "npu": 8
+  },
+  "npu_pairs": {
+    "2026112001": {
+      "allocation": [
+        {
+          "backend": "npu",
+          "finished": null,
+          "id": 393,
+          "job_key": "k8-local-full-d2ea34569a03ec94883f-r0",
+          "pid": 2758145,
+          "started": 1796026516.1016314,
+          "state": "running",
+          "target": "npu:4",
+          "ticks": 2361268680
+        },
+        {
+          "backend": "npu",
+          "finished": null,
+          "id": 394,
+          "job_key": "k8-local-full-d2ea34569a03ec94883f-r1",
+          "pid": 2758986,
+          "started": 1796026524.0993984,
+          "state": "running",
+          "target": "npu:5",
+          "ticks": 2361269480
+        }
+      ],
+      "cloud_batch4": {
+        "at": 1796027579.627928,
+        "estimated": 1796036007.305866,
+        "rate": 18.737907218486093,
+        "selection_seconds": 230.3911113832146,
+        "target": 2097152,
+        "tokens": 1943552
+      },
+      "cpu_parent_sha256": "a7bba833f24503a9180b5947c764cb147110cee48d9beb4a5714bb6817a930b7",
+      "current": {
+        "at": 1796027670.185048,
+        "batch": 4,
+        "estimated": 1796030899.6473792,
+        "jobs": [
+          {
+            "id": 393,
+            "physical_card": 4,
+            "rc": null,
+            "reason": null,
+            "state": "running"
+          },
+          {
+            "id": 394,
+            "physical_card": 5,
+            "rc": null,
+            "reason": null,
+            "state": "running"
+          }
+        ],
+        "per_rank_batch": 2,
+        "rate": 48.88365214168984,
+        "start": 1893376,
+        "target": 2097152,
+        "tokens": 1947648
+      },
+      "docs": {
+        "2097152": {
+          "coverage": "56048a99ed5add4aac12cb70e340818a1e169a065282c90dd9be09e257bb4b39",
+          "stream_rng": "8bb797346820f054511e293b071fb520b2744661a1f5b077cd3107719879cd65"
+        }
+      },
+      "inputs": {
+        "key": "tide-learning-lab/production/r3-20261128/stage-a-handoffs/k8-20261130/local-full/d2ea34569a03ec94883f9bbacfc33c4420d3e77c80fa767c85221487d5f40eb2/inputs.json",
+        "plan": "d2ea34569a03ec94883f9bbacfc33c4420d3e77c80fa767c85221487d5f40eb2",
+        "sha256": "b136e53376e089e6bc87a74f6fffd9e021603ba956e2fef8334bbeb13f2990d6"
+      },
+      "native_cpu": {
+        "at": 1796027634.6918426,
+        "estimated": 1796046325.7222166,
+        "rate": 10.432360149228348,
+        "selection_seconds": 360.37486907467246,
+        "target": 2097152,
+        "tokens": 1905920
+      },
+      "plan_sha256": "d2ea34569a03ec94883f9bbacfc33c4420d3e77c80fa767c85221487d5f40eb2",
+      "selection_tokens": 16384,
+      "source_runq": 247,
+      "source_sha256": "c72af11f7fdfe37ffb9f956b59015264322ee2a4d8fde9ba7da060ad0a78196f",
+      "start": 1893376,
+      "switch_tokens": 1894400
+    },
+    "2026112002": {
+      "allocation": [
+        {
+          "backend": "npu",
+          "finished": null,
+          "id": 395,
+          "job_key": "k8-local-full-447d4c1e2778dce0cd81-r0",
+          "pid": 2760217,
+          "started": 1796026532.3349817,
+          "state": "running",
+          "target": "npu:11",
+          "ticks": 2361270304
+        },
+        {
+          "backend": "npu",
+          "finished": null,
+          "id": 396,
+          "job_key": "k8-local-full-447d4c1e2778dce0cd81-r1",
+          "pid": 2761838,
+          "started": 1796026541.0698059,
+          "state": "running",
+          "target": "npu:8",
+          "ticks": 2361271177
+        }
+      ],
+      "cloud_batch4": {
+        "at": 1796027548.943107,
+        "estimated": 1796032691.4383507,
+        "rate": 27.21103399062086,
+        "selection_seconds": 175.0985603109002,
+        "target": 2097152,
+        "tokens": 1961984
+      },
+      "cpu_parent_sha256": "f086da14240f516cbfa96e2abd3a4b43cfbe29a954b13707a42c82125c03f1e4",
+      "current": {
+        "at": 1796027691.307094,
+        "batch": 4,
+        "estimated": 1796031732.4277372,
+        "jobs": [
+          {
+            "id": 395,
+            "physical_card": 11,
+            "rc": null,
+            "reason": null,
+            "state": "running"
+          },
+          {
+            "id": 396,
+            "physical_card": 8,
+            "rc": null,
+            "reason": null,
+            "state": "running"
+          }
+        ],
+        "per_rank_batch": 2,
+        "rate": 47.6276328620828,
+        "start": 1859072,
+        "target": 2097152,
+        "tokens": 1912832
+      },
+      "docs": {
+        "2097152": {
+          "coverage": "16519fde4451b3ceaeef0ee191609576415fa4a4c3325784f0cfd4679312e9cd",
+          "stream_rng": "37648b5eb56b12d5161528e030db7eec4b9a70c3173373aeb6827f184846d22a"
+        }
+      },
+      "inputs": {
+        "key": "tide-learning-lab/production/r3-20261128/stage-a-handoffs/k8-20261130/local-full/447d4c1e2778dce0cd81912469edd18980549f5271f428abc62f7f920027a5a8/inputs.json",
+        "plan": "447d4c1e2778dce0cd81912469edd18980549f5271f428abc62f7f920027a5a8",
+        "sha256": "7576d70b4212a68dc6d5838f31d429548dc67fcb9e457293627cf969993cd0b6"
+      },
+      "native_cpu": {
+        "at": 1796027670.3124125,
+        "estimated": 1796050620.2126465,
+        "rate": 9.953718681936984,
+        "selection_seconds": 394.3099894709885,
+        "target": 2097152,
+        "tokens": 1872640
+      },
+      "plan_sha256": "447d4c1e2778dce0cd81912469edd18980549f5271f428abc62f7f920027a5a8",
+      "selection_tokens": 16384,
+      "source_runq": 248,
+      "source_sha256": "57f9516a148bca6fbdeb74acd98191e42f8003ea73aacc0077e703762dcc5c89",
+      "start": 1859072,
+      "switch_tokens": 1859584
+    }
+  },
+  "observed_unix": 1796027734.457122,
+  "production": "d1f3c8fc0e2ec9dac307e84de3fb33f79d08a77a09a099823f14d02fd86fc8a7",
+  "resources": {
+    "boards_requested_from_cloud": 0,
+    "hbm_request_mib_per_rank": 28672,
+    "local_driver_sample": {
+      "at": 1796027737.3493917,
+      "jobs": {
+        "382": {
+          "card": 6,
+          "chip_aicore_percent": 0,
+          "chip_aicpu_percent": 0,
+          "chip_hbm_bytes": 10411311104,
+          "reserved_hbm_bytes": 21474836480,
+          "worker_hbm_bytes": 6933184512
+        },
+        "383": {
+          "card": 7,
+          "chip_aicore_percent": 0,
+          "chip_aicpu_percent": 0,
+          "chip_hbm_bytes": 9897508864,
+          "reserved_hbm_bytes": 21474836480,
+          "worker_hbm_bytes": 6932135936
+        },
+        "384": {
+          "card": 9,
+          "chip_aicore_percent": 0,
+          "chip_aicpu_percent": 8,
+          "chip_hbm_bytes": 10427039744,
+          "reserved_hbm_bytes": 21474836480,
+          "worker_hbm_bytes": 6903824384
+        },
+        "385": {
+          "card": 10,
+          "chip_aicore_percent": 0,
+          "chip_aicpu_percent": 10,
+          "chip_hbm_bytes": 11171528704,
+          "reserved_hbm_bytes": 21474836480,
+          "worker_hbm_bytes": 6920601600
+        },
+        "393": {
+          "card": 4,
+          "chip_aicore_percent": 1,
+          "chip_aicpu_percent": 56,
+          "chip_hbm_bytes": 22952280064,
+          "reserved_hbm_bytes": 30064771072,
+          "worker_hbm_bytes": 19654508544
+        },
+        "394": {
+          "card": 5,
+          "chip_aicore_percent": 0,
+          "chip_aicpu_percent": 67,
+          "chip_hbm_bytes": 22495100928,
+          "reserved_hbm_bytes": 30064771072,
+          "worker_hbm_bytes": 19528679424
+        },
+        "395": {
+          "card": 11,
+          "chip_aicore_percent": 0,
+          "chip_aicpu_percent": 49,
+          "chip_hbm_bytes": 23202889728,
+          "reserved_hbm_bytes": 30064771072,
+          "worker_hbm_bytes": 19680722944
+        },
+        "396": {
+          "card": 8,
+          "chip_aicore_percent": 0,
+          "chip_aicpu_percent": 61,
+          "chip_hbm_bytes": 24410849280,
+          "reserved_hbm_bytes": 30064771072,
+          "worker_hbm_bytes": 20131610624
+        }
+      }
+    },
+    "ram_request_mib_per_rank": 32768,
+    "threads_per_rank": 4
+  },
+  "schema": "tide-r3-local-acceleration/v1",
+  "stage_a": {
+    "controls_accepted": {
+      "a1": 1464,
+      "a2": 279,
+      "a3": 72,
+      "init": 366,
+      "preflight": 244
+    },
+    "final_selected_controls": 0,
+    "provisional_selections": 35,
+    "selected_subjects": 343,
+    "total_subjects": 344
+  },
+  "stage_b": {
+    "calibration": {
+      "decisions": 0,
+      "endpoints": 111,
+      "training_chips": 18,
+      "training_ranks": 19
+    },
+    "new": {
+      "active_prefix_attempts": 2,
+      "active_suffix_attempts": 0,
+      "admitted_models": 343,
+      "completed": 0,
+      "confirmed": 0,
+      "reused_prefixes": 0,
+      "trained_prefixes": 1
+    },
+    "old_completed": 152
+  }
+}
