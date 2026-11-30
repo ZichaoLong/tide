@@ -1,4 +1,4 @@
-"""Bind account runq CPU attempts to the same R3 authority and East object archive."""
+"""Bind account runq attempts to the R3 authority and East object archive."""
 from __future__ import annotations
 
 import base64
@@ -13,8 +13,9 @@ import subprocess
 import sys
 import time
 
-from tide_cloud_allocation import PREFIX, REPO, wire
-from tide_cloud_dispatch import LOCAL_CPU, descriptor, object_key, objects_needed, reserve_claim
+from tide_cloud_allocation import PREFIX, REPO, Store, wire
+from tide_cloud_dispatch import (LOCAL_BACKENDS, LOCAL_CPU, LOCAL_NPU, descriptor, object_key,
+                                 objects_needed, reserve_claim, verified_regional_checkpoint)
 from tide_cloud_node import hydrate
 from tide_cloud_results import admit_result
 from tide_portable import ident, read, require, sha, write
@@ -23,6 +24,39 @@ RUNQ = Path.home() / ".local/bin/runq"
 ARTIFACTS = ("project-verdict.json", "result.json", "runtime-first-update.json", "steps.jsonl",
              "health.jsonl", "validation.jsonl", "work.jsonl", "checkpoint.json", "failure.json")
 LIVE = {"queued", "reserved", "starting", "running"}
+
+
+def stage_a_npu_row(row):
+    return (row["backend"] == "npu" and row["phase"] in {"preflight", "init", "a1", "a2", "a3"}
+            and "-stage-b-" not in row["id"])
+
+
+def stage_a_placements(rows, policy, active, cards):
+    """Choose one account worker per eligible local chip, preserving pinned long jobs."""
+    occupied = {c["row"]["local_chip"] for c in active}
+    pinned = policy["pinned"]
+    for row in sorted(rows, key=lambda r: (-r.get("priority", 0), r["id"])):
+        if not stage_a_npu_row(row):
+            continue
+        pin = pinned.get(row["id"])
+        hbm = pin["hbm_mib"] if pin else max(row["hbm_mib"], policy["minimum_hbm_mib"])
+        allowed = [pin["chip"]] if pin else policy["other_chips"]
+        choices = []
+        for chip in allowed:
+            info = cards.get(str(chip), {})
+            if (chip in occupied or info.get("health") != "OK" or not isinstance(info.get("processes"), list)
+                    or not all(p.get("identity") for p in info["processes"])):
+                continue
+            core, aicpu = info.get("core"), info.get("aicpu_percent_chip")
+            free = info["total"] - info["used"]
+            if (core is not None and aicpu is not None and core <= policy["max_aicore_percent"]
+                    and aicpu <= policy["max_aicpu_percent"] and free >= hbm * 2**20):
+                choices.append((core, aicpu, -free, chip))
+        if choices:
+            chip = min(choices)[-1]
+            occupied.add(chip)
+            yield {**row, "local_chip": chip, "hbm_mib": hbm, "reserve_chip": False,
+                   "ram_mib": max(row["ram_mib"], policy["minimum_ram_mib"])}
 
 
 def queue():
@@ -135,6 +169,7 @@ def pin_dependencies(data,claims,moves):
 
 
 def local_claim(ctl, row, existing=None):
+    site = LOCAL_NPU if row["backend"] == "npu" else LOCAL_CPU
     fp = row["fingerprint"]
     num = 1 + sum(c["fingerprint"] == fp for c in ctl.state["attempts"].values())
     attempt = ident(existing or f"r3-{fp}-{num}")
@@ -142,18 +177,21 @@ def local_claim(ctl, row, existing=None):
     envelope = at / "local-dispatch.json"
     if envelope.exists():
         d = read(envelope)
-        require(d["attempt"] == attempt and d["fingerprint"] == fp and d["job"] == LOCAL_CPU, "local claim changed")
+        require(d["attempt"] == attempt and d["fingerprint"] == fp and d["job"] == site, "local claim changed")
         plan = json.loads(base64.b64decode(d["runtime_plan_bytes"], validate=True))
     else:
-        d, plan = descriptor(ctl.area, row, LOCAL_CPU, attempt, ctl.spec)
+        d, plan = descriptor(ctl.area, row, site, attempt, ctl.spec)
         release = Path(__file__).resolve().parent
         d["local_release"] = str(release)
         d["adapter_sha256"] = sha(release.parent / "pilotlab/runtime_migration3.py")
         d["runner_sha256"] = sha(release / "tide_portable.py")
-        require(d["backend"] == "cpu", "local execution requires a frozen CPU task")
+        require(d["backend"] == LOCAL_BACKENDS[site], "local execution requires the frozen backend")
+        if site == LOCAL_NPU:
+            d["local_chip"] = row["local_chip"]
+            d["launcher_sha256"] = sha(release / "tide_local_npu.sh")
         write(envelope, d)
     c = reserve_claim(ctl.area, ctl.east, ctl.state, row, d, plan, transport="account-runq")
-    require(c["job"] == LOCAL_CPU and c["digest"] == hashlib.sha256(wire(d)).hexdigest(), "local owner differs")
+    require(c["job"] == site and c["digest"] == hashlib.sha256(wire(d)).hexdigest(), "local owner differs")
     return c, d
 
 
@@ -162,8 +200,8 @@ def launch(area, east, claim, d):
     at = area / "attempts" / attempt
     root = area / "local-work" / "attempts" / attempt
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    require(d["backend"] == "cpu" and d["job"] == LOCAL_CPU and hashlib.sha256(wire(d)).hexdigest() == claim["digest"],
-            "invalid CPU dispatch")
+    require(LOCAL_BACKENDS.get(d["job"]) == d["backend"] and d["job"] == claim["job"]
+            and hashlib.sha256(wire(d)).hexdigest() == claim["digest"], "invalid account runq dispatch")
     rawplan = base64.b64decode(d["runtime_plan_bytes"], validate=True)
     require(hashlib.sha256(rawplan).hexdigest() == d["runtime_plan_sha256"], "invalid local plan digest")
     path = at / "runtime-plan.json"
@@ -183,7 +221,16 @@ def launch(area, east, claim, d):
             return Path(original)
         path = root / "inputs" / h
         if not path.is_file():
-            east.download(object_key(h), path, sha256=h)
+            regional = area / "regional-objects" / (h + ".json")
+            if d["job"] == LOCAL_NPU and regional.is_file():
+                location = read(regional)
+                require(verified_regional_checkpoint(location, h, size), "regional checkpoint has no verified body")
+                cached = Path(location["path"])
+                if cached.is_file() and cached.stat().st_size == size and sha(cached) == h:
+                    return cached
+                Store.named("guiyang").download(location["key"], path, sha256=h)
+            else:
+                east.download(object_key(h), path, sha256=h)
         require(path.stat().st_size == size and sha(path) == h, "invalid restored East input")
         return path
     bases = area / ("additional-bases/bases" if d.get("base_manifest") else "payload/bases")
@@ -193,14 +240,24 @@ def launch(area, east, claim, d):
     require(sha(portable) == d["runner_sha256"] and
             sha(release.parent / "pilotlab/runtime_migration3.py") == d["adapter_sha256"], "local release changed")
     threads = str(d["threads"])
-    opts = [str(RUNQ), "--json", "submit", "--backend", "cpu", "--key", attempt,
+    opts = [str(RUNQ), "--json", "submit", "--backend", d["backend"], "--key", attempt,
             "--threads", threads, "--ram-mib", str(d["ram_mib"]), "--priority", str(d["priority"]),
             "--env", "OMP_NUM_THREADS="+threads, "--env", "MKL_NUM_THREADS="+threads,
             "--env", "OPENBLAS_NUM_THREADS=1", "--env", "TORCH_DEVICE_BACKEND_AUTOLOAD=0",
             "--env", "PYTHONHASHSEED=0"]
-    cmd = [sys.executable, "-B", "-u", str(portable), "worker", "--frozen", str(frozen),
+    device = "cpu"
+    interpreter = [sys.executable]
+    if d["job"] == LOCAL_NPU:
+        launcher = release / "tide_local_npu.sh"
+        require(sha(launcher) == d["launcher_sha256"], "local NPU launcher changed")
+        opts.extend(["--target", f"npu:{d['local_chip']}", "--hbm-mib", str(d["hbm_mib"])])
+        if d.get("estimated_seconds"):
+            opts.extend(["--estimated-seconds", str(d["estimated_seconds"])])
+        device = "npu:0"
+        interpreter = ["/bin/bash", str(launcher), sys.executable]
+    cmd = [*interpreter, "-B", "-u", str(portable), "worker", "--frozen", str(frozen),
            "--task", d["task"], "--fingerprint", d["fingerprint"], "--output", str(root / "output"),
-           "--device", "cpu", "--deadline-unix", str(d["deadline_unix"]), "--runtime-plan", str(at/"runtime-plan.json"),
+           "--device", device, "--deadline-unix", str(d["deadline_unix"]), "--runtime-plan", str(at/"runtime-plan.json"),
            "--runtime-plan-sha", d["runtime_plan_sha256"]]
     if d["resume"]:
         cmd.extend(["--resume", str(frozen / "runtime-endpoint.pt"), "--resume-sha", d["resume"]["sha256"]])
@@ -229,10 +286,12 @@ def first_update(area, east, claim, job):
     parent = (d.get("resume") or {}).get("sha256") or task.get("resume_checkpoint_sha256")
     require(p["status"] == "passed" and p["fingerprint"] == claim["fingerprint"] and p["task"] == claim["task"]
             and p["runtime_plan_sha256"] == d["runtime_plan_sha256"] and p["allocation"]["runq_id"] == job["id"]
-            and p["allocation"]["name"] == LOCAL_CPU and (p["from_steps"],p["steps"]) == (origin,origin+1)
+            and p["allocation"]["name"] == claim["job"] and p["runtime"] == read(at/"runtime-plan.json")["target_runtime"]
+            and (claim["job"] != LOCAL_NPU or p["allocation"]["physical_chip"] == d["local_chip"] == job["physical_card"])
+            and (p["from_steps"],p["steps"]) == (origin,origin+1)
             and (not parent or p["restored"]["checkpoint_sha256"] == parent) and
             p["checkpoint_load"]["status"] == "exact" and p["checkpoint_load"]["state_sha256"] == p["state_sha256"]
-            and all(math.isfinite(p[k]) for k in ("loss","grad_norm")), "invalid local CPU first update")
+            and all(math.isfinite(p[k]) for k in ("loss","grad_norm")), "invalid local first update")
     dest = at / "first-update.json"
     shutil.copyfile(observed, dest)
     h = sha(dest)
@@ -282,10 +341,15 @@ def collect(area, cache, east, claim, job):
         blobs[name] = (h,head)
         results[name] = str(cache/h)
     receipt = at / "receipt.json"
-    rec = {"schema":"tide-cloud-result/v1","job":LOCAL_CPU,"task":claim["task"],"attempt":a,
+    rec = {"schema":"tide-cloud-result/v1","job":claim["job"],"task":claim["task"],"attempt":a,
            "fingerprint":fp,"descriptor_sha256":claim["digest"],"artifacts":records,"status":v["status"],
-           "device":"cpu","started":job["started"],"finished":job["finished"],"runq_id":job["id"],
+           "device":"npu:0" if claim["job"] == LOCAL_NPU else "cpu",
+           "started":job["started"],"finished":job["finished"],"runq_id":job["id"],
            "runq_generation":job["generation"],"runq_exit":job["rc"]}
+    if claim["job"] == LOCAL_NPU:
+        require(r["execution_runtime"]["allocation"]["physical_chip"] == d["local_chip"] == job["physical_card"],
+                "terminal account NPU placement differs")
+        rec["chip"] = d["local_chip"]
     write(receipt,rec)
     east.put_file(PREFIX+"/attempts/"+a+"/receipt.json", receipt)
     for name,(h,head) in blobs.items():
@@ -294,7 +358,7 @@ def collect(area, cache, east, claim, job):
             write(loc,{"schema":"tide-cloud-checkpoint/v1","key":object_key(h),"uri":east.uri(object_key(h)),
                        "sha256":h,"verified_sha256":h,"size":head["size"],"path":str(cache/h),
                        "verified_unix":time.time(),"etag":head["etag"],"version":head.get("version"),
-                       "producer":{"job":LOCAL_CPU,"attempt":a,"fingerprint":fp,"receipt_sha256":sha(receipt)}})
+                       "producer":{"job":claim["job"],"attempt":a,"fingerprint":fp,"receipt_sha256":sha(receipt)}})
         east.put_file(PREFIX+"/attempts/"+a+"/"+loc.name,loc)
         write(area/"local-objects"/(h+".json"),read(loc))
     evidence = {"accepted":{},"retries":{}}

@@ -177,6 +177,10 @@ def production_windows(area, status, claims):
     local = jobs(LOCAL, status.get("local_cpu", {}).get("jobs", []), "job_key")
     with ThreadPoolExecutor(max_workers=6) as pool:
         futures = {pool.submit(sample_files, area/"local-work/attempts", local): LOCAL}
+        npu = status.get("local_stage_a_npu", {})
+        if npu.get("jobs"):
+            local_npu = jobs(npu["site"], npu["jobs"], "job_key")
+            futures[pool.submit(sample_files, area/"local-work/attempts", local_npu)] = npu["site"]
         for name, node in status["nodes"].items():
             if node["ready"]:
                 running = jobs(name, node["queue"]["tasks"], "key")

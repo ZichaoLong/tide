@@ -15,6 +15,7 @@ import json
 import math
 from pathlib import Path
 import shlex
+import socket
 import subprocess
 import sys
 import time
@@ -555,6 +556,7 @@ class Controller:
         self.collect_pool = ThreadPoolExecutor(max_workers=RECEIPT_WORKERS)
         self.collections = {}
         self.local_finished = {}
+        self.local_npu_snapshot = {}
         self.relay_work = {}
         self.prestart_batches = {}
         self.science_future = None
@@ -617,7 +619,7 @@ class Controller:
             except Exception as exc:
                 del self.collections[attempt]
                 self.log_error("collect:" + attempt, exc)
-                if state["attempts"][attempt]["job"] != local_cpu.LOCAL_CPU and isinstance(exc, (KeyError, FileNotFoundError, ValueError)):
+                if state["attempts"][attempt]["job"] not in local_cpu.LOCAL_BACKENDS and isinstance(exc, (KeyError, FileNotFoundError, ValueError)):
                     state["attempts"][attempt]["needs_relay"] = True
                 continue
             state["attempts"][attempt] = updated
@@ -633,7 +635,7 @@ class Controller:
         for attempt in finished:
             del self.collections[attempt]
             updated = state["attempts"][attempt]
-            if updated["job"] == local_cpu.LOCAL_CPU and updated["status"] in {"accepted","interrupted"}:
+            if updated["job"] in local_cpu.LOCAL_BACKENDS and updated["status"] in {"accepted","interrupted"}:
                 local_cpu.cleanup(self.area, updated)
 
     def receipts(self, nodes):
@@ -1297,9 +1299,14 @@ class Controller:
             self.local_snapshot=local_cpu.summary(local_cpu.queue(),self.state["attempts"])
         jobs = {j["job_key"]:j for j in raw["jobs"]}
         self.local_finished = {}
+        npu_jobs = [{**{k:j.get(k) for k in ("job_key","id","state","physical_card","started","finished")},
+                     "task":c["task"]} for key,j in jobs.items()
+                    if (c:=self.state["attempts"].get(key)) and c["job"] == local_cpu.LOCAL_NPU]
+        self.local_npu_snapshot = {"site":local_cpu.LOCAL_NPU, "observed_unix":raw["observed_at"],
+                                   "counts":dict(Counter(j["state"] for j in npu_jobs)), "jobs":npu_jobs}
         markers = self.state.setdefault("local_first_updates", {})
         for key,c in list(self.state["attempts"].items()):
-            if c["job"] != local_cpu.LOCAL_CPU or c["status"] != "dispatched" or key not in jobs:
+            if c["job"] not in local_cpu.LOCAL_BACKENDS or c["status"] != "dispatched" or key not in jobs:
                 continue
             job = jobs[key]
             try:
@@ -1323,6 +1330,21 @@ class Controller:
             from tide_cpu_handoff import apply
             self.handoff_future = self.handoff_pool.submit(apply,self.area,self.local_policy,running=len(markers)>=2)
             self.handoff_after = time.monotonic()+90
+
+    def dispatch_stage_a_npu(self, rows, policy):
+        require(policy["schema"] == "tide-r3-stage-a-local-npu/v1"
+                and policy["production_sha256"] == self.state["production_sha256"]
+                and policy["host"] == socket.gethostname(), "local NPU placement belongs to another batch or host")
+        active = [c for c in self.state["attempts"].values() if c["job"] == local_cpu.LOCAL_NPU and c["status"] in ACTIVE]
+        pending = [(c["row"], c["attempt"]) for c in active if c["status"] == "claimed"]
+        if rows and len(self.publications) < PUBLISHERS:
+            try:
+                sample = subprocess.check_output([str(local_cpu.RUNQ), "--json", "devices", "--utilization"], timeout=60)
+                pending.extend((r, None) for r in local_cpu.stage_a_placements(rows, policy, active, json.loads(sample)["cards"]))
+                self.state["errors"].pop("local-npu-devices", None)
+            except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                self.log_error("local-npu-devices", exc)
+        self.publish_local(pending)
 
     def dispatch_local(self, rows):
         slots = self.local_snapshot["cpu_slots"]
@@ -1351,6 +1373,9 @@ class Controller:
             # Expose the entire transferred cohort to runq's priority order.
             if index < max(0,window-len(local)) or r["id"] == first_formal or (qualified and r["fingerprint"] in transferred):
                 candidates.append((r,None))
+        self.publish_local(candidates)
+
+    def publish_local(self, candidates):
         for row,existing in candidates:
             if len(self.publications) >= PUBLISHERS:
                 break
@@ -1590,8 +1615,13 @@ class Controller:
                     self.log_error("cpu-thread-policy",exc)
                 self.cpu_performance_handoff(nodes,report)
                 # Submit NPU claims first so unpublished NPU requests also consume their host threads and RAM.
+                npu_rows = [r for r in rows if r["backend"] == "npu"]
+                placement = self.area/"stage-a-local-npu.json"
+                if placement.is_file():
+                    self.dispatch_stage_a_npu([r for r in npu_rows if local_cpu.stage_a_npu_row(r)], read(placement))
+                    npu_rows = [r for r in npu_rows if not local_cpu.stage_a_npu_row(r)]
                 if not cloud_exhausted:
-                    self.dispatch(nodes, [r for r in rows if r["backend"] == "npu"])
+                    self.dispatch(nodes, npu_rows)
                 available_nodes = eligible_nodes if not cloud_exhausted else {}
                 room = cpu_room(available_nodes, self.state["attempts"])
                 pending_npu = {r["fingerprint"]:r for r in rows if r["backend"] == "npu"}
@@ -1658,6 +1688,8 @@ class Controller:
                     "errors":self.state.get("errors",{}), "drained":self.state["drained"]}
         if self.local_policy:
             snapshot.update(local_cpu=self.local_snapshot, local_first_updates=len(self.state.get("local_first_updates",{})))
+            if (self.area/"stage-a-local-npu.json").is_file() or self.local_npu_snapshot.get("jobs"):
+                snapshot["local_stage_a_npu"] = self.local_npu_snapshot
             snapshot.update(local_dependency_pins=self.state.get("local_dependency_pins",{}),
                             cpu_performance_handoffs=self.state.get("cpu_performance_handoffs",{}),
                             cloud_cpu_thread_restarts=self.state.get("cloud_cpu_thread_restarts",{}),

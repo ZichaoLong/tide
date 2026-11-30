@@ -766,3 +766,17 @@ def test_output_hash_uses_a_pinned_cloud_body_with_a_local_fallback(monkeypatch)
         raise ConnectionError()
     monkeypatch.setattr(tide_cloud_submit, "verify_object", unavailable)
     assert readback(Store(), "key", digest, 70, node)["verified_on"] == "client"
+
+
+def test_local_stage_a_keeps_long_seeds_apart_and_excludes_stage_b():
+    from tide_local_cpu import stage_a_placements
+    card = dict(core=0, aicpu_percent_chip=0, health="OK", processes=[], total=64*2**30, used=5*2**30)
+    base = dict(backend="npu", phase="a3", hbm_mib=61952, ram_mib=4096)
+    rows = [dict(base, id="long"), dict(base, id="short", hbm_mib=1024), dict(base,id="formal",phase="b"),
+            dict(base, id="ctrl-preflight-stage-b-shape", phase="preflight")]
+    policy = dict(pinned={"long":{"chip":5,"hbm_mib":4096}}, other_chips=[2,7], minimum_hbm_mib=4096,
+                  minimum_ram_mib=6144, max_aicore_percent=15, max_aicpu_percent=20)
+    cards = {"5":card, "7":card, "2":{**card, "aicpu_percent_chip":90}}
+    selected = list(stage_a_placements(rows, policy, [], cards))
+    assert [(r["id"],r["local_chip"],r["hbm_mib"]) for r in selected] == [("long",5,4096),("short",7,4096)]
+    assert list(stage_a_placements(rows, policy, [{"row":r} for r in selected], cards)) == []

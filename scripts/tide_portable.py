@@ -235,13 +235,18 @@ def run_worker(args):
         migration = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(migration)
         plan, history = migration.read_plan(args.runtime_plan, args.runtime_plan_sha, task, args.fingerprint)
-        if plan.get("site") == migration.LOCAL_CPU:
-            name = migration.LOCAL_CPU
-            require(args.device == os.environ.get("RUNQ_DEVICE") == "cpu" and os.environ["RUNQ_JOB_ID"].isdigit(),
-                    "local plan requires an account runq CPU allocation")
-            allocation = {"name": name, "backend": "cpu", "host": os.uname().nodename,
+        if plan.get("site") in migration.LOCAL_BACKENDS:
+            name = plan["site"]
+            backend = migration.LOCAL_BACKENDS[name]
+            require(args.device == os.environ.get("RUNQ_DEVICE") == ("cpu" if backend == "cpu" else "npu:0")
+                    and os.environ["RUNQ_JOB_ID"].isdigit(), "local plan requires the matching account runq allocation")
+            allocation = {"name": name, "backend": backend, "host": os.uname().nodename,
                           "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
                           "runq_id": int(os.environ["RUNQ_JOB_ID"])}
+            if backend == "npu":
+                visible = os.environ["ASCEND_RT_VISIBLE_DEVICES"]
+                require(visible.isdecimal() and visible == os.environ["RUNQ_PHYSICAL_DEVICE"], "local runq NPU mapping differs")
+                allocation["physical_chip"] = int(visible)
         else:
             name = os.environ.get("MAFLOW_RUN")
             manifest = read(Path(os.environ["MAFLOW_OBS"]) / "inputs/runtime-allocation.json")

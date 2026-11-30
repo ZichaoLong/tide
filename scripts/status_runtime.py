@@ -57,7 +57,7 @@ def observe_cloud(root):
                       budget_blockers=snapshot["budget_blockers"], errors=snapshot["errors"])
         for field in ("selected_controls", "initial_known_tasks", "original_signals", "native_ready_tasks", "pending_candidates",
                       "preparation_budget", "allocation_handoffs", "allocation_retention", "drained", "finished", "local_cpu", "local_first_updates",
-                      "b_formal", "evaluation_budget", "local_dependency_pins", "cpu_performance_handoffs",
+                      "b_formal", "evaluation_budget", "local_dependency_pins", "cpu_performance_handoffs", "local_stage_a_npu",
                       "cloud_cpu_thread_policy", "cloud_cpu_thread_restarts"):
             if field in snapshot:
                 result[field] = snapshot[field]
@@ -75,6 +75,8 @@ def observe_cloud(root):
         if snapshot.get("local_cpu"):
             local = snapshot["local_cpu"]
             result["summary"] += f' · 本机 CPU {local["counts"]} · 本机首步 {snapshot.get("local_first_updates",0)}'
+        if "local_stage_a_npu" in snapshot:
+            result["summary"] += f' · 本机 Stage A NPU {snapshot["local_stage_a_npu"].get("counts", {})}'
         if snapshot.get("b_formal"):
             b = snapshot["b_formal"]
             title="旧 B 基线" if (root/".local/r3-calibration-20261130/status.json").is_file() else "B-formal"
@@ -147,7 +149,9 @@ def observe_cloud(root):
                     fork["local_full"]=local
                     result["sources"].append(str(local_file))
                     seeds=local.get("seeds",{}).values()
-                    if local.get("site_policy") == "local_cpu_only":
+                    if local.get("site_policy") == "local_cpu_only" and "local_stage_a_npu" in result:
+                        result["summary"] += ' · k8 原生双种子继续使用本机 CPU'
+                    elif local.get("site_policy") == "local_cpu_only":
                         result["summary"]+=' · 本机计算使用 CPU，NPU 接续在贵阳'
                     else:
                         result["summary"]+=f' · 本机 NPU 双种子已开训 {sum(bool(s.get("tokens")) for s in seeds)}/2，完整验收 {sum(bool(s.get("finished")) for s in seeds)}/2'

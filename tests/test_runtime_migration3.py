@@ -183,3 +183,25 @@ def test_local_cpu_can_consume_a_qualified_cloud_interruption(tmp_path):
     back = build_runtime_plan(tmp_path/"task",prior_results=[tmp_path/"before",tmp_path/"middle"],local_cpu=True)
     assert history_for(back,task,plan["fingerprint"])[-1]["execution_runtime"]["observed"] == TARGET
     assert back["evaluation"]["initial"] == before["validation_initial"]
+
+
+def test_local_npu_resumes_cloud_npu_and_binds_its_chip(tmp_path):
+    from pilotlab.runtime_migration3 import LOCAL_NPU
+    task, _, _, before, result = inputs(tmp_path)
+    task["device"] = "npu:0"
+    fp = write(tmp_path/"task", task)
+    before.update(device="npu:0", task_sha256=fp, execution_runtime={
+        **result["execution_runtime"], "prior_result_hashes":[]}, evaluation={
+        "tokens":8, "prior_attempt_tokens":0, "cumulative_task_observed_tokens":8})
+    old = write(tmp_path/"before", before)
+    plan = build_runtime_plan(tmp_path/"task", prior_results=[tmp_path/"before"], local_site=LOCAL_NPU)
+    checksum = write(tmp_path/"plan", plan)
+    owner = dict(name=LOCAL_NPU, backend="npu", host="host", boot_id="boot", physical_chip=5, runq_id=12)
+    result.update(device="npu:0", physical_visibility="5", task_sha256=fp,
+                  execution_runtime={**result["execution_runtime"], "runtime_plan_sha256":checksum,
+                                     "observed":SOURCE, "run":LOCAL_NPU, "allocation":owner,
+                                     "prior_result_hashes":[old]},
+                  validation_initial=inherited_evaluation(plan, task))
+    verify_result(task, result, plan, [before], checksum)
+    with pytest.raises(ValueError, match="placement"):
+        verify_result(task, {**result, "physical_visibility":"7"}, plan, [before], checksum)

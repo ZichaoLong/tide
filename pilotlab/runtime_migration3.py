@@ -19,6 +19,8 @@ IMAGE = "swr.cn-southwest-2.myhuaweicloud.com/lingxi_blue/zlong-ascend-dev:torch
 IMAGE_DIGEST = "sha256:99442d9e494fd9b7c7dd0c666c2598bcd076cf3084429a5f0967d4b6b1472c7f"
 REGION = "cn-southwest-2"
 LOCAL_CPU = "tide-r3-local-cpu"
+LOCAL_NPU = "tide-r3-local-npu"
+LOCAL_BACKENDS = {LOCAL_CPU: "cpu", LOCAL_NPU: "npu"}
 
 
 def require(value, message):
@@ -42,7 +44,7 @@ def valid_allocation(manifest, name):
     return allocation
 
 
-def build_runtime_plan(task_path, *, prior_results=(), reserved_evaluation_tokens=0, local_cpu=False):
+def build_runtime_plan(task_path, *, prior_results=(), reserved_evaluation_tokens=0, local_cpu=False, local_site=None):
     """Freeze one task and its ordered signal interruptions, oldest first.
 
     prior_results accepts result.json paths or {path,sha256} receipts. Its bytes
@@ -63,7 +65,10 @@ def build_runtime_plan(task_path, *, prior_results=(), reserved_evaluation_token
             "target_runtime": dict(TARGET), "image": IMAGE, "image_digest": IMAGE_DIGEST,
             "prior_results": parents, "reserved_evaluation_tokens": reserved_evaluation_tokens}
     if local_cpu:
-        plan.update(site=LOCAL_CPU, target_runtime=dict(SOURCE), image=None, image_digest=None)
+        require(local_site in (None, LOCAL_CPU), "conflicting local runtime locations")
+        local_site = LOCAL_CPU
+    if local_site is not None:
+        plan.update(site=local_site, target_runtime=dict(SOURCE), image=None, image_digest=None)
     history = history_for(plan, task, plan["fingerprint"])
     plan["evaluation"] = evaluation_plan(task, history, reserved_evaluation_tokens)
     return plan
@@ -99,8 +104,9 @@ def original_stage_start(task, result):
 
 
 def history_for(plan, task, fingerprint):
-    local = plan.get("site") == LOCAL_CPU
-    require(plan.get("site") in (None, LOCAL_CPU) and (not local or plan["backend"] == "cpu"),
+    site = plan.get("site")
+    local = site in LOCAL_BACKENDS
+    require(site is None or (local and plan["backend"] == LOCAL_BACKENDS[site]),
             "unapproved execution site or local backend")
     require(plan["schema"] == "tide-runtime-migration/v1" and (plan["task"], plan["fingerprint"]) == (task["id"], fingerprint)
             and plan["backend"] == task["device"].split(":")[0] and plan["backend"] in ("cpu", "npu")
@@ -198,17 +204,20 @@ def inherited_evaluation(plan, task):
 
 def verify_execution(result, plan, prior_hashes, *, predecessor=False):
     runtime = result["execution_runtime"]
-    local = runtime["run"] == LOCAL_CPU
+    local = runtime["run"] in LOCAL_BACKENDS
     if not predecessor:
-        require(local == (plan.get("site") == LOCAL_CPU), "attempt ran at a different site")
+        require((runtime["run"] if local else None) == plan.get("site"), "attempt ran at a different site")
     require(runtime["schema"] == "tide-runtime-attempt/v1" and runtime["prior_result_hashes"] == prior_hashes
             and runtime["observed"] == (SOURCE if local else TARGET) and runtime["declared"] == plan["source_runtime"]
             and result["device"].split(":")[0] == plan["backend"], "runtime execution receipt differs from plan")
     if local:
         allocation = runtime["allocation"]
-        require(plan["backend"] == "cpu" and allocation.get("name") == LOCAL_CPU and allocation.get("backend") == "cpu"
+        require(allocation.get("name") == runtime["run"] and allocation.get("backend") == plan["backend"] == LOCAL_BACKENDS[runtime["run"]]
                 and allocation.get("host") and allocation.get("boot_id") and str(allocation.get("runq_id", "")).isdigit(),
-                "local CPU attempt lacks its runq allocation")
+                "local attempt lacks its runq allocation")
+        if plan["backend"] == "npu":
+            require(type(allocation.get("physical_chip")) is int and allocation["physical_chip"] >= 0
+                    and result.get("physical_visibility") == str(allocation["physical_chip"]), "local NPU placement differs")
     else:
         valid_allocation(runtime["allocation"], runtime["run"])
 

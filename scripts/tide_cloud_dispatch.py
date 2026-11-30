@@ -16,7 +16,7 @@ from tide_cloud_allocation import PREFIX, PROJECT, REPO, object_key, wire
 from tide_cloud_inputs import data_files, digest, make_base, reference_file
 from tide_portable import read, require, sha, write
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pilotlab.runtime_migration3 import LOCAL_CPU, build_runtime_plan
+from pilotlab.runtime_migration3 import LOCAL_BACKENDS, LOCAL_CPU, LOCAL_NPU, build_runtime_plan
 from pilotlab.scheduler3 import evaluation_bound
 
 CANARIES = (2237, 2907)
@@ -208,7 +208,8 @@ def descriptor(area, row, job, attempt, spec):
     require(fingerprint == row["fingerprint"] and t["id"] == row["id"] and
             t["device"].split(":")[0] == row["backend"], "task, resource binding or digest changed")
     reserved = row.get("reserved_evaluation_tokens", 0)
-    plan = build_runtime_plan(path, prior_results=row.get("prior_results", ()), reserved_evaluation_tokens=reserved, local_cpu=job == LOCAL_CPU)
+    plan = build_runtime_plan(path, prior_results=row.get("prior_results", ()), reserved_evaluation_tokens=reserved,
+                              local_site=job if job in LOCAL_BACKENDS else None)
     plan_bytes = wire(plan)
     plan_sha = hashlib.sha256(plan_bytes).hexdigest()
     references = {}
