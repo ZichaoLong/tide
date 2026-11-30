@@ -54,7 +54,19 @@ def run(args, area, plan, case, out):
     if world > 1:
         # A rank-local backward retry cannot replay an HCCL collective on its peers.
         model_task['backward_range_retry'] = False
-    w.validate_source_identity(task, args.frozen.directory/'data')
+    if 'cloud_runtime' in plan:
+        from tide_portable import observed_runtime
+        import runtime_migration3 as migration
+        image = read(Path(os.environ['MAFLOW_OBS'])/'inputs/runtime-allocation.json')
+        migration.valid_allocation(image.get('manifest', image), os.environ['MAFLOW_RUN'])
+        runtime = observed_runtime()
+        require(runtime == migration.TARGET == plan['cloud_runtime'], 'different cloud training runtime')
+        identity = task['source_identity']
+        declared = {**identity, 'python_version':runtime['python'],
+                    'runtime_packages':{k:runtime[k] for k in identity['runtime_packages']}}
+        w.validate_source_identity({**task, 'source_identity':declared}, args.frozen.directory/'data')
+    else:
+        w.validate_source_identity(task, args.frozen.directory/'data')
     store = data3.DocumentStore3(args.frozen.directory/'data')
     model = build_model(task['model'], store.vocab_size, task.get('init_recipe','default')).to(dev)
     opt = w.optimizer_for(model, task)
@@ -67,7 +79,7 @@ def run(args, area, plan, case, out):
     if world > 1:
         rendezvous = (out/('rendezvous-'+str(args.generation))).resolve().as_uri()
         dist.init_process_group('hccl', init_method=rendezvous, rank=rank, world_size=world,
-                                timeout=timedelta(minutes=22))
+                                timeout=timedelta(seconds=plan.get('collective_timeout_seconds',1320)))
     def barrier():
         if world > 1:
             dist.barrier()
@@ -127,8 +139,12 @@ def run(args, area, plan, case, out):
     basis = {'plan':args.digest,'case':args.case,'rank':rank,'world':world,'batch':large,'seed':task['seed'],
              'prefix_tokens':prefix,'prefix_steps':prefix_steps,'parent':parent['sha256'] if parent else None,
              'job':os.environ['RUNQ_JOB_ID'],'physical_device':os.environ['ASCEND_RT_VISIBLE_DEVICES']}
+    if 'cloud_runtime' in plan:
+        basis.update(allocation=os.environ['MAFLOW_RUN'],chip=int(os.environ['RUNQ_PHYSICAL_CHIP']))
     last_saved = tokens
     milestones = set(case['milestones'])
+    limit = args.until or case['target']
+    require(limit in milestones and tokens <= limit, 'unregistered training endpoint')
     def save():
         nonlocal last_saved
         payload = w.checkpoint_payload(model,opt,state,stream,model_task,dev,tokens,steps,init)
@@ -161,7 +177,7 @@ def run(args, area, plan, case, out):
                                            'elapsed_seconds':prior_wall+time.monotonic()-started})
     progress()
     try:
-        while tokens < case['target']:
+        while tokens < limit:
             if time.time() >= plan['deadline']:
                 raise TimeoutError('segmented study deadline')
             x,y,reset = stream.next()
@@ -178,7 +194,7 @@ def run(args, area, plan, case, out):
                 progress()
             if tokens in milestones:
                 require(stream.cursor==length*chunks,'evaluation point splits a document block')
-                count = case['eval_tokens'] if tokens==case['target'] and case['kind']!='short' else 4096
+                count = case.get('milestone_eval_tokens') or (case['eval_tokens'] if tokens==case['target'] and case['kind']!='short' else 4096)
                 if rank == 0:
                     evaluation = w.evaluate(model,store,task,dev,plan['deadline'],tokens=count)
                     require(evaluation['status']=='completed' and evaluation['tokens']==count
@@ -187,11 +203,12 @@ def run(args, area, plan, case, out):
                           'stream_rng':digest_tree(stream.state_dict()['rng']),'selection':evaluation,
                           'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time()})
                 barrier()
-            if stream.cursor==chunks*length and (tokens-last_saved>=131072 or tokens==case['target']):
+            if stream.cursor==chunks*length and (tokens-last_saved>=131072 or tokens==limit):
                 save()
         barrier()
         progress()
-        write(out/f'done-{rank}.json',{**basis,'tokens':tokens,'steps':steps,'memory':w.device_memory(dev),
+        name = f'done-{rank}.json' if limit == case['target'] else f'done-{limit}-{rank}.json'
+        write(out/name,{**basis,'tokens':tokens,'steps':steps,'memory':w.device_memory(dev),
                                       'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time()})
     finally:
         if dist.is_initialized():
@@ -205,14 +222,17 @@ def main():
     p.add_argument('case')
     p.add_argument('rank',type=int)
     p.add_argument('generation',type=int)
+    p.add_argument('--until', type=int)
     args=p.parse_args()
     area=args.area.resolve()
     require(sha(area/'plan.json')==args.digest,'segmented plan digest differs')
     plan=read(area/'plan.json')
     out=area/'out'/args.case
     out.mkdir(parents=True,exist_ok=True)
-    if (out/f'done-{args.rank}.json').exists():
-        require(read(out/f'done-{args.rank}.json')['plan']==args.digest,'different completed plan')
+    limit = args.until or plan['cases'][args.case]['target']
+    done = out/(f'done-{args.rank}.json' if limit==plan['cases'][args.case]['target'] else f'done-{limit}-{args.rank}.json')
+    if done.exists():
+        require(read(done)['plan']==args.digest and read(done)['tokens']==limit,'different completed plan')
         return
     try:
         require(sha(area/'frozen/freeze.json')==plan['freeze_sha256'],'frozen source catalog changed')
