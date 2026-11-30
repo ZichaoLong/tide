@@ -187,7 +187,9 @@ def board_room(node, taken, hbm, world, ram, *, standby=False, measured_reservat
                    and min(v['total']-v['used'],v.get('admissible_bytes',v['total']))//2**20>=hbm]
             if chips:
                 v=min(chips,key=lambda v:(bool(v['processes']),v.get('core') or 0,v['used']))
-                options.append((bool(v['processes']),v.get('core') or 0,v['used'],int(board)))
+                room=max(min(ch['total']-ch['used'],ch.get('admissible_bytes',ch['total'])) for ch in chips)
+                # Small single-rank work occupies the tightest fitting board. Large teams need simultaneous openings.
+                options.append((room if world==1 and hbm<48*1024 else -room,bool(v['processes']),v.get('core') or 0,v['used'],int(board)))
     return [o[-1] for o in sorted(options)[:world]] if len(options)>=world else []
 
 
@@ -387,6 +389,8 @@ class Coordinator:
         match_data=catalog or read(self.control/'campaign/campaign/early-control-full.json')
         priority_models=set(reps.values())|{m['control_id'] for m in match_data['matches'] if m['subject_id'] in (M388,M475)}
         failures=Counter((x['binding'],x['case'],x['until']) for x in claims.values() if x.get('terminal') not in (None,'completed','allocation_ended','moved_before_start','admission_incomplete'))
+        recover_groups={(x['binding'],x['case'],x['until']) for x in claims.values() if len(x['boards'])>1 and
+                        (x.get('terminal')=='admission_incomplete' or (x.get('terminal')=='attempt_failed' and not x.get('coordination')))}
         exhausted={key for key,n in failures.items() if n>=2}
         from tide_calibration_finish import persistent_reversals
         ranking=persistent_reversals(ledger.get('control_order',{}).get('rows',[]))
@@ -402,6 +406,7 @@ class Coordinator:
                 owner=row['binding'] if case.startswith('s2-') else row.get('development_binding',row['binding'])
                 if case.startswith('s2-') and (owner,case,limit) in exhausted:
                     reviews[mid]='formal trajectory requires recovery: '+case
+                if (owner,case,limit) in recover_groups:order-=400
                 if mid in priority_models:order-=75 if any(x['model']==mid for x in active) else 130
                 alljobs.append((order,-(row['legacy_hours'] or 0),mid,case,limit))
         used=sum(len(x['boards']) for x in active); width=cfg['soft_width']

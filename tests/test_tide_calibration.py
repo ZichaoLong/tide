@@ -141,6 +141,16 @@ def test_retry_cannot_inherit_a_prior_ranks_progress_before_its_first_update():
     assert not own_progress({**claim,'queue':[{}]},progress)
 
 
+def test_small_fill_preserves_the_large_boards_needed_together():
+    def card(n):
+        chip=dict(health='OK',processes=[],used=0,total=n*1024**3,admissible_bytes=n*1024**3)
+        return dict(process_table_observed=True,chips={'0':chip})
+    node={'queue':dict(at=time.time(),host_admission=dict(free_threads=64,free_ram_mib=256000),
+                       workers=[dict(state='serving',cards={'0':card(60),'1':card(58),'2':card(24)})])}
+    assert board_room(node,set(),10240,1,16000)==[2]
+    assert board_room(node,set(),53000,2,32000,measured_reservations=True)==[0,1]
+
+
 def test_formal_document_replay_detects_another_training_stream():
     from pilotlab.worker import digest_tree
     class Store:
