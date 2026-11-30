@@ -16,7 +16,7 @@ import time
 import zlib
 
 from tide_calibration_plan import FILES, MI, SCREEN, FOLLOW, FORMAL, M388, M475, bind_model, catalog, digest, freeze_rule, pairs, raw
-from tide_cloud_allocation import MAFLOW, PREFIX, PROJECT, Store, object_key
+from tide_cloud_allocation import MAFLOW, PREFIX, PROJECT, Store, consolidation_policy, object_key
 from tide_cloud_blobs import signed_get
 from tide_cloud_submit import pinned_ssh
 from tide_portable import read, require, sha, write
@@ -267,6 +267,7 @@ class Coordinator:
     def __init__(self,area,control):
         self.area,self.control=area,control
         self.cfg=read(area/'config.json');self.path=area/'dispatch.json';self.state=read(self.path) if self.path.exists() else {'claims':{},'decisions':{},'endpoints':{},'errors':{}}
+        self.consolidation=consolidation_policy(control,self.cfg['production'])
         self.specs={};self.workers={};self.next_inventory=time.monotonic()+300;self.next_archive=0.;self.next_inputs=0.;self.next_observation=0.;self.futures={};self.proved=set();self.nodes={}
         self.pool=ThreadPoolExecutor(8);self.region=Store.named('guiyang');self.east=Store.named('east')
         self.coordination,self.coordination_files=coordination_release(area)
@@ -389,6 +390,9 @@ class Coordinator:
             self.futures['inventory']=self.pool.submit(prepare,self.area,self.control);self.next_inventory=now+300
         rows=read(self.area/'models.json');st=read(self.control/'status.json');cfg=self.cfg;ledger=self.state
         self.nodes={n:{**v,'runq_sha256':cfg['runq']} for n,v in st['nodes'].items() if v['ready'] and cfg['jobs'].get(n)==v['id'] and not v['terminal']}
+        admitting={n:v for n,v in self.nodes.items() if not self.consolidation or self.consolidation['keep'].get(n)==v['id']}
+        pauses=self.control/'consolidation/calibration-pauses.json'
+        paused=read(pauses) if self.consolidation and pauses.exists() else {}
         claims=ledger['claims'];ends=ledger['endpoints'];decisions=ledger['decisions']
         if now>=self.next_inputs and 'inputs' not in self.futures:
             self.futures['inputs']=self.pool.submit(self.inputs,rows);self.next_inputs=now+65
@@ -411,6 +415,11 @@ class Coordinator:
                                           (active_rows[0].get('id') is not None and not own_progress(x,x['progress']))):
                     x.pop('progress',None)
                 states=[r.get('state') for r in active_rows]
+                evidence=paused.get(x['key'])
+                if (evidence and evidence['allocation']==x['allocation'] and evidence['binding']==x['binding']
+                        and all(s in END for s in states) and not all(s=='completed' for s in states)):
+                    x.update(terminal='allocation_checkpoint',checkpoint_tokens=evidence['tokens'])
+                    continue
                 if not all(q=='running' for q in states):waiting_nodes.add(n)
                 if all(r.get('state')=='cancelled' and r.get('reason')=='segmented relocation before start' and not r.get('started') for r in active_rows):
                     x['terminal']='moved_before_start';continue
@@ -428,7 +437,7 @@ class Coordinator:
                     if 'cancel:'+x['key'] not in self.futures:
                         self.futures['cancel:'+x['key']]=self.pool.submit(remote,node,{'action':'cancel','keys':[k for k,s in zip(keys,states) if s and s not in END]},self.files(x['binding']))
                 if x.get('closing') or x.get('ack') or x['key'] in self.futures:continue
-                if time.time()>=x.get('retry_after',0):self.send(node,x)
+                if n in admitting and not evidence and time.time()>=x.get('retry_after',0):self.send(node,x)
             if own and 'inspect:'+n not in self.futures and now>=self.next_observation:
                 self.futures['inspect:'+n]=self.pool.submit(remote,node,{'action':'inspect','claims':{x['key']:{k:x[k] for k in ('binding','case','until','generation')} for x in own}},self.files(own[0]['binding']))
         if now>=self.next_observation:self.next_observation=now+24
@@ -440,7 +449,7 @@ class Coordinator:
             if group:reps.setdefault(group,m)
         match_data=catalog or read(self.control/'campaign/campaign/early-control-full.json')
         priority_models=set(reps.values())|{m['control_id'] for m in match_data['matches'] if m['subject_id'] in (M388,M475)}
-        failures=Counter((x['binding'],x['case'],x['until']) for x in claims.values() if x.get('terminal') not in (None,'completed','allocation_ended','moved_before_start','admission_incomplete'))
+        failures=Counter((x['binding'],x['case'],x['until']) for x in claims.values() if x.get('terminal') not in (None,'completed','allocation_ended','allocation_checkpoint','moved_before_start','admission_incomplete'))
         recover_groups={(x['binding'],x['case'],x['until']) for x in claims.values() if len(x['boards'])>1 and
                         (x.get('terminal')=='admission_incomplete' or (x.get('terminal')=='attempt_failed' and not x.get('coordination')))}
         exhausted={key for key,n in failures.items() if n>=2}
@@ -463,12 +472,19 @@ class Coordinator:
                 alljobs.append((order,-(row['legacy_hours'] or 0),mid,case,limit))
         used=sum(len(x['boards']) for x in active); width=cfg['soft_width']
         # Width expands when the critical-path A queue has no ready NPU work.
-        capacity=sum(1 for node in self.nodes.values() for w in node['queue']['workers'] for c in w['cards'].values() for chip in c['chips'].values() if chip['health']=='OK')
+        capacity=sum(1 for node in admitting.values() for w in node['queue']['workers'] for c in w['cards'].values() for chip in c['chips'].values() if chip['health']=='OK')
         during_a=st['phase'].startswith('stage-a')
         if not during_a:width=capacity
         elif not st['pending_candidates']:width=max(width,capacity-cfg['stage_a_soft_width'])
         ceiling=min(capacity,max(width,capacity-cfg['stage_a_soft_width'])) if during_a else capacity
         source_claims=read(self.control/'state.json')['attempts']
+        spare={}
+        if self.consolidation and during_a:
+            from tide_cloud_controller import stage_a_chip_room
+            for n,node in admitting.items():
+                spare[n]=stage_a_chip_room(node,source_claims,self.consolidation['stage_a_spare_chips'])
+                busy[n].update(j['chip']['board'] for j in node['queue']['tasks']
+                               if j['key'].startswith('k8a3-') and j.get('chip') and j['state']=='running')
         a_chips=sum(len({q['chip']['physical'] for q in n['queue']['tasks'] if q.get('chip') and q['state']=='running' and
                     source_claims.get(q['key'],{}).get('row',{}).get('phase') in ('preflight','init','a1','a2','a3')}) for n in self.nodes.values())
         placed=0
@@ -496,7 +512,8 @@ class Coordinator:
             if world not in canaries and any(len(x['boards'])==world for x in active):continue
             if c.get('parent') and not (self.area/'inputs'/(c['parent']['sha256']+'.json')).exists():continue
             placements=[]
-            for n,node in self.nodes.items():
+            for n,node in admitting.items():
+                if n in spare and spare[n]<world:continue
                 boards=board_room(node,busy[n],c['hbm_mib'],world,c['ram_mib'],measured_reservations=world>1)
                 standby=not boards
                 if standby and n not in waiting_nodes and (replacing or mid in priority_models or c['kind']=='formal'):
@@ -510,6 +527,7 @@ class Coordinator:
                                                            loads-idle,not n.endswith(('car-2r','car-4')),n,boards,port))
             if not placements:continue
             standby,_,_,_,_,n,boards,port=min(placements);gen=1+max([x['generation'] for x in claims.values() if x['binding']==h and x['case']==case] or [0]);key=key_for(h,case,limit,gen)
+            if n in spare:spare[n]-=world
             claim=dict(key=key,binding=h,case=case,until=limit,model=mid,generation=gen,job=n,allocation=self.nodes[n]['id'],boards=boards,
                        port_slot=port,priority=900000 if c['kind']=='formal' else 800000,seconds=max(600,int((limit-c['start'])/35)+600),at=time.time())
             if world>1:
@@ -532,7 +550,7 @@ class Coordinator:
         c=self.spec(x['binding'])['cases'][x['case']]
         destinations=[]
         for n,other in self.nodes.items():
-            if n==x['job']:continue
+            if n==x['job'] or (self.consolidation and self.consolidation['keep'].get(n)!=other['id']):continue
             taken=pending_boards(other,(o for o in self.state['claims'].values() if not o.get('terminal') and o['job']==n))
             if board_room(other,taken,c['hbm_mib'],c['ranks'],c['ram_mib'],measured_reservations=c['ranks']>1):
                 destinations.append((other['queue']['host_admission']['free_threads'],n))

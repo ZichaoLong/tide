@@ -147,13 +147,17 @@ def prepare(area):
 
 def request_exit(folder, n, jobs, scope, *, closing, relocate=False):
     from tide_cloud_allocation import MAFLOW
+    from tide_cloud_submit import pinned_ssh
     from tide_portable import read, write
-    import inspect
+    import inspect, shlex
     name = n["name"]
     code = ("import json,os,signal,subprocess,sys\nfrom pathlib import Path\n"+inspect.getsource(remote)+
             "\nprint(json.dumps(remote(sys.argv[1],json.loads(sys.argv[2]),json.loads(sys.argv[3]),os.environ['MAFLOW_RUNQ'],sys.argv[4]=='closing',sys.argv[4]=='relocate')))")
-    proc=subprocess.run([sys.executable,str(MAFLOW),"job","exec","guiyang/"+n["id"],"--","python3","-c",
-                         code,name,json.dumps(scope),json.dumps(jobs),"relocate" if relocate else "closing" if closing else "cpu"],capture_output=True,timeout=150)
+    command=["python3","-I","-B","-c",code,name,json.dumps(scope),json.dumps(jobs),
+             "relocate" if relocate else "closing" if closing else "cpu"]
+    pinned=pinned_ssh(n)
+    args=[*pinned,shlex.join(command)] if pinned else [sys.executable,str(MAFLOW),"job","exec","guiyang/"+n["id"],"--",*command]
+    proc=subprocess.run(args,capture_output=True,timeout=150)
     if proc.returncode:
         raise RuntimeError("worker handoff on "+name+": "+proc.stderr.decode(errors="replace")[-500:])
     values=json.loads(proc.stdout)

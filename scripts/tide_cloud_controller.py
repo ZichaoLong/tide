@@ -23,7 +23,7 @@ import tide_local_cpu as local_cpu
 from tide_cpu_rollout import CloudCpuRollout, restart_route
 
 from tide_cloud_allocation import (BOARDS, FLAVORS, MAFLOW, PREFIX, PROJECT, REPO, RETENTION_KEY, Store,
-                                   allocation_boards, registered_jobs, target_context, validate_retention, wire)
+                                   allocation_boards, consolidation_policy, registered_jobs, target_context, validate_retention, wire)
 from tide_cloud_evidence import handoff_measurements, preparation_budget, snapshot_campaign
 from tide_cloud_dispatch import (CANARIES, descriptor, evaluation_budget_summary, known_objects, object_key,
                                  objects_needed, priority, publish_claim_files, reopen_b_evaluation_blocks,
@@ -95,6 +95,13 @@ def empty_chip_budgets(node, claims):
                   for number, chip in card["chips"].items() if int(number) not in occupied and
                   chip["health"] == "OK" and chip.get("processes") == [])
     return free[:max(0, len(free) - len(waiting))]
+
+
+def stage_a_chip_room(node, claims, target):
+    running = {j["chip"]["physical"] for j in node["queue"]["tasks"] if j.get("chip") and j["state"] == "running"
+               and (j["key"].startswith("k8a3-") or claims.get(j["key"], {}).get("row", {}).get("phase")
+                    in {"preflight", "init", "a1", "a2", "a3"})}
+    return max(0, len(empty_chip_budgets(node, claims)) - max(0, target - len(running)))
 
 
 def place_checkpoint_retries(rows, attempts, nodes, plan):
@@ -509,6 +516,7 @@ def restore_input(area, source, h, size, east, region):
 
 
 class Controller:
+    consolidation = None
     def __init__(self, area, cache):
         self.area, self.cache = area, cache
         self.spec = read(area / "payload/production.json")
@@ -524,6 +532,12 @@ class Controller:
         binding = sha(area / "payload/production.json")
         require(self.state["project"] == PROJECT and self.state.setdefault("production_sha256", binding) == binding,
                 "restored authority state belongs to a different campaign")
+        policy_path = area / "consolidation/plan.json"
+        if not policy_path.is_file() and self.state.get("consolidation"):
+            write(policy_path, self.state["consolidation"])
+        self.consolidation = consolidation_policy(area, binding)
+        if self.consolidation:
+            self.state["consolidation"] = self.consolidation
         if split_evaluation_budget(self.state, self.east):
             write(state, self.state)
         self.initial = read(area / "initial-tasks.json")
@@ -836,6 +850,10 @@ class Controller:
             if segmented and r["phase"] in ("init","preflight","a1","a2","a3"):
                 # Unblock the final A match before development gangs use the same available chips.
                 r={**r,"priority":stage_a_priority(r, remaining.get(control_rung(r)))}
+                if (self.consolidation and r["phase"] == "a3" and
+                        control_rung(r) and control_rung(r)[0] in self.consolidation["exclusive_a3_models"]):
+                    r.update(priority=max(r["priority"], 1100000),
+                             hbm_mib=max(r["hbm_mib"], self.consolidation["exclusive_hbm_mib"]), reserve_chip=True)
                 ready[i]=r
             if r["fingerprint"] in local_bound:
                 # Wait for East verification of the stopped prefix before admitting its local successor.
@@ -1092,10 +1110,16 @@ class Controller:
                     and not (self.local_policy and c["backend"]=="cpu" and a in self.local_policy["attempts"])):
                 self.send(c["row"], ready[c["job"]], available, a)
         ready = {k:v for k,v in ready.items() if k not in self.state.get("expiring_allocations", {})}
+        reserve = 0
+        if self.consolidation:
+            ready = {k:v for k,v in ready.items() if self.consolidation["keep"].get(k) == v["id"]}
+            if self.dag["phase"].startswith("stage-a"):
+                reserve = self.consolidation["stage_a_spare_chips"]
         counts, waiting, loads, npu_threads = native_queue_loads(ready, self.state["attempts"], self.cost)
         idle = {name: empty_chip_budgets(node, self.state["attempts"]) for name,node in ready.items()
-                if any(r.get("early_control_allocations") for r in rows)}
-        for row in sorted(rows, key=lambda r: bool(r.get("early_control_allocations"))):
+                if reserve or any(r.get("early_control_allocations") for r in rows)}
+        keep_free = {k:len(idle[k])-stage_a_chip_room(n, self.state["attempts"], reserve) for k,n in ready.items()} if reserve else {}
+        for row in sorted(rows, key=lambda r: (bool(reserve and r["phase"].startswith("b")), bool(r.get("early_control_allocations")))):
             if time.monotonic() >= next_observation:
                 break
             backend = row["backend"]
@@ -1103,6 +1127,8 @@ class Controller:
             # Longer-running attempts stay on their owner while late nodes can claim unassigned work.
             usable = [k for k,n in ready.items() if waiting[k,backend]
                       < queued_window(n, backend, row["threads"], npu_threads[k])]
+            if reserve and backend == "npu" and row["phase"].startswith("b"):
+                usable = [k for k in usable if len(idle[k]) > keep_free[k] and idle[k][-1] >= row["hbm_mib"]]
             backfill = row.get("early_control_allocations")
             if backfill and row.get("full_control_wave"):
                 usable = [k for k in usable if backfill.get(k) == ready[k]["id"]]
@@ -1294,7 +1320,8 @@ class Controller:
             if end is None:
                 continue
             windows[name] = {"hard_stop_unix":end, "handoff_at":end-self.closing_times["lead_seconds"]}
-            if now >= windows[name]["handoff_at"]:
+            requested = self.consolidation and self.consolidation["retire"].get(name) == node["id"]
+            if requested or now >= windows[name]["handoff_at"]:
                 retiring.setdefault(name,{"job_id":node["id"], "started_handoff":now, **windows[name]})
             if name not in retiring or not node["ready"]:
                 continue
@@ -1309,7 +1336,8 @@ class Controller:
                 except Exception as exc:
                     self.log_error("expiry:"+name,exc)
             jobs = {k:[c["task"],c["fingerprint"],c["backend"]] for k,c in self.state["attempts"].items()
-                    if c["job"] == name and c["status"] in ACTIVE}
+                    if c["job"] == name and c["status"] in ACTIVE and
+                    (not requested or now >= self.consolidation["finish_before"].get(k, 0))}
             if jobs and now >= self.expiry_next.get(name,0):
                 self.expiry_futures[name] = self.handoff_pool.submit(request_exit, self.area/"allocation-handoffs",
                     node,jobs,dict.fromkeys(jobs,True),closing=True)
@@ -1487,6 +1515,9 @@ class Controller:
                 eligible_nodes = {k:n for k,n in nodes.items() if k not in self.state['drained']
                                   and k not in self.state.get('expiring_allocations',{})}
                 retired = {c['fingerprint'] for c in self.local_policy['attempts'].values()}
+                if self.consolidation:
+                    retired.update(c["fingerprint"] for c in self.state["attempts"].values()
+                                   if c["backend"] == "cpu" and c["job"] in self.consolidation["retire"])
                 retired.update(c["fingerprint"] for c in self.state.get("cpu_performance_handoffs",{}).values())
                 forecast=self.area/"completion-plan.json"
                 report=read(forecast) if forecast.exists() else {}
@@ -1533,6 +1564,12 @@ class Controller:
         for k,n in nodes.items():
             if n["terminal"] or k in self.state["drained"]:
                 continue
+            if (self.consolidation and self.consolidation["retire"].get(k) == n["id"]
+                    and reason not in {"campaign_deadline", "physical_board_budget"}):
+                # The native queue can empty before calibration checkpoints or products are verified.
+                approval = self.area / "consolidation" / (k + "-release.json")
+                if not approval.is_file() or read(approval).get("allocation") != n["id"]:
+                    continue
             tail = (self.dag["phase"] == "stage-b-confirmation" and n["ready"] and not rows
                     and not self.dag["blocked"] and not self.relay_work and not self.collections
                     and counts["dispatched"] > 0 and not any(

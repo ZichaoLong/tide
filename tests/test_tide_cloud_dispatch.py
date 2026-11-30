@@ -664,7 +664,7 @@ def test_live_heartbeat_reads_metadata_and_body_in_one_get():
 
 def test_early_control_fill_observes_processes_and_counts_pending_reservations_once():
     import time
-    from tide_cloud_controller import empty_chip_budgets
+    from tide_cloud_controller import empty_chip_budgets, stage_a_chip_room
 
     chips = {str(i):dict(total=64*2**30, used=2**30, health="OK", processes=[]) for i in range(6)}
     chips["0"]["processes"] = [{"pid":8}]
@@ -674,6 +674,9 @@ def test_early_control_fill_observes_processes_and_counts_pending_reservations_o
         {"key":"wait","backend":"npu","state":"starting"}]}}
     claims = {k:{"attempt":k,"job":"n","backend":"npu","status":"dispatched"} for k in ("wait","inflight")}
     assert empty_chip_budgets(node, claims) == [63*1024]*2
+    assert stage_a_chip_room(node, claims, 2) == 0
+    node["queue"]["tasks"][0]["key"] = "k8a3-active"
+    assert stage_a_chip_room(node, claims, 2) == 1
     chips["2"]["admissible_bytes"] = 2*2**30
     assert empty_chip_budgets(node, claims) == [2*1024, 63*1024]
     node["queue"]["workers"][0]["cards"]["0"]["process_table_observed"] = False

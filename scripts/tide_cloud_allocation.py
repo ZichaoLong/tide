@@ -27,6 +27,7 @@ from ma_job_cli import specs
 
 PREFIX = "tide-learning-lab/production/r3-20261128"
 RETENTION_KEY = PREFIX + "/control/allocation-retention.json"
+CONSOLIDATION_KEY = PREFIX + "/control/allocation-consolidation.json"
 PROJECT = "tide-learning-lab-c1dd49b83311"
 NAMES = ["tide-r3-20261128-1", "tide-r3-20261128-2"]
 BOARDS = 8
@@ -41,6 +42,20 @@ def local_npu_enabled():
     policy = read(path)
     require(policy["production_sha256"] == sha(control / "payload/production.json"), "different R3 placement policy")
     return "npu" in policy["local_backends"]
+
+
+def consolidation_policy(area, binding):
+    path = area / "consolidation/plan.json"
+    if not path.is_file():
+        return None
+    policy = read(path)
+    require(policy["schema"] == "tide-r3-allocation-consolidation/v1" and
+            policy["production_sha256"] == binding and len(policy["keep"]) == 1 and
+            not (policy["keep"].keys() & policy["retire"].keys()), "invalid consolidation plan")
+    for name, allocation in {**policy["keep"], **policy["retire"]}.items():
+        require(read(area / "allocations" / name / "submitted.json")["id"] == allocation,
+                "consolidation refers to a different allocation")
+    return policy
 
 
 def object_key(digest):
