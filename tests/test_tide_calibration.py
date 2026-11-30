@@ -122,6 +122,11 @@ def test_rank_placement_requires_distinct_boards_and_live_host_and_chip_capacity
     assert not board_room(node,{0},12000,2,16000)
     assert not board_room(node,set(),32000,2,16000)
     assert not board_room(node,set(),12000,2,17000)
+    assert not board_room(node,set(),12000,2,16000,measured_reservations=True)
+    chip['admissible_bytes']=10*1024**3
+    assert not board_room(node,set(),12000,2,16000,measured_reservations=True)
+    chip['admissible_bytes']=20*1024**3
+    assert board_room(node,set(),12000,2,16000,measured_reservations=True)==[0,1]
     node['queue']['at']-=250
     assert not board_room(node,set(),12000,1,100)
 

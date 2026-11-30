@@ -270,6 +270,14 @@ if len(data['workers']) == 1 and pathlib.Path(data['workers'][0]['queue']) == wo
         host = dict(at=balance['observed_at'], limits=limits, free_cpu_slots=slots,
             free_threads=threads, free_ram_mib=ram//2**20, running_free_threads=running_free_threads,
             running_free_ram_mib=running_free_ram, seen=[j['job_key'] for j in balance['jobs']])
+        sys.path.insert(0,str(work/'tools/runq'))
+        from runqlib.devices import accounting
+        active=[j for j in balance['jobs'] if j['state'] in ('reserved','starting','running','stopping') and j.get('chip')]
+        for board,card in data['workers'][0]['cards'].items():
+            for number,chip in card['chips'].items():
+                if not isinstance(chip.get('processes'),list):continue
+                owners=[{'data':j['request'],'unit':j['unit']} for j in active if j['chip']['physical']==int(number)]
+                chip['admissible_bytes']=min(balance['cards'][board]['available_bytes'],accounting(chip,owners)['available_bytes'])
     except (KeyError,ValueError,subprocess.SubprocessError):
         pass
 counts = {}

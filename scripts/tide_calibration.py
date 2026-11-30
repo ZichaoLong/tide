@@ -167,7 +167,7 @@ def prepare(area,control):
     return index
 
 
-def board_room(node, taken, hbm, world, ram, *, standby=False):
+def board_room(node, taken, hbm, world, ram, *, standby=False, measured_reservations=False):
     queue=node['queue'];host=queue.get('host_admission') or {}
     threads=host.get('free_threads',0);memory=host.get('free_ram_mib',0)
     if standby:
@@ -178,10 +178,13 @@ def board_room(node, taken, hbm, world, ram, *, standby=False):
     options=[]
     for w in queue['workers']:
         if w['state']!='serving' or w.get('sample_error'):continue
+        held={r['chip'] for r in w.get('chip_reservations',[])}
         for board,card in w['cards'].items():
             if int(board) in taken or not card.get('process_table_observed'):continue
             chips=[v for v in card['chips'].values() if v['health']=='OK' and isinstance(v.get('processes'),list)
-                   and (v['total']-v['used'])//2**20>=hbm]
+                   and (not measured_reservations or 'admissible_bytes' in v)
+                   and (not held or v.get('physical') not in held)
+                   and min(v['total']-v['used'],v.get('admissible_bytes',v['total']))//2**20>=hbm]
             if chips:
                 v=min(chips,key=lambda v:(bool(v['processes']),v.get('core') or 0,v['used']))
                 options.append((bool(v['processes']),v.get('core') or 0,v['used'],int(board)))
@@ -337,6 +340,10 @@ class Coordinator:
         if now>=self.next_inputs and 'inputs' not in self.futures:
             self.futures['inputs']=self.pool.submit(self.inputs,rows);self.next_inputs=now+65
         for x in claims.values():
+            if x.get('terminal')=='attempt_failed' and len(x['boards'])>1 and not own_progress(x,x.get('progress')):
+                group=x.get('queue',[])
+                if len(group)==len(x['boards']) and all(q.get('state') in END for q in group) and any(not q.get('started') for q in group):
+                    x['terminal']='admission_incomplete'
             if not x.get('terminal') and st['nodes'].get(x['job'],{}).get('terminal'):
                 x['terminal']='allocation_ended'
         active=[x for x in claims.values() if not x.get('terminal')];busy={};qstates={}
@@ -360,7 +367,10 @@ class Coordinator:
                     x['terminal']='submission_failed';continue
                 if any(s in END-{'completed'} for s in states) or ('running' in states and any(s in (None,'queued','reserved') for s in states) and time.time()-x['at']>360):
                     x['closing']=True
-                    if not any(s and s not in END for s in states) and (x.get('fault') or time.time()-x['at']>360):x['terminal']='attempt_failed';continue
+                    if not any(s and s not in END for s in states) and (x.get('fault') or time.time()-x['at']>360):
+                        x['terminal']=('admission_incomplete' if len(keys)>1 and not own_progress(x,x.get('progress')) and
+                                       any(not q.get('started') for q in active_rows) else 'attempt_failed')
+                        continue
                     if 'cancel:'+x['key'] not in self.futures:
                         self.futures['cancel:'+x['key']]=self.pool.submit(remote,node,{'action':'cancel','keys':[k for k,s in zip(keys,states) if s and s not in END]},self.files(x['binding']))
                 if x.get('closing') or x.get('ack') or x['key'] in self.futures:continue
@@ -376,7 +386,7 @@ class Coordinator:
             if group:reps.setdefault(group,m)
         match_data=catalog or read(self.control/'campaign/campaign/early-control-full.json')
         priority_models=set(reps.values())|{m['control_id'] for m in match_data['matches'] if m['subject_id'] in (M388,M475)}
-        failures=Counter((x['binding'],x['case'],x['until']) for x in claims.values() if x.get('terminal') not in (None,'completed','allocation_ended','moved_before_start'))
+        failures=Counter((x['binding'],x['case'],x['until']) for x in claims.values() if x.get('terminal') not in (None,'completed','allocation_ended','moved_before_start','admission_incomplete'))
         exhausted={key for key,n in failures.items() if n>=2}
         from tide_calibration_finish import persistent_reversals
         ranking=persistent_reversals(ledger.get('control_order',{}).get('rows',[]))
@@ -412,7 +422,8 @@ class Coordinator:
             spec=self.spec(h);c=spec['cases'][case];world=c['ranks']
             if used+world>ceiling:continue
             previous=[x for x in claims.values() if (x['binding'],x['case'],x['until'])==(h,case,limit)]
-            sync_retry=world>1 and any(x.get('terminal')=='attempt_failed' and not x.get('coordination') for x in previous)
+            sync_retry=world>1 and any(x.get('terminal')=='admission_incomplete' or
+                                       (x.get('terminal')=='attempt_failed' and not x.get('coordination')) for x in previous)
             replacing=sync_retry or any(x.get('terminal')=='moved_before_start' for x in previous)
             native_name=case.split('-')[0]+f"-g{spec['original_batch']}r1@{SCREEN}"
             native=ends.get(h,{}).get(native_name)
@@ -428,10 +439,10 @@ class Coordinator:
             if c.get('parent') and not (self.area/'inputs'/(c['parent']['sha256']+'.json')).exists():continue
             placements=[]
             for n,node in self.nodes.items():
-                boards=board_room(node,busy[n],c['hbm_mib'],world,c['ram_mib'])
+                boards=board_room(node,busy[n],c['hbm_mib'],world,c['ram_mib'],measured_reservations=world>1)
                 standby=not boards
                 if standby and not busy[n] and (replacing or mid in priority_models or c['kind']=='formal'):
-                    boards=board_room(node,busy[n],c['hbm_mib'],world,c['ram_mib'],standby=True)
+                    boards=board_room(node,busy[n],c['hbm_mib'],world,c['ram_mib'],standby=True,measured_reservations=world>1)
                 if boards:
                     chips=[v for w in node['queue']['workers'] for d in w['cards'].values() for v in d['chips'].values()]
                     idle=sum(not v['processes'] for v in chips);loads=sum(len(x['boards']) for x in active if x['job']==n)
@@ -465,7 +476,7 @@ class Coordinator:
             if n==x['job']:continue
             taken={b for o in self.state['claims'].values() if not o.get('terminal') and o['job']==n and
                    not all(q.get('state')=='running' for q in (o.get('queue') or [{}])) for b in o['boards']}
-            if board_room(other,taken,c['hbm_mib'],c['ranks'],c['ram_mib']):
+            if board_room(other,taken,c['hbm_mib'],c['ranks'],c['ram_mib'],measured_reservations=c['ranks']>1):
                 destinations.append((other['queue']['host_admission']['free_threads'],n))
         if not destinations:return
         x['relocation_checked']=time.time();x['relocate_to']=max(destinations)[1];self.save()
