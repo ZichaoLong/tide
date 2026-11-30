@@ -51,6 +51,31 @@ def test_html_inventory_resumes_one_trajectory_and_counts_holdout_separately(tmp
     assert holdout["done"] == HELD and holdout["attempts"][0]["eval"] == 4096
 
 
+def test_rank_observation_sums_token_shards_and_uses_the_slowest_rank():
+    import pytest
+    from render_r3_schedule import rank_observation
+
+    common = dict(family=475, world=2, global_batch=4, mode="measure", source="release",
+                  final_parameters="weights", timed_training_tokens_global=512,
+                  memory={"npu_peak_reserved_bytes":512})
+    peers = [dict(common,rank=i,timed_seconds=s,steps=[dict(step=1,local_tokens=256,seconds=s)])
+             for i,s in enumerate((2,4))]
+    assert rank_observation(peers) == dict(done=512,target=512,train=128,recent=128,peak_hbm=512)
+    with pytest.raises(ValueError, match="incomplete rank records"):
+        rank_observation(peers[:1])
+
+
+def test_newly_frozen_formal_replaces_an_older_forecast_placeholder():
+    from render_r3_schedule import Inventory, future_tasks
+
+    inv = Inventory({"m":{}})
+    inv.rows["new"] = dict(fp="new", id="m-b-2026112011", phase="b", model="m", state="queued")
+    planned = dict(model="m", phase="b", id="m/formal", seed=2026112011, target_tokens=12*2**20,
+                   remaining_tokens=12*2**20, backend="cpu", hours=100, finish_hours=110, speed_source="same_model_A3_wall")
+    assert future_tasks(inv,{"tasks":[planned]},set(),{"m"},set(),{}) == []
+    assert inv.rows["new"]["eta"] == 100 and inv.rows["new"]["state"] == "queued"
+
+
 def test_native_cpu_speed_uses_same_batch_and_observed_cloud_cost():
     def row(mid,shape,site,speed):
         return dict(id=mid,model=mid,phase='b',site=site,batch=shape,backend='cpu',speed_source='live_attempt_wall',

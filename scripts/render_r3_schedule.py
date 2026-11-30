@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import re
+import tarfile
 import time
 from tempfile import NamedTemporaryFile
 
@@ -223,8 +224,12 @@ def native_inventory(area, schedule, state, status, groups, inputs, plans, selec
 def future_tasks(inv, schedule, matched, selected, preview_ids, resources):
     seen = {r["id"] for r in inv.rows.values()}
     stages = defaultdict(set)
+    forecast_ids = {r["fingerprint"] for r in schedule["tasks"] if r.get("fingerprint")}
+    newly_frozen = defaultdict(list)
     for r in inv.rows.values():
         stages[r["model"]].add(r["phase"])
+        if r["fp"] not in forecast_ids:
+            newly_frozen[r["model"],r["phase"]].append(r)
     rows = []
     def add(mid, phase, seed, start, target, suffix="", **extra):
         tid = extra.pop("id", f"{mid}/{phase}/{suffix or seed or 'pending'}")
@@ -235,6 +240,18 @@ def future_tasks(inv, schedule, matched, selected, preview_ids, resources):
                          done=0, state="conditional", attempts=[], **extra))
     for r in schedule["tasks"]:
         if r.get("fingerprint") or r["id"] in seen:
+            continue
+        phase,mid = r["phase"],r["model"]
+        if phase in ("a2","a3") and mid in selected:
+            continue
+        replacements = newly_frozen[mid,phase]
+        if replacements:
+            # A controller tick can freeze a wave after the last ten-minute forecast.
+            # Each new native trajectory consumes one older conditional row.
+            row = replacements.pop()
+            if phase in ("b","b_confirmation") and row["state"] != "completed" and "eta" not in row:
+                row.update(eta=r.get("scheduled_run_hours",r["hours"]),finish=r.get("finish_hours"),
+                           estimatedSite=r.get("schedule_site"),estimate=r["speed_source"])
             continue
         start = 0 if r["phase"] == "b_confirmation" else r["target_tokens"]-r["remaining_tokens"]
         add(r["model"],r["phase"],r.get("seed"),start,r["target_tokens"],id=r["id"],eta=r.get("scheduled_run_hours",r["hours"]),
@@ -265,6 +282,25 @@ def future_tasks(inv, schedule, matched, selected, preview_ids, resources):
             if phase not in made:
                 add(mid,phase,2026112011,0,target)
     return rows
+
+
+def rank_observation(peers):
+    """Count one global stream across rank shards and use the slowest rank for timing."""
+    lead = peers[0]
+    world = lead["world"]
+    if {p["rank"] for p in peers} != set(range(world)) or len(peers) != world:
+        raise ValueError("incomplete rank records")
+    steps = [s["step"] for s in lead["steps"]]
+    for p in peers:
+        if (any(p[k] != lead[k] for k in ("family","world","global_batch","mode","source","final_parameters"))
+                or [s["step"] for s in p["steps"]] != steps):
+            raise ValueError("different endpoints in the same rank measurement")
+    tokens = sum(s["local_tokens"] for p in peers for s in p["steps"])
+    train = max(sum(s["seconds"] for s in p["steps"]) for p in peers)
+    timed = max(p.get("timed_seconds") or 0 for p in peers)
+    return dict(done=tokens, target=tokens, train=rate(tokens,train),
+                recent=rate(lead.get("timed_training_tokens_global"),timed),
+                peak_hbm=max(p["memory"].get("npu_peak_reserved_bytes",0) for p in peers) or None)
 
 
 def experiments(local, native, area):
@@ -332,30 +368,60 @@ def experiments(local, native, area):
     fs = optional(frag/"status.json")
     conf = optional(frag/"controller-plan.json")
     study = frag/conf.get("plan_directory","native-prepared-v2")
+    dispatch = optional(frag/"dispatch-state.json")
     for label,case in optional(study/"study.json").get("native",{}).items():
-        t = read(study/"frozen/tasks"/(label+".json"))
+        task_path = study/"frozen/tasks"/(label+".json")
+        t = read(task_path)
         number = str(case["family"])
         families[number] = t["model_id"]
-        if label not in fs.get("claims",{}):
-            continue
-        site = fs["jobs"][fs["claims"][label]]["name"]
-        outcome = fs.get("receipts",{}).get(label,"dispatched")
-        result = fs.get("native_screens",{}).get(label,{})
-        pairs = fs.get("comparisons",{}).get("quality-"+number,{}).get("pairs",[])
-        pair = next((p for p in pairs if p["seed"]==t["seed"]),{}) if fs["claims"][label]=="car4-quality" else {}
-        done = t["target_tokens"] if outcome=="completed" else None
-        add(label,t["model_id"],"study-batch",t["seed"],t["batch_size"],1,0,t["target_tokens"],done,
-            outcome,site,frag/"status.json",train=result.get("train_tokens_per_second"),
-            recent=result.get("post_warmup_tokens_per_second"),wall=pair.get("candidate_wall_rate"),
+        placement = fs.get("claims",{}).get(label)
+        result = dispatch.get("results",{}).get(label,{})
+        if result.get("reference") == "existing_B_formal":
+            continue  # The same trajectory is already in the production ledger.
+        if result and result.get("task_sha256") and result["task_sha256"] != case["sha256"]:
+            raise ValueError("batch trial result belongs to another request: " + label)
+        state = result.get("status") or ("dispatched" if placement else "study_option")
+        site = result.get("name") or fs.get("jobs",{}).get(placement,{}).get("name")
+        tr = result.get("training",{})
+        start = tr.get("from_tokens", MI if case["kind"]=="follow" else 0)
+        done = tr.get("segment_tokens",0 if not placement else None)
+        pairs = fs.get("comparisons",{}).get(case["kind"]+"-"+number,{}).get("pairs",[])
+        pair = next((p for p in pairs if p["seed"]==t["seed"]),{}) if t["batch_size"]!=2 else {}
+        add(label,t["model_id"],"study-batch",t["seed"],t["batch_size"],1,start,t["target_tokens"],done,
+            state,site,frag/"dispatch-state.json" if result else task_path,train=tr.get("tokens_per_second"),
+            recent=result.get("post_warmup_training_tokens_per_second"),wall=rate(done,result.get("worker_wall_seconds")),
+            at=result.get("finished"),nll=(result.get("selection") or {}).get("nll"),peak_hbm=result.get("peak_reserved_bytes"),
             delta=pair.get("delta_nll"),threads=t["cpu_threads"])
-    for label,sample in fs.get("gang_cases",{}).items():
-        m = re.fullmatch(r"m(\d+)-(\w+)-g(\d+)-r(\d+)",label)
-        if not m or m[1] not in families:
-            continue
-        add(label,families[m[1]],"study-speed",None,int(m[3]),int(m[4]),0,None,None,
-            sample["status"],fs["jobs"][m[1]]["name"],frag/"status.json",
-            train=sample.get("global_training_tokens_per_second"),
-            peak_hbm=max(sample.get("peak_reserved_by_rank") or [None]),note="多芯片算子/训练步短测")
+
+    def add_ranks(label, peers, site, path, timing):
+        lead = peers[0]
+        mid = families[str(lead["family"])]
+        request = read(study/"frozen/tasks"/f'screen-{lead["family"]}-g2-s2026112021.json')
+        observed = rank_observation(peers)
+        seconds = timing["finished"]-timing["started"] if timing.get("finished") else None
+        add(label,mid,"study-speed",request["seed"],lead["global_batch"],lead["world"],0,
+            state="completed",site=site,path=path,at=timing.get("finished"),threads=request["cpu_threads"],
+            wall=rate(observed["done"],seconds),note="逐 rank 更新记录，训练量按全局 token 汇总",**observed)
+
+    gang = dispatch.get("gang", {})
+    archive = frag/"cloud-gang-ranks.tgz"
+    proof = optional(frag/"gang-ranks-proof.json")
+    if proof and archive.is_file():
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != proof["sha256"] or proof["job"] != gang["job"]:
+            raise ValueError("different multi-chip run or rank archive")
+        with tarfile.open(archive,"r:gz") as tf:
+            peers = defaultdict(list)
+            for entry in tf.getmembers():
+                match = re.fullmatch(r"(.+)-rank\d+\.json", entry.name)
+                if entry.isfile() and match:
+                    peers[match[1]].append(json.load(tf.extractfile(entry)))
+        for label,group in peers.items():
+            add_ranks(label,group,gang["job"],archive,gang["cases"][label])
+    folder = frag/"local-validation/out"
+    for first in sorted(folder.glob("*-rank0.json")):
+        label = first.name.removesuffix("-rank0.json")
+        peers = [read(p) for p in sorted(folder.glob(label+"-rank*.json"))]
+        add_ranks(label,peers,"本机 NPU",first,{})
     for probe in ("result", "endpoint-result", "quality-result"):
         path = area/f"cpu-thread-{probe}.json"
         record = optional(path)

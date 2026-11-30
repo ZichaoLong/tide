@@ -29,6 +29,7 @@ const T={ 'capacity-small':'容量 · 小 batch','capacity-large':'容量 · 扩
 T['study-cpu']='试验 · CPU 线程';
 const G={primary:'主线主体',deferred:'早期主体',control:'正式匹配对照',preview:'暂定匹配对照',study:'试验专用对照'};
 const S={completed:'完成',running:'运行中',queued:'已排队',conditional:'条件待定',planned:'待派发',claimed:'已认领',awaiting_submission:'提交中',dispatched:'已提交',reserved:'已预约',starting:'启动中',unconfirmed:'待核实',interrupted:'已保存退出',recipe_rejected:'配方淘汰',failed:'失败',checking:'回执核验中',archived:'历史请求',not_started:'未启动',blocked:'待处理',accepted:'已验收',stopped_budget:'暂停',cancelled:'已取消',awaiting_dependency:'待前置'};
+S.study_option='备选试验分支';
 const title={overview:'总览',tasks:'任务明细',speed:'配置测速',matching:'对照匹配',scenario:'工期试算'};
 const role={dense_total:'总参数稠密',dense_active:'活跃参数稠密',moe_joint:'联合 MoE'};
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -52,6 +53,7 @@ const modelButton=m=>'<button class="link id" data-model="'+esc(m)+'">'+esc(m)+'
 const rowButton=r=>'<button class="link id" data-task="'+indices.get(r)+'">'+esc(r.id)+'</button>';
 const subject=m=>['primary','deferred'].includes(M[m]?.group);
 const formal=R.filter(r=>r.phase==='b'&&subject(r.model));
+const aliases=new Set(Object.values(M).flatMap(m=>m.aliases||[]));
 const phaseIndex=p=>Object.keys(T).indexOf(p);
 const allPhases=Object.keys(T);
 const modes=['overview','tasks','speed','matching','scenario'];let view='overview',page=0;
@@ -72,7 +74,8 @@ function overview(){
  const aEnds=R.filter(r=>unselected.has(r.model)&&['a1','a2','a3'].includes(r.phase)&&Number.isFinite(r.finish));
  const peak=aEnds.length?Math.max(...aEnds.map(r=>r.finish)):unselected.size?null:0;
  const controls=[...new Set(D.relations.map(x=>x.control_id))], confirmed=R.filter(r=>r.phase==='b_confirmation'&&r.state==='completed').length;
- const four=[['主体 A 选方',D.selected+' / 344','剩余关键路径 '+hours(peak),'a3'],['主体 B 正式训练',formal.filter(r=>r.state==='completed').length+' / 344','预计最后端点 '+hours(D.timetable.formal_known_schedule_hours),'b'],['对照 B 正式训练',R.filter(r=>r.phase==='b'&&controls.includes(r.model)&&r.state==='completed').length+' / '+controls.length,(D.matched?'正式清单':'暂定清单')+' · '+controls.filter(m=>M[m].family==='moe').length+' 个 MoE','control'],['最终留出评估',number(confirmed)+' 项','每端点 131,072 个评估 token','b_confirmation']];
+ const priced=formal.filter(r=>Number.isFinite(r.finish));
+ const four=[['主体 A 选方',D.selected+' / 344','已排程的剩余关键路径 '+hours(peak),'a3'],['主体 B 正式训练',formal.filter(r=>r.state==='completed').length+' / 344','已排程的最后端点 '+hours(priced.length?Math.max(...priced.map(r=>r.finish)):null),'b'],['对照 B 正式训练',R.filter(r=>r.phase==='b'&&controls.includes(r.model)&&r.state==='completed').length+' / '+controls.length,(D.matched?'正式清单':'暂定清单')+' · '+controls.filter(m=>M[m].family==='moe').length+' 个 MoE','control'],['最终留出评估',number(confirmed)+' 项','每端点 131,072 个评估 token','b_confirmation']];
  const slow=[...formal].filter(r=>r.state!=='completed'&&Number.isFinite(r.finish)).sort((a,b)=>b.finish-a.finish).slice(0,7);
  const cards=four.map(c=>'<button class="card" data-jump="'+c[3]+'"><span>'+c[0]+'</span><strong>'+c[1]+'</strong><small>'+c[2]+'</small></button>').join('');
  const tail=table(['主体','自身剩余','预计结束','速率依据'],slow.map(r=>[modelButton(r.model),hours(r.eta),hours(r.finish),esc(sources[r.estimate]||r.estimate)]));
@@ -95,11 +98,13 @@ function overview(){
 }
 function baseFilter(r,term){
  const group=$('group').value;
+ const match=aliases.has(term)?(M[r.model]?.aliases||[]).includes(term)||r.id.startsWith('c'+term+'-'):
+  !term||[r.model,r.id,r.recipe,r.seed].join(' ').toLowerCase().includes(term);
  return (!group||(group==='subjects'?subject(r.model):M[r.model]?.group===group))&&(!$('family').value||M[r.model]?.family===$('family').value)&&(!$('stage').value||r.phase===$('stage').value)&&
  (!$('backend').value||r.backend===$('backend').value)&&(!$('state').value||r.state===$('state').value)&&
  (!$('batch').value||String(r.batch)===$('batch').value)&&(!$('chips').value||String(chipCount(r))===$('chips').value)&&
  (!$('threads').value||String(r.threads)===$('threads').value)&&(!$('long').value||(r.eta||0)>72)&&
- (!term||[r.model,r.id,r.recipe,r.seed,...(M[r.model]?.aliases||[])].join(' ').toLowerCase().includes(term));
+ match;
 }
 function config(r,a){const chips=chipCount(r);return [(r.backend||'—').toUpperCase(),chips>0?chips+' 芯':'',r.threads?r.threads+' 线程':'',a?.mode||''].filter(Boolean).join(' · ')}
 function taskTable(list){
@@ -149,7 +154,7 @@ function openModel(mid){
  const agg=(rows,f)=>rows.some(r=>f(r)==null)?(rows.some(r=>f(r)!=null)?'≥ '+tok(sum(rows,f)):'待定'):tok(sum(rows,f));
  $('detailBody').innerHTML='<p>'+esc(G[g.group]||'')+' · '+esc(g.family||'')+(g.recipe?' · A 选方 '+esc(g.recipe):'')+'</p><h3>各梯级新增曝光</h3>'+
  table(['阶段','轨迹数','完成','本段已完成','本段预算合计'],ids.map(phase=>{const rows=arr.filter(r=>r.phase===phase);return [esc(T[phase]),rows.length,rows.filter(r=>r.state==='completed').length,agg(rows,r=>r.done),agg(rows,amount)]}))+
- '<p class="note">每条原生轨迹按身份去重。试验里的多个测量端点可重叠，单列展示。</p><button class="link" id="modelTasks">筛选该模型的任务</button>　<button class="link" id="modelSpeeds">筛选该模型的测速</button><h3>任务与试验</h3>'+
+ '<p class="note">每条原生轨迹按身份去重。试验预算含备选分支，同一试验的多个观测端点可能重叠。生产工期只使用正式依赖。</p><button class="link" id="modelTasks">筛选该模型的任务</button>　<button class="link" id="modelSpeeds">筛选该模型的测速</button><h3>任务与试验</h3>'+
  taskTable([...arr].sort((a,b)=>phaseIndex(a.phase)-phaseIndex(b.phase)||a.id.localeCompare(b.id)));
  $('modelTasks').onclick=()=>{closeDialog();jump('tasks',{search:mid})};$('modelSpeeds').onclick=()=>{closeDialog();jump('speed',{search:mid})};showDialog();
 }
@@ -189,8 +194,9 @@ function estimate(){
    if(end<ends.get(r.model)){lanes[slot]=end;ends.set(r.model,end);changes.push(r.model)}
   }
  }
- const ranked=[...ends.entries()].sort((a,b)=>b[1]-a[1]);const latest=ranked[0]?.[1];
- $('estimate').innerHTML='<p class="scenarioNum">'+hours(latest)+' <small>约 '+number(latest/24)+' 天</small></p><p>'+number(changes.length)+' 个主体在该情景中提前完成。'+(D.timetable.formal_without_schedule?' 有 '+D.timetable.formal_without_schedule+' 个端点尚无排程。':'')+'</p>'+table(['最后完成的主体','从采样到端点'],ranked.slice(0,4).map(([m,h])=>[modelButton(m),hours(h)]))+
+ const ranked=[...ends.entries()].sort((a,b)=>b[1]-a[1]), missing=formal.filter(r=>r.state!=='completed').length-scored.length;
+ const latest=ranked[0]?.[1]??(missing?null:0);
+ $('estimate').innerHTML='<p class="scenarioNum">'+hours(latest)+(latest==null?'':' <small>约 '+number(latest/24)+' 天</small>')+'</p><p>'+number(changes.length)+' 个主体在该情景中提前完成。'+(missing?' 有 '+missing+' 个主体端点尚无排程。':'')+'</p>'+table(['最后完成的主体','从采样到端点'],ranked.slice(0,4).map(([m,h])=>[modelButton(m),hours(h)]))+
  '<p class="note">'+esc(exchangeNote)+(alt?'475 的试算假设其分段轨迹最终通过全长质量比较，并获准采用。 ':'')+(what?'每组使用四颗芯片。原轨迹在等待期间继续，候选从可用的 1 Mi 前缀接续，按较早端点计。388 的分段对照超出质量阈值，维持原配方。条件推广假设其余入选任务质量合格，并持续取得所填资源。 ':'')+'最终对照训练、留出评估、作业续配及归档仍单独计时。调整本页数值只更新此试算。</p>';
 }
 function show(k){
