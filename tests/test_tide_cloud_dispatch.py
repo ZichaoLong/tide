@@ -52,6 +52,31 @@ def test_receipt_window_completes_groups_including_inflight_members():
     assert [r['id'].split('-')[1] for r in order]==list('bbccaa')
 
 
+def test_released_native_attempt_uses_keeper_and_keeps_scientific_admission_pending(tmp_path):
+    from tide_cloud_controller import Controller, receipt_order
+    from tide_portable import write
+    node = {"name":"retired", "id":"old-id", "prefix":"old/products-root"}
+    owner = Controller.__new__(Controller)
+    owner.area = tmp_path
+    owner.collections = {}
+    owner.consolidation = {"keep":{"keeper":"new-id"}, "retire":{"retired":"old-id"}, "production_sha256":"batch"}
+    claim = {"status":"dispatched", "fingerprint":"fp", "submitted":18, "job":"retired"}
+    proof = {"job":"retired", "allocation":"old-id", "production_sha256":"batch", "keeper":{"keeper":"new-id"},
+             "native":{"key":{"status":"interrupted", "fingerprint":"fp", "receipt_sha256":"receipt", "sfs":"shared/key"}}}
+    write(tmp_path / "consolidation/retired-release.json", proof)
+    pending = {}
+    assert owner.released_receipts(node, {"key":claim}, pending) == {"key"}
+    finished, _, (prefix, copy, reader) = pending["key"]
+    assert (finished, prefix, copy["job"], copy["receipt_sha256"], reader["id"]) == (18, node["prefix"], "retired", "receipt", "new-id")
+    assert claim["status"] == "dispatched" and "receipt_sha256" not in claim
+    owner.collections["key"] = object()
+    pending.clear()
+    assert owner.released_receipts(node, {"key":claim}, pending) == {"key"} and not pending
+    long = {"phase":"a2", "id":"control-long-a2-1-r0"}
+    short = {"phase":"a3", "id":"control-short-a3-1-r0"}
+    assert receipt_order(long, 10, {}, exclusive={"control-long"}) < receipt_order(short, 5, {})
+
+
 def test_receipt_batch_commits_before_local_cleanup_and_retries_write(tmp_path,monkeypatch):
     from concurrent.futures import Future
     import tide_cloud_controller as ctl

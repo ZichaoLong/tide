@@ -57,10 +57,12 @@ def stage_a_priority(row, remaining=None):
     return max(value, 1000000 + 50000 * subject + min(value + finish_bonus, 40000))
 
 
-def receipt_order(row, finished, remaining, available=None):
+def receipt_order(row, finished, remaining, available=None, exclusive=()):
     rung = control_rung(row)
     count = remaining.get(rung)
     if row['phase']=='a3' and not row['id'].startswith('control-'):
+        return 0, finished, row['id']
+    if rung and rung[0] in exclusive and row['phase']=='a2':
         return 0, finished, row['id']
     if row['phase']=='a3' or count==1:
         return 1, finished, row['id']
@@ -656,16 +658,71 @@ class Controller:
         remaining=Counter(rung for r in self.dag['tasks'] if (rung:=control_rung(r))
                           and r['fingerprint'] not in state['accepted'])
         available=Counter(control_rung(state['attempts'][k]['row']) for k in (*pending,*self.collections))
-        ordered=sorted(pending,key=lambda k:receipt_order(state['attempts'][k]['row'],pending[k][0],remaining,available))
+        exclusive = (self.consolidation or {}).get("exclusive_a3_models", ())
+        ordered=sorted(pending,key=lambda k:receipt_order(state['attempts'][k]['row'],pending[k][0],remaining,available,exclusive))
         for attempt in ordered[:max(0,RECEIPT_WINDOW-len(self.collections))]:
             _,function,args=pending[attempt]
             self.collections[attempt]=self.collect_pool.submit(function,*args)
 
-    def collect(self, prefix, claim):
+    def collect(self, prefix, claim, reader=None):
         updated = dict(claim)
         evidence = {"accepted": {}, "retries": {}}
-        ingest(self.area, self.cache, self.region, self.east, prefix, updated, evidence)
+        ingest(self.area, self.cache, self.region, self.east, prefix, updated, evidence, reader=reader)
         return updated, evidence
+
+    def released_receipts(self, node, claims, pending):
+        """Consume the handoff after the producer's runq and SSH endpoint disappear."""
+        name = node["name"]
+        policy = self.consolidation
+        folder = self.area / "consolidation"
+        release = folder / (name + "-release.json")
+        if not policy or policy["retire"].get(name) != node["id"] or not release.is_file():
+            return set()
+        proof = read(release)
+        require(proof["allocation"] == node["id"] and proof["job"] == name
+                and proof["production_sha256"] == policy["production_sha256"] and proof["keeper"] == policy["keep"],
+                "release certificate differs from the current allocation")
+        keeper, allocation = next(iter(policy["keep"].items()))
+        reader = {"name":keeper, "id":allocation}
+        covered = set()
+        for attempt, item in proof["native"].items():
+            c = claims[attempt]
+            require(item["fingerprint"] == c["fingerprint"], "released attempt fingerprint differs")
+            if c["status"] not in ACTIVE | {"unconfirmed"} and not c.get("needs_relay"):
+                covered.add(attempt)
+                continue
+            status = item["status"]
+            if status == "not_started" and item.get("proof_sha256"):
+                path = folder / "withdrawals" / name / (attempt + ".json")
+                require(sha(path) == item["proof_sha256"], "withdrawal proof changed")
+                data = read(path)
+                q = data["result"]["queue"]
+                require(data["claim"] == {k:c[k] for k in ("attempt","job","digest","task","fingerprint")}
+                        and data["allocation"] == node["id"] and data["production_sha256"] == policy["production_sha256"]
+                        and data["result"]["status"] == "never_started" and q["key"] == attempt
+                        and q["state"] == "cancelled" and all(q.get(k) is None for k in ("started","pid","ticks")),
+                        "release lacks a bound pre-start cancellation")
+                self.record_reconciliation(c, node, data["result"])
+            elif status == "failed_with_recoverable_checkpoint":
+                path = folder / "failed-attempts" / (attempt + ".json")
+                require(sha(path) == item["recovery_sha256"], "crash recovery evidence changed")
+                data = read(path)
+                require(data["attempt"] == attempt and data["job"] == name and data["allocation"] == node["id"]
+                        and data["fingerprint"] == c["fingerprint"] and data["receipt_sha256"] == item["receipt_sha256"]
+                        and data["production_sha256"] == policy["production_sha256"]
+                        and data["scientific_status"] == "pending_endpoint_evaluation"
+                        and {"current","previous"} == set(data["checkpoints"]), "unbound crash recovery record")
+                c.update(status="failed", needs_relay=False, recovery_pending=str(path),
+                         reason="worker exit " + str(data["exit"]) + ", terminal evaluation pending")
+            elif status in {"completed","interrupted"} and item.get("sfs"):
+                if attempt not in self.collections:
+                    source = dict(c, needs_relay=False, receipt_key="products/receipts/"+attempt+".json",
+                                  receipt_sha256=item["receipt_sha256"])
+                    pending[attempt] = (c.get("submitted",0), self.collect, (node["prefix"], source, reader))
+            else:
+                continue
+            covered.add(attempt)
+        return covered
 
     def node_receipts(self, node, pending):
         prefix = node["prefix"]
@@ -687,6 +744,8 @@ class Controller:
                 self.state.get("errors", {}).pop("canary:" + attempt, None)
             except (OSError, ValueError, RuntimeError, KeyError) as exc:
                 self.log_error("canary:" + attempt, exc)
+        covered = self.released_receipts(node, claims, pending)
+        claims = {a:c for a,c in claims.items() if a not in covered}
         if not any(c["status"] in ACTIVE | {"unconfirmed"} or c.get("needs_relay") for c in claims.values()):
             return
         published = {Path(o["key"]).stem for o in self.region.list(prefix + "/products/receipts/") if o["size"]}

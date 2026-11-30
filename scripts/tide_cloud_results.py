@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 from pathlib import Path
 import subprocess
 import time
@@ -84,7 +85,7 @@ def checkpoint_object(region, key, target, artifact, node):
             raise
 
 
-def ingest(area, cache, region, east, prefix, claim, state):
+def ingest(area, cache, region, east, prefix, claim, state, *, reader=None):
     a, fp = claim["attempt"], claim["fingerprint"]
     out = area / "attempts" / a
     canonical = "products/receipts/" + a + ".json"
@@ -93,6 +94,13 @@ def ingest(area, cache, region, east, prefix, claim, state):
     receipt = out / ("receipt.json" if selected == canonical else "receipt-reconciled.json")
     location_suffix = ".location.json" if selected == canonical else ".reconciled.location.json"
     expected = claim.get("receipt_sha256")
+    staged = area / "consolidation/native-files" / a
+    if reader and expected and selected == canonical and (staged / "receipt.json").is_file() and not receipt.exists():
+        require(sha(staged / "receipt.json") == expected, "staged receipt differs from the release")
+        try:
+            os.link(staged / "receipt.json", receipt)
+        except FileExistsError:
+            pass
     if not receipt.exists():
         region.download(prefix + "/" + selected, receipt, sha256=expected)
     if expected:
@@ -104,7 +112,7 @@ def ingest(area, cache, region, east, prefix, claim, state):
             and rec["runq"] == frozen["runq_commit"], "mismatched cloud receipt")
     east.put_file(PREFIX + "/attempts/" + a + "/" + receipt.name, receipt)
     platform = area / "allocations" / claim["job"] / "submitted.json"
-    node = {"id":read(platform)["id"], "name":claim["job"]} if platform.is_file() else None
+    node = reader or ({"id":read(platform)["id"], "name":claim["job"]} if platform.is_file() else None)
     handoff = area / "cpu-handoff/plan.json"
     intent = read(handoff)["attempts"].get(a) if handoff.exists() else None
     anchor = intent.get("east_checkpoint") if intent else None
@@ -150,6 +158,12 @@ def ingest(area, cache, region, east, prefix, claim, state):
             write(area / "regional-objects" / (h + ".json"), record)
         else:
             path = out / name
+            if reader and (staged / name).is_file() and not path.exists():
+                require(sha(staged / name) == h, "staged native evidence differs from the receipt")
+                try:
+                    os.link(staged / name, path)
+                except FileExistsError:
+                    pass
             if not path.exists():
                 region.download(key, path, sha256=h)
             require(sha(path) == h, "native evidence changed")
