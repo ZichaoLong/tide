@@ -265,13 +265,47 @@ def expected_documents(z, root=None, *, short_only=False):
     write(root/'expected-documents.json',dict(parent=z['parent']['sha256'],endpoints=result))
 
 
+def endpoint_times(source, arms, native_result):
+    """Estimate each 2 Mi endpoint from its own training and selection measurements."""
+    from tide_hybrid_forecast import recent_window
+    target=read(source['task'])['target_tokens']
+    estimates={}
+    for name, arm in arms.items():
+        short=arm.get('short')
+        if not short:
+            continue
+        if name=='cpu-b2':
+            name='native-cpu-b2'
+            if native_result.get('status')=='completed' and native_result.get('validation_final',{}).get('status')=='completed':
+                estimates[name]=dict(finished=native_result['finished_unix'],tokens=target,target=target)
+                continue
+            log=Path(source['original_output'])/'steps.jsonl'
+            window=recent_window(log) if log.is_file() else None
+            if not window or not window['finite']:
+                continue
+            at,tokens,rate=window['until'],window['total_tokens'],window['tokens_per_second']
+        else:
+            if arm.get('full'):
+                estimates[name]=dict(finished=arm['full']['finished'],tokens=target,target=target)
+                continue
+            progress=arm.get('progress')
+            if not progress or progress['target']!=target:
+                continue
+            at,tokens,rate=progress['at'],progress['tokens'],progress['timing']['rate']
+        seconds=short['selection']['seconds']
+        if rate>0 and 0<=tokens<=target:
+            estimates[name]=dict(at=at,tokens=tokens,target=target,rate=rate,selection_seconds=seconds,
+                                 estimated=at+(target-tokens)/rate+seconds)
+    return estimates
+
+
 def collect(*, publish=True):
     from tide_calibration import remote
     from tide_local_cpu import queue
     cfg=read(REPO/'.local/r3-calibration-20261130/config.json')
     nodes=read(CONTROL/'status.json')['nodes']
     parents=capture()['seeds']
-    status=dict(at=time.time(),seeds={},pairs=[],failures=[],native_final={},queues={},decisions={},waiting={})
+    status=dict(at=time.time(),seeds={},pairs=[],failures=[],native_final={},endpoint_times={},queues={},decisions={},waiting={})
     local={j['id']:j for j in queue()['jobs'] if (j.get('job_key') or '').startswith('k8a3-')}
     for seed,z in parents.items():
         root=ROOT/seed
@@ -332,6 +366,7 @@ def collect(*, publish=True):
             activity=result['work'][-1]['work']['activity']
             status['native_final'][seed]=dict(nll=result['validation_final']['nll'],activity=activity['mean_active_backbone_parameters'],
                         measured_tokens=activity['measured_external_tokens'],native_result=str(Path(z['original_output'])/'result.json'))
+        status['endpoint_times'][seed]=endpoint_times(z,arms,result)
         status['seeds'][seed]=info
         for until in ('short','full'):
             for a,b in (('cpu-b2','npu-b2'),('npu-b2','npu-b4')):

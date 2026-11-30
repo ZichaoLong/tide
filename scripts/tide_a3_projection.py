@@ -1,5 +1,6 @@
 """Open new control work from the two independent k8 endpoints and compare the native catalog."""
 import math
+from collections import Counter
 from pathlib import Path
 
 from tide_portable import read, require, sha, write
@@ -124,6 +125,15 @@ def update(root,control,parents,queues,native_final):
                 relationships=len(draft['matches']),controls=len(ids),new_controls=[m['id'] for m in draft['models']],
                 released_early=[] if draft['native_first'] else [m['id'] for m in draft['models']],
                 native_first=draft['native_first'],projection_sha256=sha(source))
+    observed={}
+    if status['released_early']:
+        for claim in read(control/'state.json')['attempts'].values():
+            if not claim['row'].get('early_control_allocations'):
+                continue
+            mid=next((cid for cid in status['released_early'] if claim['task'].startswith(cid+'-')),None)
+            if mid is not None:
+                observed.setdefault(mid,Counter())[claim['status']]+=1
+    status['observed_early_attempts']=observed
     archive=[root/'projection/inputs.json',root/'projection/matching.json',source]
     if final_file.exists() and len(native_final)==len(parents['seeds']):
         native=read(final_file)

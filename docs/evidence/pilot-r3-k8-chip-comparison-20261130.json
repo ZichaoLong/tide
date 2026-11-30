@@ -1,0 +1,453 @@
+{
+  "archive": {
+    "checkpoints": [
+      {
+        "bytes": 229350431,
+        "sha256": "0e64098035222b76adfc88985d52752020265ee93c53af49e4b1a12df9592b33"
+      },
+      {
+        "bytes": 401416223,
+        "sha256": "b518a0871af0000f87382c333005260e7af0522e9609b34f7ce23ca436520f3c"
+      },
+      {
+        "bytes": 401433311,
+        "sha256": "7123694d0f6717bfc4526f1c4e032d46f05532f363eb243af5776d6f0abb7d7f"
+      },
+      {
+        "bytes": 401433311,
+        "sha256": "a0d822d399d8e52b02f478f285199402ac36910092096f9d46bf7e26af88e13f"
+      },
+      {
+        "bytes": 229350431,
+        "sha256": "7e2de94e2584b373fdb978655c395c8c70bd83cfd1d02cdb143f9de5f536284d"
+      }
+    ],
+    "keys": 55,
+    "manifest_key": "tide-learning-lab/production/r3-20261128/stage-a-handoffs/k8-20261130/chip-trials/reports/manifest-2853b0e3c26486f0d27bedb956eb3377df0a400de2aa7e696c2aeea35e697337.json",
+    "manifest_sha256": "2853b0e3c26486f0d27bedb956eb3377df0a400de2aa7e696c2aeea35e697337",
+    "prefix": "tide-learning-lab/production/r3-20261128/stage-a-handoffs/k8-20261130/chip-trials",
+    "report_sha256": "781f0b61b5fdca3f6c465c786c69c0ca019867a7ae788e8f599dbab0ae68e9ea",
+    "site": "east"
+  },
+  "at": 1796025719.4387639,
+  "beijing": "2026-11-30T16:01:59",
+  "chip_comparison": {
+    "boundary": 1826816,
+    "coverage": "b82f7be0265729f087181b652ebcd038d8e8d7352e3e584f4e21da7d1f71a1df",
+    "parent": "c3ac8cb116ddf1db3cb6c5de01a0dd0e8f0bbd3c736917a4cc30262067a824e1",
+    "rows": [
+      {
+        "activity": {
+          "backbone_total_parameters": 3706125,
+          "mean_active_backbone_parameters": 3043573.0,
+          "measured_external_tokens": 256
+        },
+        "batch": 2,
+        "cards": [
+          5
+        ],
+        "checkpoint": "0e64098035222b76adfc88985d52752020265ee93c53af49e4b1a12df9592b33",
+        "eval_seconds": 175.8622046969831,
+        "nll": 5.416385032236576,
+        "peak_gib": [
+          16.931640625
+        ],
+        "ranks": 1,
+        "rate": 25.374928495461155,
+        "report_sha256": "f4dfef3a27a8e18c2a55b4bd93c3e0bf3453b13aef5650a907ffde38c06706f2",
+        "runq": [
+          390
+        ],
+        "samples": 37,
+        "samples_with_other_pids": 0,
+        "seconds": 322.8383481539786,
+        "state": "completed",
+        "training_tokens": 8192,
+        "updates": 32
+      },
+      {
+        "activity": {
+          "backbone_total_parameters": 3706125,
+          "mean_active_backbone_parameters": 3037801.0,
+          "measured_external_tokens": 512
+        },
+        "batch": 4,
+        "cards": [
+          5
+        ],
+        "checkpoint": "b518a0871af0000f87382c333005260e7af0522e9609b34f7ce23ca436520f3c",
+        "eval_seconds": 181.2871237769723,
+        "nll": 5.384099408984184,
+        "peak_gib": [
+          34.421875
+        ],
+        "ranks": 1,
+        "rate": 26.742506419797788,
+        "report_sha256": "80f733c3fa0551cfdfc8698e058cbf24694ee0e8bd831229853e2f8dd742fabf",
+        "runq": [
+          390
+        ],
+        "samples": 37,
+        "samples_with_other_pids": 0,
+        "seconds": 306.32880371809006,
+        "state": "completed",
+        "training_tokens": 8192,
+        "updates": 16
+      },
+      {
+        "batch": 8,
+        "cards": [
+          5
+        ],
+        "error": "torch.OutOfMemoryError: NPU out of memory. Tried to allocate 1.74 GiB (NPU 0; 61.28 GiB total capacity; 58.72 GiB already allocated; 58.72 GiB current active; 973.88 MiB free; 59.91 GiB reserved in total by PyTorch).If reserved memory is >> allocated memory try setting max_split_size_mb to avoid fragmentation.",
+        "failure_sha256": "5ee0b86b0725a025ca56cf90871bddc9269264e8b3744297033ed82d58cda7c8",
+        "oom_reserved_gib": 59.91,
+        "ranks": 1,
+        "runq": [
+          390
+        ],
+        "samples": 12,
+        "samples_with_other_pids": 0,
+        "state": "capacity_error"
+      },
+      {
+        "activity": {
+          "backbone_total_parameters": 3706125,
+          "mean_active_backbone_parameters": 3043781.0,
+          "measured_external_tokens": 1024
+        },
+        "batch": 8,
+        "cards": [
+          4,
+          5
+        ],
+        "eval_seconds": 171.09836974740028,
+        "nll": 5.390387013554573,
+        "peak_gib": [
+          33.552734375,
+          34.330078125
+        ],
+        "ranks": 2,
+        "rate": 53.591023876954814,
+        "report_sha256": "cd2584894831e50c70100dca15d0b5fa9803f78310109f74d96ebae72b418a5c",
+        "runq": [
+          391,
+          392
+        ],
+        "samples": 56,
+        "samples_with_other_pids": 0,
+        "seconds": 152.86141983047128,
+        "state": "completed",
+        "training_tokens": 8192,
+        "updates": 8
+      }
+    ],
+    "schema": "tide-r3-k8-chip-comparison/v1",
+    "seed": 2026112001,
+    "selection_tokens": 16384,
+    "single_plan": "26c347840952a576002c34733cec22d4c526d7e64a1d269a758777f68b3f79a0",
+    "site": "local-npu-comparison",
+    "stream_rng": "5f0bff29882bb156b85286d917a388ec9238c83b0575b7e14c23e9db2d7856cc",
+    "target": 1835008
+  },
+  "cloud_batch4_reservations": {
+    "k8a3-d83dc52183f9a23c-npu-b4-full-g1": {
+      "allocation": "894f37bd-7513-4023-877b-299ab6a5ebb2",
+      "at": 1796023616.513203,
+      "before_mib": 49152,
+      "chip": 9,
+      "granted": true,
+      "held_mib": 62695,
+      "id": 489,
+      "initial_mib": 49152,
+      "key": "k8a3-d83dc52183f9a23c-npu-b4-full-g1",
+      "pid": 3359550,
+      "reason": null,
+      "state": "running"
+    },
+    "k8a3-fca61487152bb7dd-npu-b4-full-g1": {
+      "allocation": "7dea0b69-5b3a-4905-8258-01aa50beedc6",
+      "at": 1796025713.6985533,
+      "before_mib": 56717,
+      "chip": 7,
+      "granted": false,
+      "held_mib": 56717,
+      "id": 1189,
+      "initial_mib": 49152,
+      "key": "k8a3-fca61487152bb7dd-npu-b4-full-g1",
+      "pid": 3658954,
+      "reason": "waiting for peak HBM on selected chip",
+      "state": "running"
+    }
+  },
+  "eta_basis": {
+    "cpu": "latest 32 optimizer intervals, including any periodic checkpoints",
+    "npu": "mean observed wall time since full continuation; includes periodic checkpoints",
+    "selection": "same seed and arm 16,384-token selection seconds; queue or archive delays excluded"
+  },
+  "local": {
+    "at": 1796025719.3765974,
+    "cpu_by_phase": {
+      "a3": 2,
+      "b": 38
+    },
+    "npu": [
+      {
+        "id": 382,
+        "key": "r3-segmented-m475-s2026112011-full-g1-r0",
+        "target": "npu:6"
+      },
+      {
+        "id": 383,
+        "key": "r3-segmented-m475-s2026112011-full-g1-r1",
+        "target": "npu:7"
+      },
+      {
+        "id": 384,
+        "key": "r3-segmented-m475-s2026112011-full-g1-r2",
+        "target": "npu:9"
+      },
+      {
+        "id": 385,
+        "key": "r3-segmented-m475-s2026112011-full-g1-r3",
+        "target": "npu:10"
+      }
+    ]
+  },
+  "local_queue_receipts": {
+    "390": {
+      "finished": 1796025044.441772,
+      "job_key": "k8-a3-samechip-26c347840952a576002c",
+      "physical_card": 5,
+      "rc": 1,
+      "started": 1796023567.6072161,
+      "state": "failed"
+    },
+    "391": {
+      "finished": 1796025551.2003465,
+      "job_key": "k8-a3-dual-dbd7584c5f86731e4811-r0",
+      "physical_card": 4,
+      "rc": 0,
+      "started": 1796025072.50317,
+      "state": "completed"
+    },
+    "392": {
+      "finished": 1796025553.247432,
+      "job_key": "k8-a3-dual-dbd7584c5f86731e4811-r1",
+      "physical_card": 5,
+      "rc": 0,
+      "started": 1796025079.4056273,
+      "state": "completed"
+    }
+  },
+  "native_receipt_acceleration": {
+    "before": {
+      "accepted_a1": 968,
+      "completed_awaiting_a1": 496,
+      "observed_unix": 1796023613,
+      "provisional_selected": 24
+    },
+    "control_receipts": {
+      "a1": {
+        "accepted": 1464
+      },
+      "a2": {
+        "accepted": 133,
+        "dispatched": 7,
+        "queued": 19,
+        "running": 95
+      },
+      "a3": {
+        "accepted": 48,
+        "awaiting_submission": 2,
+        "queued": 2,
+        "running": 4
+      }
+    },
+    "controller_revision": "48dff2a9",
+    "observed_unix": 1796024820.8231132,
+    "policy": {
+      "window": 54,
+      "workers": 18
+    },
+    "production": "d1f3c8fc0e2ec9dac307e84de3fb33f79d08a77a09a099823f14d02fd86fc8a7",
+    "provisional_selected": 24
+  },
+  "production_sha256": "d1f3c8fc0e2ec9dac307e84de3fb33f79d08a77a09a099823f14d02fd86fc8a7",
+  "projected_endpoints": {
+    "2026112001": {
+      "cpu-b2": {
+        "at": 1796025696.9173007,
+        "estimated_endpoint_beijing": "21:53:29",
+        "estimated_endpoint_unix": 1796046809.8915577,
+        "rate": 10.177038358102632,
+        "runq": 247,
+        "sample_training_seconds": 804.9493095874786,
+        "selection_seconds": 360.37486907467246,
+        "site": "local-cpu",
+        "target": 2097152,
+        "tokens": 1885952
+      },
+      "npu-b2": {
+        "at": 1796025669.7426093,
+        "chip": 2,
+        "estimated_endpoint_beijing": "17:42:03",
+        "estimated_endpoint_unix": 1796031723.8530393,
+        "rate": 25.955830669570474,
+        "runq": 486,
+        "sample_training_seconds": 4339.680029275827,
+        "selection_seconds": 215.26820874866098,
+        "site": "tide-r3-20261129-car-4",
+        "target": 2097152,
+        "tokens": 1945600
+      },
+      "npu-b4": {
+        "at": 1796025600.1228743,
+        "chip": 7,
+        "estimated_endpoint_beijing": "18:52:43",
+        "estimated_endpoint_unix": 1796035963.7460985,
+        "rate": 18.795977223964385,
+        "runq": 1189,
+        "sample_training_seconds": 3922.5414630742744,
+        "selection_seconds": 230.3911113832146,
+        "site": "tide-r3-20261129-car-2r",
+        "target": 2097152,
+        "tokens": 1906688
+      }
+    },
+    "2026112002": {
+      "cpu-b2": {
+        "at": 1796025709.2828321,
+        "estimated_endpoint_beijing": "22:56:03",
+        "estimated_endpoint_unix": 1796050563.8720758,
+        "rate": 9.9740480255213,
+        "runq": 248,
+        "sample_training_seconds": 821.331517457962,
+        "selection_seconds": 394.3099894709885,
+        "site": "local-cpu",
+        "target": 2097152,
+        "tokens": 1853184
+      },
+      "npu-b2": {
+        "at": 1796025699.323576,
+        "chip": 15,
+        "estimated_endpoint_beijing": "20:42:40",
+        "estimated_endpoint_unix": 1796042560.4116309,
+        "rate": 14.061831927213007,
+        "runq": 485,
+        "sample_training_seconds": 4369.274239517748,
+        "selection_seconds": 257.8459445498884,
+        "site": "tide-r3-20261129-car-4",
+        "target": 2097152,
+        "tokens": 1863680
+      },
+      "npu-b4": {
+        "at": 1796025594.1850085,
+        "chip": 9,
+        "estimated_endpoint_beijing": "17:58:17",
+        "estimated_endpoint_unix": 1796032697.2402587,
+        "rate": 27.196474868198052,
+        "runq": 489,
+        "sample_training_seconds": 3915.8016072344035,
+        "selection_seconds": 175.0985603109002,
+        "site": "tide-r3-20261129-car-4",
+        "target": 2097152,
+        "tokens": 1908736
+      }
+    }
+  },
+  "schema": "tide-r3-k8-comparison-review/v1",
+  "sites": {
+    "tide-r3-20261128-1": {
+      "allocation": "c4a30523-cc7d-42c6-9b60-0ef3f4143ccc",
+      "logical_chips": 16,
+      "process_free_boards": [],
+      "process_free_chips": [],
+      "queue_at": 1796025678.828858,
+      "running": {
+        "npu": 75
+      },
+      "state": "Running"
+    },
+    "tide-r3-20261129-car-2r": {
+      "allocation": "7dea0b69-5b3a-4905-8258-01aa50beedc6",
+      "logical_chips": 16,
+      "process_free_boards": [],
+      "process_free_chips": [],
+      "queue_at": 1796025679.978041,
+      "running": {
+        "cpu": 11,
+        "npu": 64
+      },
+      "state": "Running"
+    },
+    "tide-r3-20261129-car-3": {
+      "allocation": "7101089e-a940-405a-903e-b5b54d21a151",
+      "logical_chips": 16,
+      "process_free_boards": [],
+      "process_free_chips": [],
+      "queue_at": 1796025678.4815109,
+      "running": {
+        "cpu": 2,
+        "npu": 73
+      },
+      "state": "Running"
+    },
+    "tide-r3-20261129-car-4": {
+      "allocation": "894f37bd-7513-4023-877b-299ab6a5ebb2",
+      "logical_chips": 16,
+      "process_free_boards": [],
+      "process_free_chips": [],
+      "queue_at": 1796025678.654662,
+      "running": {
+        "cpu": 12,
+        "npu": 19
+      },
+      "state": "Running"
+    }
+  },
+  "stage_a": {
+    "control_tasks_accepted": {
+      "a1": 1464,
+      "a2": 190,
+      "a3": 50,
+      "init": 366,
+      "preflight": 244
+    },
+    "early_controls": 122,
+    "early_relationships": 1020,
+    "final_a_target": 1796057040,
+    "final_selected_controls": 0,
+    "native_k8_accepted": {
+      "a2": 4,
+      "a3": 0
+    },
+    "projection": {
+      "native_catalog": false,
+      "state": "waiting_for_batch4",
+      "verified_seeds": []
+    },
+    "provisional_selections": 25,
+    "selected_subjects": 343,
+    "subjects": 344
+  },
+  "stage_b": {
+    "calibration": {
+      "at": 1796025715.0417376,
+      "decisions": 0,
+      "endpoints": 94,
+      "training_chips": 21,
+      "training_ranks": 24
+    },
+    "old_completed": 148,
+    "rolling": {
+      "active_prefix_attempts": 1,
+      "active_suffix_attempts": 0,
+      "admitted_models": 343,
+      "completed": 0,
+      "confirmed": 0,
+      "reused_prefixes": 0,
+      "trained_prefixes": 1
+    }
+  }
+}

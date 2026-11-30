@@ -11,6 +11,28 @@ from tide_a3_projection import agreement, endpoint
 from tide_portable import read, sha, write
 
 
+def test_two_mi_estimates_use_live_progress_and_the_matching_selection_time(tmp_path):
+    import json
+    from tide_a3_handoff_study import endpoint_times
+    task=tmp_path/'task.json'
+    write(task,dict(target_tokens=2000))
+    source=dict(task=task,original_output=tmp_path)
+    log=[dict(step=i,tokens=400+i*100,time_unix=20+i*10,loss=5.,grad_norm=1.) for i in range(3)]
+    (tmp_path/'steps.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in log))
+    cpu=dict(short=dict(selection=dict(seconds=12)))
+    cloud=dict(short=dict(selection=dict(seconds=5)),
+               progress=dict(at=54,tokens=1000,target=2000,timing=dict(rate=20)))
+    arms={'cpu-b2':cpu,'npu-b2':{'short':cloud['short'],'progress':dict(target=900)},'npu-b4':cloud}
+    result=endpoint_times(source,arms,{})
+    assert set(result)=={'native-cpu-b2','npu-b4'}
+    assert result['native-cpu-b2']['estimated']==192
+    assert result['npu-b4']['estimated']==109
+    cloud['full']=dict(finished=107)
+    actual=endpoint_times(source,arms,dict(status='completed',validation_final={'status':'completed'},finished_unix=190))
+    assert actual['npu-b4']==dict(finished=107,tokens=2000,target=2000)
+    assert actual['native-cpu-b2']['finished']==190
+
+
 def test_only_complete_bound_full_endpoint_enters_projection(tmp_path):
     p=tmp_path
     task=dict(seed=1,sequence_length=128,target_tokens=2**21)

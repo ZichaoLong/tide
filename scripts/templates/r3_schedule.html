@@ -211,7 +211,7 @@ let pairPage=0, orderPage=0, projectionPage=0;
 function handoffPanel(){
  const h=D.stageAHandoff;
  if(!h?.seeds)return '';
- const progress=[], estimates=[];
+ const progress=[], estimates=[], endpoints=[];
  for(const [seed,arms] of Object.entries(h.seeds)){
   for(const [arm,rows] of Object.entries(arms)){
    if(arm==='native_window')continue;
@@ -229,25 +229,33 @@ function handoffPanel(){
      hours(v.seconds_saved/3600),d.full_seeds.includes(Number(seed))?'已决定接续':'短程结束']);
   }
  }
+ for(const [seed,arms] of Object.entries(h.endpoint_times||{})){
+  for(const [arm,v] of Object.entries(arms)){
+   endpoints.push([esc(seed),esc(arm==='native-cpu-b2'?'原生 CPU batch 2':arm),exact(v.tokens)+' / '+exact(v.target),
+    v.rate==null?'—':number(v.rate),when(v.at||v.finished),v.finished?'已完成':'预计',when(v.finished||v.estimated)]);
+  }
+ }
  const comparisons=(h.pairs||[]).map(p=>[esc(p.seed),esc(p.reference)+' → '+esc(p.candidate),exact(p.tokens),
   p.delta_nll.toFixed(5),(100*p.relative_activity_change).toFixed(2)+'%',p.activity_sample_tokens?.join(' / ')??'—']);
  const m=h.control_projection, ch=h.chip_comparison;
  let matching='';
  if(m?.state==='waiting_for_batch4')matching='两枚 batch 4 的完整 2 Mi 回执已核验 '+m.verified_seeds.length+'/2。';
- if(m?.relationships)matching='暂定匹配有 '+m.relationships+' 项关系、'+m.controls+' 个对照，新增 '+m.new_controls.length+' 个，其中 '+m.released_early.length+' 个准入提前派发。'+
+ if(m?.relationships)matching='暂定匹配有 '+m.relationships+' 项关系、'+m.controls+' 个对照，新增 '+m.new_controls.length+' 个，其中 '+m.released_early.length+' 个准入提前派发，'+Object.keys(m.observed_early_attempts||{}).length+' 个已有原生队列记录。'+
   (m.state==='reconciled'?'原生复核调整了 '+m.changed+' 项关系。':'等待原生匹配复核。');
  if(m?.state==='retrying')matching='暂定匹配正在重试。'+esc(m.error);
  const chipStates={waiting:'待运行',running:'训练中',evaluating:'评估中',completed:'已完成',capacity_error:'显存不足',failed:'失败'};
  const chipRows=(ch?.rows||[]).map(r=>[r.batch,r.ranks,r.cards.join(' / '),esc(chipStates[r.state]||r.state),
-  r.rate==null?'—':number(r.rate),r.nll?.toFixed(5)??'—',(r.peak_gib||[]).map(number).join(' / ')||'—',
+  r.rate==null?'—':number(r.rate),r.nll?.toFixed(5)??'—',(r.peak_gib||[]).map(number).join(' / ')||(r.oom_reserved_gib?'OOM 时 '+number(r.oom_reserved_gib):'—'),
   r.samples_with_other_pids+' / '+r.samples]);
  return '<div class="panel"><h2>k8 的 A3 后段接续</h2><p>两枚 CPU 原轨迹继续。每枚种子的独立试验从同一个 CPU 检查点出发，在完整文档边界比较 batch 2 和 4。负的 ΔNLL 表示候选在相同 16,384 个 selection token 上更好。最近采样 '+when(h.at)+'。</p>'+
   table(['种子','后端 / batch','场地','芯片','训练累计 / 当前目标 token','训练 token/s','最近端点峰值保留 HBM (GiB)','最近 selection NLL'],progress)+
+  (endpoints.length?'<h3>2 Mi 终点评估时间</h3><p>原生 CPU 按最近 32 次更新、贵阳 NPU 按本条长程的平均速度外推，再加同种子短程实测的评估时间。归档和匹配另计。</p>'+
+   table(['种子','配置','训练累计 / 目标 token','训练 token/s','采样时间','状态','预计或实际评估完毕'],endpoints):'')+
   (comparisons.length?table(['种子','参考 → 候选','累计 token','ΔNLL','末次更新活跃骨干参数均值变化','活动量样本 token'],comparisons):'')+
-  (estimates.length?table(['种子','配置','估时采样','原生 CPU 剩余含评估','NPU 剩余含启动、存盘与评估','预计节省','2 Mi 接续'],estimates):'')+
+  (estimates.length?table(['种子','配置','派发时估时','当时 CPU 剩余含评估','当时 NPU 剩余含启动、存盘与评估','当时预计节省','2 Mi 接续'],estimates):'')+
   (matching?'<p>'+matching+'</p>':'')+
   (chipRows.length?'<h3>本机后段 batch 测速</h3><p>种子 '+ch.seed+'，从 '+exact(ch.boundary)+' 到 '+exact(ch.target)+' 个训练 token，评估 '+exact(ch.selection_tokens)+' 个 selection token。训练计时含同步，双芯片取两路中较慢一路。</p>'+
-   table(['全局 batch','芯片数','本机设备','状态','训练 token/s','selection NLL','各芯片峰值 HBM (GiB)','有其他进程的采样 / 总采样'],chipRows):'')+'</div>';
+   table(['全局 batch','芯片数','本机设备','状态','训练 token/s','selection NLL','各芯片已保留 HBM 峰值或 OOM 读数 (GiB)','有其他进程的采样 / 总采样'],chipRows):'')+'</div>';
 }
 function calibration(){
  const c=D.calibration||{}, list=c.pairs||[], lines=R.filter(r=>['cal-prefix','cal-short','cal-follow','b-prefix','b-suffix'].includes(r.phase));

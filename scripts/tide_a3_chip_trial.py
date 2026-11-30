@@ -4,6 +4,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -226,6 +227,9 @@ def comparison(root):
             trace=read(failures[-1])['trace']
             row.update(state='capacity_error' if 'out of memory' in trace.lower() else 'failed',
                        error=trace.strip().splitlines()[-1][:1000],failure_sha256=sha(failures[-1]))
+            reserved=re.search(r'([0-9.]+) GiB reserved in total by PyTorch',row['error'])
+            if row['state']=='capacity_error' and reserved:
+                row['oom_reserved_gib']=float(reserved[1])
         rows.append(row)
     paired=root/'two-chip'
     if (paired/'plan.json').exists():
@@ -246,6 +250,13 @@ def comparison(root):
             wall=max(r['timed_seconds'] for r in rr)
             row.update(state='evaluating',training_tokens=8192,updates=8,rate=8192/wall,seconds=wall,
                        peak_gib=[r['memory']['npu_peak_reserved_bytes']/2**30 for r in rr])
+            if all('activity' in r for r in rr):
+                activities=[r['activity'] for r in rr]
+                require(all(a['measured_external_tokens']==512 for a in activities) and
+                        len({a['backbone_total_parameters'] for a in activities})==1,'wrong per-rank work sample')
+                row['activity']=dict(backbone_total_parameters=activities[0]['backbone_total_parameters'],
+                    measured_external_tokens=1024,mean_active_backbone_parameters=sum(
+                        a['mean_active_backbone_parameters'] for a in activities)/2)
             done=[out/f'done-{i}.json' for i in range(2)]
             if all(f.exists() for f in done):
                 path=out/f'selection-{target}.json'
@@ -297,6 +308,23 @@ def archive(root):
                       else list(area.glob('observations-*.json')))
         require(len(observations)==(len(plan['batches']) if name=='same-chip' else 2) and
                 all('rc' in read(p) for p in observations),'waiting for final chip process samples')
+        expected_keys=([read(area/'request.json')['key']] if name=='same-chip'
+                       else [read(area/f'rank-{i}.json')['key'] for i in range(2)])
+        owners={}
+        for path in observations:
+            obs=read(path)
+            job=rq('show',obs['runq'])
+            row=next(r for r in summary['rows'] if r['batch']==obs['batch'] and
+                     r['ranks']==(1 if name=='same-chip' else 2))
+            require(job['job_key'] in expected_keys and job['id'] in row['runq'] and job['physical_card']==obs['card']
+                    and job['state'] in ('completed','failed') and job['finished']
+                    and (obs['rc']==0)==(row['state']=='completed'),'chip process and experiment verdict disagree')
+            owners[job['job_key']]={k:job.get(k) for k in ('id','job_key','state','rc','physical_card','pid','ticks',
+                                                          'submitted','started','finished','unit','usage','request')}
+        require(set(owners)==set(expected_keys) and all((j['rc']==0)==all(r['state']=='completed'
+                for r in summary['rows'] if j['id'] in r['runq']) for j in owners.values()),'unexpected runq exit')
+        if not (area/'runq-final.json').is_file():
+            write(area/'runq-final.json',owners)
         if name=='same-chip':
             for batch in plan['batches']:
                 report=area/('b'+str(batch))/'short.json'
@@ -318,7 +346,11 @@ def archive(root):
     file=root/'chip-comparison-final.json'
     write(file,summary)
     publish(file,f"{ARTIFACTS}/chip-trials/reports/{sha(file)}.json",sha(file))
-    return dict(objects=len(manifest),comparison_sha256=sha(file))
+    index_sha=sha(ledger)
+    index_key=f"{ARTIFACTS}/chip-trials/reports/manifest-{index_sha}.json"
+    east.put_file(index_key,ledger,sha256=index_sha)
+    east.stream(index_key,expected=index_sha)
+    return dict(objects=len(manifest),comparison_sha256=sha(file),manifest_key=index_key,manifest_sha256=index_sha)
 
 
 if __name__=='__main__':
