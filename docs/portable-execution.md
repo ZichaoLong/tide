@@ -98,6 +98,14 @@ done
 
 查看运行状态用 `python scripts/status.py --json`，交互页面的「分段校准与新 B」提供逐模型的新旧预计工期、配对读数、匹配排序和各尝试的实际配置。重新安装本轮校准控制器使用 `bash scripts/tide_segmented_service.sh .local/r3-calibration-20261130 --cloud`，原生控制器使用 `bash scripts/tide_cloud_service.sh`。两个命令从当前提交安装独立快照，已有云 rank 持有自己的输入和可执行版本。[交互工期表](../.local/modelarts-r3/stage-ab.html)
 
+### timed-k8 的 A3 后段接续
+
+本机 runq 247、248 继续用原配方完成 A3。两枚种子的独立分支分别从原生第 7,124、7,006 步的检查点恢复。加载时核对模型、Adam、模型私有状态、文档流、主机 RNG、步数和 token 数。贵阳 NPU 按原种子初始化设备 RNG。到下一个完整文档边界，CPU 与 NPU 各按 batch 2 跑 32 步，NPU 的另一条分支按 batch 4 跑 16 步。三者各增加相同的 8,192 个训练 token，在原配方相同的 16,384 个 selection token 上测 NLL。独立重放从父检查点到各端点的训练文档及数据 RNG，同时核对原生 CPU 同步数窗口的学习率、重置位置、损失和梯度范数。活动量取最后一次更新，batch 2 和 4 分别取 256 和 512 个 token。[训练分支](../scripts/tide_a3_handoff.py) · [比较与接续](../scripts/tide_a3_handoff_study.py)
+
+独立控制器在两个种子的同曝光短测到齐后，对每个候选分别比较原生 CPU 剩余时间和 NPU 从短端点到 2 Mi 的用时。两地都计入实测终点评估用时，NPU 另计提交开工及每三分钟存盘的开销。预计可在 12 月 1 日 00:44 前提早完成的分支继续计算。两种 batch 的结果和原生 CPU 最终端点分别保留，生产选方使用原生 A 回执。两地检查点按 SHA 归档，小型结果在 `east:/tide-learning-lab/production/r3-20261128/stage-a-handoffs/k8-20261130/`。最终比较或 01:14 截止后，独立控制器退出。
+
+工期表「概览」按作业显示整板与芯片空闲数，「分段校准与新 B」显示 k8 各分支的阶段、速度、显存、NLL 和活动量。运行 `python scripts/status.py --json` 查看 `runtime.stage_a_k8_handoff`，最近的派发或归档问题见 `.local/r3-k8-handoff-20261130/controller.json`。在本机用 `systemctl --user stop tide-r3-k8-a3-20261130.service` 暂停这个观察器和后续派发，已开工的 runq 任务继续至各自端点。用 `bash scripts/tide_a3_handoff_service.sh` 从同一账本接续。[交互工期表](../.local/modelarts-r3/stage-ab.html)
+
 ### 分段 batch 与全量工期
 
 用 `python scripts/status.py --json` 查 `runtime.segmented_batch` 和 `runtime.completion_plan`。逐任务表在 `.local/modelarts-r3/control/completion-plan.json`，贵阳控制器每 10 分钟重新采集。表中有 270 个主线主体、74 个早期主体，以及每个主体的总参数稠密、活跃参数稠密、联合 MoE 三个对照关系。全局名单生成后按模型 ID 去重。本批已取消 B-repeat。全部正式端点完成后冻结确认名单，每个正式端点评估 131,072 个 confirmation token。尚未确定的依赖在表中保留条件，逐任务的预计运行、排队和预计结束时间分别记为小时。[工期表生成器](../scripts/tide_completion_plan.py)

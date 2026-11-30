@@ -82,7 +82,7 @@ function overview(){
  const slow=[...formal].filter(r=>r.state!=='completed'&&Number.isFinite(r.finish)).sort((a,b)=>b.finish-a.finish).slice(0,7);
  const cards=four.map(c=>'<button class="card" data-jump="'+c[3]+'"><span>'+c[0]+'</span><strong>'+c[1]+'</strong><small>'+c[2]+'</small></button>').join('');
  const tail=table(['主体','自身剩余','预计结束','速率依据'],slow.map(r=>[modelButton(r.model),hours(r.eta),hours(r.finish),esc(sources[r.estimate]||r.estimate)]));
- const sites=table(['场地','有进程芯片 / 总数','NPU 任务','CPU 任务'],D.sites.map(s=>[esc(site(s.name)),s.chips?number(s.used)+' / '+s.chips:'—',number(s.npu),number(s.cpu)]));
+ const sites=table(['场地','整板空闲 / 总板','空芯片 / 总芯片','NPU 任务','CPU 任务','资源采样'],D.sites.map(s=>[esc(site(s.name)),s.boards?number(s.emptyBoards)+' / '+s.boards:'—',s.chips?number(Number.isFinite(s.used)?s.chips-s.used:null)+' / '+s.chips:'—',number(s.npu),number(s.cpu),when(s.observed)]));
  const stages=table(['阶段','研究内容','累计端点'],[
   ['A1','每个候选配方按相同训练曝光筛选，两枚种子','0.25 Mi'],
   ['A2','入围配方从 A1 检查点继续比较','1 Mi'],
@@ -93,7 +93,7 @@ function overview(){
   .filter(([,n])=>n>0).map(([label,n])=>label+' '+number(n)+' 次缺失引用');
  $('overview').innerHTML='<div class="cards">'+cards+'</div><div class="grid2"><div class="panel"><h2>原配方正式训练长尾</h2>'+
   '<p class="note">预计结束从工期采样起算，包含前置任务及已排入的等待时间。</p>'+tail+'</div><div class="panel"><h2>各场地作业</h2>'+sites+
-  '<p class="note">贵阳每张物理板含两颗逻辑芯片。另有本机分段试验 '+D.localStudy+' 项运行中。贵阳 OBS/SFS 承载作业数据，华东 OBS 归档制品。</p>'+
+  '<p class="note">贵阳每板两颗逻辑芯片。空闲按采样时的设备进程表计，派发时另扣在途预约。另有本机分段试验 '+D.localStudy+' 项运行中。</p>'+
   '<h3>批次资源</h3><p class="note">剩余 '+number(D.budget.remaining_device_seconds/3600)+' 物理板时 · 批次截止 '+when(D.budget.deadline_unix)+'</p></div></div>'+
   '<div class="panel"><h2>从选方到评估</h2>'+stages+'<p class="note">B-repeat 已取消。1 Mi = 1,048,576 token。工期采样于 '+when(D.forecastAt)+'。'+
   (D.matched?'完整对照关系已冻结。':'全批完工时间需补齐最终对照训练及留出评估。')+
@@ -211,19 +211,30 @@ let pairPage=0, orderPage=0, projectionPage=0;
 function handoffPanel(){
  const h=D.stageAHandoff;
  if(!h?.seeds)return '';
- const progress=[];
+ const progress=[], estimates=[];
  for(const [seed,arms] of Object.entries(h.seeds)){
   for(const [arm,rows] of Object.entries(arms)){
    if(arm==='native_window')continue;
    const r=rows.full||rows.progress||rows.short;
-   if(r)progress.push([esc(seed),esc(arm),esc(site(r.site)),exact(r.timing?.to_tokens),number(r.timing?.rate),r.chip??'—']);
+   if(!r)continue;
+   const end=rows.full||rows['full-training']||rows.short||rows['short-training'];
+   const peak=end?.memory?.npu_peak_reserved_bytes;
+   progress.push([esc(seed),esc(arm),esc(site(r.site)),r.chip??'—',exact(r.timing?.to_tokens)+' / '+exact(r.target),
+     number(r.timing?.rate),Number.isFinite(peak)?number(peak/2**30):'—',end?.selection?.nll?.toFixed(5)??'—']);
+  }
+ }
+ for(const [arm,d] of Object.entries(h.decisions||{})){
+  for(const [seed,v] of Object.entries(d.estimates)){
+   estimates.push([esc(seed),esc(arm),when(v.at),hours(v.cpu_seconds/3600),hours(v.npu_seconds/3600),
+     hours(v.seconds_saved/3600),d.full_seeds.includes(Number(seed))?'已决定接续':'短程结束']);
   }
  }
  const comparisons=(h.pairs||[]).map(p=>[esc(p.seed),esc(p.reference)+' → '+esc(p.candidate),exact(p.tokens),
-  p.delta_nll.toFixed(5),(100*p.relative_activity_change).toFixed(2)+'%']);
+  p.delta_nll.toFixed(5),(100*p.relative_activity_change).toFixed(2)+'%',p.activity_sample_tokens?.join(' / ')??'—']);
  return '<div class="panel"><h2>k8 的 A3 后段接续</h2><p>两枚 CPU 原轨迹继续。每枚种子的独立试验从同一个 CPU 检查点出发，在完整文档边界比较 batch 2 和 4。负的 ΔNLL 表示候选在相同 16,384 个 selection token 上更好。最近采样 '+when(h.at)+'。</p>'+
-  table(['种子','后端 / batch','场地','累计 token','训练 token/s','芯片'],progress)+
-  (comparisons.length?table(['种子','参考 → 候选','累计 token','ΔNLL','活跃骨干参数均值变化'],comparisons):'')+'</div>';
+  table(['种子','后端 / batch','场地','芯片','训练累计 / 当前目标 token','训练 token/s','最近端点峰值保留 HBM (GiB)','最近 selection NLL'],progress)+
+  (comparisons.length?table(['种子','参考 → 候选','累计 token','ΔNLL','末次更新活跃骨干参数均值变化','活动量样本 token'],comparisons):'')+
+  (estimates.length?table(['种子','配置','估时采样','原生 CPU 剩余含评估','NPU 剩余含启动、存盘与评估','预计节省','2 Mi 接续'],estimates):'')+'</div>';
 }
 function calibration(){
  const c=D.calibration||{}, list=c.pairs||[], lines=R.filter(r=>['cal-prefix','cal-short','cal-follow','b-prefix','b-suffix'].includes(r.phase));

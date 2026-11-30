@@ -257,13 +257,15 @@ def test_a3_fork_pairs_require_same_ordered_exposure_and_same_batch_updates():
 
     cpu = dict(plan="binding", parent="cpu-checkpoint", seed=1, target=32768, boundary=24576,
                batch=2, coverage="documents", stream_rng="end", updates=[dict(step=7, tokens=32768,
-               input_sha256="input", lr=.001)], timing=dict(rate=10), activity=dict(backbone_total_parameters=100,
+               input_sha256="input", lr=.001, loss=3.0, grad_norm=2.0)], timing=dict(rate=10), activity=dict(backbone_total_parameters=100,
                mean_active_backbone_parameters=30, measured_external_tokens=256),
                selection=dict(tokens=16384, split="selection", nll=5.0))
     npu = {**cpu, "timing":dict(rate=20), "memory":dict(npu_peak_reserved_bytes=3*2**30),
+           "updates":[dict(cpu["updates"][0],loss=3.25,grad_norm=1.5)],
            "selection":{**cpu["selection"], "nll":5.04}}
     pair = compare(cpu,npu)
     assert pair["speedup"] == 2 and pair["delta_nll"] == pytest.approx(.04)
+    assert pair["max_abs_update_deltas"] == {"loss":.25, "grad_norm":.5}
     with pytest.raises(ValueError, match="update inputs"):
         compare(cpu,{**npu, "updates":[dict(cpu["updates"][0], input_sha256="another")]})
     with pytest.raises(ValueError, match="ordered training"):

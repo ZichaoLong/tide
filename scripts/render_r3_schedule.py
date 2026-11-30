@@ -493,11 +493,15 @@ def build(area):
             continue
         q=node["queue"]
         active=[j for j in q["tasks"] if j["state"]=="running"]
-        chips=[chip for w in q["workers"] for card in w.get("cards",{}).values() for chip in card["chips"].values()]
-        observed=all(card.get("process_table_observed") for w in q["workers"] for card in w.get("cards",{}).values())
+        boards=[card for w in q["workers"] for card in w.get("cards",{}).values()]
+        chips=[chip for card in boards for chip in card["chips"].values()]
+        observed=all(card.get("process_table_observed") for card in boards)
         observed=observed and all(isinstance(chip.get("processes"),list) for chip in chips)
         sites.append(dict(name=name,boards=node["physical_boards"],chips=len(chips),
             used=sum(bool(chip["processes"]) for chip in chips) if observed else None,
+            emptyBoards=sum(bool(c["chips"]) and all(not v["processes"] for v in c["chips"].values())
+                            for c in boards) if observed else None,
+            observed=q["at"],
             npu=sum(j.get("backend")=="npu" for j in active),cpu=sum(j.get("backend")=="cpu" for j in active)))
     selected_subjects=sum(g["group"] in ("primary","deferred") and m in selected for m,g in groups.items())
     from tide_calibration_report import rows as calibration_rows

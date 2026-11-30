@@ -2,6 +2,7 @@
 import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import fcntl
 import json
 import os
@@ -160,12 +161,15 @@ def submit_cloud(batch,until,generation,seeds=SEEDS):
                             if ch['health']=='OK' and isinstance(ch['processes'],list) and room>=hbm*2**20:
                                 candidates.append((bool(ch['processes']),len(ch['processes']),ch['core'] or 0,
                                                    -room,not n.endswith('car-4'),n,board,ch['physical']))
-            require(candidates,'no available board for '+key)
+            if not candidates:
+                write(root/'waiting'/(key+'.json'),dict(at=time.time(),jobs=allowed,hbm_mib=hbm))
+                continue
             *_,n,board,observed_chip=min(candidates)
             claim=dict(key=key,job=n,allocation=nodes[n]['id'],board=board,observed_chip=observed_chip,
                        hbm_mib=hbm,at=time.time(),seconds=1800 if until=='short' else 8*3600)
             write(file,claim)
             occupied.add((n,board))
+        (root/'waiting'/(key+'.json')).unlink(missing_ok=True)
         claims.append((file,z,claim,plan))
     def launch(item):
         file,z,claim,plan=item
@@ -200,10 +204,15 @@ def native_window(z, ref):
 def compare(reference,candidate):
     require(all(reference[k]==candidate[k] for k in ('plan','parent','seed','target','boundary','coverage','stream_rng')),
             'forks do not share parent, ordered training documents or endpoint')
+    update_deltas={}
     if reference['batch']==candidate['batch'] and reference['updates']:
         require([(r['step'],r['tokens'],r['input_sha256'],r['lr']) for r in reference['updates']]==
                 [(r['step'],r['tokens'],r['input_sha256'],r['lr']) for r in candidate['updates']],
                 'same-batch update inputs differ')
+        aligned=list(zip(reference['updates'],candidate['updates']))
+        for field in ('loss','grad_norm'):
+            if all(field in a and field in b for a,b in aligned):
+                update_deltas[field]=max(abs(a[field]-b[field]) for a,b in aligned)
     a,b=reference['selection'],candidate['selection']
     require(a['tokens']==b['tokens']==16384 and a['split']==b['split']=='selection' and
             reference['activity']['backbone_total_parameters']==candidate['activity']['backbone_total_parameters'],
@@ -215,8 +224,42 @@ def compare(reference,candidate):
                 reference_rate=reference['timing']['rate'],rate=candidate['timing']['rate'],
                 speedup=candidate['timing']['rate']/reference['timing']['rate'],peak_gib=candidate['memory']['npu_peak_reserved_bytes']/2**30,
                 reference_activity=x,activity=y,relative_activity_change=y/x-1,
+                max_abs_update_deltas=update_deltas,
                 activity_sample_tokens=[reference['activity']['measured_external_tokens'],candidate['activity']['measured_external_tokens']],
                 ordered_documents=candidate['coverage'])
+
+
+def expected_documents(z):
+    """Reconstruct both data endpoints without consuming any optimizer updates."""
+    from tide_portable import Frozen,module_binding
+    from tide_segmented_worker import block_chain,switch_tokens
+    frozen=Frozen(z['frozen'])
+    plan=read(ROOT/str(z['seed'])/'plan.json')
+    task,_=frozen.request(z['native_id'],z['fingerprint'])
+    sys.path[:0]=[str(frozen.directory/'source'),str(frozen.directory/'foundation/src')]
+    from pilotlab import data3, worker3 as w
+    result={}
+    with contextlib.ExitStack() as stack:
+        for module in (data3,w):
+            stack.enter_context(module_binding(module,'Path',frozen.path))
+        cp,_=w.load_checkpoint(z['snapshot'],task,'cpu',z['parent']['sha256'])
+        store=data3.DocumentStore3(frozen.directory/'data')
+        stream=w.StreamBatch(store,task,cp['stream'])
+        batch=task['batch_size']
+        length=task['sequence_length']
+        bound=switch_tokens(cp['tokens'],batch,max(plan['batches']),length,task['stream_chunks'])
+        ends={bound+plan['timed_updates']*batch*length,task['target_tokens']}
+        tokens=cp['tokens']
+        chain='00'*32
+        while tokens<max(ends):
+            _,y,reset=stream.next()
+            if reset and tokens>=bound:
+                chain=block_chain(chain,stream.block)
+            tokens+=y.numel()
+            if tokens in ends:
+                result[str(tokens)]=dict(coverage=chain,stream_rng=w.digest_tree(stream.state_dict()['rng']))
+    require(set(map(int,result))==ends,'document replay missed an exposure endpoint')
+    write(ROOT/str(z['seed'])/'expected-documents.json',dict(parent=z['parent']['sha256'],endpoints=result))
 
 
 def collect():
@@ -225,7 +268,7 @@ def collect():
     cfg=read(REPO/'.local/r3-calibration-20261130/config.json')
     nodes=read(CONTROL/'status.json')['nodes']
     parents=capture()['seeds']
-    status=dict(at=time.time(),seeds={},pairs=[],failures=[],native_final={},queues={})
+    status=dict(at=time.time(),seeds={},pairs=[],failures=[],native_final={},queues={},decisions={},waiting={})
     local={j['id']:j for j in queue()['jobs'] if (j.get('job_key') or '').startswith('k8a3-')}
     for seed,z in parents.items():
         root=ROOT/seed
@@ -249,7 +292,7 @@ def collect():
             node={**nodes[claim['job']],'runq_sha256':cfg['runq']}
             q=next((j for j in (node.get('queue') or {}).get('tasks',[]) if j['key']==claim['key']),{})
             status['queues'][claim['key']]={k:q.get(k) for k in ('id','state','chip','started','finished')}
-            if arm in arms and 'full' in arms[arm]:
+            if arm in arms:
                 continue
             r=remote(node,dict(action='a3_handoff_inspect',binding=sha(plan),batch=batch),cloud_files(seed))
             saved=root/arm
@@ -259,15 +302,24 @@ def collect():
             status['failures'].extend(r['failures'])
             arms[arm]={Path(n).stem:v for n,v in r['files'].items()}
         info={}
+        expected=read(root/'expected-documents.json')
         for arm,items in arms.items():
-            info[arm]={k:{f:v.get(f) for f in ('target','tokens','timing','runq','site','chip','board','selection','activity')}
+            for phase in ('short-training','short','full-training','full'):
+                end=items.get(phase)
+                if end:
+                    check=expected['endpoints'][str(end['target'])]
+                    require(end['parent']==expected['parent'] and all(end[k]==v for k,v in check.items()),
+                            'fork differs from independent native document replay')
+            info[arm]={k:{f:v.get(f) for f in ('target','tokens','timing','runq','site','chip','board','selection','activity','memory')}
                        for k,v in items.items() if k in ('progress','short','full','short-training','full-training')}
         cpu=arms['cpu-b2'].get('short-training')
         if cpu:
             info['native_window']=native_window(z,cpu)
         result=read(Path(z['original_output'])/'result.json')
         if result.get('status')=='completed' and result.get('validation_final',{}).get('status')=='completed':
-            require(result['task_sha256']==z['fingerprint'] and result['training']['tokens']==2**21,'different native result')
+            require(result['task_sha256']==z['fingerprint'] and result['training']['tokens']==2**21
+                    and result['work'][-1]['tokens']==2**21 and result['validation_final']['tokens']==16384
+                    and result['validation_final']['split']=='selection','different native result')
             activity=result['work'][-1]['work']['activity']
             status['native_final'][seed]=dict(nll=result['validation_final']['nll'],activity=activity['mean_active_backbone_parameters'],
                         measured_tokens=activity['measured_external_tokens'],native_result=str(Path(z['original_output'])/'result.json'))
@@ -284,6 +336,8 @@ def collect():
                         status['pairs'].append(dict(reference='native-cpu',candidate=b,stage=until,seed=int(seed),
                                  tokens=v['target'],delta_nll=v['selection']['nll']-baseline['nll'],
                                  relative_activity_change=v['activity']['mean_active_backbone_parameters']/baseline['activity']-1))
+        status['waiting'].update({p.stem:read(p) for p in (root/'waiting').glob('*.json')})
+    status['decisions']={p.stem.removesuffix('-decision'):read(p) for p in ROOT.glob('npu-b*-decision.json')}
     write(ROOT/'status.json',status)
     return status
 
@@ -315,6 +369,9 @@ def persist_endpoints(status):
                         continue
                     if not east.head(obj):
                         east.put_file(obj,cp['path'],sha256=h)
+                    head=east.head(obj)
+                    require(head and head['size']==cp['size_bytes'] and head.get('sha256')==h,
+                            'local reference checkpoint differs in the archive')
                     location='east'
                 else:
                     key=run_key(sha(plan),'npu',batch,until,1)
@@ -334,12 +391,15 @@ def persist_endpoints(status):
 
 def archive_inputs():
     marker=ROOT/'inputs-published.json'
-    if marker.exists():
+    inputs=read(marker) if marker.exists() else {}
+    parents=capture()['seeds']
+    if all(f'{ARTIFACTS}/{seed}/expected-documents.json' in inputs for seed in parents):
         return
     east=Store.named('east')
-    inputs={}
-    for seed,z in capture()['seeds'].items():
+    for seed,z in parents.items():
         root=ROOT/seed
+        if not (root/'expected-documents.json').is_file():
+            subprocess.run([sys.executable,'-B',__file__,'documents','--seed',seed],check=True)
         plan=read(root/'plan.json')
         require(east.head(object_key(plan['parent']['sha256']))['size']==plan['parent']['size_bytes'],
                 'missing archived CPU parent')
@@ -348,7 +408,7 @@ def archive_inputs():
             if key not in inputs:
                 east.put_file(key,root/'release'/name,sha256=h)
                 inputs[key]=h
-        for name in ('task.json','plan.json'):
+        for name in ('task.json','plan.json','expected-documents.json'):
             path=root/name
             key=f'{ARTIFACTS}/{seed}/{name}'
             east.put_file(key,path)
@@ -365,11 +425,21 @@ def forecast(z,batch):
     w=recent_window(Path(z['original_output'])/'steps.jsonl')
     task=read(z['task'])
     remain=task['target_tokens']-w['total_tokens']
-    native_seconds=remain/w['tokens_per_second']
-    # Include the observed queue/startup, periodic saves, selection and result close.
+    cpu_trial=read(root/'cpu-b2/short.json')
+    native_training=remain/w['tokens_per_second']
+    native_eval=cpu_trial['selection']['seconds']
+    native_seconds=native_training+native_eval
+    # The last progress sample precedes checkpoint serialization and the fixed selection pass.
+    last=read(root/arm_id('npu',batch)/'progress.json')
+    require(last['runq']==trial['runq'] and last['tokens']==trial['target'],'missing short closing sample')
+    per_save=max(0.,trial['finished']-last['at']-trial['selection']['seconds'])
+    npu_training=(task['target_tokens']-trial['target'])/trial['timing']['rate']
+    periodic_saves=int(npu_training//180)*per_save
     overhead=max(0.,trial['finished']-claimed-trial['timing']['seconds'])
-    seconds=(task['target_tokens']-trial['target'])/trial['timing']['rate']+overhead
+    seconds=npu_training+periodic_saves+overhead
     return dict(cpu_seconds=native_seconds,npu_seconds=seconds,overhead=overhead,seconds_saved=native_seconds-seconds,
+                cpu_training=native_training,cpu_selection=native_eval,npu_training=npu_training,
+                estimated_periodic_saves=periodic_saves,measured_save=per_save,
                 native_rate=w['tokens_per_second'],candidate_rate=trial['timing']['rate'],at=time.time())
 
 
@@ -419,19 +489,38 @@ def transfer_outputs():
         if not all(f.is_file() for f in files):
             continue
         rows=[read(f) for f in files]
-        tag='tide-k8-a3-20261130-'+until
-        if ma_oms.receipt_path(tag).is_file():
+        original_tag='tide-k8-a3-20261130-'+until
+        tag=original_tag
+        generation=1
+        verified={}
+        while ma_oms.receipt_path(tag).is_file():
             rec=read(ma_oms.receipt_path(tag))
             if rec.get('task_id') and rec.get('phase')!='verified':
                 rec=ma_oms.status(tag)
-                if rec.get('last',{}).get('status')!=5:
+                outcome=rec.get('last',{}).get('status')
+                if outcome in (3,4):
+                    generation+=1
+                    tag=f'{original_tag}-g{generation}'
                     continue
-                ma_oms.wait(tag,timeout=30)
+                if outcome!=5:
+                    break
+                rec=ma_oms.wait(tag,timeout=30)
+            if rec.get('phase')=='verified':
+                verified={o['sha256']:o for o in rec['objects']}
+            break
+        if ma_oms.receipt_path(tag).is_file() and rec.get('task_id') and not verified:
+            continue
         missing=[r for r in rows if not east.head(r['object'])]
         if missing:
             ma_oms.submit('guiyang','east',[r['object'] for r in missing],operation_id=tag,project=PROJECT,
                           hashes={r['object']:r['sha256'] for r in missing})
             continue
+        for row in rows:
+            h=row['sha256']
+            head=east.head(row['object'])
+            if h not in verified or verified[h]['destination_etag']!=head['etag']:
+                head=east.stream(row['object'],expected=h,etag=head['etag'])
+            require(head['size']==row['size'],'archived fork checkpoint differs in size')
         write(marker,dict(at=time.time(),checkpoints=rows,operation=tag if ma_oms.receipt_path(tag).is_file() else None))
 
 
@@ -443,8 +532,8 @@ def watch():
             try:
                 archive_inputs()
                 status=collect()
-                advance_study(status)
                 persist_endpoints(status)
+                advance_study(status)
                 transfer_outputs()
                 # Publish new paired results promptly even while the native CPU seeds are running.
                 pairfile=ROOT/'pairs.json'
@@ -468,7 +557,7 @@ def watch():
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('action',choices=['prepare','cpu','npu','collect','watch'])
+    p.add_argument('action',choices=['prepare','cpu','npu','collect','watch','documents'])
     p.add_argument('--batch',type=int,choices=(2,4),default=2)
     p.add_argument('--until',choices=('short','full'),default='short')
     p.add_argument('--generation',type=int,default=1)
@@ -485,3 +574,7 @@ if __name__=='__main__':
         print(json.dumps({'at':status['at'],'pairs':status['pairs'],'failures':status['failures']},ensure_ascii=False))
     if args.action=='watch':
         watch()
+    if args.action=='documents':
+        if len(args.seed or [])!=1:
+            p.error('documents requires one --seed (one frozen import environment per replay)')
+        expected_documents(capture()['seeds'][str(args.seed[0])])
