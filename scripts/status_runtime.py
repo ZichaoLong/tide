@@ -121,6 +121,12 @@ def observe_cloud(root):
             if report_html.is_file():
                 result["completion_plan"]["html"] = str(report_html)
     segment=root/".local/r3-segmented-20261129"
+    handoff=root/".local/r3-k8-handoff-20261130/status.json"
+    if handoff.is_file():
+        fork,_=json_observation(handoff)
+        if fork:
+            result["stage_a_k8_handoff"]=fork
+            result["sources"].append(str(handoff))
     calibration=root/".local/r3-calibration-20261130/status.json"
     if calibration.is_file():
         value,_=json_observation(calibration)

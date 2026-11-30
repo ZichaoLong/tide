@@ -34,6 +34,15 @@ def test_completed_ranks_awaiting_evidence_free_native_slots_and_other_running_j
     assert claims["collected-later"]["status"] == "dispatched"
 
 
+def test_finished_dependencies_across_nodes_precede_unrelated_receipts():
+    from tide_cloud_controller import receipt_order
+    ready=[('control-d-a1-1-r2','a1',10),('control-c-a2-1-r2','a2',30),('m-a3-2','a3',50),
+           ('control-a-a1-1-r0','a1',5)]
+    remaining={('control-c','a2'):1}
+    ordered=sorted(ready,key=lambda t:receipt_order(dict(id=t[0],phase=t[1]),t[2],remaining))
+    assert [v[0] for v in ordered]==['m-a3-2','control-c-a2-1-r2','control-a-a1-1-r0','control-d-a1-1-r2']
+
+
 def test_relocate_only_the_verified_checkpoint_of_the_named_attempt(tmp_path):
     from tide_cloud_controller import place_checkpoint_retries
     retry=dict(prior_results=[str(tmp_path/'original/result.json')], resume={'sha256':'checkpoint'},backend='npu',hbm_mib=1024)

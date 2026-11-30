@@ -42,7 +42,8 @@ for name,text in v['files'].items():
    finally:tmp.unlink(missing_ok=True)
  assert hashlib.sha256(path.read_bytes()).hexdigest()==v['bundle'][name]
 sys.path.insert(0,str(release))
-if p['action'] in ('publish','submit_confirmation','read_confirmation','withdraw_unstarted'):import tide_calibration_products as node
+if p['action'].startswith('a3_handoff_'):import tide_a3_handoff_node as node
+elif p['action'] in ('publish','submit_confirmation','read_confirmation','withdraw_unstarted'):import tide_calibration_products as node
 elif p['action']=='submit' and p['claim'].get('coordination'):import tide_calibration_group_node as node
 else:import tide_calibration_node as node
 print(json.dumps(node.main(p)))'''

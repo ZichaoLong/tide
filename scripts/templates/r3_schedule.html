@@ -208,6 +208,23 @@ function show(k){
  if(k==='overview')overview();else if(k==='matching')matching();else if(k==='scenario')scenario();else if(k==='calibration')calibration();else browse();
 }
 let pairPage=0, orderPage=0, projectionPage=0;
+function handoffPanel(){
+ const h=D.stageAHandoff;
+ if(!h?.seeds)return '';
+ const progress=[];
+ for(const [seed,arms] of Object.entries(h.seeds)){
+  for(const [arm,rows] of Object.entries(arms)){
+   if(arm==='native_window')continue;
+   const r=rows.full||rows.progress||rows.short;
+   if(r)progress.push([esc(seed),esc(arm),esc(site(r.site)),exact(r.timing?.to_tokens),number(r.timing?.rate),r.chip??'—']);
+  }
+ }
+ const comparisons=(h.pairs||[]).map(p=>[esc(p.seed),esc(p.reference)+' → '+esc(p.candidate),exact(p.tokens),
+  p.delta_nll.toFixed(5),(100*p.relative_activity_change).toFixed(2)+'%']);
+ return '<div class="panel"><h2>k8 的 A3 后段接续</h2><p>两枚 CPU 原轨迹继续。每枚种子的独立试验从同一个 CPU 检查点出发，在完整文档边界比较 batch 2 和 4。负的 ΔNLL 表示候选在相同 16,384 个 selection token 上更好。最近采样 '+when(h.at)+'。</p>'+
+  table(['种子','后端 / batch','场地','累计 token','训练 token/s','芯片'],progress)+
+  (comparisons.length?table(['种子','参考 → 候选','累计 token','ΔNLL','活跃骨干参数均值变化'],comparisons):'')+'</div>';
+}
 function calibration(){
  const c=D.calibration||{}, list=c.pairs||[], lines=R.filter(r=>['cal-prefix','cal-short','cal-follow','b-prefix','b-suffix'].includes(r.phase));
  const n=lines.filter(r=>r.state==='running').length, widths=Object.entries(c.widths||{}).map(([w,k])=>w+' 芯片 × '+k+' 组').join('，');
@@ -216,7 +233,7 @@ function calibration(){
  const placement=c.training_ranks!=null?'最近采样有 '+number(c.training_ranks)+' 个已推进训练的 rank，共用 '+number(c.training_chips)+' 颗不同芯片。该队列合计申请 '+number(c.requested_ranks)+' 个 rank 名额。':'最近采样有 '+number(c.training_chips)+' 个训练 rank，合计申请 '+number(c.reserved_chips)+' 个 rank 名额。';
  $('calibration').innerHTML='<div class="panel"><h2>A 收尾与分段训练</h2><p>A 完整验收目标 '+when(c.target)+'。主体选方 '+D.selected+' / 344，暂定对照完成 A3 '+number(c.provisional_controls)+' 个。校准与新 B 已登记 '+number(c.models)+' 个模型，'+n+' 组运行中 '+esc(widths)+'。'+placement+'</p>'+
  '<p>正式种子 2026112011 使用原 batch 训练前 1 Mi token。后段 11 Mi 按配对结果冻结，当前已冻结 '+number(c.decisions)+' 个，完成 '+number(c.formalDone)+' 个。原 B 端点继续作为配对基线。</p><p>加速候选须在两枚开发种子上都更快。每枚种子的 NLL 增量与该模型原 batch 的双种子差值比较，+0.02 仅供参考。代表模型与存在分歧的候选继续到 2 Mi，再核对质量与排序。</p>'+
- '<div class="controls"><button data-cal="cal-short">短程配对任务</button><button data-cal="cal-follow">双种子延长任务</button><button data-cal="b-prefix">正式前缀</button><button data-cal="b-suffix">正式后段</button><button data-cal="b-held">最终留出评估</button></div></div>'+
+ '<div class="controls"><button data-cal="cal-short">短程配对任务</button><button data-cal="cal-follow">双种子延长任务</button><button data-cal="b-prefix">正式前缀</button><button data-cal="b-suffix">正式后段</button><button data-cal="b-held">最终留出评估</button></div></div>'+handoffPanel()+
  '<div class="panel"><h2>A 主体剩余依赖</h2>'+table(['主体','梯级','运行剩余','含等待到端点'],tails.slice(0,12).map(r=>[modelButton(r.model),esc(T[r.phase]),hours(r.eta),hours(r.finish)]))+'</div>'+
  '<div class="panel"><h2>开发种子配对结果</h2>'+(list.length?table(['模型','种子','累计 token','全局 batch / 芯片','原 / 新 NLL','ΔNLL','原 / 新墙钟 token/s','新芯片时','每芯片峰值 GiB'],list.slice(pairPage*35,(pairPage+1)*35).map(p=>[modelButton(p.model),p.seed,tok(p.tokens),p.batch+' / '+p.ranks,p.baseline_nll.toFixed(4)+' / '+p.candidate_nll.toFixed(4),p.delta_nll.toFixed(4),number(p.baseline_rate)+' / '+number(p.candidate_rate),number(p.chip_hours),number(p.hbm_mib/1024)]))+pager(list.length,pairPage,35,'pairs'):'<p>首个端点增加 131,072 个训练 token。原 batch 和候选的相同曝光、文档顺序及 selection 窗口均验收后显示 ΔNLL。</p>')+'</div>'+
  '<div class="panel"><h2>实测速度折算的正式后段</h2><p>原配方剩余取最近一次原队列估算。新配方从 1 Mi 起算后段剩余，使用所列配置中较慢的实测种子，另计前缀、校准、等卡和留出评估。仅有一枚种子时为初估。</p>'+

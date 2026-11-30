@@ -250,3 +250,21 @@ def test_relocating_queued_gang_leaves_every_started_rank_running(tmp_path,monke
     assert not withdraw_unstarted(work,area,p)['withdrawn'] and not changed
     entries[key+'-r1']['state']='queued'
     assert withdraw_unstarted(work,area,p)['withdrawn'] and changed==[1,2]
+
+
+def test_a3_fork_pairs_require_same_ordered_exposure_and_same_batch_updates():
+    from tide_a3_handoff_study import compare
+
+    cpu = dict(plan="binding", parent="cpu-checkpoint", seed=1, target=32768, boundary=24576,
+               batch=2, coverage="documents", stream_rng="end", updates=[dict(step=7, tokens=32768,
+               input_sha256="input", lr=.001)], timing=dict(rate=10), activity=dict(backbone_total_parameters=100,
+               mean_active_backbone_parameters=30, measured_external_tokens=256),
+               selection=dict(tokens=16384, split="selection", nll=5.0))
+    npu = {**cpu, "timing":dict(rate=20), "memory":dict(npu_peak_reserved_bytes=3*2**30),
+           "selection":{**cpu["selection"], "nll":5.04}}
+    pair = compare(cpu,npu)
+    assert pair["speedup"] == 2 and pair["delta_nll"] == pytest.approx(.04)
+    with pytest.raises(ValueError, match="update inputs"):
+        compare(cpu,{**npu, "updates":[dict(cpu["updates"][0], input_sha256="another")]})
+    with pytest.raises(ValueError, match="ordered training"):
+        compare(cpu,{**npu, "batch":4, "coverage":"other-documents"})

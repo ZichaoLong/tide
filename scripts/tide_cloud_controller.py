@@ -54,6 +54,16 @@ def stage_a_priority(row, remaining=None):
     return max(value, 1000000 + 50000 * subject + min(value + finish_bonus, 40000))
 
 
+def receipt_order(row, finished, remaining):
+    if row['phase']=='a3' and not row['id'].startswith('control-'):
+        tier=0
+    elif row['phase']=='a3' or remaining.get(control_rung(row))==1:
+        tier=1
+    else:
+        tier=2
+    return tier, finished, row['id']
+
+
 def mix_stages(rows):
     """Expose pending A dependencies and formal trajectories together, preserving priority within each."""
     stage_a = [r for r in rows if not r["phase"].startswith("b")]
@@ -521,6 +531,7 @@ class Controller:
         self.stage_futures = {}
         self.collect_pool = ThreadPoolExecutor(max_workers=6)
         self.collections = {}
+        self.local_finished = {}
         self.relay_work = {}
         self.prestart_batches = {}
         self.science_future = None
@@ -598,12 +609,24 @@ class Controller:
             if future.done():
                 claim = state["attempts"][attempt]
                 self.reconcile(attempt, {"name":claim["job"]}, claim)
+        pending={}
+        for attempt,job in self.local_finished.items():
+            c=state['attempts'][attempt]
+            if c['status']=='dispatched' and attempt not in self.collections:
+                pending[attempt]=(job.get('finished') or c.get('submitted',0),local_cpu.collect,
+                                  (area,self.cache,self.east,dict(c),job))
         for name, n in nodes.items():
             try:
-                self.node_receipts(n)
+                self.node_receipts(n,pending)
                 state.get("errors", {}).pop("receipts:" + name, None)
             except (OSError, ValueError, KeyError, RuntimeError) as exc:
                 self.log_error("receipts:" + name, exc)
+        remaining=Counter(rung for r in self.dag['tasks'] if (rung:=control_rung(r))
+                          and r['fingerprint'] not in state['accepted'])
+        ordered=sorted(pending,key=lambda k:receipt_order(state['attempts'][k]['row'],pending[k][0],remaining))
+        for attempt in ordered[:max(0,12-len(self.collections))]:
+            _,function,args=pending[attempt]
+            self.collections[attempt]=self.collect_pool.submit(function,*args)
 
     def collect(self, prefix, claim):
         updated = dict(claim)
@@ -611,7 +634,7 @@ class Controller:
         ingest(self.area, self.cache, self.region, self.east, prefix, updated, evidence)
         return updated, evidence
 
-    def node_receipts(self, node):
+    def node_receipts(self, node, pending):
         prefix = node["prefix"]
         claims = {a:c for a,c in self.state["attempts"].items() if c["job"] == node["name"]}
         for attempt, claim in claims.items():
@@ -644,8 +667,9 @@ class Controller:
             if attempt in self.collections or attempt in prestart:
                 continue
             if attempt in published | recovered and not c.get("needs_relay"):
-                if c["status"] in ACTIVE | {"unconfirmed"} and len(self.collections) < 12:
-                    self.collections[attempt] = self.collect_pool.submit(self.collect, prefix, dict(c))
+                if c["status"] in ACTIVE | {"unconfirmed"}:
+                    finished=(by_key.get(attempt) or {}).get('finished') or c.get('submitted',0)
+                    pending[attempt]=(finished,self.collect,(prefix,dict(c)))
                 continue
             q = by_key.get(attempt)
             if node["ready"] and q and q["state"] in {"completed", "failed", "blocked", "cancelled", "unconfirmed"}:
@@ -1155,6 +1179,7 @@ class Controller:
             self.state.setdefault("local_dependency_pins",{}).update({str(k):time.time() for k in pins})
             self.local_snapshot=local_cpu.summary(local_cpu.queue(),self.state["attempts"])
         jobs = {j["job_key"]:j for j in raw["jobs"]}
+        self.local_finished = {}
         markers = self.state.setdefault("local_first_updates", {})
         for key,c in list(self.state["attempts"].items()):
             if c["job"] != local_cpu.LOCAL_CPU or c["status"] != "dispatched" or key not in jobs:
@@ -1165,9 +1190,8 @@ class Controller:
                     proof = local_cpu.first_update(self.area,self.east,c,job)
                     if proof:
                         markers[key] = proof
-                if job["state"] not in local_cpu.LIVE and key not in self.collections and len(self.collections)<12:
-                    self.collections[key] = self.collect_pool.submit(local_cpu.collect,self.area,self.cache,
-                                                                    self.east,dict(c),dict(job))
+                if job["state"] not in local_cpu.LIVE:
+                    self.local_finished[key]=dict(job)
             except (OSError,ValueError,RuntimeError,KeyError) as exc:
                 self.log_error("local:"+key,exc)
         if self.handoff_future and self.handoff_future.done():
