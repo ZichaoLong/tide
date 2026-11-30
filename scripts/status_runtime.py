@@ -77,7 +77,8 @@ def observe_cloud(root):
             result["summary"] += f' · 本机 CPU {local["counts"]} · 本机首步 {snapshot.get("local_first_updates",0)}'
         if snapshot.get("b_formal"):
             b = snapshot["b_formal"]
-            result["summary"] += (f' · B-formal 已准入 {b["granted"]}，已完成 {b["completed"]}，'
+            title="旧 B 基线" if (root/".local/r3-calibration-20261130/status.json").is_file() else "B-formal"
+            result["summary"] += (f' · {title} 已准入 {b["granted"]}，已完成 {b["completed"]}，'
                                   f'待测显存 {len(b.get("waiting_hbm", []))}，待对齐 {len(b["review"])}')
             if b.get("queues"):
                 q = b["queues"]
@@ -124,9 +125,30 @@ def observe_cloud(root):
     if calibration.is_file():
         value,_=json_observation(calibration)
         if value:
+            ledger,_=json_observation(calibration.parent/"dispatch.json")
+            if ledger:
+                ends=ledger["endpoints"]
+                models,_=json_observation(calibration.parent/"models.json")
+                current={m["binding"] for m in (models or {}).values() if m["formal"]}
+                reused=0
+                for model in (models or {}).values():
+                    if model["formal"] and model["parents"].get("2026112011"):
+                        spec,_=json_observation(calibration.parent/"specs"/(model["binding"]+".json"))
+                        reused+=bool(spec and spec["parents"]["2026112011"]["tokens"]==1048576)
+                attempts=[v for v in ledger["claims"].values() if v["binding"] in current and not v.get("terminal") and v["case"].startswith("s2-")]
+                value["new_b_formal"]={
+                    "admitted_models":len(current),"reused_prefixes":reused,
+                    "trained_prefixes":sum("s2-prefix@1048576" in ends.get(h,{}) for h in current),
+                    "active_prefix_attempts":sum(x["case"]=="s2-prefix" for x in attempts),
+                    "active_suffix_attempts":sum(x["case"]!="s2-prefix" for x in attempts),
+                    "completed":sum(any(name.startswith("s2-g") and name.endswith("@12582912") for name in ends.get(h,{})) for h in current),
+                    "confirmed":len(ledger.get("confirmation_results",{}))}
             result["calibration"]=value
             result["sources"].append(str(calibration))
             result["summary"]+=f' · 贵阳分段校准 {value["counts"]}，已冻结后段 {value["decisions"]}'
+            if "new_b_formal" in value:
+                b=value["new_b_formal"]
+                result["summary"]+=f' · 新 B 前缀完成 {b["trained_prefixes"]+b["reused_prefixes"]}，12 Mi 完成 {b["completed"]}，留出完成 {b["confirmed"]}'
     if (segment/"status.json").is_file():
         study,_=json_observation(segment/"status.json")
         if study:

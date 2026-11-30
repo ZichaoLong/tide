@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
-from tide_calibration import Coordinator, board_room, own_progress
+from tide_calibration import Coordinator, board_room, own_progress, pending_boards
 from tide_calibration_finish import archive_record, persistent_reversals, seal_cohort
 from tide_calibration_plan import MI, SCREEN, FOLLOW, FORMAL, SEEDS, freeze_rule, pairs, raw
 from tide_calibration_products import replay_documents, withdraw_unstarted
@@ -149,6 +149,25 @@ def test_small_fill_preserves_the_large_boards_needed_together():
                        workers=[dict(state='serving',cards={'0':card(60),'1':card(58),'2':card(24)})])}
     assert board_room(node,set(),10240,1,16000)==[2]
     assert board_room(node,set(),53000,2,32000,measured_reservations=True)==[0,1]
+
+
+def test_queued_rank_with_a_chip_reservation_keeps_the_sibling_chip_available():
+    def card(board):
+        return dict(process_table_observed=True,chips={str(i):dict(physical=i,health='OK',processes=[],used=0,
+                    total=60*1024**3,admissible_bytes=60*1024**3) for i in (board*2,board*2+1)})
+    hold=dict(job=548,card=4,chip=8,shared=False)
+    worker=dict(state='serving',cards={'4':card(4),'5':card(5)},chip_reservations=[hold])
+    node={'queue':dict(at=time.time(),tasks=[dict(key='first-r0',id=548,state='queued')],workers=[worker],
+                       host_admission=dict(free_threads=32,free_ram_mib=256000))}
+    claims=[dict(key='first',boards=[4])]
+    assert not pending_boards(node,claims)
+    assert set(board_room(node,pending_boards(node,claims),56000,2,64000,measured_reservations=True))=={4,5}
+    worker['cards']['4']['chips']['9']['admissible_bytes']=0
+    assert not board_room(node,pending_boards(node,claims),56000,2,64000,measured_reservations=True)
+    hold['shared']=True
+    assert pending_boards(node,claims)=={4} and not board_room(node,set(),10240,2,16000)
+    hold.update(shared=False,job=549)
+    assert pending_boards(node,claims)=={4}
 
 
 def test_formal_document_replay_detects_another_training_stream():

@@ -167,6 +167,22 @@ def prepare(area,control):
     return index
 
 
+def pending_boards(node, claims):
+    """Protect a requested board until runq identifies the incumbent rank or its chip reservation."""
+    queue=node['queue']
+    tasks={r['key']:r for r in queue['tasks']}
+    chip_holds={(r['job'],r['card']) for w in queue['workers'] for r in w.get('chip_reservations',[])
+               if r.get('shared') is False and r.get('chip') is not None}
+    pending=set()
+    for claim in claims:
+        for i,board in enumerate(claim['boards']):
+            rank=tasks.get(claim['key']+'-r'+str(i),{})
+            if rank.get('state')=='running':continue
+            if rank.get('state')=='queued' and (rank.get('id'),board) in chip_holds:continue
+            pending.add(board)
+    return pending
+
+
 def board_room(node, taken, hbm, world, ram, *, standby=False, measured_reservations=False):
     queue=node['queue'];host=queue.get('host_admission') or {}
     threads=host.get('free_threads',0);memory=host.get('free_ram_mib',0)
@@ -178,9 +194,11 @@ def board_room(node, taken, hbm, world, ram, *, standby=False, measured_reservat
     options=[]
     for w in queue['workers']:
         if w['state']!='serving' or w.get('sample_error'):continue
-        held={r['chip'] for r in w.get('chip_reservations',[])}
+        reservations=w.get('chip_reservations',[])
+        held={r['chip'] for r in reservations}
+        shared_boards={r['card'] for r in reservations if r.get('shared')}
         for board,card in w['cards'].items():
-            if int(board) in taken or not card.get('process_table_observed'):continue
+            if int(board) in taken or int(board) in shared_boards or not card.get('process_table_observed'):continue
             chips=[v for v in card['chips'].values() if v['health']=='OK' and isinstance(v.get('processes'),list)
                    and (not measured_reservations or 'admissible_bytes' in v)
                    and (not held or v.get('physical') not in held)
@@ -348,10 +366,11 @@ class Coordinator:
                     x['terminal']='admission_incomplete'
             if not x.get('terminal') and st['nodes'].get(x['job'],{}).get('terminal'):
                 x['terminal']='allocation_ended'
-        active=[x for x in claims.values() if not x.get('terminal')];busy={};qstates={}
+        active=[x for x in claims.values() if not x.get('terminal')];busy={};qstates={};waiting_nodes=set()
         for n,node in self.nodes.items():
-            qstates[n]={r['key']:r for r in node['queue']['tasks']};busy[n]=set()
+            qstates[n]={r['key']:r for r in node['queue']['tasks']}
             own=[x for x in active if x['job']==n]
+            busy[n]=pending_boards(node,own)
             for x in own:
                 keys=[x['key']+'-r'+str(i) for i in range(len(x['boards']))]
                 active_rows=[qstates[n].get(k,{}) for k in keys];x['queue']=[{k:r[k] for k in ('state','id','generation','started','finished','chip','reason') if k in r} for r in active_rows]
@@ -359,7 +378,7 @@ class Coordinator:
                                           (active_rows[0].get('id') is not None and not own_progress(x,x['progress']))):
                     x.pop('progress',None)
                 states=[r.get('state') for r in active_rows]
-                if not all(q=='running' for q in states):busy[n].update(x['boards'])
+                if not all(q=='running' for q in states):waiting_nodes.add(n)
                 if all(r.get('state')=='cancelled' and r.get('reason')=='segmented relocation before start' and not r.get('started') for r in active_rows):
                     x['terminal']='moved_before_start';continue
                 if all(r.get('state')=='queued' and r.get('id') is not None and r.get('generation') is not None for r in active_rows) and time.time()-x['at']>360:
@@ -446,7 +465,7 @@ class Coordinator:
             for n,node in self.nodes.items():
                 boards=board_room(node,busy[n],c['hbm_mib'],world,c['ram_mib'],measured_reservations=world>1)
                 standby=not boards
-                if standby and not busy[n] and (replacing or mid in priority_models or c['kind']=='formal'):
+                if standby and n not in waiting_nodes and (replacing or mid in priority_models or c['kind']=='formal'):
                     boards=board_room(node,busy[n],c['hbm_mib'],world,c['ram_mib'],standby=True,measured_reservations=world>1)
                 if boards:
                     chips=[v for w in node['queue']['workers'] for d in w['cards'].values() for v in d['chips'].values()]
@@ -466,7 +485,7 @@ class Coordinator:
                 claim['coordination']=self.coordination
             claim['standby']=standby
             if paired_fill:claim['paired_fill']=True
-            claims[key]=claim;active.append(claim);busy[n].update(boards);used+=world;placed+=1;self.save();self.send(self.nodes[n],claim)
+            claims[key]=claim;active.append(claim);busy[n].update(boards);waiting_nodes.add(n);used+=world;placed+=1;self.save();self.send(self.nodes[n],claim)
         from tide_calibration_finish import advance as advance_products
         advance_products(self,rows,st)
         self.save();self.report(st,rows)
@@ -479,8 +498,7 @@ class Coordinator:
         destinations=[]
         for n,other in self.nodes.items():
             if n==x['job']:continue
-            taken={b for o in self.state['claims'].values() if not o.get('terminal') and o['job']==n and
-                   not all(q.get('state')=='running' for q in (o.get('queue') or [{}])) for b in o['boards']}
+            taken=pending_boards(other,(o for o in self.state['claims'].values() if not o.get('terminal') and o['job']==n))
             if board_room(other,taken,c['hbm_mib'],c['ranks'],c['ram_mib'],measured_reservations=c['ranks']>1):
                 destinations.append((other['queue']['host_admission']['free_threads'],n))
         if not destinations:return
