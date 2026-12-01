@@ -104,6 +104,26 @@ def test_heartbeat_uses_elapsed_local_time(shared):
     assert b.acquire("case", lambda c: None)[0].generation == 2
 
 
+def test_unreadable_lost_task_only_blocks_that_task(shared):
+    a = Ledger(shared, "a")
+    a.heartbeat()
+    a.claim("broken", 1)
+    a.claim("healthy", 1)
+    now = [0]
+    b = Ledger(shared, "b", lease=5, clock=lambda: now[0])
+    def recover(claim):
+        if claim.task == "broken":
+            raise ValueError("foreign attempt identity")
+        return {"tokens": 7}
+    assert b.acquire("broken", recover) is None
+    now[0] = 6
+    assert b.acquire("broken", recover) is None
+    assert b.inspect("broken")[1]["status"] == "blocked"
+    assert "foreign attempt identity" in b.inspect("broken")[1]["reason"]
+    _, previous = b.acquire("healthy", recover)
+    assert previous["recovery"] == {"tokens": 7}
+
+
 def test_static_without_link_and_separate_storage(shared, monkeypatch):
     def no_link(*args):
         raise OSError(errno.EOPNOTSUPP, "no hardlinks")
@@ -186,3 +206,78 @@ def test_group_waits_only_on_capable_instances(tmp_path, monkeypatch):
     assert next_work(candidates, report, {}, other, lambda _: None)[0] == group
     second = {**filler, "name": "second"}
     assert next_work([group, second], report, active, ledger, lambda _: None)[0] == second
+
+
+def test_blocked_retry_retains_owners_and_recovery(shared):
+    a, b = Ledger(shared, "a"), Ledger(shared, "b")
+    first = a.claim("training", 1)
+    assert a.decide(first, "blocked", failures=2, reason="unavailable", recovery={"tokens": 16})
+    assert b.inspect("training")[1]["status"] == "blocked"
+    old = (a.files("training", 1) / "decision.json").read_bytes()
+    assert a.retry_blocked("training", 1) == b.retry_blocked("training", 1)
+    second, previous = b.acquire("training", lambda _: None)
+    assert second.generation == 2 and previous["recovery"] == {"tokens": 16} and previous["failures"] == 0
+    assert b.decide(second, "completed", product={})
+    assert (a.files("training", 1) / "decision.json").read_bytes() == old
+    assert a.inspect("training")[1]["status"] == "completed"
+    with pytest.raises(ValueError):
+        a.retry_blocked("training", 2)
+
+
+@pytest.mark.parametrize("links", [True, False])
+def test_shared_client_probe(shared, monkeypatch, links):
+    from concurrent.futures import ThreadPoolExecutor
+    from r3_efs.share import probe
+    if not links:
+        def unsupported(*_):
+            raise OSError(errno.EOPNOTSUPP, "no hardlinks")
+        monkeypatch.setattr(os, "link", unsupported)
+    paths = {k:shared / k for k in ("state", "checkpoints", "results")}
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda i: probe(paths, "test", (i, 2), 8), (1, 2)))
+    assert results[0] == results[1]
+    assert results[0]["result"] == ("dynamic_claims_supported" if links else "fixed_shards_only")
+    assert not (paths["state"] / "tasks").exists()
+
+
+def test_single_preparation_error_does_not_stop_healthy_worker(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import time
+    monkeypatch.syspath_prepend(str(SCRIPTS.parent / "pilotlab"))
+    from r3_efs import node
+    ledger = Ledger(tmp_path / "state", "instance")
+    tasks = [dict(name=name, world=1, backend="npu", hbm_mib=1, ram_mib=1, threads=1,
+                  order=0, kind="segment") for name in ("healthy", "broken")]
+    cap = dict(capacity=dict(threads=4, memory_limit=2**30, memory_headroom=2**30),
+               cards={str(i):dict(chips={"0":dict(health="OK", total=2**30, used=0)}) for i in range(2)})
+    def done():
+        return all((rec := ledger.inspect(w["name"])[1]) and rec["status"] in ("completed", "blocked") for w in tasks)
+    study = SimpleNamespace(ledger=ledger, release=tmp_path, results=tmp_path / "results", names={}, blocked={},
+                            data={"deadline":time.time() + 30}, ready=lambda _:tasks, finish=done)
+    class Engine:
+        def __init__(self, *_): pass
+        def recovery(self, c): return None
+        def commands(self, w, *_):
+            if w["name"] == "broken":
+                raise ValueError("unreadable task input")
+            return [["true"]]
+        def product(self, *_): return {"accepted":True}
+        def folder(self, c): return tmp_path / c.token
+    class Queue:
+        def __init__(self, *_): pass
+        def report(self): return cap
+        def submit(self, w, c, cmds, boards, *_): return dict(work=w, claim=c, keys=["good"], boards=boards, port=4000)
+        def states(self, x):
+            rec = ledger.inspect("broken")[1]
+            return ["completed" if rec and rec["status"] == "blocked" else "running"]
+        def close(self): pass
+    monkeypatch.setattr(node, "observed_runtime", lambda:node.migration.TARGET)
+    monkeypatch.setattr(node, "Queue", Queue)
+    monkeypatch.setattr(node, "Execution", Engine)
+    monkeypatch.setenv("TIDE_EFS_STATIC", "0")
+    args = SimpleNamespace(site="test", task=None, idle_exit=1, resume_from=None)
+    node.serve(args, study, tmp_path, tmp_path, {"release":"e"*64}, None)
+    assert ledger.inspect("healthy")[:2] == (1, read(ledger.files("healthy", 1) / "decision.json"))
+    assert ledger.inspect("healthy")[1]["status"] == "completed"
+    assert ledger.inspect("broken")[1]["failures"] == 2
+    assert read(study.results / "sessions/instance/status.json")["reason"] == "final"

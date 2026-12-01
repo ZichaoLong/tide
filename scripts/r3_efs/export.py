@@ -21,8 +21,9 @@ from pilotlab.scheduler3 import evaluation_bound
 from tide_calibration_plan import FILES, FORMAL, MI, raw, digest
 from tide_portable import require
 
-VERSION = "r3-efs-v2"
+VERSION = "r3-efs-v3"
 V1 = "858abb6e10f521170a41f89b7c1ccb9ba193400ed0388d8924f5b2b0b09cead1"
+V2 = "476f7c871c43a51e13047137a785c7764d27eb6ec3f67d3a2dd222529ad125fe"
 FROZEN_WORKER = "fbe66a85b65cad0dc9cc1132efdff3930485fa793f5a09e8f97f60c7e0361a69"
 
 
@@ -367,8 +368,7 @@ def build(args, release):
     return seal(args, release, state["production_sha256"], ref, report)
 
 
-def seal(args, release, production, runq, report):
-    study = read(release / "study.json")
+def make_policy(args, study, production):
     forecast = args.control / "completion-plan.json"
     plan = read(forecast)
     require(plan["production_sha256"] == production, "duration forecast belongs to another campaign")
@@ -388,21 +388,38 @@ def seal(args, release, production, runq, report):
             item.update(remaining_hours=remaining, native_role="filler" if native["backend"] == "npu"
                         and remaining <= 12 else "excluded_cpu" if native["backend"] == "cpu" else "excluded_long")
         models[mid] = item
-    counts = Counter(v["native_role"] for v in models.values() if "native_role" in v)
     policy = dict(schema="tide-r3-efs-policy/v2", max_filler_hours=12, forecast_sha256=sha(forecast), models=models)
-    put(release / "policy.json", policy)
+    return policy
+
+
+def seal(args, release, production, runq, report):
+    from r3_efs.planning import reference_rates
+    study = read(release / "study.json")
+    if not args.from_v2:
+        put(release / "policy.json", make_policy(args, study, production))
+    policy = read(release / "policy.json")
+    counts = Counter(v["native_role"] for v in policy["models"].values() if "native_role" in v)
     report = {**report, "native_scope": dict(counts)}
     print(json.dumps(report), flush=True)
     if args.plan:
         return
     shutil.copyfile(TOOLS / "tide_efs.py", release / "job.py")
     shutil.copyfile(TOOLS / "tide_efs_results.py", release / "results.py")
+    shutil.copyfile(TOOLS / "tide_efs_checkpoints.py", release / "checkpoints.py")
+    put(release / "planning-rates.json", reference_rates(release, study))
     shutil.copytree(TOOLS / "r3_efs", release / "r3_efs", dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("__pycache__", "export.py", "*.pyc"))
     guide = (REPO / "docs/r3-efs.md").read_text()
     (release / "README.md").write_text(
         guide.replace("../scripts/tide_calibration_rules.py", "worker/tide_calibration_rules.py")
+        .replace("r3-efs-checkpoints.md", "CHECKPOINTS.md")
     )
+    guide = (REPO / "docs/r3-efs-checkpoints.md").read_text()
+    base = study["models"][sorted(study["models"])[0]]["source"]
+    (release / "CHECKPOINTS.md").write_text(guide.replace("../scripts/tide_efs_checkpoints.py", "checkpoints.py")
+        .replace("../pilotlab/worker3.py", f"payload/bases/{base}/source/pilotlab/worker3.py")
+        .replace("../scripts/tide_segmented_worker.py", "worker/tide_segmented_worker.py")
+        .replace("../scripts/r3_efs/execution.py", "r3_efs/execution.py"))
     manifest = {
         str(p.relative_to(release)): dict(size=p.stat().st_size, sha256=sha(p))
         for p in sorted(release.rglob("*"))
@@ -411,7 +428,7 @@ def seal(args, release, production, runq, report):
     put(
         release / "release.json",
         dict(
-            schema="tide-r3-efs/v2",
+            schema="tide-r3-efs/v3",
             production=production,
             image=IMAGE_NAME + ":r1",
             image_digest=IMAGE_DIGEST,
@@ -421,7 +438,7 @@ def seal(args, release, production, runq, report):
         ),
     )
     return dict(
-        schema="tide-r3-efs-run/v2",
+        schema="tide-r3-efs-run/v3",
         release=sha(release / "release.json"),
         production=production,
         deadline=study["deadline"],
@@ -429,15 +446,15 @@ def seal(args, release, production, runq, report):
 
 
 def upgrade(args, release):
-    base = args.from_v1.resolve(strict=True)
-    require(sha(base / "release.json") == V1, "expected the sealed r3-efs-v1 release")
+    base = (args.from_v2 or args.from_v1).resolve(strict=True)
+    require(sha(base / "release.json") == (V2 if args.from_v2 else V1), "unexpected base release digest")
     catalog = read(base / "release.json")
     for name, info in catalog["files"].items():
         source = base / name
         dest = release / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, dest)
-        require(sha(dest) == info["sha256"], "changed v1 input " + name)
+        require(sha(dest) == info["sha256"], "changed base input " + name)
     return seal(args, release, catalog["production"], catalog["runq"], catalog["summary"])
 
 
@@ -445,7 +462,7 @@ def export(args):
     from r3_efs.ledger import bind
 
     out = args.output.resolve()
-    builder = upgrade if args.from_v1 else build
+    builder = upgrade if args.from_v1 or args.from_v2 else build
     if args.plan:
         with tempfile.TemporaryDirectory(prefix="tide-inventory-") as work:
             builder(args, Path(work) / VERSION)
@@ -461,7 +478,7 @@ def export(args):
         except OSError:
             if not (dest / "release.json").is_file() or sha(dest / "release.json") != manifest["release"]:
                 raise
-        bind(out / "runs/r3-ab-v2/manifest.json", manifest)
+        bind(out / "runs/r3-ab-v3/manifest.json", manifest)
         print("sealed", manifest["release"], flush=True)
 
 
@@ -475,6 +492,7 @@ if __name__ == "__main__":
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument("--runq", type=Path)
     source.add_argument("--from-v1", type=Path, help="复用 v1 已封存的发布目录，仅生成新版发布和运行清单")
+    source.add_argument("--from-v2", type=Path, help="复用 v2 已封存的科学输入和派发范围")
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--workers", type=int, default=6)
     p.add_argument("--plan", action="store_true", help="build inventory without fetching object bodies")

@@ -14,7 +14,7 @@ import time
 
 from .assets import read, sha
 from .execution import Execution
-from .ledger import bind, key, preserve
+from .ledger import bind, key, preserve, publish
 from tide_portable import require, observed_runtime
 import runtime_migration3 as migration
 
@@ -94,7 +94,8 @@ class Queue:
         }
         self.next_sample = 0.0
         self.observed_cards = {}
-        self.cmd = [str(release / "tools/runq/runq"), "--root", str(self.root), "--json", "cluster"]
+        self.cmd = [sys.executable, "-B", "-I", str(release / "tools/runq/launcher.py"),
+                    "--root", str(self.root), "--json", "cluster"]
         self.env["RUNQ_PYTHON"] = sys.executable
         self.server = subprocess.Popen(
             [
@@ -138,7 +139,9 @@ class Queue:
         # Probe the granted devices independently to admit that first job and refresh idle chips.
         masks = [self.env.get(k) for k in ("ASCEND_VISIBLE_DEVICES", "ASCEND_RT_VISIBLE_DEVICES")]
         npu = not any(m in ("", "-1") for m in masks) and any(Path("/dev").glob("davinci[0-9]*"))
-        if npu and time.monotonic() >= self.next_sample:
+        if not npu:
+            raise RuntimeError("no allocated Ascend chips are visible to this NPU-only campaign")
+        if time.monotonic() >= self.next_sample:
             result = subprocess.run(
                 [*self.cmd[:-1], "devices"], env=self.env, capture_output=True, text=True, timeout=25
             )
@@ -185,6 +188,7 @@ class Queue:
                 args += ["--cwd", str(folder)]
                 for name in ("TIDE_EFS_ALLOCATION", "MAFLOW_RUN", "MAFLOW_WORK", "TIDE_EFS_STATIC"):
                     args += ["--env", name + "=" + self.env[name]]
+                keys.append(tag)  # A timed-out submit may already have reached the private queue.
                 self.call(
                     "submit",
                     *args,
@@ -196,10 +200,12 @@ class Queue:
                     str(folder / f"rank-{i}.log"),
                     *cmd,
                 )
-                keys.append(tag)
         except Exception:
             for k in keys:
-                self.call("cancel", k)
+                try:
+                    self.call("cancel", k)
+                except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                    print(f"cancel {k}: {error}", file=sys.stderr, flush=True)
             raise
         return dict(keys=keys, port=port, boards=boards, work=w, claim=claim)
 
@@ -249,6 +255,19 @@ def selected_resume(engine, w, restored, path):
                 require(sha(engine.blob(r["sha256"])) == r["sha256"], "explicit rank file is missing")
 
 
+def fail_attempt(engine, ledger, claim, previous, failures, error):
+    reason = str(error)
+    try:
+        recovery = engine.recovery(claim) or previous
+    except (OSError, KeyError, ValueError, TypeError) as snapshot_error:
+        recovery = previous
+        reason += f" (checkpoint: {snapshot_error})"
+    failures += 1
+    ledger.decide(claim, "blocked" if failures >= 2 else "retry", reason=reason,
+                  recovery=recovery, failures=failures)
+    print(f"{claim.task} generation {claim.generation}: {reason}", file=sys.stderr, flush=True)
+
+
 def serve(args, study, objects, checkpoints, manifest, assigned):
     ledger = study.ledger
     require(
@@ -278,6 +297,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
     active = {}
     logdir = study.results / "sessions" / ledger.owner
     logdir.mkdir(parents=True, exist_ok=True)
+    last_sample = {}
+    exit_reason = "stopped"
     try:
         with tempfile.TemporaryDirectory(prefix="tide-efs-") as tmp, (logdir / "runq.log").open("ab") as log:
             local = Path(tmp)
@@ -306,6 +327,7 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
             q = Queue(study.release, local, env, end, log)
             last_work = time.monotonic()
             next_frontier = 0.0
+            next_status = 0.0
             candidates = []
             try:
                 while not stopping.is_set() and time.time() < end:
@@ -313,6 +335,14 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                     if not report:
                         stopping.wait(0.5)
                         continue
+                    if time.monotonic() >= next_status:
+                        chips = [v for board in report["cards"].values() for v in board["chips"].values()
+                                 if v["health"] == "OK"]
+                        last_sample = dict(healthy_chips=len(chips), threads=report["capacity"]["threads"],
+                                           memory_headroom=report["capacity"].get("memory_headroom"),
+                                           free_hbm_bytes_per_chip=sorted(v["total"] - v["used"] for v in chips))
+                        publish(logdir / "status.json", dict(state="running", at=time.time(), **last_sample), replace=True)
+                        next_status = time.monotonic() + 60
                     completed = []
                     for name, x in active.items():
                         w, c = x["work"], x["claim"]
@@ -338,20 +368,12 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                                     dict(task=name, generation=c.generation, product=product),
                                     not ledger.static,
                                 )
-                        except (OSError, ValueError, KeyError) as exc:
-                            failures = x["failures"] + 1
-                            snap = engine.recovery(c) or x["recovery"]
-                            ledger.decide(
-                                c,
-                                "blocked" if failures >= 2 else "retry",
-                                reason=str(exc),
-                                recovery=snap,
-                                failures=failures,
-                            )
+                        except (OSError, ValueError, KeyError, TypeError) as exc:
+                            fail_attempt(engine, ledger, c, x["recovery"], x["failures"], exc)
                         completed.append(name)
                     for n in completed:
                         del active[n]
-                    selected = {study.names[args.task]} if args.task in study.names else assigned
+                    selected = {study.task_model(args.task)} if args.task else assigned
                     if assigned is not None and selected is not None:
                         selected = assigned & selected
                     if completed or time.monotonic() >= next_frontier:
@@ -362,10 +384,13 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                         ready = [w for w in ready if w["name"] == args.task]
                         if (args.task in study.names and study.names[args.task] in study.native) or key(
                             args.task
-                        ) in study.terminal:
+                        ) in study.terminal or args.task in study.blocked:
+                            exit_reason = "selected_task_terminal"
                             break
-                    draining = study.finish() or (ledger.state / "drain").is_file()
+                    finished = study.finish()
+                    draining = finished or (ledger.state / "drain").is_file()
                     if draining and not active:
+                        exit_reason = "final" if finished else "drained"
                         break
                     if not draining:
                         chosen = next_work(ready, report, active, ledger, engine.recovery)
@@ -374,14 +399,20 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                             name = w["name"]
                             recovery = (prev or {}).get("recovery")
                             failures = (prev or {}).get("failures", 0)
+                            if args.resume_from:
+                                try:
+                                    selected_resume(engine, w, recovery, args.resume_from)
+                                except (OSError, KeyError, ValueError) as exc:
+                                    ledger.decide(c, "released", reason=str(exc), recovery=recovery, failures=failures)
+                                    raise
                             try:
-                                selected_resume(engine, w, recovery, args.resume_from)
                                 commands = engine.commands(w, c, recovery, args.resume_from)
                                 x = q.submit(w, c, commands, boards, active.values(), engine.folder(c))
                                 active[name] = {**x, "recovery": recovery, "failures": failures}
                             except Exception as exc:
-                                ledger.decide(c, "retry", reason=str(exc), recovery=recovery, failures=failures)
-                                raise
+                                fail_attempt(engine, ledger, c, recovery, failures, exc)
+                                next_frontier = 0.0
+                                continue
                             print(
                                 json.dumps(dict(claim=name, generation=c.generation, boards=boards)), flush=True
                             )
@@ -389,6 +420,7 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                     if active:
                         last_work = time.monotonic()
                     if not active and args.idle_exit and time.monotonic() - last_work >= args.idle_exit:
+                        exit_reason = "idle_no_admissible_task"
                         break
                     stopping.wait(1 if active or ready else 5)
             finally:
@@ -396,15 +428,15 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                 for x in active.values():
                     c = x["claim"]
                     if not (ledger.files(c.task, c.generation) / "decision.json").exists():
-                        ledger.decide(
-                            c,
-                            "released",
-                            recovery=engine.recovery(c) or x["recovery"],
-                            failures=x["failures"],
-                            reason="allocation stopped",
-                        )
+                        ledger.close_with_snapshot(c, "released", engine.recovery, x, "allocation stopped")
             if args.task and args.task in study.blocked:
                 raise RuntimeError(study.blocked[args.task])
+    except Exception as error:
+        exit_reason = f"error: {error}"
+        raise
     finally:
         beat_stop.set()
         heartbeat.join(timeout=3)
+        if exit_reason == "stopped" and time.time() >= end:
+            exit_reason = "deadline"
+        publish(logdir / "status.json", dict(state="stopped", reason=exit_reason, at=time.time(), **last_sample), replace=True)

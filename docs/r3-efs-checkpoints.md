@@ -1,6 +1,6 @@
 # R3 的检查点占用与故障回传
 
-v1、v2 可使用同一个独立工具。本机文件为 `~/Downloads/tide-r3-checkpoints.py`，相邻的 `.sha256` 用于传输校验。也可在仓库使用 [tide_efs_checkpoints.py](../scripts/tide_efs_checkpoints.py)。将工具带到挂载 EFS 的客户机即可使用，训练作业继续读原发布。下面的 `run` 取 v2 默认目录，v1 使用 `/mnt/efs/tide/runs/r3-ab`。
+v3 在 `releases/r3-efs-v3/checkpoints.py` 中自带同一工具，能读 v1、v2 和 v3，其中 v3 支持人工重试后的新代次。也可在开发仓库使用 [tide_efs_checkpoints.py](../scripts/tide_efs_checkpoints.py)。先前单独交付的 `~/Downloads/tide-r3-checkpoints.py` 用于 v1/v2。下面用 v3 的默认目录，v1、v2 的运行目录分别是 `runs/r3-ab`、`runs/r3-ab-v2`。
 
 ## 运行时保留什么
 
@@ -10,15 +10,15 @@ v1、v2 可使用同一个独立工具。本机文件为 `~/Downloads/tide-r3-ch
 | 分段校准与新 B | 到文档块边界，距上次保存达到 131,072 token 或到任务终点时，每个 rank 各写一份。所有 rank 到齐且 token、覆盖和参数摘要一致，才发布 `resume.json`，上一组为 `resume-previous.json`。部分跨后端多 rank 任务另有 `small-batch-boundary.pt`。 |
 | 终点、重试与确认 | 已接受的原配方终点、分段端点，以及中断、重试、失联接管时可恢复的保存点，还会按 SHA-256 固定在运行目录的 `checkpoints/objects/`。一次失败可能沿用上一代恢复点。独立确认读取正式前缀及正式终点的全部 rank，产出评估记录。 |
 
-滚动策略的单位是“一次尝试中的一个 rank”。原子写入新文件、替换索引和固定对象期间会增加瞬时占用。成功、失败、接管的各尝试都有独立目录，运行对象按摘要去重。v2 没有全批字节上限，也没有按年龄清除端点的规则。[原生保存](../pilotlab/worker3.py) · [分段保存](../scripts/tide_segmented_worker.py) · [接管和固定](../scripts/r3_efs/execution.py)
+滚动策略的单位是“一次尝试中的一个 rank”。原子写入新文件、替换索引和固定对象期间会增加瞬时占用。成功、失败、接管的各尝试都有独立目录，运行对象按摘要去重。运行端没有全批字节上限，也没有按年龄清除端点的规则。[原生保存](../pilotlab/worker3.py) · [分段保存](../scripts/tide_segmented_worker.py) · [接管和固定](../scripts/r3_efs/execution.py)
 
-v1/v2 共享的冻结输入占 95.91 GiB，其中 915 个检查点对象合计约 95.65 GiB。137 个既有校准端点的 149 个 rank 共约 30.26 GiB，已计入冻结输入。这些校准样本中，单 rank 端点的整组为 14–401 MiB，双 rank 整组约 0.43–1.76 GiB，两个四 rank 端点各约 3.51 GiB。以 3.51 GiB 的组为例，若前后两个保存点大小接近，单次尝试的两个滚动点和一个固定终点就约占 10.5 GiB。数值为原始文件大小，现场峰值随并发和写盘重叠变化。若运输用的基础 tar 也放在 EFS 上，解包后该 tar 会额外占约 96.34 GiB。
+三份发布共享的冻结输入占 95.91 GiB，其中 915 个检查点对象合计约 95.65 GiB。137 个既有校准端点的 149 个 rank 共约 30.26 GiB，已计入冻结输入。这些校准样本中，单 rank 端点的整组为 14–401 MiB，双 rank 整组约 0.43–1.76 GiB，两个四 rank 端点各约 3.51 GiB。以 3.51 GiB 的组为例，若前后两个保存点大小接近，单次尝试的两个滚动点和一个固定终点就约占 10.5 GiB。数值为原始文件大小，现场峰值随并发和写盘重叠变化。若运输用的基础 tar 也放在 EFS 上，解包后该 tar 会额外占约 96.34 GiB。
 
 ## 查看和回收成功尝试的工作副本
 
 ```bash
-tool=./tide-r3-checkpoints.py
-run=/mnt/efs/tide/runs/r3-ab-v2
+tool=/mnt/efs/tide/releases/r3-efs-v3/checkpoints.py
+run=/mnt/efs/tide/runs/r3-ab-v3
 python3 "$tool" --run-dir "$run" usage
 python3 "$tool" --run-dir "$run" compact --drop-previous
 python3 "$tool" --run-dir "$run" compact --drop-previous --apply
@@ -62,15 +62,15 @@ python3 "$tool" --run-dir "$run" export --task "$task" --generation "$gen" --out
 
 ## 本机 CPU 排查
 
-接收端先校验并解包。下面用 v2 更新包准备冻结源码，已有对应发布目录时直接使用。v1 故障包对应基础包中的 `releases/r3-efs-v1/`。此检查只需发布目录和选出的张量。
+接收端先校验并解包。下面用 v3 更新包准备冻结源码，已有对应发布目录时直接使用。v2 故障包对应 v2 更新包中的 `releases/r3-efs-v2/`，v1 故障包对应基础包中的 `releases/r3-efs-v1/`。此检查只需发布目录和选出的张量。
 
 ```bash
 sha256sum -c fault.tar.sha256
 mkdir -p fault release
 tar --keep-old-files -xf fault.tar -C fault
-tar --keep-old-files -xzf ~/Downloads/tide-r3-efs-v2-update.tar.gz -C release releases/r3-efs-v2
-"$HOME/llm/tide-learning-lab/.venv-pilot-r3/bin/python" -B "$HOME/Downloads/tide-r3-checkpoints.py" \
-  inspect --bundle-dir "$PWD/fault" --release-dir "$PWD/release/releases/r3-efs-v2"
+tar --keep-old-files -xzf ~/Downloads/tide-r3-efs-v3-update.tar.gz -C release releases/r3-efs-v3
+"$HOME/llm/tide-learning-lab/.venv-pilot-r3/bin/python" -B "$PWD/release/releases/r3-efs-v3/checkpoints.py" \
+  inspect --bundle-dir "$PWD/fault" --release-dir "$PWD/release/releases/r3-efs-v3"
 ```
 
 `inspect` 按运行发布及模型身份选择冻结的实验源码和基座，在 CPU 上检查文件 SHA-256、完整状态摘要、步数、token 数，以及模型、优化器和私有状态张量的非有限值。对显式带回的 `suspect/` 文件，会校验导出时读到的摘要并报告解码结果或错误。故障发生在两个保存点之间时，保存的是此前完整更新后的状态。重放后续步骤还需要匹配的数据和配方。NPU 内核、HCCL 通信、设备分配或显存竞争问题需要相应的硬件、运行栈和并发条件才能复现。

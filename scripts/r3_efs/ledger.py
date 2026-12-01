@@ -59,6 +59,11 @@ def key(name):
     return hashlib.sha256(name.encode()).hexdigest()
 
 
+def retry_authorization(decision):
+    return {"task": decision["task"], "generation": decision["generation"],
+            "blocked_sha256": hashlib.sha256(wire(decision)).hexdigest()}
+
+
 def shard_map(models, count):
     """Greedy fixed partition by approximate native duration and calibration weight."""
     loads = [0.0] * count
@@ -126,9 +131,16 @@ class Ledger:
             if decision is not None:
                 if decision["task"] != name or decision["generation"] != g:
                     raise ValueError("generation identity differs")
-                if decision["status"] in ("completed", "blocked"):
+                if decision["status"] == "completed":
                     self.committed[name] = (g, decision, None)
                     return self.committed[name]
+                if decision["status"] == "blocked":
+                    permit = folder / "retry.json"
+                    if not permit.exists():
+                        return g, decision, None
+                    if read(permit) != retry_authorization(decision):
+                        raise ValueError(f"retry authorization differs at {folder}")
+                    decision = {**decision, "status": "retry", "failures": 0}
                 g += 1
                 previous = decision
                 self.head[name] = (g, previous)
@@ -162,6 +174,16 @@ class Ledger:
         }
         return publish(folder / "decision.json", rec, exclusive=not self.static)
 
+    def close_with_snapshot(self, claim, status, snapshot, previous, reason):
+        recovery = (previous or {}).get("recovery")
+        try:
+            recovery = snapshot(claim) or recovery
+        except (OSError, KeyError, TypeError, ValueError) as error:
+            status = "blocked"
+            reason += f"; cannot verify recovery: {error}"
+        return self.decide(claim, status, recovery=recovery, reason=reason,
+                           failures=(previous or {}).get("failures", 0))
+
     def acquire(self, name, snapshot):
         g, prev, owner = self.inspect(name)
         if prev and prev["status"] in ("completed", "blocked"):
@@ -171,16 +193,22 @@ class Ledger:
                 return None
             old = Claim(**owner)
             # Snapshot before fencing. Its immutable bodies survive a late writer or a lost client.
-            recovery = snapshot(old) or (prev or {}).get("recovery")
-            if not self.decide(
-                old, "fenced", recovery=recovery, reason="lost_owner", failures=(prev or {}).get("failures", 0)
-            ):
+            if not self.close_with_snapshot(old, "fenced", snapshot, prev, "lost_owner"):
                 return None
             g, prev, owner = self.inspect(name)
             if owner or (prev and prev["status"] in ("completed", "blocked")):
                 return None
         claimed = self.claim(name, g)
         return (claimed, prev) if claimed else None
+
+    def retry_blocked(self, name, generation):
+        folder = self.files(name, generation)
+        decision = read(folder / "decision.json")
+        owner = read(folder / "owner.json")
+        if (generation < 1 or owner["task"] != name or owner["generation"] != generation
+                or decision["status"] != "blocked" or any(decision[k] != owner[k] for k in ("task", "generation", "owner"))):
+            raise ValueError("the specified generation has no matching blocked decision")
+        return bind(folder / "retry.json", retry_authorization(decision), not self.static)
 
 
 def preserve(directory, source, digest, *, static=False):

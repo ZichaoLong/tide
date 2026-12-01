@@ -5,6 +5,7 @@ import concurrent.futures
 import json
 from pathlib import Path
 import sys
+import time
 import uuid
 
 HERE = Path(__file__).resolve().parent
@@ -18,10 +19,10 @@ def verify(release, objects, manifest, full):
     if (
         manifest["release"] != sha(release / "release.json")
         or manifest["production"] != catalog["production"]
-        or catalog["schema"] != "tide-r3-efs/v2"
+        or catalog["schema"] != "tide-r3-efs/v3"
     ):
         raise ValueError("the mounted run and release have different identities")
-    need = {"job.py", "results.py", "study.json", "policy.json", "objects.json"}
+    need = {"job.py", "results.py", "checkpoints.py", "study.json", "policy.json", "objects.json", "planning-rates.json"}
 
     def check(row):
         p, v = row
@@ -42,6 +43,8 @@ def verify(release, objects, manifest, full):
                     ((objects / h, {**v, "sha256": h}) for h, v in read(release / "objects.json").items()),
                 )
             )
+    if read(release / "study.json")["deadline"] != manifest["deadline"]:
+        raise ValueError("scientific deadline differs from the frozen release")
     return catalog
 
 
@@ -57,8 +60,13 @@ def parse_shard(value):
 
 def configure(run, paths, manifest, models, shard, init=False, readonly=False):
     mode = run / "locations.json"
-    if not mode.exists() and readonly:
-        return
+    if not mode.exists():
+        for role, name in (("state", "tasks"), ("checkpoints", "attempts"), ("results", "accepted"),
+                           ("results", "final.json")):
+            if (paths[role] / name).exists():
+                raise ValueError("existing run records without their locations.json: " + str(paths[role]))
+        if readonly:
+            return
     static = shard is not None
     if not mode.exists() and static and not init:
         raise ValueError("initialize fixed partitions once with --init --shard 1/N")
@@ -75,7 +83,10 @@ def configure(run, paths, manifest, models, shard, init=False, readonly=False):
                     dict(id=uuid.uuid4().hex, role=name, release=manifest["release"]),
                     exclusive=not static,
                 )
-            roots[name] = read(marker)["id"]
+            identity = read(marker)
+            if identity.get("role") != name or identity.get("release") != manifest["release"]:
+                raise ValueError("foreign shared root: " + str(path))
+            roots[name] = identity["id"]
         contract = dict(
             schema="tide-r3-efs-layout/v1",
             release=manifest["release"],
@@ -113,7 +124,7 @@ def main():
         _, _, area, h, mid, k = sys.argv
         return run_confirmation(Path(area), h, mid, k)
     p = argparse.ArgumentParser(description="在每份作业中启动同一入口，按已分配资源认领并接续 R3。")
-    p.add_argument("--run-dir", type=Path, required=True, help="解包得到的 runs/r3-ab-v2")
+    p.add_argument("--run-dir", type=Path, required=True, help="解包得到的 runs/r3-ab-v3")
     p.add_argument("--state-dir", type=Path, help="共享认领和代次目录")
     p.add_argument("--checkpoint-dir", type=Path, help="共享检查点及各代工作目录")
     p.add_argument("--results-dir", type=Path, help="共享结果目录")
@@ -123,11 +134,21 @@ def main():
         ("verify", "离线逐件回读发布文件、检查点与数据"),
         ("status", "读取完成量、失败任务和截止时间"),
         ("list", "列出就绪任务、后端和各 rank 预约"),
+        ("plan", "从冻结清单及当前账本生成工作量、资源和工期情景"),
         ("init", "初始化共享布局"),
         ("drain", "整批停止认领并跑完在途工作"),
         ("refill", "恢复整批认领"),
     ):
         op.add_argument("--" + flag, action="store_true", help=help_)
+    op.add_argument("--retry-blocked", type=int, metavar="GEN", help="为 --task 指定的阻塞代次登记一次人工重试")
+    op.add_argument("--probe-share", metavar="TOKEN", help="多客户机用相同的新名称检查共享卷的可见性和排他发布")
+    p.add_argument("--peer", type=parse_shard, metavar="I/N", help="共享卷测试的本机编号")
+    p.add_argument("--timeout", type=int, default=90, help="共享卷测试等待秒数")
+    p.add_argument("--tasks-csv", type=Path, help="随 --plan 导出逐项清单到客户机的新文件")
+    p.add_argument("--chips", nargs="+", type=int, default=[8, 16, 32, 64, 128], help="工期情景的可用芯片总数")
+    p.add_argument("--candidate-speedup", type=float, default=1.0, help="未测大 batch 相对原 batch 的假设速度倍率")
+    p.add_argument("--formal-choice", choices=("original", "largest"), default="original", help="未选方模型的正式配方情景")
+    p.add_argument("--follow", choices=("necessary", "all"), default="necessary", help="预测已确定或全部模型进行延长校准")
     p.add_argument("--shard", type=parse_shard, metavar="I/N", help="固定分片，同一片只启动一个实例")
     p.add_argument("--task", help="仅接续这项任务，ID 见 --list")
     p.add_argument("--resume-from", type=Path, help="核验指定任务应接续的检查点正文或 rank 清单")
@@ -144,13 +165,18 @@ def main():
         args.resume_from = args.resume_from.resolve(strict=True)
     if args.resume_from and not args.task:
         p.error("--resume-from 需要配套 --task")
+    if args.retry_blocked is not None and (not args.task or args.retry_blocked < 1 or args.resume_from):
+        p.error("--retry-blocked 需要正代次和 --task")
+    if args.tasks_csv and not args.plan:
+        p.error("--tasks-csv 需要 --plan")
     if args.idle_exit < 0:
         p.error("--idle-exit 必须非负")
     run = args.run_dir.resolve(strict=True)
     manifest = read(run / "manifest.json")
-    if manifest.get("schema") != "tide-r3-efs-run/v2":
+    if manifest.get("schema") != "tide-r3-efs-run/v3":
         p.error("指定目录没有本批的共享清单")
-    objects = (args.object_dir or run.parents[1] / "objects/sha256").resolve(strict=not (args.status or args.list))
+    client = args.status or args.list or args.plan or args.drain or args.refill or args.probe_share or args.retry_blocked is not None
+    objects = (args.object_dir or run.parents[1] / "objects/sha256").resolve(strict=not client)
     catalog = verify(HERE, objects, manifest, args.verify)
     if args.verify:
         print(json.dumps({"verified": manifest["release"], **catalog["summary"]}))
@@ -162,10 +188,12 @@ def main():
         checkpoints=(args.checkpoint_dir or run / "checkpoints").resolve(),
         results=(args.results_dir or run / "results").resolve(),
     )
+    if args.probe_share:
+        from r3_efs.share import probe
+        print(json.dumps(probe(paths, args.probe_share, args.peer, args.timeout), indent=2))
+        return
     ledger = Ledger(paths["state"], uuid.uuid4().hex, static=bool(args.shard))
     study = Study(HERE, paths["state"], paths["results"], ledger)
-    if manifest["deadline"] != study.data["deadline"]:
-        raise ValueError("scientific deadline differs from the frozen release")
     assigned = configure(
         run,
         paths,
@@ -173,16 +201,32 @@ def main():
         study.models,
         args.shard,
         args.init,
-        readonly=args.status or args.list or args.drain or args.refill,
+        readonly=client,
     )
+    if args.plan:
+        from r3_efs.planning import forecast
+        print(json.dumps(forecast(study, paths["checkpoints"], args.chips, args.candidate_speedup,
+                                  args.formal_choice, args.follow, args.tasks_csv), ensure_ascii=False, indent=2))
+        return
     if args.status:
         print(json.dumps(study.status(paths["checkpoints"]), ensure_ascii=False, indent=2))
         return
     if args.list:
+        if (time.time() >= manifest["deadline"] or (paths["results"] / "final.json").is_file()
+                or (paths["state"] / "drain").is_file()):
+            return
         for row in study.ready(assigned, readonly=True):
-            print(json.dumps(row, ensure_ascii=False))
+            if not ledger.inspect(row["name"])[2]:
+                print(json.dumps(row, ensure_ascii=False))
         return
     if args.init:
+        return
+    if (args.drain or args.refill or args.retry_blocked is not None) and not (run / "locations.json").is_file():
+        p.error("请先用 --init 初始化本批运行布局")
+    if args.retry_blocked is not None:
+        study.task_model(args.task)
+        ledger.static = bool(read(run / "locations.json")["shards"])
+        print(json.dumps(ledger.retry_blocked(args.task, args.retry_blocked)))
         return
     if args.drain:
         publish(paths["state"] / "drain", {"drain": True}, replace=True)
@@ -190,9 +234,8 @@ def main():
     if args.refill:
         (paths["state"] / "drain").unlink(missing_ok=True)
         return
-    if args.task and args.task not in study.names:
-        if not args.task.startswith(("seg/", "held/")):
-            p.error("未知任务 ID")
+    if args.task:
+        study.task_model(args.task)
     if args.task in study.names and study.names[args.task] not in study.fillers:
         p.error("原配方任务在本次执行范围之外，见 policy.json")
     # Bind the measurement population once; all cooperating jobs use the same site.

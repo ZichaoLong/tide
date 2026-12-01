@@ -1,0 +1,254 @@
+{
+  "date_local": "2026-12-02",
+  "scope": "Local CPU and filesystem verification of the offline handoff. No training submission or NPU use in this audit.",
+  "delivery": [
+    {
+      "file": "l00580095-torch2.10-cann9.1-r1-arm64.tar",
+      "bytes": 10173798400,
+      "sha256": "ee8abd8f4503ce5ae8849b8539e4870f8f56fef61d610d71563c9128764f9a19"
+    },
+    {
+      "file": "tide-r3-efs-v1.tar",
+      "bytes": 103447971840,
+      "sha256": "d77d0af8bfdc9fdff0138d5080db1267e9a3bf1fa68a39d65f1c7c3d004b6ed6"
+    },
+    {
+      "file": "tide-r3-efs-v3-update.tar.gz",
+      "bytes": 73978863,
+      "sha256": "4ced305381412e02cedd695f15d03172f7a19ea19dc8df78489b96ffee282d9e"
+    },
+    {
+      "file": "tide-r3-efs-v3-tasks.csv",
+      "bytes": 2857251,
+      "sha256": "9286473eeff1e7e0021f418a53f1a0ecd7ab582e43bcd4a1377d6ae6d638471f"
+    }
+  ],
+  "source": {
+    "execution_scope": "stage-a-only",
+    "old_b_accepted": 186,
+    "new_b_12mi": 0
+  },
+  "release_verification": {
+    "verified": "b6c7cd96498e4bc31aad914f6bbf9c97b3c6eb38ebbb512de0139ff62c2d9b3e",
+    "evidence": 17041,
+    "models": 466,
+    "native_done": 186,
+    "native_remaining": 280,
+    "native_resume": 127,
+    "native_scope": {
+      "excluded_cpu": 69,
+      "excluded_long": 69,
+      "filler": 142
+    },
+    "object_bytes": 102986949895,
+    "object_count": 929,
+    "paused": 5,
+    "segment_endpoints": 137,
+    "files": 17922,
+    "upstream_v2_science_and_evidence_files_equal": 17909,
+    "image_manifest": "sha256:99442d9e494fd9b7c7dd0c666c2598bcd076cf3084429a5f0967d4b6b1472c7f"
+  },
+  "tasks": {
+    "csv_unique_ids": 8886,
+    "matching_ready_ids_in_list_and_csv": 2425,
+    "ready_order_equal_to_v2": true,
+    "a3_training_observations": 931,
+    "a3_evaluations": 932,
+    "reference_backend_models": {
+      "npu": 316,
+      "cpu": 150
+    },
+    "initial_counts": {
+      "screen": {
+        "ready": 1332,
+        "waiting": 1464
+      },
+      "follow": {
+        "waiting": 2796
+      },
+      "new_b": {
+        "waiting": 1398
+      },
+      "prefix": {
+        "ready": 951,
+        "imported": 13
+      },
+      "confirmation": {
+        "waiting": 466
+      },
+      "original_b": {
+        "ready": 142,
+        "excluded": 138,
+        "imported": 186
+      }
+    },
+    "deadline_unix": 1797698913.9318287
+  },
+  "forecast": [
+    {
+      "scenario": {
+        "formal_choice": "original",
+        "alternative_speedup": 1.0,
+        "follow": "necessary",
+        "frozen_choices": 0,
+        "onsite_suffix_rates": 0
+      },
+      "still_to_run": {
+        "screen": 2796,
+        "new_b": 466,
+        "prefix": 951,
+        "confirmation": 466,
+        "original_b_filler": 142,
+        "follow": 60
+      },
+      "chip_hours": {
+        "screen": 1684.39,
+        "new_b": 14083.31,
+        "prefix": 2765.0,
+        "confirmation": 54.38,
+        "original_b_filler": 452.95,
+        "follow": 829.47
+      },
+      "required_chip_hours": 19416.55,
+      "critical_path_hours": 422.18,
+      "longest_model": "multiscale_timed-d256-k-mixed9-fa94f99487",
+      "optimistic_days": {
+        "8": 101.13,
+        "16": 50.56,
+        "32": 25.28,
+        "64": 17.59,
+        "128": 17.59
+      }
+    },
+    {
+      "scenario": {
+        "formal_choice": "largest",
+        "alternative_speedup": 2.0,
+        "follow": "necessary",
+        "frozen_choices": 0,
+        "onsite_suffix_rates": 0
+      },
+      "still_to_run": {
+        "screen": 2796,
+        "new_b": 466,
+        "prefix": 951,
+        "confirmation": 466,
+        "original_b_filler": 142,
+        "follow": 60
+      },
+      "chip_hours": {
+        "screen": 1036.46,
+        "new_b": 17879.79,
+        "prefix": 2765.0,
+        "confirmation": 54.38,
+        "original_b_filler": 452.95,
+        "follow": 475.61
+      },
+      "required_chip_hours": 22211.24,
+      "critical_path_hours": 229.67,
+      "longest_model": "multiscale_timed-d256-k-mixed9-fa94f99487",
+      "optimistic_days": {
+        "8": 115.68,
+        "16": 57.84,
+        "32": 28.92,
+        "64": 14.46,
+        "128": 9.57
+      }
+    },
+    {
+      "scenario": {
+        "formal_choice": "largest",
+        "alternative_speedup": 2.0,
+        "follow": "all",
+        "frozen_choices": 0,
+        "onsite_suffix_rates": 0
+      },
+      "still_to_run": {
+        "screen": 2796,
+        "follow": 2796,
+        "new_b": 466,
+        "prefix": 951,
+        "confirmation": 466,
+        "original_b_filler": 142
+      },
+      "chip_hours": {
+        "screen": 1036.46,
+        "follow": 6827.74,
+        "new_b": 17879.79,
+        "prefix": 2765.0,
+        "confirmation": 54.38,
+        "original_b_filler": 452.95
+      },
+      "required_chip_hours": 28563.37,
+      "critical_path_hours": 229.67,
+      "longest_model": "multiscale_timed-d256-k-mixed9-fa94f99487",
+      "optimistic_days": {
+        "8": 148.77,
+        "16": 74.38,
+        "32": 37.19,
+        "64": 18.6,
+        "128": 9.57
+      }
+    }
+  ],
+  "storage_projection": {
+    "method": "One fixed endpoint per newly run prefix, screening arm, extended arm, and chosen formal. Each rank is priced at the median same-model A3 checkpoint size. No failures, rolling copies, filler, imports, or concurrent writes included. These estimates are not capacity limits.",
+    "additional_fixed_tib_original_representatives": 0.459,
+    "additional_fixed_tib_largest_all": 0.801,
+    "imported_calibration_ranks": 149,
+    "calibration_size_to_same_model_a3_min_median_max": [
+      1.0,
+      1.023,
+      2.685
+    ]
+  },
+  "operational_checks": {
+    "local_filesystem_tests": 28,
+    "same_host_nfs_tests": 28,
+    "probe_peers": 2,
+    "probe_result": "dynamic_claims_supported",
+    "distinct_hosts": 1,
+    "drain_list_rows": 0,
+    "refill_order_restored": true,
+    "partial_source_versions_recomputed": [
+      "v1",
+      "v2",
+      "v3"
+    ],
+    "partial_requires_final_exit": 1,
+    "v2_snapshot_from_prior_exporter_verified_on_v3": true,
+    "synthetic_final_and_rank_mismatch_covered": true,
+    "v3_initial_result_archive_bytes": 5373672,
+    "v3_initial_result_summary": {
+      "status": "partial",
+      "models": 466,
+      "originals": 186,
+      "new_b": 0,
+      "confirmations": 0,
+      "paired": 0
+    },
+    "real_checkpoint_in_isolated_fault_fixture": {
+      "task": "multiscale_settle-d64-s-mixed9-9bee809995-b-2026112011",
+      "source": "fb82cd0676f05e2aed1ae54d38aa2c6d3b1f3a70ac3cc508f56f1108641efebb",
+      "map_location": "cpu",
+      "ranks": [
+        {
+          "rank": 0,
+          "checkpoint_task": "multiscale_settle-d64-s-mixed9-9bee809995-b-2026112011",
+          "tokens": 8131840,
+          "steps": 31765,
+          "state_sha256": "fd4e7d22dfeca6bca87a0368827d99e14e61c79c170cdbcd9502730343e268c6",
+          "nonfinite_tensors": []
+        }
+      ],
+      "weight_bytes": 21253893,
+      "archive_bytes": 21370880,
+      "logs_only_archive_bytes": 112640
+    }
+  },
+  "target_acceptance_outstanding": [
+    "Cross-host exclusivity and visibility on the actual EFS mounts",
+    "Image registration, target driver and HCCL for an actual multi-rank group",
+    "Onsite paired development rates, resource peaks and actual calendar duration"
+  ]
+}

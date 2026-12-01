@@ -75,7 +75,7 @@ class Run:
     def __init__(self, args):
         self.root = args.run_dir.resolve(strict=True)
         self.manifest = read(self.root / "manifest.json")
-        require(self.manifest.get("schema") in ("tide-r3-efs-run/v1", "tide-r3-efs-run/v2"), "未知运行清单")
+        require(self.manifest.get("schema") in ("tide-r3-efs-run/v1", "tide-r3-efs-run/v2", "tide-r3-efs-run/v3"), "未知运行清单")
         self.state = (args.state_dir or self.root / "state").resolve()
         self.cp = (args.checkpoint_dir or self.root / "checkpoints").resolve()
         self.results = (args.results_dir or self.root / "results").resolve()
@@ -120,8 +120,15 @@ class Run:
                 require(all(decision[k] == owner[k] for k in ("task", "generation", "owner")),
                         "裁决与认领不符 " + str(record))
             yield Attempt(record, self.cp / "attempts" / token, owner, decision)
-            if not decision or decision["status"] in ("completed", "blocked"):
+            if not decision or decision["status"] == "completed":
                 return
+            if decision["status"] == "blocked":
+                permit = record / "retry.json"
+                if not permit.is_file():
+                    return
+                body = (json.dumps(decision, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode()
+                require(read(permit) == dict(task=name, generation=g, blocked_sha256=hashlib.sha256(body).hexdigest()),
+                        "人工重试授权与阻塞裁决不符 " + str(record))
             g += 1
 
 
@@ -372,6 +379,7 @@ def diagnostic_files(run, attempt, w, area, out):
     base = attempt.directory
     session = run.results / "sessions" / attempt.owner["owner"]
     files = {"run/manifest.json": run.root / "manifest.json", "state/site.json": run.state / "site.json",
+             "state/retry.json": attempt.record_dir / "retry.json",
              "session/allocation.json": session / "allocation.json", "session/runq.log": session / "runq.log"}
     if attempt.owner["generation"] > 1:
         files["state/preceding-decision.json"] = attempt.record_dir.parent / str(attempt.owner["generation"]-1) / "decision.json"

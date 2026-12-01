@@ -1,5 +1,7 @@
 # 在共享 EFS 上接续 R3
 
+新环境首次开跑使用 **v3**。源站 Stage A 已通过。迁出的范围是剩余校准、新 B、独立确认及短原配方补位。v3 复用 v2 的科学输入、模型规格、训练实现、候选、预算及绝对截止。更新包携带作业入口、runq、结果与检查点工具、规划器和本说明。镜像独立于项目，可供其他作业复用。
+
 ## 取得训练镜像
 
 镜像仓库名为 `l00580095-torch2.10-cann9.1-r1-arm64`，版本标签为 `r1`。本机文件在 `~/Downloads/l00580095-torch2.10-cann9.1-r1-arm64.tar`。华东的账户别名为 `east`（`cn-east-4`），对象前缀为 `east:/tide-learning-lab/images/`。同目录的 `.tar.sha256` 可供下载后核对。镜像包 10,173,798,400 字节，SHA-256 为 `ee8abd8f4503ce5ae8849b8539e4870f8f56fef61d610d71563c9128764f9a19`。
@@ -42,104 +44,151 @@ docker push "$target"
 
 ## 解包与启动
 
-训练镜像独立于本批。初次准备时，把 `~/Downloads/tide-r3-efs-v1.tar`、`~/Downloads/tide-r3-efs-v2-update.tar.gz` 和各自的 `.sha256` 带到目标客户机。下面假设共享卷挂到 `/mnt/efs`。v1 提供 929 个输入对象，v2 更新包提供新的发布目录和独立运行清单。已经解开 v1 时，直接执行第二段。
+准备三件实物及同名的 `.sha256`。镜像在目标工作空间登记一次。基础包 `tide-r3-efs-v1.tar` 为 96.34 GiB，包含 929 个输入对象，共 95.91 GiB。小更新包 `tide-r3-efs-v3-update.tar.gz` 提供完整的新执行程序。首次部署只需基础包加 v3。已经完整解开 v1 的卷可直接加 v3，两版共用 `objects/sha256/`。本机交付目录为 `~/Downloads/`。华东 OBS 的上述下载命令用于镜像，实验包通过目标环境允许的渠道携入。
+
+在能挂载目标 EFS 的客户机执行。下面用 `/mnt/efs/tide` 举例，各实例可用其他挂载路径。按实际账户硬配额和 `df -h` 可用量中较小者确认空间，另外查看 `df -i`。把运输包放在客户机磁盘可避免 EFS 承担第二份基础包。用目标作业和读数客户机都能访问的 POSIX 身份解包。基础对象和运行记录中有 `0600` 文件，父目录可写不能证明不同 UID 能读新文件。实际映射、卷的权限和容器 `ma-user` 身份要相符。
 
 ```bash
+set -e
+root=/mnt/efs/tide
+# 首次解包，在运输包所在目录执行。已有完整基础包的卷从 v3 校验开始。
 sha256sum -c tide-r3-efs-v1.tar.sha256
-mkdir -p /mnt/efs/tide
-tar -xf tide-r3-efs-v1.tar -C /mnt/efs/tide
+mkdir -p "$root"
+tar --no-same-owner --keep-old-files -xf tide-r3-efs-v1.tar -C "$root"
+
+sha256sum -c tide-r3-efs-v3-update.tar.gz.sha256
+tar --no-same-owner --keep-old-files -xzf tide-r3-efs-v3-update.tar.gz -C "$root"
+rel="$root/releases/r3-efs-v3"
+run="$root/runs/r3-ab-v3"
+job="$rel/job.py"
+python3 -B "$job" --run-dir "$run" --verify
 ```
+
+一个客户机负责首次解包。中断时保留仍在使用的旧发布和运行目录，在新的空目录重新解包、校验，再选用完整目录。已有 v3 时直接核验。一次完整 `--verify` 读取所有输入对象和发布文件。若分盘，将 `--state-dir`、`--checkpoint-dir`、`--results-dir` 传给初始化、运行、状态、结果导出和整理命令。输入对象单独挂载时，给作业及检查点工具加 `--object-dir`。所有作业接入同一组实际目录，挂载根名称可以不同。实例临时缓存、HCCL 所用节点资源与私有 runq 的 WAL 由实例自己负责，`TMPDIR` 应有足够节点本地空间。
+
+已运行的 v1 或 v2 可继续用原版入口和原账本，v3 带的 `results.py` 和 `checkpoints.py` 都能读取它们。v3 的新运行目录从冻结交接点开始，另建该目录不会继承 v2 在目标现场新增的进度。先查看已有账本，再确定是否启动一个新批次。
+
+### 共享挂载与启动命令
+
+动态认领要求同一共享卷对各客户机提供一致的排他硬链接。每代 `owner.json` 和 `decision.json` 分别只有一个获胜者。每个实例先写临时文件并 fsync，再用排他硬链接争用最终文件名。心跳等可替换记录才用原子 rename。即使迟到实例完成了计算，也只有获胜裁决会进入结果。节点每 10 秒更新心跳。新实例用自己的单调时钟观察同一心跳至少 120 秒无变化，先固定可验证的恢复点，再争用旧代裁决并认领下一代。失联两端可能短时重算。
+
+在现场有两个已可用的挂卷客户机时，可先用相同的全新探测名，分别运行下列命令。密码、云 API 和 NPU 均不需要。两条命令需在等待窗口内同时执行。核对输出的主机、boot ID 和三个根目录。不同宿主机各有 NFS 缓存，同一宿主机的两进程只覆盖本机可见性。
 
 ```bash
-sha256sum -c tide-r3-efs-v2-update.tar.gz.sha256
-tar --keep-old-files -xzf tide-r3-efs-v2-update.tar.gz -C /mnt/efs/tide
-python3 -B /mnt/efs/tide/releases/r3-efs-v2/job.py --run-dir /mnt/efs/tide/runs/r3-ab-v2 --verify
+# 客户机一
+python3 -B "$job" --run-dir "$run" --probe-share first-01 --peer 1/2 --timeout 90
+# 客户机二
+python3 -B "$job" --run-dir "$run" --probe-share first-01 --peer 2/2 --timeout 90
 ```
 
-**每份作业、每个实例均使用同一条前台启动命令。**
+`dynamic_claims_supported` 表示当次所有参与者观察到各目录的同一排他赢家。`fixed_shards_only` 表示各方能读到原子发布的文件，但至少一个根缺少硬链接。超时需先查挂载、身份和连通性。两端退出后可清理输出列出的本次探测目录。动态模式可先由客户机执行一次初始化和离线查看。
 
 ```bash
-exec python3 -B -u /mnt/efs/tide/releases/r3-efs-v2/job.py --run-dir /mnt/efs/tide/runs/r3-ab-v2
+python3 -B "$job" --run-dir "$run" --init
+python3 -B "$job" --run-dir "$run" --status
 ```
 
-容器使用镜像自带的 PyTorch Python。界面要求选择代码目录时，可以把完整的 `releases/r3-efs-v2/` 放到平台的 Use Job Dir 下，以该目录的 `job.py` 启动。若把导入对象单独放置，加 `--object-dir /挂载路径/objects/sha256`。v2 从原交接起点开始；已经投入运行的 v1 有自己的账本和检查点，应继续用 v1 领取并导出该批证据。两个版本各自的运行目录与发布摘要绑定。
+在 ModelArts 选择已登记的私有 ARM64 Ascend 镜像，挂载共享 EFS 为可写。作业界面若要求 Use Job Dir，可放完整的 `releases/r3-efs-v3/`，或者直接使用挂载内的代码。容器启动命令覆盖镜像自带的默认 CMD。**每个独立作业、每个实例用同一条前台命令**，一般无需指定任务 ID、总作业数、服务端或检查点。将路径换成该实例的实际挂载。
 
-| 路径 | 用途 |
+```bash
+exec python3 -B -u /mnt/efs/tide/releases/r3-efs-v3/job.py --run-dir /mnt/efs/tide/runs/r3-ab-v3
+```
+
+镜像 PATH 的首个 Python 在 `/home/ma-user/anaconda3/envs/PyTorch-2.10.0/bin/`。训练入口核对 PyTorch 2.10.0、torch-npu 2.10.0.post4、Python 3.12.3 与 NumPy 1.26.4，按容器可见范围探测 Ascend 芯片。挂卷客户机上的查看和传输工具使用 Python 3.9 或以上及标准库。EFS 运行不需要凭证、GitHub、OBS 输出回调或另装 runq。选用同一可比芯片和软件环境，定制 `--site` 时各作业用相同标识。驱动兼容性及 HCCL 以目标现场首个单 rank、多 rank 回执为准。
+
+若改用固定分片，在尚未初始化的运行目录以 `--init --shard 1/N` 初始化，`N` 填整数。每个实例固定传 `--shard I/N`，一片同时只有一个写者。确认上个实例退出后，再以原片号重启。分片数和模式随布局冻结。某片空闲退出后，若全批确认门禁随后开放，需要让该片的实例再次接入。动态模式可以由任意合适实例接后续工作。
+
+## 具体任务与调度
+
+以下数量来自本次冻结交接点，实际运行用 `--status` 查询。1 Mi token 为 1,048,576 个 token。
+
+| 工作 | 任务数与门禁 |
 |---|---|
-| `releases/r3-efs-v2/` | 可执行程序、固定 runq、冻结基座与实验代码、最终名录、准入、旧端点、派发范围 `policy.json` 和校验清单 |
-| `objects/sha256/` | 数据、父权重、导入检查点和较大的共享证据。929 个去重对象，共 102,986,949,895 字节 |
-| `runs/r3-ab-v2/manifest.json` | 批次、截止和发布摘要 |
-| `runs/r3-ab-v2/state/` | 会话心跳、任务每代认领与裁决，各模型冻结配方 |
-| `runs/r3-ab-v2/checkpoints/` | 分尝试工作区、训练日志、检查点与原配方的完整结果和验收 JSON |
-| `runs/r3-ab-v2/results/` | 作业身份、接受回执、全批确认名单、最终的新 B 结果 |
+| 已验收的 Stage A | 344 个 Tide，30 个 Dense、92 个 MoE 去重对照，共 466 个模型、932 个 A3 终点、1,032 条匹配。新环境从这份名录接手。 |
+| 小 batch 前缀 | 冻结规格有 964 个显式前缀，13 个已完成且绑定匹配，剩 951 个。其他已有的合格父权重直接作为输入。137 个导入校准端点还包括旧绑定和旧站点的速度证据。 |
+| 双种子开发筛查 | 466 × 2 枚开发种子 × 3 套配方，共 2,796 项。各自从 1 Mi 到 1.125 Mi，配原 batch 与两种候选。起点有 1,332 项可直接认领，其余等待对应前缀。 |
+| 延长校准 | 1.125 Mi 到 2 Mi，每项新增 0.875 Mi。按现行规则 10 个代表模型先计 60 项，排序争议、未选出更快且合格的配方等可触发更多，完整展开最多 2,796 项。 |
+| 新 B 正式训练 | 种子 2026112011，每个模型只执行冻结选方的一条正式后段，1 Mi 到 12 Mi，共 466 项。初始表中有 1,398 个候选任务 ID。不同模型可一边校准、一边正式训练。 |
+| 独立确认 | 全部 466 个新 B 终点及配方先封存，随后每模型一次 131,072 token 独立评测、因果与全部 rank 终点核验，共 466 项。 |
+| 原配方 B 补位 | 原有 186/466 项完成。剩余 142 项预计不超过 12 小时的单 NPU 请求可补位，冻结预测合计约 453 芯片小时。69 项长 NPU、69 项 CPU 排除。12 小时为入选时的单项预测。补位全做完时，新旧 B 至多可配对 328 个模型。 |
 
-分盘时从第一次启动起指定 `--state-dir`、`--checkpoint-dir`、`--results-dir`，后续实例使用相同共享目录。每个目录有独立身份。runq 的 WAL、实例队列、冻结输入缓存放在实例自己的临时文件系统。
+作业以确认、已选方的正式后段、校准及前缀、原配方补位为优先顺序。同级必做优先预计较长的模型。配方比较使用同模型、同开发种子、同训练曝光和新站点相同长度的 131,072 token 计时窗，依照两种子质量、速度与对照排序规则选方。每个 rank 独占一个获配芯片，2/4 rank 必须在同一个实例凑齐。能容纳整组的实例可留空等在途结束，小实例继续取可容纳的工作。已开始的任务自然运行。添加或移除其他作业都不需要重启它们。剩余任务的 rank 数由其配方决定，最后一个单 rank 长任务只会用一个芯片。[选方与封存实现](../scripts/tide_calibration_rules.py)
 
-v2 必做校准、466 个模型的新 B 和逐模型独立确认。原配方 B 已有的 186 项直接计入原配方结果。余下 280 项按冻结预测划分，142 项单 NPU 且预计剩余不超过 12 小时的任务可补位，69 项较长 NPU 和 69 项 CPU 移出派发范围。12 小时只用于入选；运行时间仍受整批截止和实际资源影响。NPU 训练仍需要主机线程和 RAM。原配方覆盖范围随补位实际完成量报告。
+初始可派发候选共 2,425 项，其中 2,283 项必做、142 项补位。预估完成本批需新执行 4,739 至 7,475 项必做工作，故障重试和原配方补位另计。完整 CSV 包含 8,886 行，连同已经完成、未选后段、条件延长和排除项，逐项给出任务 ID、依赖、资源、状态及估算。可在客户机生成或随进度更新，每次取新文件名。
 
-派发按确认、已选方的正式后段、其余校准/前缀、原配方补位排序。必做工作的同级排序优先预计耗时较长的模型，正式后段有配对实测时采用该预测。2/4 rank 任务必须在同一实例有足够芯片后才认领；能容纳整组的实例可等待已有工作腾出位置，其他实例在此期间仍能先认领。较小实例继续承接适配的任务。每项的 batch 和 rank 数由冻结候选及选方决定。全体确认后即写 `final.json`，各实例停止补位，已经启动的补位任务可自然结束。期间可用 `--status` 查看每个认领的最近心跳和可见的 token 进度。
+```bash
+python3 -B "$job" --run-dir "$run" --list
+python3 -B "$job" --run-dir "$run" --plan --tasks-csv "$PWD/r3-tasks.csv" --chips 8 16 32 64 128
+python3 -B "$job" --run-dir "$run" --plan --formal-choice largest --candidate-speedup 2 --follow all
+```
+
+### 工期与实例规格
+
+从 931 份有实际更新的 A3 结果取逐模型训练速度，从 932 份 A3 终点评估取评估速度。316 个模型来自原站 NPU，150 个来自原站 CPU，这 150 项暂用原速作代理。新站有已接受的同配置筛查、已选正式速度时，规划器优先使用相应计时。下表从冻结起点折算，计入芯片×运行小时，单列可选原配方补位。天数取总芯片时除以芯片数与最长模型依赖链加全批确认门禁两者中较大值。它是给定速率下的乐观工期，排队、启动与释放、检查点写盘、重试、争用和装箱空闲会拉长日历时间。
+
+| 未选方模型的情景 | 必做芯片时 | 最长链 | 8 芯片 | 16 芯片 | 32 芯片 | 64 芯片 | 128 芯片 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 原 batch 正式、只延长代表模型，大 batch 未获速度收益 | 19,417 | 17.59 天 | 101.13 天 | 50.56 天 | 25.28 天 | 17.59 天 | 17.59 天 |
+| 最大 batch 正式、大 batch 墙钟速度 2 倍，只延长代表模型 | 22,211 | 9.57 天 | 115.68 天 | 57.84 天 | 28.92 天 | 14.46 天 | 9.57 天 |
+| 最大 batch 正式、大 batch 墙钟速度 2 倍，所有模型都延长 | 28,563 | 9.57 天 | 148.77 天 | 74.38 天 | 37.19 天 | 18.60 天 | 9.57 天 |
+
+多 rank 的最大候选可能用 4 个芯片将单任务墙钟减半，因此每模型更快时，全批所需芯片时仍可能更高。最长链的初始模型是 `multiscale_timed-d256-k-mixed9-fa94f99487`。截至北京时间 **2026-12-20 00:48:33**。12 月 2 日零时起约有 18 天。表中的 8～32 芯片均不足以在这些情景中按时完成全批，64 芯片在全部延长情景中也超期。可以先接入首批独立实例取得实测，条件允许时尽早补到 64～128 个可用芯片，再按同站配对实测更新。优先确保有容纳 4 rank 的实例。表中芯片数是所有实例持续可用的总量，现场一块板的芯片数以作业探测为准。
+
+开发及正式每个 rank 申请 4 个 CPU 线程、按配方约 10～60 GiB HBM、20～64 GiB 主存。能提供 4 个有相应 HBM 余量的芯片、16 个线程和至多 256 GiB 可用主存的单实例可覆盖最大组；充分条件取自预约表。多个较小实例可并行处理小任务，多个单芯片作业无法合成一个四 rank 组。初始 1,332 个直接可派的筛查任务含 1,208 个单 rank、62 个双 rank 和 62 个四 rank。
 
 ## 查看与定向接续
 
 ```bash
-job=/mnt/efs/tide/releases/r3-efs-v2/job.py
-run=/mnt/efs/tide/runs/r3-ab-v2
 python3 -B "$job" --run-dir "$run" --status
-python3 "$job" --run-dir "$run" --list
-python3 "$job" --run-dir "$run" --task "$task_id" --resume-from "$checkpoint"
-python3 "$job" --run-dir "$run" --drain
-python3 "$job" --run-dir "$run" --refill
+python3 -B "$rel/checkpoints.py" --run-dir "$run" usage
+python3 -B "$rel/checkpoints.py" --run-dir "$run" compact --drop-previous
 ```
 
-`--task` 限定本实例的工作，`--resume-from` 可省略。原生任务接受与最近授权代次 SHA-256 相同的检查点文件；分段任务接受相同绑定、曝光、覆盖和 rank 摘要的恢复清单。普通重建的作业只需原启动命令。排空让在途任务完成；恢复补位后可以重新启动实例。默认连续 300 秒没有可承接工作且本实例无在途任务会退出，可用 `--idle-exit 秒数` 调整。连续两次任务执行错误记录为阻塞，原始诊断位于相应尝试的 `rank-*.log`。其他任务继续运行。
+`--status` 给出各会话最近心跳、已采样的健康芯片数和 HBM 余量、当前认领与 token 进度、阻塞、待复核模型及正式终态。采样时间用于判断记录新鲜度，硬停作业可能只留下最后的 running 样本。启动命令或镜像初始化在登记会话前失败时看平台启动日志。默认连续 300 秒无适配任务且本实例无在途工作会退出，退出原因记录在 `results/sessions/<会话>/status.json`。按需重开一份同命令作业即可。需要保持等待时可加 `--idle-exit 0`，直至收尾、排空或截止。
+
+正常回收单份作业时，向其前台主进程正常停止或让平台结束该作业。硬停后的有效进度取最近完整保存点。整批排空可执行 `python3 -B "$job" --run-dir "$run" --drain`，等在途完成后各实例退出。需要恢复时先用 `--refill` 清除整批排空标记，再接入实例。只暂停一份作业时请使用该作业的生命周期操作。
+
+单任务准备、执行或验收失败保留代次、原因及可恢复点，连续两次进入 blocked。接管或退出时若无法核对原尝试身份或读取恢复目录，则直接阻塞该项供排查。同实例其他任务继续进行。必要项阻塞会挡住对应模型乃至全批确认，原配方补位阻塞单独计数。先提取证据，纠正挂载、资源等已查明的原因，再按故障 ID 和旧代次授权重试。标记绑定原裁决摘要，重发同一命令具有幂等性，旧证据可查，下一代从可验证的保存点继续。需要改变数学实现或配方时应另行冻结，保留原比较的身份。
+
+```bash
+python3 -B "$rel/checkpoints.py" --run-dir "$run" failures
+# 把输出的任务 ID 和故障代次代入
+python3 -B "$rel/checkpoints.py" --run-dir "$run" export --task "$task" --generation "$gen" --point none --output logs.tar
+python3 -B "$rel/checkpoints.py" --run-dir "$run" export --task "$task" --generation "$gen" --rank 0
+python3 -B "$rel/checkpoints.py" --run-dir "$run" export --task "$task" --generation "$gen" --rank 0 --output fault.tar
+python3 -B "$job" --run-dir "$run" --task "$task" --retry-blocked "$gen"
+```
+
+一般以通用命令自动接续。特定作业可用 `--task "$task"` 限定范围，原生或分段任务可用 `--resume-from "$checkpoint"` 核对与已授权前驱一致的正文或 rank 清单。在途按 rank 滚动保留当前和上一组。可在挂卷客户机运行 `compact --drop-previous --apply --every 1800`，只回收成功尝试的重复终点和已淘汰滚动点。冻结输入、唯一端点和失败现场仍需空间。独立确认要读正式前缀和正式终点的全部 rank。故障包校验后可在本机用匹配发布的 `checkpoints.py inspect` 和 PyTorch 做 CPU 状态检查。NPU 内核、HCCL、显存竞争的复现需要相应的硬件及并发条件。[保存、整理和故障回传](r3-efs-checkpoints.md)
 
 ## 从 EFS 带回结果
 
-在能读取 EFS 的客户机执行。Python 只读运行记录，输出位置取客户机当前目录。中期和收尾均可运行，每次使用新文件名。v1 的运行目录为 `runs/r3-ab`，同一个收集器支持这两种发布。也可以单独携带 `tide-r3-results.py` 并用它替换命令中的 `results.py`。分盘部署时传入与作业相同的三个目录参数，Use Job Dir 或其他布局可传 `--release-dir`。
+收集器在挂卷客户机运行，可随时导出，输出放在客户机本地。源站已有的 186 份原配方结果、现场接受裁决、配方、分段与确认指标、逐模型配对表均可脱离训练检查点复核。正常回传只带结果包和侧边校验文件。故障日志或指定 rank 另包带回。继续推理、追加新评测或精确续训需要保留对应权重。
 
 ```bash
-root=/mnt/efs/tide
-name=r3-results-$(date -u +%Y%m%dT%H%M%SZ).tar.gz
-python3 -B "$root/releases/r3-efs-v2/results.py" --run-dir "$root/runs/r3-ab-v2" --output "$PWD/$name"
-du -h "$name"
+name="r3-results-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
+python3 -B "$rel/results.py" --run-dir "$run" --output "$PWD/$name"
+sha256sum -c "$name.sha256"
 ```
 
-把生成的 `.tar.gz` 和同名 `.tar.gz.sha256` 通过目标环境允许的渠道带回。在接收端执行下面的命令，将第一行替换为实际文件名。
+`summary.json` 的 `status=final` 要求全部 466 个新 B、466 次确认和对应配方通过逐项核对。可选原配方补位仍可能收尾，最后一份完整快照宜在 `final_published=true` 且所有在途认领都结束后导出。到截止或结案前只拿到部分结果时，同样带回 `partial` 包、阻塞清单和必要的诊断包。作业退出码或容量不足导致的空闲退出均不能代替全批验收。5.1 MiB 是以往初始快照实测量，完整包按约 10～30 MiB 安排，实际以导出的 `bytes` 为准。
+
+在接收端用数据库之外的文件复核。将 `name` 改为带回的文件名，`rel` 指向接收机解开的对应发布目录。复核 v1 或 v2 时，以 v3 的 `results.py` 运行 `--check-dir`，将 `--release-dir` 指向该包匹配的旧版发布。
 
 ```bash
+set -e
 name=r3-results-实际时间.tar.gz
 sha256sum -c "$name.sha256"
-tar -xOzf "$name" summary.json | python3 -m json.tool
-mkdir -p "${name%.tar.gz}"
-tar --keep-old-files -xzf "$name" -C "${name%.tar.gz}"
+out="${name%.tar.gz}"
+mkdir "$out"
+tar --no-same-owner --keep-old-files -xzf "$name" -C "$out"
+python3 -B "$rel/results.py" --check-dir "$out" --release-dir "$rel" --require-final
 ```
 
-| 包内文件 | 可以回答的问题 |
-|---|---|
-| `summary.json`、`comparisons.json` | 导出时间区间、正式或中期状态、已确认和能配对多少项。逐模型列出原配方与新配方的选择集 NLL、两者差值及独立确认 NLL。缺失一侧时差值为 `null`。 |
-| `results/accepted/`、`results/cohort.json`、`results/final.json` | 分段 NLL、训练量、覆盖、计时、HBM、rank、确认集评估与因果检查。后两份在对应门禁通过后出现。 |
-| `state/tasks/`、`state/decisions/` | 哪一代被接受，哪些曾重试、失联或阻塞，每个模型为何选当前 batch 与 rank。 |
-| `native/<指纹>/` | 每份已接受原配方 B 的完整 `result.json` 和 `project-verdict.json`，包括导入的 186 份。现场原配方从被接受的尝试读取，核对结果 SHA-256。 |
-| `release/`、`run/manifest.json` | 发布身份、导入端点、实验与对照名录、Stage A 验收、模型规格、运行截止和 v2 派发范围。 |
+中期省略 `--require-final`。检查器从原配方结果与验收 JSON、各代 owner/decision、接受回执、选方、封存和确认重算 `summary.json` 与 `comparisons.json`。检查 `new_b`、`confirmations`、`paired`、`blocked` 和 `generations.claimed`。差值只对两侧均有有效结果的模型计算。验收完成后可释放计算作业，列明要继续评测或保留的唯一权重，再回收现场存储。
 
-包中保留检查点摘要、训练量和评估依据。继续训练、重新推理、追加新评测需要现场 EFS 的权重。日常回传只带表内证据；要追查某次故障再按任务和代次另取 `rank-*.log` 或逐步日志。中期导出覆盖本次扫描可见的裁决；要统计最后一份补位，在作业收尾后再取一次并在接收端核验。
+## 本机验收和重作发布
 
-本机从 v1 初始清单实打包约 **5.1 MiB**，含 186 份原配方结果、137 份导入端点及固定元数据。用 40 份与现行绑定一致的真实端点模拟新接受记录（含 1、2、4 rank），压缩包约增加 33 KiB。按数千个分段端点、466 次确认和实际补位数外推，整批通常可按 **10–30 MiB** 安排。现场计时记录、重试代数和原配方结果大小会影响实物，命令输出的 `bytes` 是本次回传的实际字节数。
+此前本机曾在断网容器核验镜像，通过 CPU 终评及原生 NPU 两代检查点恢复，并获得一个单 rank 筛查端点。本轮审视使用本机 CPU、隔离测试目录、运输包和冻结证据。目标 EFS 的跨宿主机可见性、实际驱动、多 rank HCCL、队列等待、目标 NPU 的速度与峰值，都以目标现场为准。[此前实测凭证](evidence/r3-efs-local-qualification-20261201.json)
 
-## 并发、故障与证据
-
-每项任务按名字和尝试代次竞争同一个 `owner.json`。提议文件先完整写入并刷新到文件系统，再通过同目录的排他硬链接发布。每代完成、释放和被接管共用一个 `decision.json` 位置。失联接管前，新作业在自己的单调时钟上观察 120 秒无心跳变化，将最新可核验的原生或全 rank 检查点固化，才竞争旧代裁决并进入下一代。网络分区期间可能产生少量重复计算，旧代迟到的结果无法覆盖新代。状态权威位于共享卷；对已完成任务无需保持客户端在线。
-
-同机进程通常共享 NFS 客户端的目录和属性缓存。跨宿主机各自有缓存，关闭再打开的可见时机、陈旧心跳和重试更值得关注。同一导出的服务端排他创建仍有相同的仲裁语义。当前本机 NFSv3 使用 `nolock,local_lock=all`。独立作业共识依赖服务端原子链接，节点内训练模板与 runq 使用各自节点本地锁。目标存储实现的缓存延迟与故障行为尚无现场实测。
-
-若选择固定分片，在干净的运行目录先执行一次 `--init --shard 1/8`，之后分别用 `--shard 1/8` 至 `--shard 8/8`；8 只是示例。各片的模型按固定预计工时分配，其他作业退出不会改变归属。每片只运行一个实例，确认旧实例退出后再以原分片号重启。此方式使用同目录原子重命名和单片单写者，在没有跨主机排他硬链接的共享卷上也可工作。不同片共享完整端点和整批确认门禁。
-
-原配方保留任务原始字节、路径映射、源代码身份、种子、预算与逐代评估。原来 SIGBUS 中止的一项从已封存的失败证据重建恢复观察，终评通过前保持待办。分段校准复用已验收的前缀与暂停点；旧开发端点保留作质量与恢复证据。涉及速度的配对在同一新站点重新测量，各候选取对应里程碑前相同的 131,072 训练 token 窗口。两枚开发种子、控制关系、1 Mi 前缀、12 Mi 正式曝光和 131,072 token 的独立确认规则继续由冻结计划决定。`--site` 标识同一计时环境；应将可比芯片和软件环境加入同一批。计时包含共享负载带来的波动。[选方与封存实现](../scripts/tide_calibration_rules.py)
-
-## 重作发布
-
-在持有原账本的客户机，以 `python3 -B scripts/r3_efs/export.py --output 新目录 --runq 冻结runq发行目录 --plan` 预演完整清单，去掉 `--plan` 后导出并核对正文。已有 v1 时可改用 `--from-v1 已解包的releases/r3-efs-v1` 替代 `--runq`，从原版逐件校验发布文件，生成 v2 更新包所需的 `releases/r3-efs-v2/` 和 `runs/r3-ab-v2/manifest.json`。共享卷应计入训练期间产生的检查点与日志。
-
-## 本机验收范围
-
-镜像已在本机 `docker load`，并在断网容器回读软件版本。隔离 CPU 作业从 Exchange 的第 49,152 步完成原配方终评。NPU 恢复试验连续执行 46,380 → 46,381 → 46,382 两次更新，每代均将检查点重新读入并核对状态摘要。本机 rootless 容器的 DCMI 查询失败，NPU 测试使用宿主机实读的 `npu-smi` 采样和容器实际映射；目标作业入口默认直接探测作业获配设备。按用户要求停止本机 NPU 后，只完成了一个候选的单种子筛查，缺少同组基线终点，不能据此比较速度。跨主机 NFS 行为、目标驱动以及目标多 rank 实机训练仍无现场验收。[本机验证凭证](evidence/r3-efs-local-qualification-20261201.json)
+持有 v2 发布目录时运行 `python3 -B scripts/r3_efs/export.py --from-v2 已解包的releases/r3-efs-v2 --output 新目录` 可重作 v3。构建器逐件校验上游文件，复用研究和输入摘要，仅生成新版发布和运行清单。源证据机器也支持用 `--from-v1` 或冻结的 `--runq` 来源重作。

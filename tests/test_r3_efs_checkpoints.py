@@ -129,6 +129,22 @@ def test_preserve_other_attempts_select_one_rank_and_log_tail(shared, tmp_path, 
         export_attempt(shared, task, 1, "previous", None, archive)
 
 
+def test_authorized_retry_preserves_prior_fault_for_export(shared, tmp_path):
+    task, folder, _, _ = writer(shared, "blocked")
+    ledger = Ledger(shared.state, "replacement")
+    ledger.retry_blocked(task, 1)
+    claim, prior = ledger.acquire(task, lambda _: None)
+    assert ledger.decide(claim, "released", recovery=prior["recovery"])
+    assert [a.status for a in shared.attempts(task)] == ["blocked", "released"]
+    assert not compact(shared, apply=True, drop_previous=True)["errors"]
+    assert (folder / "g1-t64-r0.pt").is_file()
+    logs = tmp_path / "logs.tar"
+    export_attempt(shared, task, 1, "none", None, logs)
+    with tarfile.open(logs) as archive:
+        assert json.load(archive.extractfile("state/retry.json"))["generation"] == 1
+        assert not any(n.startswith("weights/") for n in archive.getnames())
+
+
 def test_corrupt_or_unsaved_fault_can_be_collected_separately(shared, tmp_path):
     task, folder, _, current = writer(shared, "blocked")
     suspect = folder / "g1-t128-r0.pt"

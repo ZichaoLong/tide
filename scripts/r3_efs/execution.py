@@ -62,9 +62,10 @@ class Execution:
         for suffix in ("", "-previous"):
             try:
                 return self.saved(a, w, suffix)
-            except (FileNotFoundError, ValueError) as error:
-                if isinstance(error, ValueError):
-                    print(f"skipping invalid checkpoint for {w['name']}: {error}", file=sys.stderr)
+            except FileNotFoundError:
+                continue
+            except (KeyError, TypeError, ValueError) as error:
+                print(f"skipping invalid checkpoint for {w['name']}: {error}", file=sys.stderr)
         return None
 
     def saved(self, a, w, suffix):

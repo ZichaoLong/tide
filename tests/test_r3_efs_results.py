@@ -11,7 +11,7 @@ sys.path.insert(0, str(SCRIPTS))
 from r3_efs.ledger import Ledger, bind, key, wire
 from r3_efs.study import Study
 from tide_efs import configure
-from tide_efs_results import export, verify_final
+from tide_efs_results import collect, export, verify_final
 
 
 def hashed(body):
@@ -19,7 +19,7 @@ def hashed(body):
 
 
 def test_detached_results_survive_fencing_and_late_original(tmp_path):
-    release, run = tmp_path / "releases/v2", tmp_path / "runs/v2"
+    release, run = tmp_path / "releases/v3", tmp_path / "runs/v3"
     state, checkpoints, results = (tmp_path / name for name in ("leases", "tensors", "reports"))
     mid, binding, fp, name = "example", "b" * 64, "f" * 64, "example-b-2026112011"
     study = dict(models={mid: dict(binding=binding)}, deadline=5, native={mid: dict(task=name, fingerprint=fp)},
@@ -28,8 +28,8 @@ def test_detached_results_survive_fencing_and_late_original(tmp_path):
                       ("campaign/campaign/control-catalog.json", {}), ("campaign/campaign/stage-a-report.json", {})):
         bind(release / path, obj)
     files = {str(p.relative_to(release)): dict(sha256=hashed(p.read_bytes())) for p in release.rglob("*.json")}
-    bind(release / "release.json", dict(schema="tide-r3-efs/v2", production="p", files=files))
-    manifest = dict(schema="tide-r3-efs-run/v2", release=hashed((release / "release.json").read_bytes()),
+    bind(release / "release.json", dict(schema="tide-r3-efs/v3", production="p", files=files))
+    manifest = dict(schema="tide-r3-efs-run/v3", release=hashed((release / "release.json").read_bytes()),
                     production="p", deadline=5)
     bind(run / "manifest.json", manifest)
     configure(run, dict(state=state, checkpoints=checkpoints, results=results), manifest, study["models"], None)
@@ -49,26 +49,34 @@ def test_detached_results_survive_fencing_and_late_original(tmp_path):
 
     recipe = dict(model=mid, model_binding=binding, batch=4, ranks=1)
     bind(state / "decisions" / (binding + ".json"), recipe)
-    ep = dict(case="s2-g4r1", tokens=12 * 2**20, model=mid, nll=2.0)
+    ep = dict(case="s2-g4r1", tokens=12 * 2**20, model=mid, nll=2.0, selection_tokens=16384,
+              world=1, seed=2026112011, plan="plan", checkpoints=[{"sha256": "c" * 64}])
     seg = f"seg/{binding}/{ep['case']}@{ep['tokens']}"
     old = ledger.claim(seg, 1)
-    ledger.decide(old, "fenced", reason="lost_owner")
-    ledger.decide(ledger.claim(seg, 2), "completed", product=dict(endpoint=ep, records={"done-0.json": {}}))
+    ledger.decide(old, "blocked", reason="failed")
+    ledger.retry_blocked(seg, 1)
+    retried = ledger.claim(seg, 2)
+    ledger.decide(retried, "completed", product=dict(endpoint=ep, records={"done-0.json": {}}, attempt=retried.token))
     first, comp = pack("interim")
-    assert first["generations"] == {"completed": 1, "fenced": 1} and first["status"] == "partial"
+    assert first["generations"] == {"completed": 1, "blocked": 1} and not first["blocked"] and first["status"] == "partial"
     assert comp["selected_nll"] == 2.0 and comp["delta"] is None
     with tarfile.open(tmp_path / "interim.tar.gz") as tar:
         assert json.load(tar.extractfile("results/accepted/" + key(seg) + ".json"))["generation"] == 2
         assert "results/final.json" not in tar.getnames()
     assert not (results / "accepted").exists()
 
-    seal = dict(models={mid: dict(selection_nll=2.0, decision_sha256=hashed(wire(recipe)))})
+    seal = dict(models={mid: dict(selection_nll=2.0, decision_sha256=hashed(wire(recipe)), binding=binding,
+                                 case=ep["case"], seed=ep["seed"], plan=ep["plan"], tokens=ep["tokens"],
+                                 checkpoint_sha256=["c" * 64])})
     bind(results / "cohort.json", seal)
     ctl = Study.__new__(Study)
     ctl.finished, ctl.seal, ctl.models, ctl.confirmed, ctl.results, ctl.ledger = False, seal, study["models"], {}, results, ledger
     assert not ctl.finish()
-    held = dict(model=mid, seal=hashed(wire(seal)), confirmation=dict(nll=2.1))
-    ledger.decide(ledger.claim("held/" + mid, 1), "completed", product=held)
+    confirmation = ledger.claim("held/" + mid, 1)
+    held = dict(model=mid, seal=hashed(wire(seal)), binding=binding, plan=ep["plan"], seed=ep["seed"], parent="c"*64,
+                queue_key=confirmation.token, training_tokens=0, finite_parameters=True, causality=dict(within_tolerance=True),
+                confirmation=dict(nll=2.1, tokens=131072, split="confirmation", status="completed"))
+    ledger.decide(confirmation, "completed", product=held)
     ctl.confirmed[mid] = held
     assert ctl.finish()
     before, _ = pack("required")
@@ -84,6 +92,27 @@ def test_detached_results_survive_fencing_and_late_original(tmp_path):
                   result=hashed(wire(body)), attempt=claim.token))
     last, row = pack("settled")
     assert last["paired"] == 1 and row["delta"] == -0.5
+    detached = tmp_path / "another_client"
+    with tarfile.open(tmp_path / "settled.tar.gz") as tar:
+        tar.extractall(detached, filter="data")
+    def check_detached():
+        return collect(None, detached / "run", detached / "release", detached / "state", None,
+                       detached / "results", detached=detached)
+    assert check_detached()["status"] == "final"
+    decision_path = detached / "state/tasks" / key(seg) / "2/decision.json"
+    accepted_path = detached / "results/accepted" / (key(seg) + ".json")
+    originals = {p: p.read_bytes() for p in (decision_path, accepted_path)}
+    for path, saved in originals.items():
+        changed = json.loads(saved)
+        changed["product"]["endpoint"]["checkpoints"][0]["sha256"] = "d" * 64
+        path.write_bytes(wire(changed))
+    with pytest.raises(ValueError, match="各 rank 端点"):
+        check_detached()
+    for path, saved in originals.items():
+        path.write_bytes(saved)
+    (detached / "comparisons.json").write_text("{}")
+    with pytest.raises(ValueError, match="配对表"):
+        check_detached()
     with pytest.raises(ValueError, match="输出已存在"):
         pack("settled")
     (output / "result.json").write_text(json.dumps({**body, "status": "changed"}))

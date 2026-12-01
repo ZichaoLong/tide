@@ -1,0 +1,52 @@
+import csv
+from pathlib import Path
+import sys
+import time
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from r3_efs.assets import put, sha
+from r3_efs.planning import forecast
+from tide_calibration_plan import MI, SCREEN, FOLLOW, FORMAL
+
+
+def test_live_forecast_uses_paired_site_rates_and_frozen_choice(tmp_path):
+    rates = tmp_path / "planning-rates.json"
+    put(rates, {"m": dict(backend="cpu", train_tps=100, eval_tps=500)})
+    spec = dict(cases={}, tasks={}, original_batch=2, candidates=[[4, 2], [8, 4]])
+    endpoints = {}
+    for i, seed in enumerate((2026112001, 2026112002, 2026112011)):
+        task = f"task{i}"
+        spec["tasks"][task] = dict(seed=seed, sequence_length=128)
+        for batch, ranks in [(2, 1), *spec["candidates"]]:
+            case = f"s{i}-g{batch}r{ranks}"
+            spec["cases"][case] = dict(task=task, kind="development" if i < 2 else "formal",
+                                       target=FOLLOW if i < 2 else FORMAL, start=MI, eval_tokens=16384,
+                                       batch=batch, ranks=ranks, threads=4, ram_mib=20480, hbm_mib=10240)
+            if i < 2:
+                endpoints[f"{case}@{SCREEN}"] = dict(efs_timing=True, rate=batch*100 + i*10)
+    name = "seg/b/s0-g2r1@" + str(FOLLOW)
+    study = SimpleNamespace(
+        release=tmp_path, models={"m": dict(binding="b", family="tide")}, seen={}, representatives=set(),
+        spec=lambda _: spec, manifest={"files": {rates.name: {"sha256": sha(rates)}}},
+        decisions={}, blocked={}, review={}, native={}, confirmed={}, endpoints={"b": endpoints},
+        products={("b", n): {"attempt": "accepted"} for n in endpoints},
+        data=dict(deadline=time.time()+3600, paused={}, native={"m": dict(task="old", backend="npu")}),
+        policy={"m": dict(native_role="excluded_long", remaining_hours=15)},
+        status=lambda _: dict(claimed={}, draining=False, final_published=False),
+        ready=lambda *, readonly: [dict(name=name, model="m", limit=FOLLOW)],
+    )
+    live = forecast(study, None, [4], 1, "original", "necessary")
+    assert live["still_to_run"]["follow"] == 6 and live["scenario"]["onsite_suffix_rates"] == 1
+    study.decisions["b"] = dict(batch=2, ranks=1, calibration_endpoint=SCREEN)
+    study.ready = lambda *, readonly: []
+    target = tmp_path / "tasks.csv"
+    after = forecast(study, None, [4], 2, "largest", "all", target)
+    assert after["still_to_run"].get("follow", 0) == 0
+    with target.open() as stream:
+        rows = list(csv.DictReader(stream))
+    formals = {int(r["batch"]): r for r in rows if r["stage"] == "new_b"}
+    assert {b: float(row["train_tps"]) for b, row in formals.items()} == {2: 200, 4: 400, 8: 800}
+    assert formals[2]["scenario_selected"] == "1"
+    assert formals[4]["state"] == formals[8]["state"] == "not_selected"
+    assert all(r["state"] == "not_selected" for r in rows if r["stage"] == "follow")

@@ -78,6 +78,23 @@ class Study:
     def is_published(self, b, n):
         return (b, n) in self.products
 
+    def task_model(self, name):
+        if name in self.names:
+            return self.names[name]
+        if name.startswith("held/") and name[5:] in self.models:
+            return name[5:]
+        parts = name.split("/")
+        if len(parts) == 3 and parts[0] == "seg":
+            binding, point = parts[1:]
+            case, _, limit = point.rpartition("@")
+            for mid, row in self.models.items():
+                active = row["binding"] if case.startswith("s2-") else row.get("development_binding", row["binding"])
+                if active == binding:
+                    c = self.spec(binding)["cases"].get(case)
+                    if c and limit in map(str, c["milestones"]):
+                        return mid
+        raise ValueError("unknown task in the frozen EFS campaign: " + name)
+
     def save(self):
         # frontier() proposes a decision. ready() publishes the single shared choice.
         pass
@@ -105,14 +122,16 @@ class Study:
                 except FileNotFoundError:
                     continue
             name = self.seen[folder.name]
+            require(key(name) == folder.name, "task directory and owner differ")
             _, d, _ = self.ledger.inspect(name)
+            self.blocked.pop(name, None)
             if not d or d["status"] not in ("completed", "blocked"):
                 continue
-            self.terminal.add(folder.name)
             p = d["product"]
             if d["status"] == "blocked":
                 self.blocked[name] = d["reason"]
                 continue
+            self.terminal.add(folder.name)
             self.accepted[name] = dict(task=name, generation=d["generation"], product=p)
             if name in self.names:
                 self.native[self.names[name]] = p
@@ -163,13 +182,14 @@ class Study:
             needed = frontier(self, m, row, self.endpoints, choices, m in self.representatives, ranking=ranking)
             if f in choices and f not in self.decisions:
                 path = self.directory / "decisions" / (f + ".json")
-                if not readonly:
-                    publish(path, choices[f], exclusive=not self.ledger.static)
-                self.decisions[f] = read(path) if path.exists() else choices[f]
-                # Concurrent snapshots may propose different suffixes. Only the installed one is runnable.
-                needed = frontier(
-                    self, m, row, self.endpoints, self.decisions, m in self.representatives, ranking=ranking
-                )
+                if readonly and not path.is_file():
+                    needed = {entry for entry in needed if entry[2] != FORMAL}
+                else:
+                    if not readonly:
+                        publish(path, choices[f], exclusive=not self.ledger.static)
+                    self.decisions[f] = read(path)
+                    needed = frontier(self, m, row, self.endpoints, self.decisions,
+                                      m in self.representatives, ranking=ranking)
             for order, case, limit in needed:
                 b = f if case.startswith("s2-") else row.get("development_binding", f)
                 c = self.spec(b)["cases"][case]
@@ -190,7 +210,7 @@ class Study:
                         **{k: c[k] for k in ("ram_mib", "hbm_mib", "threads")},
                     )
                 )
-        if len(self.decisions) == len(self.models) and not self.seal:
+        if not readonly and len(self.decisions) == len(self.models) and not self.seal:
             root = self.release / "campaign/campaign"
             seal = seal_cohort(
                 root,
@@ -202,9 +222,7 @@ class Study:
             )
             if seal:
                 seal["confirmation_worker_sha256"] = sha(self.release / "worker/tide_calibration_products.py")
-                self.seal = (
-                    seal if readonly else bind(self.results / "cohort.json", seal, not self.ledger.static)
-                )
+                self.seal = bind(self.results / "cohort.json", seal, not self.ledger.static)
         if self.seal:
             for m in assigned - self.confirmed.keys():
                 name = "held/" + m
@@ -268,8 +286,16 @@ class Study:
         classified = Counter(v.get("native_role", "imported") for v in self.policy.values())
         milestones = {MI: "prefix_1mi", SCREEN: "screen", FOLLOW: "follow", FORMAL: "formal_12mi"}
         onsite = Counter(milestones[p["endpoint"]["tokens"]] for p in self.products.values() if "attempt" in p)
+        sessions = {}
+        for path in sorted((self.results / "sessions").glob("*/allocation.json")):
+            owner = path.parent.name
+            sample = path.with_name("status.json")
+            beat = self.directory / "sessions" / (owner + ".json")
+            sessions[owner] = dict(allocation=read(path)["name"], last_heartbeat=read(beat)["at"] if beat.is_file() else None,
+                                   **(read(sample) if sample.is_file() else {}))
         return dict(
             claimed=owners,
+            sessions=sessions,
             models=len(self.models),
             native_completed=len(self.native),
             original_b_scope=dict(classified),
@@ -279,6 +305,7 @@ class Study:
             decisions=len(self.decisions),
             new_formals=sum(p["endpoint"]["tokens"] == FORMAL for p in self.products.values()),
             confirmations=len(self.confirmed),
+            draining=(self.directory / "drain").is_file(),
             final_published=(self.results / "final.json").is_file(),
             blocked=self.blocked,
             models_requiring_review=self.review,
@@ -294,7 +321,7 @@ class Study:
                 return False
             final = read(path)
             seal = self.seal or read(self.results / "cohort.json")
-            require(final["schema"] == "tide-r3-efs-final/v2" and final["cohort"] == digest(seal)
+            require(final["schema"] == "tide-r3-efs-final/v3" and final["cohort"] == digest(seal)
                     and final["models"].keys() == self.models.keys(), "shared final belongs to another cohort")
             self.finished = True
             return True
@@ -309,7 +336,7 @@ class Study:
         bind(
             self.results / "final.json",
             dict(
-                schema="tide-r3-efs-final/v2",
+                schema="tide-r3-efs-final/v3",
                 cohort=digest(self.seal),
                 seed=2026112011,
                 formal_tokens=FORMAL,
