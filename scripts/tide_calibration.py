@@ -15,6 +15,7 @@ import sys
 import time
 import zlib
 
+from tide_calibration_rules import frontier, short_formal_resume, trial_order
 from tide_calibration_plan import FILES, MI, SCREEN, FOLLOW, FORMAL, M388, M475, bind_model, catalog, digest, freeze_rule, pairs, raw
 from tide_cloud_allocation import MAFLOW, PREFIX, PROJECT, Store, consolidation_policy, object_key, stage_a_only
 from tide_cloud_blobs import signed_get
@@ -126,10 +127,10 @@ def compatible_development(old,new,choice):
     return True
 
 
-def prepare(area,control):
+def prepare(area,control,*,files=None):
     sys.path.insert(0,str(TOOLS.parent))
     from pilotlab.runtime_migration3 import TARGET
-    files=source_files();bundle={k:hashlib.sha256(v.encode()).hexdigest() for k,v in files.items()}
+    files=source_files() if files is None else files;bundle={k:hashlib.sha256(v.encode()).hexdigest() for k,v in files.items()}
     root,choices,hours=catalog(control); state=read(control/'state.json');status=read(control/'status.json')
     index=read(area/'models.json') if (area/'models.json').is_file() else {}
     provisional={p.stem:read(p) for p in (root/'provisional-selections').glob('*.json')}
@@ -215,23 +216,8 @@ def board_room(node, taken, hbm, world, ram, *, standby=False, measured_reservat
     return [o[-1] for o in sorted(options)[:world]] if len(options)>=world else []
 
 
-def trial_order(mid, row):
-    if mid==M475:return 0
-    if mid==M388:return 1
-    if row['family'] in ('transformer','moe'):return 2
-    if mid.startswith('low-activity-') and (row['legacy_hours'] or 0)>72:return 3
-    if mid.startswith('exchange-'):return 4
-    if (row['legacy_hours'] or 0)>72:return 5
-    return 6
-
-
 def key_for(h,case,until,generation):
     return f'sc30-{h[:16]}-{case}-t{until}-g{generation}'
-
-
-def short_formal_resume(case, request):
-    return (case=='s2-prefix' and request.get('parent') is not None and
-            0 < MI-request['start'] <= SCREEN-MI)
 
 
 def own_progress(claim,progress):
@@ -341,71 +327,10 @@ class Coordinator:
             keys=[object_key(h) for h in hashes];receipt=ma_oms.submit('east','guiyang',keys,project=PROJECT,operation_id=ident,hashes=dict(zip(keys,hashes)))
             ma_oms.status(receipt)
 
-    def frontier(self,mid,row,end,decisions,representative=False,exhausted=(),ranking=()):
-        dev=row.get('development_binding',row['binding']);spec=self.spec(dev);results=end.get(dev,{})
-        formal=self.spec(row['binding']);small=spec['original_batch'];baseline=f'g{small}r1';options=[f'g{b}r{w}' for b,w in spec['candidates']]
-        jobs=[]
-        def failed(case,limit):
-            parent=spec['cases'][case].get('prefix_case')
-            return ((dev,case,limit) in exhausted or (dev,parent,MI) in exhausted or
-                    (limit==FOLLOW and (dev,case,SCREEN) in exhausted))
-        def add(case,until,order):
-            table,accepted=(formal,end.get(row['binding'],{})) if case.startswith('s2-') else (spec,results)
-            if case not in table['cases'] or f'{case}@{until}' in accepted:return
-            parent=table['cases'][case].get('prefix_case')
-            if parent and f'{parent}@{MI}' not in accepted:
-                jobs.append((order,parent,MI));return
-            jobs.append((order,case,until))
-        base_order=trial_order(mid,row)
-        if row['formal']:
-            order=35+base_order if representative else 145+base_order
-            if short_formal_resume('s2-prefix',formal['cases'].get('s2-prefix',{})):order=-180
-            add('s2-prefix',MI,order)
-            if row['binding'] in decisions:
-                d=decisions[row['binding']]
-                add(f"s2-g{d['batch']}r{d['ranks']}",FORMAL,-250)
-                return set(jobs)
-        viable=[arm for arm in options if not any(failed(f's{i}-{arm}',SCREEN) for i in (0,1))]
-        baseline_failed=any(failed(f's{i}-{baseline}',SCREEN) for i in (0,1))
-        # Finish both sides of a representative comparison before starting unrelated slow prefixes.
-        for seed in (0,1):
-            for j,arm in enumerate([baseline,*viable] if viable and not baseline_failed else []):
-                order=10*base_order+seed*3+j
-                if spec['cases'][f's{seed}-{arm}'].get('prefix_case') and not representative:order+=78
-                add(f's{seed}-{arm}',SCREEN,order)
-        def paired_all(arms,limit):
-            return all(f's{i}-{arm}@{limit}' in results for i in (0,1) for arm in [baseline,*arms])
-        def disputed(limit):
-            return {(b,w) for b,w in spec['candidates'] if (mid,limit,b,w) in ranking}
-        groups=[pairs(spec,results,SCREEN,i) for i in (0,1)]
-        complete=paired_all(viable,SCREEN)
-        short=freeze_rule(spec,results,SCREEN,disputed(SCREEN)) if complete else None
-        extend=representative or bool(disputed(SCREEN)) or (complete and
-                (not short or any(p['delta_nll']>0 for p in short['pairs'])))
-        longer=[arm for arm in viable if not any(failed(f's{i}-{arm}',FOLLOW) for i in (0,1))]
-        if extend and not baseline_failed and not any(failed(f's{i}-{baseline}',FOLLOW) for i in (0,1)):
-            for i in (0,1):
-                for arm in [baseline,*longer] if longer else []:
-                    case=f's{i}-{arm}';name=case+'@'+str(SCREEN)
-                    if name in results and (self.area/'published'/dev/(name+'.json')).is_file():
-                        add(case,FOLLOW,25+base_order)
-        if row['formal']:
-            stage=FOLLOW if extend else SCREEN
-            rule=None
-            unavailable=baseline_failed or not viable or (extend and (not longer or any(failed(f's{i}-{baseline}',FOLLOW) for i in (0,1))))
-            if unavailable:
-                rule=dict(batch=small,ranks=1,pairs=groups[0]+groups[1],basis='audited_original_no_feasible_paired_alternative',calibration_endpoint=None)
-            elif complete and (not extend or paired_all(longer,FOLLOW)):
-                rule=freeze_rule(spec,results,stage,disputed(stage))
-                if not rule:
-                    observed=[p for i in (0,1) for p in pairs(spec,results,stage,i)]
-                    rule=dict(batch=small,ranks=1,pairs=observed,basis='native_batch_after_paired_review',calibration_endpoint=stage)
-            if rule:
-                decisions[row['binding']]={**rule,'model':mid,'old_formal_sha256':formal['formal_sha256'],'development_binding':dev,
-                                            'model_binding':row['binding'],'at':time.time()}
-                self.save()
-                add(f"s2-g{rule['batch']}r{rule['ranks']}",FORMAL,-250)
-        return set(jobs)
+    frontier = frontier
+
+    def is_published(self, binding, name):
+        return (self.area/'published'/binding/(name+'.json')).is_file()
 
     def tick(self):
         now=time.monotonic();self.drain()

@@ -27,6 +27,9 @@ def install(path, data):
         tmp=Path(out.name)
         try:
             out.write(data);out.flush();os.fsync(out.fileno())
+            if os.environ.get("TIDE_EFS_STATIC")=="1":
+                os.replace(tmp,path)
+                return
             try: os.link(tmp,path)
             except FileExistsError: require(path.read_bytes()==data,'conflicting concurrent publication')
         finally: tmp.unlink(missing_ok=True)

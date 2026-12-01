@@ -72,74 +72,7 @@ def publish(ctl,node,h,case,limit,rec):
                    dict(binding=h,case=case,tokens=limit,plan=rec['plan'],hashes=hashes,endpoint=rec))
 
 
-def seal_cohort(root,index,decisions,endpoints,manifest_sha,audit_sha):
-    manifest=read(root/'model-manifest.json');report=read(root/'stage-a-report.json');catalog=read(root/'control-catalog.json')
-    subjects={m['id'] for m in manifest['subjects']};controls={m['id'] for m in catalog['models']};all_models=subjects|controls
-    roles={(m['subject_id'],m['kind']) for m in catalog['matches']}
-    require(report['status']=='passed' and len(subjects)==344 and len(catalog['matches'])==1032 and
-            roles=={(s,k) for s in subjects for k in ('dense_total','dense_active','moe_joint')} and
-            {m['control_id'] for m in catalog['matches']}==controls and
-            {m['id'] for m in manifest['models']}==all_models and not subjects&controls,'incomplete final catalog')
-    entries={}
-    for mid in sorted(all_models):
-        row=index.get(mid,{})
-        if not row.get('formal'):return None
-        h=row['binding'];d=decisions.get(h)
-        if not d:return None
-        name=f"s2-g{d['batch']}r{d['ranks']}";rec=endpoints.get(h,{}).get(name+'@'+str(FORMAL))
-        if not rec:return None
-        require(rec['model']==mid and rec['seed']==2026112011 and rec['tokens']==FORMAL and rec['selection_tokens']==16384 and
-                math.isfinite(rec['nll']) and rec['nll']>=0 and rec['batch']==d['batch'] and rec['world']==d['ranks'] and
-                len(rec['checkpoints'])==d['ranks'] and d['model_binding']==h,'wrong frozen formal result')
-        entries[mid]=dict(binding=h,plan=rec['plan'],case=name,seed=rec['seed'],tokens=rec['tokens'],
-                          checkpoint_sha256=[r['sha256'] for r in rec['checkpoints']],selection_nll=rec['nll'],
-                          old_formal_sha256=d['old_formal_sha256'],decision_sha256=digest(d))
-    return dict(schema='tide-segmented-confirmation-list/v1',stage_a_status='passed',stage_a_report_sha256=audit_sha,
-                model_manifest_sha256=manifest_sha,control_catalog_sha256=sha(root/'control-catalog.json'),
-                relation_count=1032,matched_controls=len(controls),repeat_status='cancelled',models=entries)
-
-
-def control_order(ctl,rows):
-    root=ctl.control/'campaign/campaign';path=root/'control-catalog.json';final=path.is_file()
-    near=read(path if final else root/'early-control-full.json');e=ctl.state['endpoints'];d=ctl.state['decisions']
-    values={}
-    for mid,row in rows.items():
-        if mid in ctl.state.get('model_review',{}):continue
-        dev=row.get('development_binding',row['binding']);ends=e.get(dev)
-        if not ends:continue
-        spec=ctl.spec(dev);rule=d.get(row['binding'],{})
-        for limit in (SCREEN,FOLLOW):
-            for i in (0,1):
-                group=pairs(spec,ends,limit,i)
-                if group:
-                    picked=next((v for v in group if v['batch']==rule.get('batch') and v['ranks']==rule.get('ranks')),None)
-                    value=picked or max(group,key=lambda v:v['candidate_rate'])
-                    if rule.get('batch')==spec['original_batch']:
-                        value={**value,'batch':rule['batch'],'ranks':1,'candidate_nll':value['baseline_nll']}
-                    values[mid,limit,i]=value
-    comparisons=[]
-    for m in near['matches']:
-        mid,ctrl=m['subject_id'],m['control_id']
-        for limit in (SCREEN,FOLLOW):
-            for i in (0,1):
-                a,b=values.get((mid,limit,i)),values.get((ctrl,limit,i))
-                if not a or not b:continue
-                before=a['baseline_nll']-b['baseline_nll'];after=a['candidate_nll']-b['candidate_nll']
-                comparisons.append(dict(subject=mid,control=ctrl,kind=m['kind'],seed=a['seed'],tokens=limit,
-                                        subject_batch=a['batch'],subject_ranks=a['ranks'],control_batch=b['batch'],control_ranks=b['ranks'],
-                                        original_gap=before,switched_gap=after,reversal=before*after<0))
-    return dict(final_matching=final,rows=comparisons)
-
-
-def persistent_reversals(records):
-    """Attribute a rank reversal only when both seeds compare exactly the same configurations."""
-    votes={}
-    for r in records:
-        if not r['reversal'] or 'subject_batch' not in r:continue
-        subject=(r['subject'],r['tokens'],r['subject_batch'],r['subject_ranks'])
-        control=(r['control'],r['tokens'],r['control_batch'],r['control_ranks'])
-        votes.setdefault((subject,control,r['original_gap']>0),set()).add(r['seed'])
-    return {option for (s,c,_),seeds in votes.items() if seeds=={2026112001,2026112002} for option in (s,c)}
+from tide_calibration_rules import control_order, persistent_reversals, seal_cohort
 
 
 def compare_formals(ctl,rows):

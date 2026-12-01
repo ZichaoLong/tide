@@ -99,9 +99,7 @@ def run_confirmation(area,seal_sha,mid,queue_key,*,account=False):
         chip=int(os.environ['ASCEND_RT_VISIBLE_DEVICES'])
         deadline=plan['deadline']
     else:
-        image=read(Path(os.environ['MAFLOW_OBS'])/'inputs/runtime-allocation.json')
-        allocation=os.environ['MAFLOW_RUN']
-        migration.valid_allocation(image.get('manifest',image),allocation)
+        allocation=migration.active_allocation()['name']
         require(runtime==migration.TARGET==plan['cloud_runtime'],'confirmation runtime changed')
         chip=int(os.environ['RUNQ_PHYSICAL_CHIP'])
         deadline=min(plan['deadline'],read(Path(os.environ['MAFLOW_WORK'])/'runq-project.json')['deadline'])

@@ -120,7 +120,7 @@ def test_exhausted_candidate_uses_the_audited_recipe_and_records_the_reason(tmp_
     d={};row=dict(binding='h',formal=True,family='tide',legacy_hours=100)
     jobs=c.frontier('m',row,{},d,True,{('h','s0-g16r2',SCREEN)})
     assert d['h']['basis']=='audited_original_no_feasible_paired_alternative' and d['h']['batch']==2
-    assert {case for _,case,_ in jobs}=={'s2-prefix'}
+    assert jobs=={(-250,'s2-prefix',MI)}
 
 
 def test_audited_near_complete_formal_prefix_can_run_before_the_suffix_is_chosen(tmp_path):

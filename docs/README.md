@@ -1,6 +1,6 @@
 # 实验仓导航
 
-本轮 R3 的贵阳作业均已退回。本机账户 runq 当前只运行 Stage A，原生控制器完成正式匹配、对照和阶段验收后停止。旧 B、A/B 分段校准及新 B 暂停，派发范围见 `runtime.execution_scope`。[全批迁回本机](portable-execution.md#全批迁回本机)
+Stage A 已正式通过；本机源账本保留原执行范围。新环境使用同一共享目录接续原配方 B、A/B 校准、新 B 及独立确认。[当前交接](STATUS.md) · [共享 EFS 启动](r3-efs.md)
 
 ## 查状态
 

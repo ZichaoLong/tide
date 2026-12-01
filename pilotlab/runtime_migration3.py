@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 
 
@@ -37,14 +38,31 @@ def source_runtime(task):
     return {"python": identity["python_version"], **identity["runtime_packages"]}
 
 
+EFS_IMAGE = "l00580095-torch2.10-cann9.1-r1-arm64:r1"
+
+
+def active_allocation():
+    """Read the deployment receipt from the worker's local environment."""
+    if os.environ.get("TIDE_EFS_ALLOCATION"):
+        manifest = json.loads(Path(os.environ["TIDE_EFS_ALLOCATION"]).read_bytes())
+        return valid_allocation(manifest, os.environ["MAFLOW_RUN"])
+    manifest = json.loads((Path(os.environ["MAFLOW_OBS"]) / "inputs/runtime-allocation.json").read_bytes())
+    return valid_allocation(manifest.get("manifest", manifest), os.environ["MAFLOW_RUN"])
+
+
 def valid_allocation(manifest, name):
+    if manifest.get("kind") == "efs":
+        require(name and manifest["name"] == name and manifest["host"] and manifest["site"]
+                and manifest["image"] == EFS_IMAGE and manifest["image_digest"] == IMAGE_DIGEST
+                and len(manifest["release"]) == 64 and all(c in "0123456789abcdef" for c in manifest["release"]), "different EFS allocation or image")
+        return dict(manifest)
     allocation = {k: manifest.get(k) for k in ("name", "region", "image", "image_digest")}
     require(name and allocation == dict(name=name, region=REGION, image=IMAGE, image_digest=IMAGE_DIGEST),
             "runtime migration allocation does not match the submitted job and approved image")
     return allocation
 
 
-def build_runtime_plan(task_path, *, prior_results=(), reserved_evaluation_tokens=0, local_cpu=False, local_site=None):
+def build_runtime_plan(task_path, *, prior_results=(), reserved_evaluation_tokens=0, local_cpu=False, local_site=None, efs=False):
     """Freeze one task and its ordered signal interruptions, oldest first.
 
     prior_results accepts result.json paths or {path,sha256} receipts. Its bytes
@@ -64,6 +82,9 @@ def build_runtime_plan(task_path, *, prior_results=(), reserved_evaluation_token
             "backend": task["device"].split(":")[0], "source_runtime": source_runtime(task),
             "target_runtime": dict(TARGET), "image": IMAGE, "image_digest": IMAGE_DIGEST,
             "prior_results": parents, "reserved_evaluation_tokens": reserved_evaluation_tokens}
+    if efs:
+        require(not local_cpu and not local_site, "conflicting EFS runtime placement")
+        plan.update(placement="efs", image=EFS_IMAGE)
     if local_cpu:
         require(local_site in (None, LOCAL_CPU), "conflicting local runtime locations")
         local_site = LOCAL_CPU
@@ -103,6 +124,24 @@ def original_stage_start(task, result):
         require(not resume and initial == 0, "unexpected stage-start checkpoint")
 
 
+def checkpoint_observation(task, fp, cp, runtime, *, parent, initial, evaluation, cause, origin):
+    """Describe a durable generation without representing it as a completed worker."""
+    start = parent["tokens"] if parent else task.get("evaluation_start_tokens", 0)
+    steps = start // (task["batch_size"] * task["sequence_length"])
+    resume = None
+    if parent:
+        resume = {"sha256": parent["sha256"], "from_tokens": start, "from_steps": steps,
+                  "state_sha256": parent["state_sha256"], "source_task_id": task["id"],
+                  "fallback_used": False, "runtime_override": True, "checkpoint_load": {"status": "exact"}}
+    return {**{k: task[k] for k in ("id", "model_id", "phase", "source_identity")},
+            "schema": "tide-r3-resume-observation/v1", "task_sha256": fp, "status": "checkpointed",
+            "device": task["device"], "stop_reason": "published_checkpoint", "health": {"blocking_reasons": []},
+            "training": {"steps": cp["steps"], "tokens": cp["tokens"], "from_steps": steps, "from_tokens": start,
+                         "segment_steps": cp["steps"]-steps, "segment_tokens": cp["tokens"]-start},
+            "resume": resume, "checkpoint": cp, "checkpoint_evidence": origin, "execution_runtime": runtime,
+            "causality": cause, "validation_initial": initial, "evaluation": evaluation}
+
+
 def history_for(plan, task, fingerprint):
     site = plan.get("site")
     local = site in LOCAL_BACKENDS
@@ -111,7 +150,7 @@ def history_for(plan, task, fingerprint):
     require(plan["schema"] == "tide-runtime-migration/v1" and (plan["task"], plan["fingerprint"]) == (task["id"], fingerprint)
             and plan["backend"] == task["device"].split(":")[0] and plan["backend"] in ("cpu", "npu")
             and plan["source_runtime"] == source_runtime(task) == SOURCE and plan["target_runtime"] == (SOURCE if local else TARGET)
-            and (plan["image"], plan["image_digest"]) == ((None, None) if local else (IMAGE, IMAGE_DIGEST)), "unapproved runtime plan or task identity")
+            and (plan["image"], plan["image_digest"]) == ((None, None) if local else (EFS_IMAGE if plan.get("placement") == "efs" else IMAGE, IMAGE_DIGEST)), "unapproved runtime plan or task identity")
     require(type(plan["reserved_evaluation_tokens"]) is int and plan["reserved_evaluation_tokens"] >= 0,
             "invalid original evaluation reservation")
     history, seen = [], set()
@@ -123,9 +162,11 @@ def history_for(plan, task, fingerprint):
         require(sha == reference["sha256"] and sha not in seen, "predecessor result content or order differs")
         seen.add(sha)
         rec = json.loads(reference["json"])
-        require(rec.get("schema") == "pilot-r3-worker-result-v1" and rec["task_sha256"] == fingerprint
+        observation = rec.get("schema") == "tide-r3-resume-observation/v1"
+        require(rec.get("schema") in ("tide-r3-resume-observation/v1", "pilot-r3-worker-result-v1")
+                and rec["task_sha256"] == fingerprint
                 and all(rec.get(k) == task[k] for k in ("id", "model_id", "phase", "source_identity"))
-                and (rec["status"], rec["stop_reason"]) == ("budget_exhausted", "signal")
+                and (rec["status"], rec["stop_reason"]) == (("checkpointed", "published_checkpoint") if observation else ("budget_exhausted", "signal"))
                 and not rec.get("failure_class") and not (set(rec["health"]["blocking_reasons"]) - allowed),
                 "predecessor is not a signal-only interruption of this task")
         cp, train = rec["checkpoint"], rec["training"]
@@ -135,7 +176,13 @@ def history_for(plan, task, fingerprint):
                 and 0 <= cp["tokens"] <= task["target_tokens"], "predecessor checkpoint exposure differs")
         require(type(rec["evaluation"]["tokens"]) is int and rec["evaluation"]["tokens"] >= 0,
                 "invalid observed predecessor evaluation")
-        if train.get("segment_steps") or rec.get("causality"):
+        if observation:
+            require(plan.get("placement") == "efs" and rec.get("execution_runtime") and rec.get("checkpoint_evidence") in ("live_save", "sealed_crash")
+                    and rec.get("validation_initial", {}).get("status") == "completed", "incomplete checkpoint observation")
+        if observation and rec["checkpoint_evidence"] == "sealed_crash":
+            receipt = rec.get("crash_receipt_sha256", "")
+            require(len(receipt) == 64 and all(c in "0123456789abcdef" for c in receipt), "missing sealed crash receipt")
+        if (train.get("segment_steps") or rec.get("causality")) and not (observation and rec["checkpoint_evidence"] == "sealed_crash"):
             require(rec.get("causality", {}).get("within_tolerance") is True, "unqualified predecessor causality")
         if history:
             exact_link(task, rec, history[-1])
@@ -219,7 +266,9 @@ def verify_execution(result, plan, prior_hashes, *, predecessor=False):
             require(type(allocation.get("physical_chip")) is int and allocation["physical_chip"] >= 0
                     and result.get("physical_visibility") == str(allocation["physical_chip"]), "local NPU placement differs")
     else:
-        valid_allocation(runtime["allocation"], runtime["run"])
+        allocation = valid_allocation(runtime["allocation"], runtime["run"])
+        if not predecessor:
+            require((allocation.get("kind") == "efs") == (plan.get("placement") == "efs"), "different runtime placement")
 
 
 def verify_result(task, result, plan, history, plan_sha):

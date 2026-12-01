@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>R3 主体、模型结构与训练结果</title>
+<style>
+:root{color-scheme:light;--ink:#172e36;--muted:#435e66;--line:#cbd6d6;--teal:#086756;--wash:#edf4f1;--bg:#f4f6f3;--paper:#fff;--mono:"IBM Plex Mono",ui-monospace,"DejaVu Sans Mono",monospace;--sans:"Inter","Noto Sans CJK SC","Microsoft YaHei","Droid Sans Fallback",sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.58 var(--sans);font-variant-numeric:tabular-nums}a{color:var(--teal);text-underline-offset:3px}button,input,select{font:inherit;color:inherit}button,select{cursor:pointer}button,.action,select,input{border:1px solid #aebfbe;border-radius:6px;background:#fff;padding:.42rem .65rem}button:hover,.action:hover{background:var(--wash);border-color:var(--teal)}a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #eba942;outline-offset:2px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(1.7rem,3.8vw,3rem);line-height:1.16;letter-spacing:-.035em;font-weight:650}h2{font-size:1.17rem;line-height:1.35}h3{font-size:1rem;margin:1.2rem 0 .45rem}.top{background:#153b3e;color:#f3f9f4;border-bottom:5px solid #64b99c}.wrap{max-width:1536px;margin:auto;padding:0 clamp(16px,3vw,54px)}.top .wrap{padding-top:2.1rem;padding-bottom:1.75rem}.top p{margin-top:.7rem;color:#d2e7e2}.topline{display:flex;align-items:end;justify-content:space-between;gap:12px}.top .skip{color:#d2e7e2;white-space:nowrap;margin-bottom:.3rem}
+main{padding-top:1.3rem!important;padding-bottom:3rem!important}.overview{display:grid;grid-template-columns:1.07fr 1fr;gap:1rem;margin-bottom:1rem}.panel,.method{background:var(--paper);border:1px solid var(--line);border-radius:11px;padding:1.1rem 1.25rem}.panelhead,.listhead,.foot,.modhead,.row{display:flex;justify-content:space-between;align-items:center;gap:.8rem;flex-wrap:wrap}.caption,.hint,.tiny{color:var(--muted);font-size:.84rem}.caption{margin:.35rem 0 .6rem}.hint{margin:.45rem 0}.tiny{font-size:.77rem}strong{font-weight:650}.tagline{font-size:.85rem;color:var(--muted)}
+.tablewrap{overflow:auto}table{width:100%;border-collapse:collapse;font-size:.86rem}th,td{text-align:right;white-space:nowrap;padding:.45rem .52rem;border-bottom:1px solid #e0e7e6}thead th{color:#365359;background:#eff4f1;font-weight:600}th:first-child,td:first-child,.left{text-align:left}tbody tr:last-child td{border-bottom:0}tbody tr:hover{background:#f4f8f6}code,.id,.mono{font-family:var(--mono);font-size:.89em;overflow-wrap:anywhere}.id{text-decoration-thickness:1px;font-weight:580}.plain{background:transparent;border:0;text-align:left;color:var(--teal);padding:.12rem 0}.swatch{display:inline-block;width:.72em;height:.72em;border-radius:50%;margin-right:.48em}.selected-family td{background:#e8f3ee}.guide{margin:.2rem 0 .5rem}.guide summary,.method summary,.fold summary{cursor:pointer;font-weight:580}.guide p,.method p,.fold p{margin:.45rem 0}.guide{font-size:.85rem;color:var(--muted)}
+.plot{position:relative;width:100%;height:220px}.plot canvas,.graph-box canvas{width:100%;height:100%;display:block}.tip{position:absolute;background:#153b3e;color:white;font-size:.74rem;border-radius:4px;padding:.2rem .4rem;pointer-events:none;max-width:95%;overflow-wrap:anywhere}.listhead{margin-bottom:.75rem}.actions{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap}.filters{display:flex;flex-wrap:wrap;gap:.65rem;align-items:end;margin:.55rem 0 1rem}.filters label,.small-filter{display:flex;flex-direction:column;gap:.18rem;color:#365359;font-size:.78rem}.filters label:first-child{flex:1 1 200px}.filters input,.filters select,.small-filter select{font-size:.86rem;min-height:36px;width:100%}.catalog{padding-bottom:.8rem}.catalog th,.catalog td{padding:.49rem .48rem}.catalog .id{white-space:normal;overflow-wrap:anywhere}.catalog td:nth-child(2){min-width:215px;max-width:420px}.rank{color:var(--muted);font-size:.8rem}.best{color:#075c4f;font-weight:650}.foot{padding-top:.75rem;border-top:1px solid var(--line)}.foot button:disabled{opacity:.42;cursor:default}.method{margin-top:1rem}.method p{max-width:104ch;font-size:.91rem}
+dialog{color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:12px;width:min(1180px,96vw);max-width:96vw;padding:0;max-height:92vh;overflow:auto;box-shadow:0 12px 60px #102f3940}dialog::backdrop{background:#122c3491}.modhead{background:#eaf3ef;padding:1rem 1.3rem;align-items:start;flex-wrap:nowrap}.modhead h2{overflow-wrap:anywhere;margin-top:.18rem;font-size:clamp(1rem,2.1vw,1.42rem);font-family:var(--mono)}.tabs{position:sticky;top:0;background:white;z-index:2;display:flex;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:0 1rem}.tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;padding:.65rem .8rem}.tabs button[aria-selected=true]{border-bottom-color:var(--teal);color:var(--teal);font-weight:650}.modbody{padding:1rem 1.3rem 1.4rem;min-height:42vh}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:.5rem}.metric{border-left:3px solid #86b5a9;padding:.2rem .6rem;background:#f3f7f5}.metric span{display:block;color:var(--muted);font-size:.75rem}.metric b{font-size:1.04rem}.kv{display:grid;grid-template-columns:minmax(120px,15rem) 1fr;margin:.5rem 0 1rem;font-size:.9rem}.kv dt,.kv dd{border-bottom:1px solid #e2e8e7;padding:.4rem .5rem;margin:0}.kv dt{color:var(--muted)}.ev{font-size:.78rem;white-space:normal}.ev a{margin-right:.5rem}.fold{margin-top:.7rem;padding:.5rem .65rem;background:#f4f7f5;border-radius:5px}.fold summary{overflow-wrap:anywhere}.fold pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.8rem} .balanced{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}.graph-box{height:clamp(195px,29vh,300px);border:1px solid var(--line);border-radius:6px;background:#fcfdfc}.nodebox{max-height:275px;overflow:auto;border:1px solid #d5dfdd;border-radius:6px}.nodebox th{position:sticky;top:0}.nodebox tr.current td{background:#d7eee6}.neighbors{display:flex;gap:.32rem;flex-wrap:wrap;align-items:start}.neighbors button{font: .77rem/1.4 var(--mono);padding:.28rem .4rem;background:#f4f8f6}.graph-head{display:flex;justify-content:space-between;align-items:end;margin:.7rem 0 .45rem;gap:.65rem;flex-wrap:wrap}.peer{margin:0 0 .35rem;padding:.65rem;background:#f4f7f5;border-radius:5px}.peer h3{margin:0 0 .4rem}.empty{padding:1.4rem;text-align:center;color:var(--muted)}
+@media(max-width:900px){.overview{grid-template-columns:1fr}.plot{height:210px}}@media(max-width:650px){.topline{display:block}.top .skip{display:inline-block;margin-top:.5rem}.panel,.method,.modhead,.modbody{padding:.8rem}.wrap{padding-left:12px;padding-right:12px}.balanced{grid-template-columns:1fr}.kv{grid-template-columns:minmax(82px,30%) 1fr}.tabs{padding:0}.tabs button{padding:.6rem}.listhead{align-items:start}.top .wrap{padding-top:1.3rem;padding-bottom:1rem}}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap"><div class="topline"><h1>R3 主体、模型结构与训练结果</h1><nav class="actions" aria-label="报告导航"><a class="skip" id="budget-link">同资源候选比较</a><a class="skip" href="#method">查看指标口径</a></nav></div>
+<p id="intro">R3 语言建模实验</p></div></header>
+<main class="wrap">
+<section class="overview" aria-label="全批概览">
+<div class="panel"><h2>各拓扑家族的选方集 NLL</h2><p class="caption">先取每个主体两个种子的均值，再取家族中位数。点击家族名可筛选明细。</p>
+<div class="tablewrap"><table><thead><tr><th>拓扑</th><th>主体</th><th>A1</th><th>A2</th><th>A3</th><th>A3 最好</th></tr></thead><tbody id="families"></tbody></table></div></div>
+<div class="panel"><h2>A3 质量与主干参数活跃比</h2><p class="caption">每点一个主体，颜色对应左表家族。向左表示更稀疏，向下表示 NLL 更低。点击数据点可查看模型。</p><div class="plot"><canvas id="quality" aria-label="筛选结果的 A3 主干参数活跃比与 NLL 散点图，具体数值见下方主体表"></canvas><span class="tip" id="tip" hidden></span></div></div>
+</section>
+<section class="panel catalog"><div class="listhead"><h2>主体明细</h2><div class="actions"><button type="button" id="reset">清除筛选</button><button type="button" id="csv">导出当前筛选 CSV</button></div></div>
+<div class="filters">
+<label>主体 ID 或变体<input id="search" type="search" placeholder="如 singleton7、memory_s 或完整 ID"></label>
+<label>拓扑<select id="family"><option value="">全部家族</option></select></label>
+<label>设计组<select id="cohort"><option value="">全部设计组</option><option value="primary">原设计组</option><option value="supplement">低活动补充组</option></select></label>
+<label>局部记忆<select id="mem"><option value="">全部</option><option>K</option><option>S</option><option>X</option><option>X_reverse</option></select></label>
+<label>主干活跃上限<select id="limit"><option value="1">100%</option><option value=".9">90%</option><option value=".75">75%</option><option value=".65">65%</option><option value=".5">50%</option><option value=".4">40%</option></select></label>
+<label>后续端点<select id="later"><option value="">全部主体</option><option value="formal">有旧 B 正式端点</option><option value="missing">尚无旧 B 正式端点</option><option value="segment">有分段实验端点</option></select></label>
+<label>排序<select id="sort"><option value="a3">A3 NLL 从低到高</option><option value="a2">A2 NLL 从低到高</option><option value="a1">A1 NLL 从低到高</option><option value="b">旧 B NLL 从低到高</option><option value="active">主干活跃比从低到高</option><option value="full">Full / 全时隙从低到高</option><option value="backbone">主干参数从少到多</option><option value="id">主体 ID</option></select></label>
+</div>
+<div class="tablewrap"><table><thead><tr><th>A3 名次</th><th class="left">主体 ID</th><th>宽度 d</th><th>节点 / 边</th><th>主干参数</th><th>预算 k/n</th><th>Full / 全时隙</th><th>主干活跃</th><th>A1 NLL</th><th>A2 NLL</th><th>A3 NLL</th><th>旧 B NLL</th></tr></thead><tbody id="subject-list"></tbody></table></div>
+<div class="foot"><span class="tagline" id="count" aria-live="polite"></span><div class="actions"><button type="button" id="prev">上一页</button><span id="page" class="tagline"></span><button type="button" id="next">下一页</button></div></div></section>
+<details class="method" id="method"><summary>指标、取样与证据</summary>
+<p><strong>主体与对照。</strong>每个主体是冻结名录中的一个有效数学模型。学习率、种子和恢复尝试属于同一个主体。原设计有 216 个主体，低活动补充组有 128 个。执行计划把这些主体分为 270 个主计划和 74 个早期独立主体。122 个 Transformer / MoE 对照在不同主体之间复用。</p>
+<p><strong>训练与评估。</strong>A1、A2、A3 展示各主体最终入选配方在固定两种子上的末端选方集交叉熵 NLL（自然对数，越低越好）。每个种子的累计训练量分别为 262,144、1,048,576、2,097,152 个 token，序列长 128，FP32。每次评估同一批冷状态文章窗口，共 16,384 个 token。两种子的数值供查看重复波动，Stage B 长训与封存测试另行判读。</p>
+<p id="later-info"></p>
+<p><strong>稀疏激活。</strong>普通区域的 k/n 是控制质量预算除以普通节点数。候选覆盖率统计收到正输入的节点时隙占比。Full 指控制量大于零，可以除以候选数，也可以除以全部已计数时隙。每个种子的工作计数取该阶段最后一次规定训练采样。主干活跃比按每个外部 token 实际涉及的独特主干参数元数计数，同 token 内的 Timed ticks 取并集，词表另外计数。两种子按采样 token 数合并参数计数，按总时隙或总候选数合并 Full 比。报告无逐节点的实测激活频率或 FLOPs 测量。</p>
+<p><strong>图与计数。</strong><span id="graph-count"></span>节点、区域、位置从 0 编号。图对每个主体按冻结语义键复核，节点与边的邻接关系及延迟可在「逐节点连接」查看。单点的入度、出度只计图内实体有向边，外部输入、输出读出和节点内部记忆单列。</p>
+<p id="audit-info"></p></details>
+</main>
+<dialog id="detail" aria-labelledby="model-title"><header class="modhead"><div><p class="tiny" id="which"></p><h2 id="model-title"></h2></div><button id="close" type="button" aria-label="关闭主体详情">关闭</button></header>
+<div class="tabs" role="tablist" aria-label="主体详情"><button type="button" id="tab-results" role="tab" data-tab="results" aria-controls="pane">Stage A 与对照</button><button type="button" id="tab-model" role="tab" data-tab="model" aria-controls="pane">局部语义与参数</button><button type="button" id="tab-graph" role="tab" data-tab="graph" aria-controls="pane">逐节点连接</button><button type="button" id="tab-later" role="tab" data-tab="later" aria-controls="pane">分段校准与 B</button></div><div class="modbody" id="pane" role="tabpanel"></div></dialog>
+<script id="subject-data" type="application/json">__SUBJECT_DATA__</script>
+<script>
+'use strict';
+const data = JSON.parse(document.getElementById('subject-data').textContent);
+const subjects = data.subjects;
+const byId = new Map(subjects.map(m => [m.id, m]));
+const rank = new Map(subjects.map((m, i) => [m.id, i + 1]));
+const families = {
+  fc: ['FC', '#147761', '相邻两层的普通节点完全二部连接。每个源节点连接下一层的全部普通节点。'],
+  lattice: ['Lattice', '#3270a3', '位置按二叉结构展开、折回。对相连的下一层位置，本地编号 i 连接 i 和 (i+1) mod n。'],
+  exchange: ['Exchange', '#a25b1d', '相邻层按蝶形地址交换。普通节点连到原编号及翻转当前地址位的编号。带 Hub 的位置还执行普通节点收集、Hub 间交换与向普通节点回注。'],
+  multiscale_settle: ['Multiscale Settle', '#805393', '普通节点沿相邻层的近邻连接，并经固定置换跨 2 层；dd4 规格还跨 4 层。Hub 可跨 1、2、4 层交换和回注。每条边的延迟等于所跨层数。'],
+  multiscale_timed: ['Multiscale Timed', '#a44759', '普通节点沿相邻层的近邻连接，并经固定置换跨 2 层；dd4 规格还跨 4 层。Hub 可跨 1、2、4 层交换和回注。所有边的延迟均为 1 tick。']
+};
+const stages = ['a1','a2','a3'];
+const matchNames = {dense_total:'稠密 · 总主干参数匹配',dense_active:'稠密 · 活跃主干参数匹配',moe_joint:'MoE · 总量与活跃联合匹配'};
+const memKinds = {K:['K','K'], S:['S','S'], X:['K','S'], X_reverse:['S','K']};
+const memNames = {K:'窗口键值注意力记忆', S:'SSD 状态空间记忆，带短期和长期汇总'};
+const shares = {independent:'每个节点独立持有参数',region_shared:'同一区域内按角色与记忆类共享基底，节点带私有低秩适配',layer_shared:'同层内按角色与记忆类共享基底，节点带私有低秩适配'};
+const partitions = {group:'同位置普通节点成组，Hub 另组',singleton:'同位置普通节点成组，每个 Hub 单列一区',mixed:'同位置的普通节点与 Hub 在同一区域'};
+const allocations = {quad:'二次正则的有界分配，可把部分普通节点的控制量精确置零。',shannon:'Shannon 熵正则的有界分配，多个节点可以取得很小的正控制量。',pool:'以接收量决定的先验 μ 对区域得分做 softmax，总量乘以 min(1, Σμ)。此分配与普通节点预算 k 无关。'};
+const modelCohort = m => m.cohort === 'supplement' ? '低活动补充组' : '原设计组';
+const fullSlots = m => m.work.full / m.work.slots;
+const number = new Intl.NumberFormat('zh-CN', {maximumFractionDigits:2});
+const n = v => number.format(v);
+const f = v => v.toFixed(5);
+const pct = v => (100*v).toFixed(2) + '%';
+const delta = v => (v > 0 ? '+' : '') + v.toFixed(5);
+const $ = id => document.getElementById(id);
+const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function median(values) {
+  const sorted = [...values].sort((a,b) => a-b);
+  const mid = Math.floor(sorted.length/2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid-1]+sorted[mid])/2;
+}
+function sourceLink(path, label, sha) {
+  const url = data.repo + path.split('/').map(encodeURIComponent).join('/');
+  return '<a href="'+esc(url)+'" target="_blank" rel="noopener" title="'+esc(sha || path)+'">'+esc(label)+'</a>';
+}
+function table(headers, rows) {
+  return '<div class="tablewrap"><table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(cells=>'<tr>'+cells.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+}
+function metrics(pairs) {
+  return '<div class="metrics">'+pairs.map(([label,val])=>'<div class="metric"><span>'+esc(label)+'</span><b>'+esc(val)+'</b></div>').join('')+'</div>';
+}
+function properties(pairs) {
+  return '<dl class="kv">'+pairs.map(([key,val])=>'<dt>'+esc(key)+'</dt><dd>'+esc(val)+'</dd>').join('')+'</dl>';
+}
+function download(filename, text, type) {
+  const url = URL.createObjectURL(new Blob([text],{type}));
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+function downloadCSV(name, rows) {
+  const csv = rows.map(row=>row.map(v=>'"'+String(v ?? '').replaceAll('"','""')+'"').join(',')).join('\r\n');
+  download(name,'\uFEFF'+csv+'\r\n','text/csv;charset=utf-8');
+}
+
+const controls = Object.values(data.controls);
+$('budget-link').href=data.repo+'docs/reports/r3-resource-comparison.html';
+const spatialGraphs=new Set(data.graphs.map(g=>JSON.stringify([g.nodes.map(n=>[n[0],n[1],n[2],n[3],n[5],n[6]]),g.edges.map(e=>e.slice(0,3))])));
+$('graph-count').textContent='按节点地址、角色、端口、边两端及类别计，有 '+spatialGraphs.size+' 种空间接线；计入区域、延迟和输入周期，共 '+data.graphs.length+' 种拓扑实例。';
+const oldFormal=subjects.filter(m=>m.legacyB);
+const segments=[...subjects,...controls].flatMap(m=>m.segments||[]);
+const prefixCount=segments.filter(s=>s.case==='s2-prefix'&&s.current&&s.tokens===1048576).length;
+const formalEnd=segments.filter(s=>s.case.startsWith('s2-g')&&s.current&&s.tokens===12582912).length;
+$('intro').textContent = 'Stage A 已验收 '+subjects.length+' 个 Tide 主体 · '+controls.length+' 个复用对照（稠密 Transformer '+controls.filter(c=>c.spec.family==='transformer').length+' 个，MoE '+controls.filter(c=>c.spec.family==='moe').length+' 个） · 旧 B 已完成 '+oldFormal.length+' 个主体';
+$('later-info').innerHTML = '<strong>旧 B、分段校准与新 B。</strong>旧 B 使用 A 选中的配方，以独立种子 2026112011 从头训练 12,582,912 个 token，报告同一选方集 16,384 token 的 NLL。目前有 '+oldFormal.length+' 个主体到达旧 B 正式端点，已完成子集的中位数为 '+f(median(oldFormal.map(m=>m.legacyB.nll)))+'。分段账本含 '+segments.length+' 个实测端点，覆盖主体及对照的不同种子、曝光和 batch。新 B 的现行绑定有 '+prefixCount+' 个 1 Mi 前缀、'+formalEnd+' 个 12 Mi 完整端点和 '+data.segmentedConfirmed+' 个留出确认结果。';
+$('audit-info').innerHTML = '正式验收通过，'+n(subjects.length*3)+' 条对照匹配。阶段结果均可追溯至训练任务与原始回执。单文件内置指标与连接图，原始回执链接指向本机工作区。 '+sourceLink(data.audit,'Stage A 验收报告',data.auditSHA)+'<br><span class="tiny mono">报告 SHA-256 '+esc(data.auditSHA)+'<br>数据清单 SHA-256 '+esc(data.datasetSHA)+'</span>';
+for (const [k,v] of Object.entries(families)) $('family').add(new Option(v[0], k));
+const pageSize = 25;
+let page = 0, filtered = [], current = null, currentTab = 'results', selectedNode = 0, nodeLayer = '';
+let plotPoints = [], graphPoints = [];
+function renderFamilies(){
+  const rows = [...Object.entries(families),['all',['全部','#344f50']]];
+  $('families').innerHTML = rows.map(([key,[name,color]])=>{
+    const members = key==='all' ? subjects : subjects.filter(m=>m.group===key);
+    const chosen = key===($('family').value || 'all') ? ' class="selected-family"' : '';
+    const values = stages.map((_,i)=>median(members.map(m=>m.nll[i])).toFixed(4));
+    return '<tr'+chosen+'><td><button class="plain" data-family="'+key+'"><i class="swatch" style="background:'+color+'"></i>'+name+'</button></td><td>'+members.length+'</td>'+values.map(v=>'<td>'+v+'</td>').join('')+'<td>'+f(members[0].nll[2])+'</td></tr>';
+  }).join('');
+}
+$('families').addEventListener('click',e=>{
+  const b=e.target.closest('button[data-family]');
+  if(b){$('family').value=b.dataset.family==='all'?'':b.dataset.family; filter();}
+});
+function filter() {
+  const query=$('search').value.toLowerCase().trim(), family=$('family').value, cohort=$('cohort').value, memory=$('mem').value;
+  const maxRatio=Number($('limit').value), sort=$('sort').value, later=$('later').value;
+  filtered=subjects.filter(m=>(!family||m.group===family)&&(!cohort||m.cohort===cohort)&&(!memory||m.config.memory===memory)
+    &&(!later||(later==='formal'&&m.legacyB)||(later==='missing'&&!m.legacyB)||(later==='segment'&&m.segments?.length))
+    &&m.activeRatio<=maxRatio&&(!query||[m.id,m.variant,families[m.group][0]].some(v=>v.toLowerCase().includes(query))));
+  if(sort==='id') filtered.sort((a,b)=>a.id.localeCompare(b.id));
+  else {
+    const key = m => sort==='b'?(m.legacyB?.nll??Infinity):sort==='active'?m.activeRatio:sort==='backbone'?m.backbone:sort==='full'?fullSlots(m):m.nll[stages.indexOf(sort)];
+    filtered.sort((a,b)=>key(a)-key(b)||rank.get(a.id)-rank.get(b.id));
+  }
+  page=0; renderFamilies(); renderList(); drawPlot();
+}
+function renderList() {
+  const pages=Math.max(1,Math.ceil(filtered.length/pageSize));
+  const first=page*pageSize, shown=filtered.slice(first,first+pageSize);
+  $('subject-list').innerHTML=shown.map(m=>{
+    const g=data.graphs[m.graph];
+    const frac=m.budget===null?'—':m.budget+'/'+m.config.topology.n;
+    return '<tr><td class="rank">'+rank.get(m.id)+'</td><td class="left"><a class="id" href="#'+encodeURIComponent(m.id)+'">'+esc(m.id)+'</a></td><td>'+m.config.d+'</td><td>'+g.nodes.length+' / '+g.edges.length+'</td><td>'+n(m.backbone)+'</td><td>'+frac+'</td><td>'+pct(fullSlots(m))+'</td><td>'+pct(m.activeRatio)+'</td><td>'+f(m.nll[0])+'</td><td>'+f(m.nll[1])+'</td><td class="best">'+f(m.nll[2])+'</td><td>'+(m.legacyB?f(m.legacyB.nll):'—')+'</td></tr>';
+  }).join('')||'<tr><td colspan="12" class="empty">没有符合当前筛选的主体。</td></tr>';
+  $('count').textContent=filtered.length ? '共 '+filtered.length+' 个主体，显示第 '+(first+1)+'–'+(first+shown.length)+' 个' : '0 个主体';
+  $('page').textContent=(page+1)+' / '+pages;
+  $('prev').disabled=page===0; $('next').disabled=page+1>=pages;
+}
+for(const id of ['family','cohort','mem','limit','sort','later']) $(id).addEventListener('change',filter);
+$('search').addEventListener('input',filter);
+$('prev').onclick=()=>{page--;renderList();};
+$('next').onclick=()=>{page++;renderList();};
+$('reset').onclick=()=>{
+  for(const id of ['search','family','cohort','mem','later']) $(id).value='';
+  $('sort').value='a3';$('limit').value='1';filter();
+};
+$('csv').onclick=()=>{
+  const header=['主体ID','A3名次','拓扑','设计组','变体','局部记忆','入边聚合','区域分配','共享','d','FFN宽','普通预算k','每位置普通节点n','节点','边','全模型参数','词表参数','主干参数','每token平均活跃主干参数','A3实测主干活跃比','A3候选/时隙','A3 Full/候选','A3 Full/时隙','配方','A1平均NLL','A2平均NLL','A3平均NLL',...stages.flatMap(p=>[p+'种子2026112001 NLL',p+'种子2026112002 NLL']),...Object.values(matchNames)];
+  const rows=filtered.map(m=>{
+    const g=data.graphs[m.graph], c=m.config, w=m.work;
+    return [m.id,rank.get(m.id),families[m.group][0],modelCohort(m),m.variant,c.memory,c.aggregation,c.allocation,c.sharing,c.d,m.ffn,m.budget,c.topology.n,g.nodes.length,g.edges.length,m.total,m.vocab,m.backbone,m.active,m.activeRatio,w.candidates/w.slots,w.full/w.candidates,w.full/w.slots,m.recipe,...m.nll,...stages.flatMap(p=>m.stages[p].map(s=>s.nll)),...Object.keys(matchNames).map(k=>m.controls[k])];
+  });
+  downloadCSV('r3-stage-a-subjects.csv',[[...header,'旧B正式选择集NLL','分段实验端点数'],...rows.map((row,i)=>[...row,filtered[i].legacyB?.nll,filtered[i].segments?.length||0])]);
+};
+
+function drawing(canvas) {
+  const box=canvas.getBoundingClientRect();
+  if(box.width<2||box.height<2) return null;
+  const dpr=window.devicePixelRatio||1;
+  canvas.width=Math.round(box.width*dpr); canvas.height=Math.round(box.height*dpr);
+  const ctx=canvas.getContext('2d'); if(!ctx) return null;
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.font='11px sans-serif';ctx.lineWidth=1;
+  return {ctx,w:box.width,h:box.height};
+}
+function drawPlot(){
+  const cv=$('quality'), scene=drawing(cv); if(!scene) return;
+  const {ctx,w,h}=scene, l=45,r=w-17,t=10,b=h-34;
+  const x=v=>l+(v-.3)*(r-l)/.7, y=v=>b-(v-4.9)*(b-t)/.7;
+  ctx.strokeStyle='#d5dedc';ctx.fillStyle='#455a61';
+  for(let i=0;i<=7;i++){const val=4.9+i*.1,yy=y(val);ctx.beginPath();ctx.moveTo(l,yy);ctx.lineTo(r,yy);ctx.stroke();ctx.textAlign='right';ctx.fillText(val.toFixed(1),l-8,yy+4);}
+  for(let i=3;i<=10;i++){const xx=x(i/10);ctx.textAlign='center';ctx.fillText(i*10+'%',xx,b+15);}
+  ctx.textAlign='center';ctx.fillText('A3 每 token 主干参数活跃比',(l+r)/2,h-2);
+  plotPoints=filtered.map(m=>({x:x(m.activeRatio),y:y(m.nll[2]),m}));
+  ctx.globalAlpha=.72;
+  for(const p of plotPoints){ctx.fillStyle=families[p.m.group][1];ctx.beginPath();ctx.arc(p.x,p.y,3.2,0,Math.PI*2);ctx.fill();}
+  ctx.globalAlpha=1;$('tip').hidden=true;
+}
+function nearest(e, points, radius) {
+  const rect=e.currentTarget.getBoundingClientRect(), x=e.clientX-rect.left, y=e.clientY-rect.top;
+  let found=null, best=radius*radius;
+  for(const p of points){const d=(p.x-x)**2+(p.y-y)**2;if(d<best){best=d;found=p;}}
+  return found;
+}
+$('quality').onmousemove=e=>{
+  const hit=nearest(e,plotPoints,8), tip=$('tip');tip.hidden=!hit;
+  e.currentTarget.style.cursor=hit?'pointer':'default';
+  if(hit){tip.textContent=hit.m.id+' · '+pct(hit.m.activeRatio)+' / '+f(hit.m.nll[2]);
+    tip.style.top=Math.max(0,hit.y-27)+'px'; tip.style.left=Math.max(0, Math.min(hit.x+4,e.currentTarget.clientWidth-tip.offsetWidth))+'px';}
+};
+$('quality').onmouseleave=()=>{$('tip').hidden=true;};
+$('quality').onclick=e=>{const hit=nearest(e,plotPoints,9);if(hit) location.hash=hit.m.id;};
+new ResizeObserver(drawPlot).observe($('quality').parentElement);
+function combined(m,phase) {
+  const values=m.stages[phase].map(s=>s.work);
+  const sum=k=>values.reduce((a,v)=>a+v[k],0);
+  const tokens=sum('tokens');
+  return {slots:sum('slots'),candidates:sum('candidates'),full:sum('full'),tokens,
+    params:values.reduce((a,v)=>a+v.active*v.tokens,0)/tokens};
+}
+function seedTable(m) {
+  const tide=!!m.config;
+  const headers=['阶段','固定种子','末段 batch','学习率','累计步数','设备','NLL'];
+  if(tide) headers.push('Full / 全时隙','主干活跃','采样 token','数值策略');
+  headers.push('原始证据');
+  const rows=stages.flatMap(phase=>m.stages[phase].map(s=>{
+    const row=[phase.toUpperCase(),s.seed,s.batch,s.lr,n(s.steps),esc(s.device.toUpperCase()),f(s.nll)];
+    if(tide) row.push(pct(s.work.full/s.work.slots),pct(s.work.active/m.backbone),n(s.work.tokens),esc(s.support??'—'));
+    let links=sourceLink(s.task,'任务',s.taskSHA)+sourceLink(s.result,'结果',s.resultSHA);
+    if(s.work?.origin) links+=sourceLink(s.work.origin,'同终态工作计数');
+    row.push('<span class="ev">'+links+'</span>');
+    return row;
+  }));
+  return table(headers,rows);
+}
+function segmentTable(m) {
+  const rows=[...(m.segments||[])].sort((a,b)=>a.seed-b.seed||a.tokens-b.tokens||a.batch-b.batch||a.ranks-b.ranks);
+  if(!rows.length) return '<p class="hint">分段账本尚无该模型的实测端点。</p>';
+  return table(['分支','训练种子','累计训练 token','全局 batch','芯片数','选方集 NLL','绑定版本','原始证据'],rows.map(s=>
+    [esc(s.case),s.seed,n(s.tokens),s.batch,s.ranks,f(s.nll),s.current?'当前':'先前',sourceLink(s.path,'端点回执')]));
+}
+function showLater(m) {
+  const b=m.legacyB;
+  let formal='<p class="hint">该主体尚无 12 Mi 的旧 B 正式端点。</p>';
+  if(b){
+    formal=metrics([['选方集 NLL',f(b.nll)],['累计训练 token',n(b.tokens)],['评估 token',n(b.evalTokens)],['正式训练种子',b.seed]])
+      +'<p class="hint">沿用 A 选中的 '+esc(m.recipe)+' 配方，从独立种子开始正式训练。该主体的 A3 双种子平均为 '+f(m.nll[2])+'。</p>'
+      +table(['末段 batch','学习率','累计步数','设备','数值策略','原始证据'],[[b.batch,b.lr,n(b.steps),esc(b.device.toUpperCase()),esc(b.support??'—'),'<span class="ev">'+sourceLink(b.task,'任务',b.taskSHA)+sourceLink(b.result,'结果',b.resultSHA)+sourceLink(b.receipt,'验收回执')+'</span>']]);
+  }
+  return '<h3>旧 B 正式训练 · 12 Mi</h3>'+formal+'<h3>分段校准与新 B</h3>'
+    +'<p class="caption">s0、s1 对应两个校准种子，s2 使用独立 B 正式种子。prefix 是小 batch 前缀，g 和 r 分别记录后段全局 batch 与并行芯片数。每行按其累计曝光评估 16,384 个选方 token。</p>'
+    +segmentTable(m);
+}
+function showResults(m) {
+  const w=m.work;
+  const phases=stages.map((phase,i)=>{
+    const both=m.stages[phase], v=combined(m,phase);
+    return [phase.toUpperCase(),n(both[0].tokens),n(both[0].evalTokens),f(both[0].nll),f(both[1].nll),'<b>'+f(m.nll[i])+'</b>',pct(v.candidates/v.slots),pct(v.full/v.candidates),pct(v.full/v.slots),pct(v.params/m.backbone)];
+  });
+  const controlRows=Object.entries(matchNames).map(([k,label])=>{
+    const b=data.controls[m.controls[k]];
+    return [label,esc(b.id),n(b.backbone),n(b.active),...b.nll.map(f),'<b>'+delta(m.nll[2]-b.nll[2])+'</b>'];
+  });
+  const specs=Object.entries(matchNames).map(([k,label])=>{
+    const b=data.controls[m.controls[k]], spec=b.spec;
+    let arch=(spec.family==='moe'?'MoE':'稠密 Transformer')+'，宽 '+spec.d+'，'+spec.layers+' 层，'+spec.heads+' 个注意力头，FFN 宽 '+spec.ffn_width+'，窗口 '+spec.window;
+    if(spec.family==='moe') arch+='，'+spec.experts+' 个专家，每 token 取 '+spec.top_k+' 个';
+    return '<details class="fold"><summary>'+esc(label)+' · '+esc(b.id)+'</summary><p>'+esc(arch)+'。全模型 '+n(b.total)+' 个参数，主干活跃 '+pct(b.activeRatio)+'，配方 '+esc(b.recipe)+'。</p>'+seedTable(b)+(b.segments?.length?'<h3>该对照的分段实验端点</h3>'+segmentTable(b):'')+'</details>';
+  }).join('');
+  return metrics([['A3 选方集 NLL',f(m.nll[2])],['A3 全批名次',rank.get(m.id)+' / '+subjects.length],['A3 主干活跃',pct(m.activeRatio)],['A3 Full / 全时隙',pct(w.full/w.slots)]])
+    +'<h3>三个阶段的末端</h3><p class="caption">配方 '+esc(m.recipe)+'，初始化 '+esc(m.init)+'。每列 NLL 取自同一选方集，训练量按单种子累计。</p>'
+    +table(['阶段','训练 token','评估 token','种子 2026112001','种子 2026112002','平均 NLL','候选 / 全时隙','Full / 候选','Full / 全时隙','主干活跃'],phases)
+    +'<h3>逐种子训练记录</h3>'+seedTable(m)
+    +'<p class="hint">Batch 与设备取末段任务回执。工作量取各阶段末步训练采样。A3 两种子共 '+n(w.tokens)+' 个采样 token，'+n(w.slots)+' 个节点时隙，'+n(w.candidates)+' 个收到正输入，'+n(w.full)+' 个控制量为正。零更新恢复的采样链接另列。</p>'
+    +'<h3>同主体匹配的三个对照</h3><p class="caption">ΔA3 = 主体 NLL − 对照 NLL。负值表示本主体在相同选方集上的 NLL 更低。</p>'
+    +table(['匹配条件','对照 ID','对照主干参数','每 token 活跃主干参数','对照 A1','对照 A2','对照 A3','ΔA3'],controlRows)
+    +specs;
+}
+function showModel(m) {
+  const c=m.config,t=c.topology,g=data.graphs[m.graph], roles=memKinds[c.memory], hubCount=g.nodes.filter(nd=>nd[3]==='H').length;
+  const named = type=>type+' · '+memNames[type];
+  const agg=c.aggregation==='source_residual'?'按来源类别变换消息并加残差，按输入质量加权求均值。'
+    :'先在同一节点的入边之间做带消息质量先验的注意力（宽 '+(c.aggregation==='incoming_wide'?c.d:c.aggregation.split('_').at(-1))+'，每头 32 维），再做来源条件化残差与质量加权均值。';
+  const hubGroups=hubCount?partitions[t.partition]:'所有位置仅有普通节点';
+  let hubRule='此图无 Hub。';
+  if(hubCount){
+    if(m.fixedRegions.length) hubRule=m.fixedRegions.length+' 个纯 Hub 区固定传递，控制量 μ = min(1, 2 × 收到的质量)。';
+    else if(t.partition==='mixed') hubRule=c.allocation==='pool'?'Hub 与普通节点参与同一 Pool 分配。':'混合区域的总预算在普通预算上加 max(1, ⌈Hub 数/2⌉)，Hub 另有 μ/4 下界。';
+    else hubRule='纯 Hub 区用二次有界分配，预算 max(1, ⌈Hub 数/2⌉)，Hub 下界为 μ/4。';
+  }
+  const clock=[['短期衰减',m.clocks.short_decay],['位置时钟周期',m.clocks.position_period],['KV 窗口',m.clocks.kv_window],['SSD 步幅',m.clocks.ssd_stride]].filter(([,v])=>v!=null).map(([k,v])=>k+' '+Number(v.toPrecision(8))).join('，');
+  const gov=c.sharing!=='independent'||(c.memory_sharing&&c.memory_sharing!=='independent');
+  const budget=m.budget===null?'普通区域采用 Pool':m.budget+' / '+t.n+' = '+pct(m.budget/t.n)+'（普通区域名义上限）';
+  return metrics([['全模型参数',n(m.total)],['词表参数（权重绑定）',n(m.vocab)],['主干参数',n(m.backbone)],['每 token 活跃主干参数 · A3',n(m.active)]])
+    +'<h3>从一条输入到读出</h3><p>'+esc(families[m.group][2])+'</p>'
+    +properties([['目录变体',m.variant+' · '+modelCohort(m)],['宽度','节点 d = '+c.d+'，FFN = '+m.ffn+(m.kv!==null?'，KV = '+m.kv:'')],['拓扑规格',(t.profile||families[m.group][0])+'，逐层位置数 '+g.widths.join(' → ')+'，每位置普通节点 '+t.n],['D 普通节点的记忆',named(roles[0])],['H 汇聚节点的记忆',hubCount?named(roles[1])+'（'+hubCount+' 个 Hub）':'此图无 Hub'],['消息接收',c.aggregation+' · '+agg],['区域控制',c.allocation+' · '+allocations[c.allocation]],['普通预算 k/n',budget],['区域划分',hubGroups+'。'+hubRule],['参数共享',c.sharing+' · '+shares[c.sharing]],['记忆参数共享',(c.memory_sharing||c.sharing)+' · '+shares[c.memory_sharing||c.sharing]],['低秩适配',gov?'秩 '+c.adapter_rank:'全部独立持参'],['时钟',clock+'，外部输入周期 '+g.period+' ticks'],['语言模型读出',m.readout+(t.timing==='timed'?' · 每个外部输入周期取最后一个非空输出 tick，整个周期为空时取零。':' · 每个外部输入位置在分层传播完成后读出。')],['恒活跃主干参数',n(m.always)],['实际主干活跃 · A3',n(m.active)+' / '+n(m.backbone)+' = '+pct(m.activeRatio)]])
+    +'<p class="hint">节点先聚合入边、准备本地记忆与描述。区域控制确定正控制量的节点，这些节点执行 Full 读出，将同一内容和质量沿各条出边发送。接收端按节点或共享组及来源类别选取参数。接收、区域计算及共享权重也贡献主干参数计数。</p>'
+    +'<details class="fold"><summary>冻结名录中的配置与有效参数归属</summary><p class="tiny">逐阶段实际使用的数值支持策略见阶段结果的种子表。归属数组按冻结语义键给出的次序排列。</p><pre>'+esc(JSON.stringify({model_key:m.modelKey,config:c,effective_clocks:m.clocks,readout:m.readout,parameter_ownership:m.ownership,fixed_regions:m.fixedRegions},null,2))+'</pre></details>';
+}
+function nodeMem(m,role){return memKinds[m.config.memory][role==='H'?1:0];}
+function ports(nd){return [nd[5]?'输入':'',nd[6]?'读出':''].filter(Boolean).join('、')||'—';}
+function showGraph(m) {
+  const g=data.graphs[m.graph], hubs=g.nodes.filter(nd=>nd[3]==='H').length;
+  const hist = column=>{
+    const counts=new Map();
+    g.nodes.forEach(nd=>counts.set(nd[column],1+(counts.get(nd[column])||0)));
+    return [...counts].sort((a,b)=>a[0]-b[0]).map(([degree,num])=>degree+' 度 × '+num).join('，');
+  };
+  const labels=[...new Set(g.edges.map(e=>e[2]))].sort();
+  const layerOptions=g.widths.map((_,i)=>'<option value="'+i+'">层 '+i+'</option>').join('');
+  return metrics([['普通节点 / Hub',(g.nodes.length-hubs)+' / '+hubs],['实体有向边',n(g.edges.length)],['区域 / 层',g.regions+' / '+g.widths.length],['外部输入 / 输出节点',g.nodes.filter(nd=>nd[5]).length+' / '+g.nodes.filter(nd=>nd[6]).length]])
+    +'<p class="hint">'+esc(families[m.group][2])+' 图从左到右按层排列。圆点是普通节点，方块是 Hub。选中节点后，蓝色连线来自上游，橙色连线通往下游。</p>'
+    +'<div class="graph-box"><canvas id="graph-canvas" aria-label="按层排列的有向图；下方节点表可用键盘查阅全部连接"></canvas></div>'
+    +'<div class="graph-head"><label class="small-filter">按层查找节点<select id="node-layer"><option value="">全部层</option>'+layerOptions+'</select></label><div class="actions"><button type="button" id="nodes-csv">导出节点 CSV</button><button type="button" id="edges-csv">导出边 CSV</button></div></div>'
+    +'<div class="nodebox"><table><thead><tr>'+['节点 ID','角色','记忆','层','位置','本地号','区域','端口','入度','出度'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody id="nodes"></tbody></table></div>'
+    +'<div id="neighbors" aria-live="polite"></div><details class="fold"><summary>度分布与边类别</summary>'
+    +properties([['入度分布',hist(7)],['出度分布',hist(8)],['边类别',labels.join('、')],['编号说明','D 为普通节点，H 为 Hub。实体边的两端可同时由节点 ID 和层、位置、本地号定位。外部端口和内部记忆不计入度数。']])+'</details>';
+}
+function drawGraph(){
+  if(!current||currentTab!=='graph'||!$('graph-canvas')) return;
+  const scene=drawing($('graph-canvas'));if(!scene) return;
+  const {ctx,w,h}=scene, g=data.graphs[current.graph];
+  const layers=g.widths.map(()=>[]);
+  g.nodes.forEach((nd,id)=>layers[nd[0]].push(id));
+  const maxRows=Math.max(...layers.map(v=>v.length)), span=h-44;
+  const left=19,right=w-19;
+  const size=Math.max(2.2,Math.min(5.3,span/(maxRows+1)*.34));
+  const loc=[];
+  layers.forEach((ids,l)=>{
+    const x=left+l*(right-left)/Math.max(1,layers.length-1);
+    ctx.textAlign='center';ctx.fillStyle='#455a61';ctx.fillText('L'+l,x,h-5);
+    ids.forEach((id,j)=>{loc[id]={id,x,y:13+span*((j+.5)/ids.length)};});
+  });
+  const special=new Set([selectedNode]);
+  function line(a,b,color,width){
+    ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();ctx.moveTo(loc[a].x,loc[a].y);ctx.lineTo(loc[b].x,loc[b].y);ctx.stroke();
+  }
+  for(const [a,b] of g.edges){if(a!==selectedNode&&b!==selectedNode) line(a,b,'#d7e1df',.65);}
+  for(const [a,b] of g.edges){
+    if(a!==selectedNode&&b!==selectedNode) continue;
+    special.add(a);special.add(b);
+    line(a,b,a===selectedNode?'#bf651f':'#266c9e',1.65);
+  }
+  for(const {id,x,y} of loc){
+    const radius=id===selectedNode?size+2:size;
+    ctx.fillStyle=id===selectedNode?'#102f36':special.has(id)?'#21796d':'#77958f';ctx.beginPath();
+    if(g.nodes[id][3]==='H') ctx.rect(x-radius,y-radius,2*radius,2*radius);else ctx.arc(x,y,radius,0,Math.PI*2);
+    ctx.fill();
+    if(id===selectedNode){ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.stroke();}
+  }
+  graphPoints=loc;
+}
+function renderNodeRows(){
+  const nodes=data.graphs[current.graph].nodes;
+  $('nodes').innerHTML=nodes.map((nd,id)=>{
+    if(nodeLayer!==''&&nd[0]!==Number(nodeLayer)) return '';
+    return '<tr data-row="'+id+'"'+(id===selectedNode?' class="current"':'')+'><td><button class="plain" data-node="'+id+'" aria-label="查看节点 '+id+' 的连接">#'+id+'</button></td><td>'+esc(nd[3])+'</td><td>'+nodeMem(current,nd[3])+'</td><td>'+nd[0]+'</td><td>'+nd[1]+'</td><td>'+nd[2]+'</td><td>'+nd[4]+'</td><td>'+ports(nd)+'</td><td>'+nd[7]+'</td><td>'+nd[8]+'</td></tr>';
+  }).join('');
+}
+function renderNeighbors() {
+  const g=data.graphs[current.graph], nd=g.nodes[selectedNode], id=selectedNode;
+  const upstream=[],downstream=[];
+  for(const [a,b,kind,delay] of g.edges){
+    if(b===id) upstream.push([a,kind,delay]);
+    if(a===id) downstream.push([b,kind,delay]);
+  }
+  function section(title,edges,empty){
+    return '<section class="peer"><h3>'+title+' · '+edges.length+'</h3><div class="neighbors">'+(edges.map(([peer,kind,delay])=>'<button data-node="'+peer+'" title="查看节点 '+peer+'">#'+peer+' · '+esc(kind)+' · '+delay+' tick</button>').join('')||'<span class="tiny">'+empty+'</span>')+'</div></section>';
+  }
+  $('neighbors').innerHTML='<h3>节点 #'+id+' 的连接</h3><p class="caption">'+esc(nd[3])+' · '+nodeMem(current,nd[3])+' 记忆 · 层 '+nd[0]+' / 位置 '+nd[1]+' / 本地号 '+nd[2]+' / 区域 '+nd[4]+' · 端口 '+ports(nd)+'</p><div class="balanced">'+section('入边',upstream,nd[5]?'由外部输入端口注入。':'此节点无图内入边。')+section('出边',downstream,nd[6]?'由输出端口读出。':'此节点无图内出边。')+'</div>';
+}
+function selectNode(id) {
+  const nodes=data.graphs[current.graph].nodes;
+  if(!Number.isInteger(id)||!nodes[id]) return;
+  if(nodeLayer!==''&&Number(nodeLayer)!==nodes[id][0]){
+    nodeLayer=String(nodes[id][0]);$('node-layer').value=nodeLayer;renderNodeRows();
+  }
+  selectedNode=id;
+  $('nodes').querySelector('.current')?.classList.remove('current');
+  $('nodes').querySelector('[data-row="'+id+'"]')?.classList.add('current');
+  renderNeighbors();drawGraph();
+}
+const graphObserver=new ResizeObserver(drawGraph);
+function graphControls(){
+  const g=data.graphs[current.graph], layer=$('node-layer'), cv=$('graph-canvas');
+  layer.value=nodeLayer;renderNodeRows();renderNeighbors();
+  layer.onchange=()=>{
+    nodeLayer=layer.value;
+    if(nodeLayer!==''&&g.nodes[selectedNode][0]!==Number(nodeLayer)) selectedNode=g.nodes.findIndex(nd=>nd[0]===Number(nodeLayer));
+    renderNodeRows();renderNeighbors();drawGraph();
+  };
+  cv.onclick=e=>{const p=nearest(e,graphPoints,11);if(p)selectNode(p.id);};
+  $('nodes-csv').onclick=()=>downloadCSV(current.id+'-nodes.csv',[['节点ID','层','位置','本地号','角色','记忆','区域','输入端口','输出端口','图内入度','图内出度'],...g.nodes.map((nd,id)=>[id,...nd.slice(0,4),nodeMem(current,nd[3]),...nd.slice(4)])]);
+  $('edges-csv').onclick=()=>downloadCSV(current.id+'-edges.csv',[['边ID','源节点ID','目标节点ID','类别','延迟tick'],...g.edges.map((edge,id)=>[id,...edge])]);
+  graphObserver.observe(cv.parentElement);drawGraph();
+}
+
+const tabs=[...document.querySelectorAll('button[data-tab]')];
+function showTab(name){
+  currentTab=name;graphObserver.disconnect();
+  tabs.forEach(b=>{const selected=b.dataset.tab===name;b.setAttribute('aria-selected',selected);b.tabIndex=selected?0:-1;});
+  const pane=$('pane');pane.setAttribute('aria-labelledby','tab-'+name);
+  if(name==='graph'){pane.innerHTML=showGraph(current);graphControls();}
+  else pane.innerHTML=name==='model'?showModel(current):name==='later'?showLater(current):showResults(current);
+  $('detail').scrollTop=0;
+}
+tabs.forEach((b,index)=>{
+  b.onclick=()=>showTab(b.dataset.tab);
+  b.onkeydown=e=>{
+    if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
+    e.preventDefault();
+    const next=e.key==='Home'?0:e.key==='End'?tabs.length-1:(index+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;
+    showTab(tabs[next].dataset.tab);tabs[next].focus();
+  };
+});
+$('pane').addEventListener('click',e=>{
+  const b=e.target.closest('button[data-node]');if(b)selectNode(Number(b.dataset.node));
+});
+function syncHash(){
+  const raw=location.hash.slice(1);
+  let id;
+  try{id=decodeURIComponent(raw);}catch{id='';}
+  const m=byId.get(id), dlg=$('detail');
+  if(!m){
+    if(dlg.open) dlg.close();
+    graphObserver.disconnect();current=null;
+    if(id==='method') $('method').open=true;
+    return;
+  }
+  if(m===current&&dlg.open) return;
+  current=m;selectedNode=0;nodeLayer='';
+  $('model-title').textContent=m.id;
+  $('which').textContent=families[m.group][0]+' · '+modelCohort(m)+' · '+(m.dispatchGroup==='primary_plan'?'270 个主计划主体':'74 个早期独立主体')+' · A3 第 '+rank.get(m.id)+' 名';
+  if(!dlg.open) dlg.showModal();
+  showTab('results');
+}
+function closeDetail(){
+  history.replaceState(null,'',location.href.split('#')[0]);syncHash();
+}
+$('close').onclick=closeDetail;
+$('detail').oncancel=e=>{e.preventDefault();closeDetail();};
+window.addEventListener('hashchange',syncHash);
+filter();syncHash();
+</script>
+</body>
+</html>

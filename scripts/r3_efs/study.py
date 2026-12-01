@@ -1,0 +1,283 @@
+"""Derive the ready R3 work from sealed inputs and the accepted generation of each task."""
+
+from .assets import read, sha
+from .ledger import bind, key, publish
+from tide_calibration_plan import M388, M475, SCREEN, FOLLOW, FORMAL, digest, pairs
+from tide_calibration_rules import control_order, frontier, persistent_reversals, seal_cohort
+from tide_portable import require
+
+
+class Study:
+    def __init__(self, release, state, results, ledger):
+        self.release, self.control, self.results, self.ledger = release, release, results, ledger
+        self.directory = state
+        self.manifest = read(release / "release.json")
+        self.data = read(release / "study.json")
+        self.models = self.data["models"]
+        self.specs = {}
+        self.native = dict(self.data["completed"])
+        self.endpoints = {}
+        self.products = {}
+        self.confirmed = {}
+        self.blocked = {}
+        self.decisions = {}
+        self.seen = {}
+        self.terminal = set()
+        self.accepted = {}
+        self.review = {}
+        self.state = dict(endpoints=self.endpoints, decisions=self.decisions, model_review=self.review)
+        self.seal = None
+        self.names = {r["task"]: m for m, r in self.data["native"].items()}
+        for b, points in self.data["endpoints"].items():
+            for n, p in points.items():
+                # Prefix weights are portable; calibration rates used for selection belong to this execution site.
+                if p["endpoint"]["case"].endswith("-prefix"):
+                    self.add_segment(b, n, p)
+        reps = {}
+        for m, r in sorted(
+            self.models.items(),
+            key=lambda item: (
+                not item[1]["parents"].get("2026112001"),
+                -(item[1]["legacy_hours"] or 0),
+                item[0],
+            ),
+        ):
+            group = (
+                m
+                if m in (M388, M475)
+                else r["family"]
+                if r["family"] != "tide"
+                else "low"
+                if m.startswith("low-activity-")
+                else "exchange"
+                if m.startswith("exchange-")
+                else "fast"
+                if 0 < (r["legacy_hours"] or 0) < 72 and "timed" not in m
+                else None
+            )
+            if group:
+                reps.setdefault(group, m)
+        self.representatives = set(reps.values())
+        for m in read(release / "campaign/campaign/control-catalog.json")["matches"]:
+            if m["subject_id"] in (M388, M475):
+                self.representatives.add(m["control_id"])
+
+    def spec(self, b):
+        if b not in self.specs:
+            p = self.release / "specs" / (b + ".json")
+            require(sha(p) == b, "model specification changed")
+            self.specs[b] = read(p)
+        return self.specs[b]
+
+    def is_published(self, b, n):
+        return (b, n) in self.products
+
+    def save(self):
+        # frontier() proposes a decision. ready() publishes the single shared choice.
+        pass
+
+    def add_segment(self, b, n, p):
+        self.endpoints.setdefault(b, {})[n] = p["endpoint"]
+        self.products[b, n] = p
+        rec = p["endpoint"]
+        if rec["tokens"] in (SCREEN, FOLLOW) and "efs_timing" in rec:
+            spec = self.spec(b)
+            seed = spec["seed_order"].index(rec["seed"])
+            try:
+                pairs(spec, self.endpoints[b], rec["tokens"], seed)
+            except ValueError as exc:
+                self.review[rec["model"]] = str(exc)
+
+    def refresh(self):
+        directory = self.directory / "tasks"
+        for folder in directory.iterdir() if directory.is_dir() else ():
+            if folder.name in self.terminal:
+                continue
+            if folder.name not in self.seen:
+                try:
+                    self.seen[folder.name] = read(folder / "1/owner.json")["task"]
+                except FileNotFoundError:
+                    continue
+            name = self.seen[folder.name]
+            _, d, _ = self.ledger.inspect(name)
+            if not d or d["status"] not in ("completed", "blocked"):
+                continue
+            self.terminal.add(folder.name)
+            p = d["product"]
+            if d["status"] == "blocked":
+                self.blocked[name] = d["reason"]
+                continue
+            self.accepted[name] = dict(task=name, generation=d["generation"], product=p)
+            if name in self.names:
+                self.native[self.names[name]] = p
+            elif name.startswith("held/"):
+                self.confirmed[p["model"]] = p
+            else:
+                _, b, n = name.split("/")
+                self.add_segment(b, n, p)
+        for file in (self.directory / "decisions").glob("*.json"):
+            if file.stem not in self.decisions:
+                self.decisions[file.stem] = read(file)
+        if self.seal is None and (self.results / "cohort.json").is_file():
+            self.seal = read(self.results / "cohort.json")
+
+    def ready(self, assigned=None, *, readonly=False):
+        self.refresh()
+        if not readonly:
+            for name, accepted in self.accepted.items():
+                dest = self.results / "accepted" / (key(name) + ".json")
+                if not dest.exists():
+                    bind(dest, accepted, not self.ledger.static)
+            self.accepted.clear()
+        assigned = set(self.models) if assigned is None else assigned
+        work = []
+        for m, r in self.data["native"].items():
+            n = r["task"]
+            if m not in assigned or m in self.native or n in self.blocked:
+                continue
+            uses = self.data["priority"].get(m, 0)
+            resume = r["resume"] or {}
+            score = (
+                -10000
+                if resume and resume["steps"] and m == "exchange-d128-x_reverse-pool-26a8635043"
+                else -100 - min(uses, 100)
+                if uses
+                else -min(self.models[m].get("legacy_hours") or 0, 96)
+            )
+            work.append(
+                dict(
+                    kind="native",
+                    model=m,
+                    name=n,
+                    order=score,
+                    world=1,
+                    **{k: r[k] for k in ("backend", "ram_mib", "hbm_mib", "threads")},
+                )
+            )
+        ranking = persistent_reversals(control_order(self, self.models)["rows"])
+        for m in sorted(assigned):
+            if m in self.review:
+                continue
+            row = self.models[m]
+            f = row["binding"]
+            choices = dict(self.decisions)
+            needed = frontier(self, m, row, self.endpoints, choices, m in self.representatives, ranking=ranking)
+            if f in choices and f not in self.decisions:
+                path = self.directory / "decisions" / (f + ".json")
+                if not readonly:
+                    publish(path, choices[f], exclusive=not self.ledger.static)
+                self.decisions[f] = read(path) if path.exists() else choices[f]
+                # Concurrent snapshots may propose different suffixes. Only the installed one is runnable.
+                needed = frontier(
+                    self, m, row, self.endpoints, self.decisions, m in self.representatives, ranking=ranking
+                )
+            for order, case, limit in needed:
+                b = f if case.startswith("s2-") else row.get("development_binding", f)
+                c = self.spec(b)["cases"][case]
+                n = f"seg/{b}/{case}@{limit}"
+                if n in self.blocked:
+                    continue
+                work.append(
+                    dict(
+                        kind="segment",
+                        model=m,
+                        name=n,
+                        binding=b,
+                        case=case,
+                        limit=limit,
+                        world=c["ranks"],
+                        order=order,
+                        backend="npu",
+                        **{k: c[k] for k in ("ram_mib", "hbm_mib", "threads")},
+                    )
+                )
+        if len(self.decisions) == len(self.models) and not self.seal:
+            root = self.release / "campaign/campaign"
+            seal = seal_cohort(
+                root,
+                self.models,
+                self.decisions,
+                self.endpoints,
+                sha(root / "model-manifest.json"),
+                sha(root / "stage-a-report.json"),
+            )
+            if seal:
+                seal["confirmation_worker_sha256"] = sha(self.release / "worker/tide_calibration_products.py")
+                self.seal = (
+                    seal if readonly else bind(self.results / "cohort.json", seal, not self.ledger.static)
+                )
+        if self.seal:
+            for m in assigned - self.confirmed.keys():
+                name = "held/" + m
+                if name in self.blocked:
+                    continue
+                entry = self.seal["models"][m]
+                c = self.spec(entry["binding"])["cases"][entry["case"]]
+                work.append(
+                    dict(
+                        kind="held",
+                        model=m,
+                        binding=entry["binding"],
+                        case=entry["case"],
+                        limit=FORMAL,
+                        name=name,
+                        order=-300,
+                        world=1,
+                        backend="npu",
+                        **{k: c[k] for k in ("ram_mib", "hbm_mib", "threads")},
+                    )
+                )
+        return sorted(work, key=lambda r: (r["order"], r["name"]))
+
+    def status(self):
+        self.refresh()
+        owners = {}
+        for directory, name in self.seen.items():
+            if directory in self.terminal:
+                continue
+            g, _, claim = self.ledger.inspect(name)
+            if claim:
+                marker = self.directory / "sessions" / (claim["owner"] + ".json")
+                beat = read(marker) if marker.exists() else {}
+                owners[name] = dict(owner=claim["owner"], generation=g, last_heartbeat=beat.get("at"))
+        return dict(
+            claimed=owners,
+            models=len(self.models),
+            native_completed=len(self.native),
+            native_remaining=len(self.models) - len(self.native),
+            imported_endpoints=sum(map(len, self.data["endpoints"].values())),
+            decisions=len(self.decisions),
+            new_formals=sum(p["endpoint"]["tokens"] == FORMAL for p in self.products.values()),
+            confirmations=len(self.confirmed),
+            blocked=self.blocked,
+            models_requiring_review=self.review,
+            deadline=self.data["deadline"],
+        )
+
+    def finish(self):
+        if len(self.native) != len(self.models) or len(self.confirmed) != len(self.models):
+            return False
+        comparisons = {}
+        for m, old in self.native.items():
+            entry = self.seal["models"][m]
+            comparisons[m] = dict(
+                original_nll=old["nll"],
+                selected_nll=entry["selection_nll"],
+                delta=entry["selection_nll"] - old["nll"],
+                original=old["fingerprint"],
+                decision=entry["decision_sha256"],
+                confirmation=self.confirmed[m]["confirmation"]["nll"],
+            )
+        bind(
+            self.results / "final.json",
+            dict(
+                schema="tide-r3-efs-final/v1",
+                cohort=digest(self.seal),
+                seed=2026112011,
+                formal_tokens=FORMAL,
+                confirmation_tokens=131072,
+                comparisons=comparisons,
+            ),
+            not self.ledger.static,
+        )
+        return True

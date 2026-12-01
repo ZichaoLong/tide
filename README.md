@@ -1,6 +1,6 @@
 # TIDE Learning Lab
 
-这是 `ZichaoLong/tide` 的独立实验分支，负责模型训练与推理研究、对照和评价。
+这是 `ZichaoLong/tide` 的独立实验分支，负责模型训练与推理研究、对照和评价。当前 R3 已完成 Stage A。[当前状态](docs/STATUS.md) · [在共享 EFS 上接续](docs/r3-efs.md)
 
 **长期目标：在同一个模型上，让自然语言 next-token 质量接近合理调参的对照，同时推进数据、容量与依赖深度扩展、低活动和局部交互。**
 

@@ -249,8 +249,8 @@ def run_worker(args):
                 allocation["physical_chip"] = int(visible)
         else:
             name = os.environ.get("MAFLOW_RUN")
-            manifest = read(Path(os.environ["MAFLOW_OBS"]) / "inputs/runtime-allocation.json")
-            allocation = migration.valid_allocation(manifest.get("manifest", manifest), name)
+            allocation = migration.active_allocation()
+            require((allocation.get("kind") == "efs") == (plan.get("placement") == "efs"), "wrong execution site")
         observed = observed_runtime()
         require(observed == plan["target_runtime"], f"observed runtime differs from the approved target: {observed}")
         runtime = {"schema": "tide-runtime-attempt/v1", "declared": plan["source_runtime"],
@@ -269,10 +269,25 @@ def run_worker(args):
         require(args.stop_after_step > 0, "stop boundary must be a completed update")
 
     first_update = restored = None
+    checkpoint_observations = bool(plan and plan.get("placement") == "efs")
+    evaluations = []
+    causes = []
 
     def save_and_interrupt(directory, state):
         nonlocal first_update
         record = original_save(directory, state)
+        if (checkpoint_observations and evaluations and evaluations[0].get("status") == "completed"
+                and causes and causes[0].get("within_tolerance") is True):
+            prior = plan["evaluation"]["prior_observed_tokens"]
+            spent = sum(row["tokens"] for row in evaluations)
+            parent = history[-1]["checkpoint"] if history else None
+            event = migration.checkpoint_observation(task, args.fingerprint, record, runtime, parent=parent,
+                    initial=evaluations[0], cause=causes[0], origin="live_save",
+                    evaluation={"tokens": spent, "prior_attempt_tokens": prior, "cumulative_task_observed_tokens": prior + spent})
+            current = output / "resume-observation.json"
+            if current.is_file():
+                write(output / "resume-observation-previous.json", read(current))
+            write(current, event)
         if args.check_first_save and first_update is None:
             import torch
             origin = history[-1]["checkpoint"]["steps"] if history else (
@@ -357,7 +372,20 @@ def run_worker(args):
                     return evaluate(model, store, actual_task, device, deadline, **kwargs)
 
                 stack.enter_context(module_binding(worker3, "evaluate", evaluate_with_origin))
-        if args.stop_after_step is not None or args.check_first_save:
+        if checkpoint_observations:
+            from pilotlab import worker as common_worker
+            do_evaluate, do_causality = worker3.evaluate, common_worker.causality_check
+            def measured_evaluation(*values, **options):
+                result = do_evaluate(*values, **options)
+                evaluations.append(result)
+                return result
+            def measured_causality(*values, **options):
+                result = do_causality(*values, **options)
+                causes.append(result)
+                return result
+            stack.enter_context(module_binding(worker3, "evaluate", measured_evaluation))
+            stack.enter_context(module_binding(common_worker, "causality_check", measured_causality))
+        if args.stop_after_step is not None or args.check_first_save or checkpoint_observations:
             stack.enter_context(module_binding(worker3, "save_checkpoint", save_and_interrupt))
         signal.signal(signal.SIGTERM, worker3.stop_requested)
         signal.signal(signal.SIGINT, worker3.stop_requested)

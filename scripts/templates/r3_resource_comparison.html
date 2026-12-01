@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>R3 · 同资源候选比较</title>
+<style>
+:root{color-scheme:light;--text:#183137;--dim:#4c6367;--line:#cbd6d3;--green:#085e52;--wash:#edf5f1;--mono:"IBM Plex Mono",ui-monospace,monospace;--sans:Inter,"Noto Sans CJK SC","Microsoft YaHei","Droid Sans Fallback",sans-serif}*{box-sizing:border-box}body{margin:0;color:var(--text);background:#f2f5f2;font:15px/1.53 var(--sans);font-variant-numeric:tabular-nums}a{color:var(--green);text-underline-offset:3px}h1,h2,h3,p{margin:0}h1{font-weight:620;letter-spacing:-.03em;line-height:1.13;font-size:clamp(1.7rem,4vw,2.7rem)}h2{font-size:1.2rem}h3{font-size:1rem;margin:.5rem 0}.wrap{max-width:1390px;padding:0 clamp(14px,3vw,48px);margin:auto}header{background:#173d3f;color:#f2f8f2;border-bottom:4px solid #6ab99f;padding:1.7rem 0 1.4rem}header a{color:#d8ece6}header .wrap,.heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header p{margin-top:.55rem;color:#d4e6df}main{padding-top:1rem!important;padding-bottom:2.5rem!important}.panel{margin-bottom:1rem;padding:1.05rem 1.2rem;background:white;border:1px solid var(--line);border-radius:10px}.sub{color:var(--dim);font-size:.87rem;margin:.38rem 0 .75rem}.filters{display:flex;flex-wrap:wrap;gap:.56rem .8rem;align-items:end;margin:.65rem 0}.filters label{display:flex;flex-direction:column;gap:.18rem;font-size:.8rem;color:var(--dim)}.filters .check{display:flex;flex-direction:row;align-items:center;padding-bottom:.42rem}.filters input[type=number]{width:8em}button,select,input{font:inherit;color:var(--text)}button,select,input[type=number]{border:1px solid #aebfba;border-radius:5px;background:#fff;padding:.35rem .52rem}button,select,summary{cursor:pointer}button:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid #d99433;outline-offset:2px}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;font-size:.88rem}th,td{text-align:right;white-space:nowrap;padding:.45rem .66rem;border-bottom:1px solid #e0e7e4}th{background:#eef4f1;font-weight:600;color:#36505a}th:first-child,td:first-child,.left{text-align:left}tbody tr:last-child td{border-bottom:0}tbody tr:hover{background:#f5f9f6}.id{font:.83rem var(--mono);white-space:normal;overflow-wrap:anywhere}.sub small,small{font-size:.77rem;color:var(--dim)}.matrix th:not(:first-child),.matrix td:not(:first-child){text-align:center}.matrix td{padding:.17rem .4rem}.estimate{min-width:123px;display:inline-flex;align-items:center;justify-content:space-between;gap:.55rem;border-color:transparent;padding:.26rem .44rem}.estimate:hover,.estimate.active{border-color:var(--green)}.estimate.active{box-shadow:inset 0 0 0 1px var(--green)}.lower,.higher{font-weight:650}.lower{color:#0a6653}.higher{color:#964721}.neutral{color:var(--dim)}.empty{text-align:center;color:var(--dim);padding:.65rem}.metrics{display:flex;flex-wrap:wrap;gap:.5rem;margin:.55rem 0}.metric{border-left:3px solid #81b9a7;background:#f1f7f3;padding:.3rem .6rem;min-width:120px}.metric small,.metric strong{display:block}.note{border-left:3px solid #91aab0;padding:.28rem .65rem;color:var(--dim);font-size:.86rem}.pairbox{max-height:335px;overflow:auto}.pairbox th{position:sticky;top:0}.source{overflow-wrap:anywhere;font-family:var(--mono);font-size:.76rem}details>summary{font-weight:610}details p{margin:.5rem 0;font-size:.91rem}#pair-detail{margin-top:.7rem;border-top:1px solid var(--line);padding-top:.65rem}.stack{display:grid;grid-template-columns:1fr 1fr;gap:1rem}.stack>.panel{min-width:0}.smalltable th,.smalltable td{padding:.37rem .43rem}.band-best{min-width:155px}.mute{color:var(--dim)}
+@media(max-width:980px){.stack{grid-template-columns:1fr;gap:0}}@media(max-width:650px){.panel{padding:.75rem}.matrix .estimate{min-width:89px;gap:.2rem}.filters{gap:.42rem}.wrap{padding:0 10px}.id{font-size:.76rem}}
+</style></head>
+<body><header><div class="wrap"><div><h1>同资源候选比较</h1><p id="subtitle"></p></div><a id="atlas-link">查看逐主体模型与训练记录</a></div></header>
+<main class="wrap">
+<section class="panel"><div class="heading"><h2>两类候选逐对比较</h2><a href="#method">配对方法与数据口径</a></div>
+<div class="filters">
+<label>评估端点<select id="stage"><option value="a3">A3 · 2 Mi</option><option value="a2">A2 · 1 Mi</option><option value="a1">A1 · 0.25 Mi</option><option value="b">旧 B · 12 Mi</option></select></label>
+<label>候选分类<select id="axis"><option value="topology">拓扑家族</option><option value="memory">局部记忆</option><option value="allocation">区域分配</option><option value="aggregation">入边聚合</option><option value="sharing">参数共享</option></select></label>
+<label>额外配对条件<select id="block"><option value="free">仅匹配该列资源</option><option value="width">同宽度 d（语义比较再同家族）</option><option value="memory">同宽度、同记忆（拓扑比较）</option><option value="strict">固定其他目录配置</option></select></label>
+<label>允许的最大资源差<select id="tol"><option value="exact">精确相同</option><option value="tight">5% 或 2 个百分点</option><option value="base" selected>10% 或 5 个百分点</option><option value="wide">20% 或 10 个百分点</option></select></label>
+<label>候选宽度<select id="width"><option value="">全部 d</option><option>64</option><option>128</option><option>256</option></select></label>
+<label class="check"><input type="checkbox" id="recipe"> 同配方、登记 batch 与学习率</label>
+</div>
+<div class="filters"><label>第一列 · 参数量<select id="size"><option value="total">全模型，含词表</option><option value="backbone">主干，扣除词表</option></select></label>
+<label>第二列 · Full<select id="full"><option value="full">Full 次数 / 外部 token</option><option value="rate">Full / 全部节点时隙</option><option value="conditional">Full / 收到正输入的候选</option></select></label>
+<label>第三列 · 活跃参数量<select id="act"><option value="active">每 token 活跃主干参数</option><option value="wholeactive">每 token 活跃参数，含词表</option></select></label></div>
+<p class="sub" id="context" aria-live="polite"></p>
+<div class="scroll"><table class="matrix"><thead id="matrix-head"></thead><tbody id="matrix"></tbody></table></div>
+<details id="pair-detail"><summary id="pair-title">配对明细</summary><div id="pair-metrics"></div><div class="heading"><p class="sub" id="pair-rule"></p><button id="export" type="button">导出当前配对 CSV</button></div><div id="pairs" class="pairbox"></div></details>
+</section>
+<section class="panel" id="budget"><h2>指定资源区间内的绝对 NLL</h2>
+<p class="sub">列出所选阶段、分类和宽度下，实际落入该区间的全部候选。两端都包含在内。每个主体计一次，可查看中位数和最低值。</p>
+<div class="filters"><label>区间指标<select id="band-metric"><option value="total">全模型参数（百万）</option><option value="backbone">主干参数（百万）</option><option value="active">活跃主干参数（百万 / token）</option><option value="wholeactive">含词表活跃参数（百万 / token）</option><option value="full">Full 次数 / token</option><option value="rate">Full / 全部时隙（%）</option><option value="conditional">Full / 候选（%）</option></select></label>
+<label>下限<input id="band-min" type="number" step="any" min="0" value="3"></label><label>上限<input id="band-max" type="number" step="any" min="0" value="5"></label></div>
+<div id="band" class="scroll"></div></section>
+<div class="stack"><section class="panel"><h2>同一空间设计的 Settle 与 Timed</h2><p class="sub">每对具有相同空间结构、参数量和局部记忆，分别使用 Settle、Timed 传播与各自的读出规则。按当前阶段和宽度取样。</p><div id="timing"></div></section>
+<section class="panel"><h2>各家族的正式对照 · A3</h2><p class="sub">每格为主体 NLL 减其原定对照 NLL 的中位数，括号为主体较低的个数 / 匹配数。按当前宽度筛选。稠密对照匹配主干，MoE 联合匹配主干总量与活跃量。</p><div class="scroll smalltable" id="controls"></div></section></div>
+<details class="panel" id="method"><summary>配对方法与数据口径</summary>
+<p>各 A 端点取该主体最终选中配方在 2026112001、2026112002 两个种子上的平均选方集 NLL。旧 B 取独立种子 2026112011 达到 12,582,912 个训练 token 时的同一选方集 NLL。每次评估均为 16,384 个 token。B 的匹配只用已完成主体，Full 和活跃参数量取各自 B 末步实测。</p>
+<p>每一格独立在两类候选间做一对一匹配。同一格内每个主体最多用一次。先让可匹配的对数最多，再让总资源距离最小。参数量和每 token 的 Full 次数按较大值除以较小值设限，用绝对对数差求距离。Full 比例按百分点设限，用绝对比例差求距离。匹配时按资源值和主体 ID 排序，坐标按十亿分之一取整后比较距离，等距采用固定顺序。NLL 只在配好以后计算。</p>
+<p>差值为前者 NLL 减后者 NLL。各对差值的中位数反映所列共同资源范围。前三列各自约束一个资源，主体可以随列改变。固定其他目录配置时，每类都能唯一定位对应主体，第四列列出三项容差同时满足的配对。配对可按隐藏宽度、局部记忆或其他目录字段进一步限制。对于拓扑，「固定其他目录配置」保留空间结构并比较时序。对于局部语义，它只放开所比较的字段，区域分配连同其专用数值策略一起变化。可额外要求相同配方 ID 与各已登记阶段的 batch、学习率。两种子明细显示各自差值。</p>
+<p>Full 按控制量大于零的节点时隙计。每 token 次数包含同一 token 在不同 tick 上的多次 Full。时隙占比和候选占比有不同分母。活跃主干参数量对每个外部 token 统计涉及的独特参数元数，同一 token 内跨 tick 去重，按两个种子的采样 token 数加权。参数和 Full 测量取各自阶段最后一次规定训练采样。次数、参数元数和时隙比例分别描述不同方面的计算，实际 FLOPs 和耗时还取决于节点宽度、局部算子及后端。</p>
+<p>每个家族的配置、宽度、训练配方和已完成 B 的覆盖可能不同。这里报告观测到的效应、覆盖与种子差异。复用对照和跨格重用主体会使结果相关。</p><p id="proof"></p></details>
+</main><script id="budget-data" type="application/json">__COMPARISON_DATA__</script>
+<script>
+'use strict';
+const data=JSON.parse(document.getElementById('budget-data').textContent);
+const $=id=>document.getElementById(id);
+const groups={
+  topology:['fc','lattice','exchange','multiscale_settle','multiscale_timed'],
+  memory:['K','S','X','X_reverse'], allocation:['pool','quad','shannon'],
+  aggregation:['incoming_light_128','incoming_light_64','incoming_wide','source_residual'], sharing:['independent','layer_shared','region_shared']
+};
+const labels={fc:'FC',lattice:'Lattice',exchange:'Exchange',multiscale_settle:'Multiscale Settle',multiscale_timed:'Multiscale Timed',
+  K:'K · 窗口 KV',S:'S · SSD',X:'X · 普通 K / Hub S',X_reverse:'X_reverse · 普通 S / Hub K',
+  pool:'Pool',quad:'Quad',shannon:'Shannon',source_residual:'来源条件化残差',incoming_light_64:'入边注意力 64',
+  incoming_light_128:'入边注意力 128',incoming_wide:'入边注意力 d',independent:'独立持参',layer_shared:'同层共享',region_shared:'区域共享'};
+const metrics={total:'全模型参数',backbone:'主干参数',full:'Full 次数 / token',rate:'Full / 全时隙',conditional:'Full / 正输入候选',active:'活跃主干参数 / token',wholeactive:'含词表活跃参数 / token',joint:'三项同时'};
+const stageNames={a1:'A1',a2:'A2',a3:'A3',b:'旧 B'};
+const budgets={exact:[0,0],tight:[.05,.02],base:[.10,.05],wide:[.20,.10]};
+const isRate=metric=>metric==='rate'||metric==='conditional';
+const number=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2});
+const n=v=>number.format(v), f=v=>v.toFixed(5), sign=v=>(v>0?'+':'')+v.toFixed(4);
+const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const modelLink=m=>'<a class="id" target="_blank" rel="noopener" href="'+esc(data.atlas)+'#'+encodeURIComponent(m.id)+'">'+esc(m.id)+'</a>';
+const consistentSort=(a,b)=>a<b?-1:a>b?1:0;
+const med=values=>quantile(values,.5);
+function quantile(values,q){
+  const v=values.slice().sort((a,b)=>a-b);
+  if(!v.length)return NaN;
+  const pos=(v.length-1)*q, lo=Math.floor(pos), frac=pos-lo;
+  return v[lo]+frac*(v[Math.ceil(pos)]-v[lo]);
+}
+function resource(m,stage,key){
+  if(key==='total'||key==='backbone')return m[key];
+  if(key==='wholeactive')return m.stages[stage].active+m.vocab;
+  return m.stages[stage][key];
+}
+const showResource=(v,metric)=>isRate(metric)?(v*100).toFixed(2)+'%':n(v);
+function table(headers,rows){
+  return '<table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'
+    +rows.map(row=>'<tr>'+row.map(cell=>'<td>'+cell+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+}
+function pairsOf(groups){
+  return groups.flatMap((v,i)=>groups.slice(i+1).map(w=>[v,w]));
+}
+function current(){
+  const v=id=>$(id).value;
+  return {stage:v('stage'),axis:v('axis'),block:v('block'),width:v('width'),recipe:$('recipe').checked,tol:v('tol'),keys:[v('size'),v('full'),v('act')]};
+}
+function stageModels(s){
+  return data.subjects.filter(m=>m.stages[s.stage]&&(!s.width||m.d===Number(s.width)));
+}
+function stratum(m,s){
+  let key='';
+  if(s.block==='strict')key=m.other[s.axis];
+  else if(s.block==='width'||s.block==='memory'){
+    key=s.axis==='topology'?String(m.d):m.topology+'/'+m.d;
+    if(s.block==='memory'&&s.axis==='topology')key+='/'+m.memory;
+  }
+  return s.recipe?key+'|'+m.stages[s.stage].settings:key;
+}
+function orderedBlocks(models,s,metric){
+  const blocks=new Map();
+  for(const m of models){
+    const value=resource(m,s.stage,metric), str=stratum(m,s);
+    if(!blocks.has(str))blocks.set(str,[]);
+    const x=isRate(metric)?value:Math.log(value);
+    blocks.get(str).push({x,coordinate:Math.round(x*1e9),m});
+  }
+  for(const block of blocks.values())block.sort((a,b)=>a.x-b.x||consistentSort(a.m.id,b.m.id));
+  return blocks;
+}
+// On one ordered coordinate, crossing two matches can be uncrossed without
+// losing caliper feasibility or increasing the sum of absolute distances.
+function matchBlock(left,right,limit){
+  const stride=right.length+1, cells=(left.length+1)*stride;
+  const count=new Uint16Array(cells),cost=new Float64Array(cells),move=new Uint8Array(cells);
+  for(let i=1;i<=left.length;i++)for(let j=1;j<=right.length;j++){
+    const at=i*stride+j, up=at-stride, prev=at-1, diag=up-1;
+    let best=up, dir=1;
+    if(count[prev]>count[up]||(count[prev]===count[up]&&cost[prev]<cost[up])){best=prev;dir=2;}
+    const gap=Math.abs(left[i-1].x-right[j-1].x), next=cost[diag]+Math.abs(left[i-1].coordinate-right[j-1].coordinate);
+    if(gap<=limit+1e-12&&(count[diag]+1>count[best]||(count[diag]+1===count[best]&&next<cost[best]))){
+      count[at]=count[diag]+1;cost[at]=next;move[at]=3;
+    }else{count[at]=count[best];cost[at]=cost[best];move[at]=dir;}
+  }
+  const pairs=[];let i=left.length,j=right.length;
+  while(i&&j){
+    const dir=move[i*stride+j];
+    if(dir===3){pairs.push([left[--i].m,right[--j].m]);}
+    else if(dir===1)i--;else j--;
+  }
+  return pairs.reverse();
+}
+function matched(left,right,s,metric){
+  const l=orderedBlocks(left,s,metric),r=orderedBlocks(right,s,metric);
+  const [ratio,points]=budgets[s.tol],limit=isRate(metric)?points:Math.log1p(ratio);
+  const pairs=[];
+  for(const [key,block] of l)if(r.has(key))pairs.push(...matchBlock(block,r.get(key),limit));
+  return pairs.sort((a,b)=>resource(a[0],s.stage,metric)-resource(b[0],s.stage,metric)||consistentSort(a[0].id,b[0].id));
+}
+function rawGap(a,b,stage,k){
+  const l=resource(a,stage,k),r=resource(b,stage,k);
+  return isRate(k)?Math.abs(l-r):Math.max(l,r)/Math.min(l,r)-1;
+}
+const delta=(a,b,p)=>a.stages[p].nll-b.stages[p].nll;
+function summarize(pairs,p){
+  const vals=pairs.map(([a,b])=>delta(a,b,p));
+  return {len:pairs.length,median:med(vals),wins:vals.filter(d=>d<0).length,ties:vals.filter(d=>d===0).length};
+}
+let selectedCell=null,cells=new Map(),selectedPairs=[];
+function render(){
+  const s=current(), members=stageModels(s), axis=groups[s.axis];
+  const grouped=new Map(axis.map(name=>[name,members.filter(m=>m[s.axis]===name)]));
+  const pairGroups=pairsOf(axis);
+  const columns=s.block==='strict'?[...s.keys,'joint']:s.keys;
+  $('matrix-head').innerHTML='<tr><th>前者 / 后者</th>'+columns.map(k=>'<th>'+esc(metrics[k])+'</th>').join('')+'</tr>';
+  $('context').textContent=stageNames[s.stage]+' 有 '+members.length+' 个主体进入比较。每格显示「前者 − 后者」的配对 NLL 差中位数与对数，负值表示前者 NLL 较低。点击格子可核对实际资源和逐种子差值。';
+  cells=new Map();
+  $('matrix').innerHTML=pairGroups.map(([a,b])=>{
+    const rendered=columns.map((metric,idx)=>{
+      const key=[a,b,idx].join('|');
+      // Other catalog fields identify at most one counterpart in each class.
+      const pairs=metric==='joint'?cells.get([a,b,0].join('|')).pairs.filter(([l,r])=>
+        s.keys.every(k=>rawGap(l,r,s.stage,k)<=budgets[s.tol][isRate(k)?1:0]+1e-12)):
+        matched(grouped.get(a),grouped.get(b),s,metric);
+      const stats=summarize(pairs,s.stage);
+      cells.set(key,{a,b,metric,pairs,stats});
+      if(!pairs.length)return '<td><span class="mute">— · 0 对</span></td>';
+      const label=labels[a]+' 对 '+labels[b]+'，'+metrics[metric]+'，差值 '+sign(stats.median)+'，'+stats.len+' 对';
+      return '<td><button class="estimate" data-cell="'+esc(key)+'" aria-label="'+esc(label)+'"><span class="'+(stats.median<0?'lower':stats.median>0?'higher':'neutral')+'">'+sign(stats.median)+'</span><small>'+stats.len+' 对</small></button></td>';
+    });
+    return '<tr><td>'+esc(labels[a])+' / '+esc(labels[b])+'</td>'+rendered.join('')+'</tr>';
+  }).join('');
+  if(!cells.get(selectedCell)?.pairs.length){
+    const suggested='lattice|exchange|0';
+    selectedCell=cells.get(suggested)?.pairs.length?suggested:[...cells].find(([,v])=>v.pairs.length)?.[0];
+  }
+  renderDetail();renderBand();renderTiming();renderControls();
+}
+function metricCards(values){
+  return '<div class="metrics">'+values.map(([k,v])=>'<div class="metric"><small>'+esc(k)+'</small><strong>'+esc(v)+'</strong></div>').join('')+'</div>';
+}
+function renderDetail(){
+  const s=current(), record=cells.get(selectedCell);
+  for(const button of $('matrix').querySelectorAll('button[data-cell]')){
+    const chosen=button.dataset.cell===selectedCell;button.classList.toggle('active',chosen);button.setAttribute('aria-pressed',String(chosen));
+  }
+  const section=$('pair-detail');section.hidden=!record?.pairs.length;
+  if(section.hidden){selectedPairs=[];return;}
+  const {a,b,metric,pairs,stats}=record,stage=s.stage;
+  selectedPairs=pairs;
+  $('pair-title').textContent=labels[a]+' / '+labels[b]+' · '+metrics[metric]+' · '+pairs.length+' 对明细';
+  const values=pairs.map(([l,r])=>delta(l,r,stage));
+  const measured=metric==='joint'?s.keys:[metric];
+  const gapCards=measured.map(k=>{
+    const gaps=pairs.map(([l,r])=>100*rawGap(l,r,stage,k)),units=isRate(k)?' 个百分点':'%';
+    return [metrics[k]+'差 · 中位 / 最大',med(gaps).toFixed(2)+units+' / '+Math.max(...gaps).toFixed(2)+units];
+  });
+  $('pair-metrics').innerHTML=metricCards([['前者较低 / 平 / 后者较低',stats.wins+' / '+stats.ties+' / '+(stats.len-stats.wins-stats.ties)],
+    ['差值中位数',sign(stats.median)],['差值第 25–75 百分位',sign(quantile(values,.25))+' 至 '+sign(quantile(values,.75))],
+    ...gapCards]);
+  $('pair-rule').textContent=stage==='b'?'旧 B 使用独立种子 2026112011。':'两列种子差值依次来自 2026112001、2026112002。';
+  const headers=['前者主体','后者主体',...measured.flatMap(k=>['前者 '+metrics[k],'后者 '+metrics[k]]),'前者 NLL','后者 NLL','配对 ΔNLL',...(stage==='b'?[]:['种子 1 Δ','种子 2 Δ'])];
+  $('pairs').innerHTML=table(headers,pairs.map(([l,r])=>{
+    const left=l.stages[stage],right=r.stages[stage];
+    return [modelLink(l),modelLink(r),...measured.flatMap(k=>[showResource(resource(l,stage,k),k),showResource(resource(r,stage,k),k)]),f(left.nll),f(right.nll),
+      sign(left.nll-right.nll),...(stage==='b'?[]:left.seeds.map((x,i)=>sign(x-right.seeds[i])))];
+  }));
+}
+$('matrix').addEventListener('click',e=>{
+  const button=e.target.closest('button[data-cell]');if(!button)return;
+  selectedCell=button.dataset.cell;renderDetail();$('pair-detail').open=true;
+});
+$('export').onclick=()=>{
+  const s=current(),entry=cells.get(selectedCell);if(!entry||!selectedPairs.length)return;
+  const headers=['阶段','分类','配对附加条件','容差设置','同配方','资源轴','前者ID','后者ID',...s.keys.flatMap(k=>['前者 '+metrics[k],'后者 '+metrics[k]]),'前者NLL','后者NLL','前者减后者','前者种子NLL','后者种子NLL','前者宽度','后者宽度'];
+  const rows=selectedPairs.map(([a,b])=>[s.stage,s.axis,s.block,s.tol,s.recipe,entry.metric,a.id,b.id,...s.keys.flatMap(k=>[resource(a,s.stage,k),resource(b,s.stage,k)]),a.stages[s.stage].nll,b.stages[s.stage].nll,delta(a,b,s.stage),a.stages[s.stage].seeds.join('/'),b.stages[s.stage].seeds.join('/'),a.d,b.d]);
+  const csv=[headers,...rows].map(row=>row.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n');
+  const url=URL.createObjectURL(new Blob(['\uFEFF'+csv+'\r\n'],{type:'text/csv;charset=utf-8'}));
+  const a=document.createElement('a');a.href=url;a.download='r3-'+s.stage+'-'+entry.a+'-vs-'+entry.b+'-'+entry.metric+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+};
+function renderBand(){
+  const s=current(), members=stageModels(s), metric=$('band-metric').value;
+  const low=$('band-min').valueAsNumber,high=$('band-max').valueAsNumber;
+  if(!Number.isFinite(low)||!Number.isFinite(high)||low<0||low>high){$('band').textContent='请输入有效范围，下限须小于或等于上限。';return;}
+  const scale=isRate(metric)?100:metric==='full'?1:1e-6;
+  const rows=groups[s.axis].map(group=>{
+    const candidates=members.filter(m=>{
+      const v=resource(m,s.stage,metric)*scale;
+      return m[s.axis]===group&&v>=low-1e-12&&v<=high+1e-12;
+    }).sort((a,b)=>a.stages[s.stage].nll-b.stages[s.stage].nll||consistentSort(a.id,b.id));
+    if(!candidates.length)return [esc(labels[group]),0,'—','—','—','—'];
+    const best=candidates[0];
+    return [esc(labels[group]),candidates.length,showResource(med(candidates.map(m=>resource(m,s.stage,metric))),metric),
+      f(med(candidates.map(m=>m.stages[s.stage].nll))),f(best.stages[s.stage].nll),modelLink(best)];
+  });
+  $('band').innerHTML=table(['候选类别','数目','实际资源中位','NLL 中位','最低 NLL','最低值对应主体'],rows);
+}
+$('band-metric').onchange=()=>{
+  const metric=$('band-metric').value;
+  const range=isRate(metric)?[45,55]:metric==='full'?[16,24]:['active','wholeactive'].includes(metric)?[2,3]:[3,5];
+  $('band-min').value=range[0];$('band-max').value=range[1];renderBand();
+};
+for(const id of ['band-min','band-max'])$(id).oninput=renderBand;
+function renderTiming(){
+  const s=current(),p=s.stage,members=stageModels(s);
+  const timed=new Map(members.filter(m=>m.topology==='multiscale_timed').map(m=>[m.timing,m]));
+  const pairs=members.filter(m=>m.topology==='multiscale_settle'&&timed.has(m.timing)).map(m=>[m,timed.get(m.timing)]);
+  if(!pairs.length){$('timing').textContent='当前阶段与宽度没有两端均已完成的设计对。';return;}
+  const stats=summarize(pairs,p);
+  const ratio=k=>med(pairs.map(([settle,timed])=>timed.stages[p][k]/settle.stages[p][k]));
+  const disagreements=pairs.filter(([a,b])=>JSON.stringify(a.stages[p].support)!==JSON.stringify(b.stages[p].support)).length;
+  $('timing').innerHTML=metricCards([['设计对数',stats.len],['Settle NLL 较低',stats.wins+' / '+stats.len],['Settle − Timed · 中位',sign(stats.median)]])
+    +'<div class="scroll">'+table(['指标','Settle 中位','Timed 中位','Timed / Settle 配对比中位'],['full','rate','active'].map(k=>[esc(metrics[k]),
+      showResource(med(pairs.map(([a])=>a.stages[p][k])),k),showResource(med(pairs.map(([,b])=>b.stages[p][k])),k),ratio(k).toFixed(3)+'×']))+'</div>'
+    +'<p class="sub">这 '+stats.len+' 对全模型参数逐对相等。两侧末段数值支持策略有差异的共 '+disagreements+' 对。每侧中位数和逐对比值分别计算。</p>';
+}
+function renderControls(){
+  const s=current(), members=data.subjects.filter(m=>!s.width||m.d===Number(s.width));
+  const rows=[...groups.topology,'all'].map(family=>{
+    const selected=members.filter(m=>family==='all'||m.topology===family);
+    const cells=['dense_total','dense_active','moe_joint'].map(k=>{
+      if(!selected.length)return '—';
+      const diffs=selected.map(m=>m.stages.a3.nll-data.controls[m.controls[k]].nll);
+      return sign(med(diffs))+' <small>('+diffs.filter(d=>d<0).length+'/'+diffs.length+')</small>';
+    });
+    return [family==='all'?'全部主体':esc(labels[family]),...cells];
+  });
+  $('controls').innerHTML=table(['家族','稠密 · 总量','稠密 · 活跃','MoE · 联合'],rows);
+}
+$('axis').onchange=()=>{
+  const family=$('axis').value==='topology';
+  $('block').querySelector('[value="memory"]').disabled=!family;
+  $('block').value=family?'free':'strict';selectedCell=null;render();
+};
+for(const id of ['stage','block','tol','width','recipe','size','full','act'])$(id).onchange=render;
+const oldB=data.subjects.filter(m=>m.stages.b).length;
+$('subtitle').textContent='Stage A 的 '+data.subjects.length+' 个 Tide 主体及 '+Object.keys(data.controls).length+' 个复用对照，旧 B 的 '+oldB+' 个已完成主体。';
+$('atlas-link').href=data.atlas;
+$('proof').innerHTML='原始冻结记录可从逐主体结果追溯。 <a href="'+esc(data.source)+'">Stage A 正式验收报告</a> · <a href="'+esc(data.atlas)+'">模型图、种子与 B 回执</a><br><span class="source">验收 SHA-256 '+esc(data.audit)+'<br>数据 SHA-256 '+esc(data.dataset)+'</span>';
+function openMethod(){if(location.hash==='#method')$('method').open=true;}
+window.addEventListener('hashchange',openMethod);
+render();openMethod();
+</script></body></html>

@@ -1,0 +1,80 @@
+{
+  "concurrency": {
+    "clients": "separate local processes, one kernel NFS client",
+    "contenders": 8,
+    "covered": [
+      "single winner",
+      "SIGKILL with incomplete file",
+      "stale generation",
+      "all stopped and restarted",
+      "fixed shards without hard links"
+    ],
+    "fs": "NFSv3 nolock,local_lock=all"
+  },
+  "cpu": {
+    "evaluation": {
+      "cumulative_task_observed_tokens": 212992,
+      "prior_attempt_tokens": 196608,
+      "scope": "completed selection/confirmation loss evaluation; excludes causality probes",
+      "tokens": 16384
+    },
+    "fingerprint": "e7a4223f34e27543b3e2c5cd4e7a8d2cc6f0ea886cd53bf77420edc7634d0d9b",
+    "from_steps": 49152,
+    "nll": 4.37293878570199,
+    "result_sha256": "f2638686d611a0d7d6b9e0b70d3fc543e3d35fa778e867465b3c27d42ce1dccc",
+    "selection_tokens": 16384,
+    "status": "completed",
+    "to_steps": 49152
+  },
+  "date": "2026-12-01",
+  "image": {
+    "archive_sha256": "ee8abd8f4503ce5ae8849b8539e4870f8f56fef61d610d71563c9128764f9a19",
+    "bytes": 10173798400,
+    "config_sha256": "4a0866e8bc122e68c86efd2098638830fad9f056912b5a4446b3c86ea112cdfb",
+    "layers": 52,
+    "repo_tag": "l00580095-torch2.10-cann9.1-r1-arm64:r1"
+  },
+  "npu": {
+    "monitor": "local rootless DCMI unavailable; read actual host npu-smi snapshots constrained to chips visible inside each isolated container",
+    "multi_rank_training_validated": false,
+    "resume": [
+      {
+        "checkpoint_load": "exact",
+        "first_save_sha256": "35d36ba4ff54561b7aa48e9857273afb15c82cf58649d438c1a0f0edbff2937c",
+        "from_steps": 46380,
+        "restored_sha256": "543c972dd9c72dc163e2701ea0e4a88782f1a7e909112a7f65fb8c7a5c4f5c61",
+        "steps": 46381,
+        "verdict": "interrupted"
+      },
+      {
+        "checkpoint_load": "exact",
+        "first_save_sha256": "a96ded542f43f200cd040e7e071a3bfa47c86c04672bc6069f69847743901557",
+        "from_steps": 46381,
+        "restored_sha256": "35d36ba4ff54561b7aa48e9857273afb15c82cf58649d438c1a0f0edbff2937c",
+        "steps": 46382,
+        "verdict": "interrupted"
+      }
+    ],
+    "segmented": [
+      {
+        "status": "completed",
+        "task": "seg/5ef341ad0d7994f589890b34c3cbb61ed7b98dff794f3c056feac8b013a0f4ee/s0-g16r1@1179648",
+        "tokens": 1179648
+      },
+      {
+        "status": "released",
+        "task": "seg/5ef341ad0d7994f589890b34c3cbb61ed7b98dff794f3c056feac8b013a0f4ee/s0-g2r1@1179648",
+        "tokens": null
+      }
+    ],
+    "target_validation": false
+  },
+  "schema": "tide-r3-efs-local-qualification/v1",
+  "scope": "isolated local runs; excluded from production science",
+  "storage": {
+    "alias": "east",
+    "image_full_readback_sha256": "ee8abd8f4503ce5ae8849b8539e4870f8f56fef61d610d71563c9128764f9a19",
+    "prefix": "tide-learning-lab/images/",
+    "region": "cn-east-4"
+  }
+}

@@ -86,8 +86,7 @@ def run(args, area, plan, case, out):
     elif 'cloud_runtime' in plan:
         from tide_portable import observed_runtime
         import runtime_migration3 as migration
-        image = read(Path(os.environ['MAFLOW_OBS'])/'inputs/runtime-allocation.json')
-        migration.valid_allocation(image.get('manifest', image), os.environ['MAFLOW_RUN'])
+        migration.active_allocation()
         runtime = observed_runtime()
         require(runtime == migration.TARGET == plan['cloud_runtime'], 'different cloud training runtime')
         identity = task['source_identity']
@@ -207,6 +206,25 @@ def run(args, area, plan, case, out):
         w.synchronize(dev)
         barrier()
     started = time.monotonic()
+    efs = bool(os.environ.get('TIDE_EFS_ALLOCATION'))
+    timing = None
+    clock_start = None
+    if efs and case['kind']=='development':
+        until = args.until or case['target']
+        begin = until - 2**17
+        site = migration.active_allocation()['site']
+        previous = part.get('efs_timing',rec.get('efs_timing')) if resume_file.exists() else None
+        elapsed = 0.
+        if tokens>begin:
+            require(previous and previous['site']==site and previous['begin']==begin and previous['end']==until and
+                    previous['measured_to']==tokens, 'no same-site timing for resumed comparison window')
+            elapsed = previous['seconds']
+        timing = dict(site=site,begin=begin,end=until,seconds=elapsed,measured_to=max(begin,tokens))
+        if begin<=tokens<until:clock_start=time.monotonic()
+    def measured():
+        if timing is None:return {}
+        elapsed = timing['seconds'] + (time.monotonic()-clock_start if clock_start is not None else 0)
+        return {'efs_timing':{**timing,'seconds':elapsed,'measured_to':max(timing['begin'],tokens)}}
     torch.npu.reset_peak_memory_stats(dev)
     basis = {'plan':args.digest,'case':args.case,'rank':rank,'world':world,'batch':large,'seed':task['seed'],
              'prefix_tokens':prefix,'prefix_steps':prefix_steps,'parent':parent['sha256'] if parent else None,
@@ -230,15 +248,21 @@ def run(args, area, plan, case, out):
         require(decoded['state_sha256']==payload['state_sha256'], 'segmented save failed readback')
         del payload, decoded
         write(checkpoints/f'rank-{rank}.json', {**part,'tokens':tokens,'generation':args.generation,
-                                                'parameters':digest_tree(model.state_dict()),'coverage':chain})
+                                                'parameters':digest_tree(model.state_dict()),'coverage':chain,**measured()})
         barrier()
         if rank == 0:
             parts = [read(checkpoints/f'rank-{i}.json') for i in range(world)]
             require(all(p['tokens']==tokens and p['generation']==args.generation and p['coverage']==chain
                         and p['parameters']==parts[0]['parameters'] for p in parts),'rank endpoint disagreement')
-            old = read(resume_file)['ranks'] if resume_file.exists() else []
+            previous = read(resume_file) if resume_file.exists() else None
+            previous_file = out/'resume-previous.json'
+            if efs:
+                old = read(previous_file)['ranks'] if previous_file.exists() else []
+                if previous:write(previous_file,previous)
+            else:
+                old = previous['ranks'] if previous else []
             write(resume_file, dict(plan=args.digest,case=args.case,tokens=tokens,ranks=parts,coverage=chain,
-                                    elapsed_seconds=prior_wall+time.monotonic()-started))
+                                    elapsed_seconds=prior_wall+time.monotonic()-started,**measured()))
             if case['kind']=='prefix' and tokens==case['target']:
                 write(out/'prefix.json',dict(plan=args.digest,tokens=tokens,checkpoint=part))
             for old_part, new_part in zip(old,parts):
@@ -252,9 +276,24 @@ def run(args, area, plan, case, out):
                                            'elapsed_seconds':prior_wall+time.monotonic()-started})
     progress()
     try:
+        if efs and tokens==limit:
+            # The prior owner may die between publishing the rank set and its last done receipt.
+            count=case.get('milestone_eval_tokens') or case['eval_tokens']
+            if rank==0:
+                ev=w.evaluate(model,store,task,dev,plan['deadline'],tokens=count)
+                require(ev['status']=='completed' and ev['tokens']==count, 'incomplete resumed endpoint evaluation')
+                write(out/f'selection-{tokens}.json',{**basis,'tokens':tokens,'steps':steps,'coverage':chain,
+                      'stream_rng':digest_tree(stream.state_dict()['rng']),'selection':ev,
+                      'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time()})
+            if world>1:wait_for_selection(out,args.digest,args.case,args.generation,tokens,rank,plan['deadline'])
+            barrier()
+            save()
         while tokens < limit:
             if time.time() >= plan['deadline']:
                 raise TimeoutError('segmented study deadline')
+            if timing and tokens==timing['begin'] and clock_start is None:
+                w.synchronize(dev)
+                clock_start=time.monotonic()
             x,y,reset = stream.next()
             if reset:
                 chain = block_chain(chain,stream.block)
@@ -265,6 +304,9 @@ def run(args, area, plan, case, out):
             state = u['state']
             tokens += large*length
             steps += 1
+            if timing and tokens==timing['end'] and clock_start is not None:
+                timing['seconds']+=time.monotonic()-clock_start
+                clock_start=None
             require(math.isfinite(u['loss']) and math.isfinite(u['grad_norm']), 'nonfinite optimizer update')
             if account and tokens==start_tokens+large*length:
                 write(out/f'first-g{args.generation}-r{rank}.json', {**basis,'steps':steps,'tokens':tokens,
@@ -297,7 +339,7 @@ def run(args, area, plan, case, out):
         progress()
         name = f'done-{rank}.json' if limit == case['target'] else f'done-{limit}-{rank}.json'
         write(out/name,{**basis,'tokens':tokens,'steps':steps,'memory':w.device_memory(dev),
-                                      'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time()})
+                                      'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time(),**measured()})
     finally:
         if dist.is_initialized():
             dist.destroy_process_group()

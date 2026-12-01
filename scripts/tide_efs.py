@@ -1,0 +1,204 @@
+"""Run the frozen R3 campaign from a writable shared volume."""
+
+import argparse
+import concurrent.futures
+import json
+from pathlib import Path
+import sys
+import uuid
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "worker"))
+from r3_efs.assets import read, sha
+from r3_efs.ledger import Ledger, bind, publish, shard_map
+
+
+def verify(release, objects, manifest, full):
+    catalog = read(release / "release.json")
+    if (
+        manifest["release"] != sha(release / "release.json")
+        or manifest["production"] != catalog["production"]
+        or catalog["schema"] != "tide-r3-efs/v1"
+    ):
+        raise ValueError("the mounted run and release have different identities")
+    need = {"job.py", "study.json", "objects.json"}
+
+    def check(row):
+        p, v = row
+        if not p.is_file() or p.stat().st_size != v["size"] or sha(p) != v["sha256"]:
+            raise ValueError("missing or changed " + str(p))
+
+    files = catalog["files"]
+    if not need <= files.keys():
+        raise ValueError("incomplete executable release")
+    for n, v in files.items():
+        if full or n in need or n.startswith(("r3_efs/", "worker/", "tools/", "campaign/campaign/")):
+            check((release / n, v))
+    if full:
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            list(
+                pool.map(
+                    check,
+                    ((objects / h, {**v, "sha256": h}) for h, v in read(release / "objects.json").items()),
+                )
+            )
+    return catalog
+
+
+def parse_shard(value):
+    try:
+        index, total = map(int, value.split("/"))
+        if not 1 <= index <= total:
+            raise ValueError
+        return index, total
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("use 1/N through N/N") from exc
+
+
+def configure(run, paths, manifest, models, shard, init=False, readonly=False):
+    mode = run / "locations.json"
+    if not mode.exists() and readonly:
+        return
+    static = shard is not None
+    if not mode.exists() and static and not init:
+        raise ValueError("initialize fixed partitions once with --init --shard 1/N")
+    if mode.exists():
+        contract = read(mode)
+    else:
+        roots = {}
+        for name, path in paths.items():
+            path.mkdir(parents=True, exist_ok=True)
+            marker = path / ".tide-efs-root.json"
+            if not marker.exists():
+                publish(
+                    marker,
+                    dict(id=uuid.uuid4().hex, role=name, release=manifest["release"]),
+                    exclusive=not static,
+                )
+            roots[name] = read(marker)["id"]
+        contract = dict(
+            schema="tide-r3-efs-layout/v1",
+            release=manifest["release"],
+            roots=roots,
+            shards=shard[1] if static else None,
+        )
+        bind(mode, contract, not static)
+    if contract["release"] != manifest["release"] or (
+        not readonly and contract["shards"] != (shard[1] if static else None)
+    ):
+        raise ValueError("shared release or partition count differs")
+    for name, p in paths.items():
+        marker = read(p / ".tide-efs-root.json")
+        if marker != {"id": contract["roots"][name], "role": name, "release": manifest["release"]}:
+            raise ValueError("wrong shared " + name)
+    if readonly and shard:
+        if shard[1] != contract["shards"]:
+            raise ValueError("fixed partition count differs")
+        return {m for m, i in read(run / "shards.json").items() if i == shard[0]}
+    if contract["shards"] and not readonly:
+        rows = shard_map(models, contract["shards"])
+        bind(run / "shards.json", rows, False)
+        return {m for m, i in rows.items() if i == shard[0]}
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "_rank":
+        from r3_efs.execution import run_rank
+
+        _, _, area, h, case, rank, g, limit = sys.argv
+        return run_rank(Path(area), h, case, int(rank), int(g), int(limit))
+    if len(sys.argv) > 1 and sys.argv[1] == "_held":
+        from tide_calibration_products import run_confirmation
+
+        _, _, area, h, mid, k = sys.argv
+        return run_confirmation(Path(area), h, mid, k)
+    p = argparse.ArgumentParser(description="在每份作业中启动同一入口，按已分配资源认领并接续 R3。")
+    p.add_argument("--run-dir", type=Path, required=True, help="解包得到的 runs/r3-ab")
+    p.add_argument("--state-dir", type=Path, help="共享认领和代次目录")
+    p.add_argument("--checkpoint-dir", type=Path, help="共享检查点及各代工作目录")
+    p.add_argument("--results-dir", type=Path, help="共享结果目录")
+    p.add_argument("--object-dir", type=Path, help="导入对象目录，默认从 run-dir 找 objects/sha256")
+    op = p.add_mutually_exclusive_group()
+    for flag, help_ in (
+        ("verify", "离线逐件回读发布文件、检查点与数据"),
+        ("status", "读取完成量、失败任务和截止时间"),
+        ("list", "列出就绪任务、后端和各 rank 预约"),
+        ("init", "初始化共享布局"),
+        ("drain", "整批停止认领并跑完在途工作"),
+        ("refill", "恢复整批认领"),
+    ):
+        op.add_argument("--" + flag, action="store_true", help=help_)
+    p.add_argument("--shard", type=parse_shard, metavar="I/N", help="固定分片，同一片只启动一个实例")
+    p.add_argument("--task", help="仅接续这项任务，ID 见 --list")
+    p.add_argument("--resume-from", type=Path, help="核验指定任务应接续的检查点正文或 rank 清单")
+    p.add_argument("--site", default="modelarts-efs", help="同一套硬件与运行环境的计时名称")
+    p.add_argument(
+        "--idle-exit",
+        type=int,
+        default=300,
+        metavar="SECONDS",
+        help="持续无适配任务时自然退出，0 为等待到整批截止",
+    )
+    args = p.parse_args()
+    if args.resume_from:
+        args.resume_from = args.resume_from.resolve(strict=True)
+    if args.resume_from and not args.task:
+        p.error("--resume-from 需要配套 --task")
+    if args.idle_exit < 0:
+        p.error("--idle-exit 必须非负")
+    run = args.run_dir.resolve(strict=True)
+    manifest = read(run / "manifest.json")
+    if manifest.get("schema") != "tide-r3-efs-run/v1":
+        p.error("指定目录没有本批的共享清单")
+    objects = (args.object_dir or run.parents[1] / "objects/sha256").resolve(strict=True)
+    catalog = verify(HERE, objects, manifest, args.verify)
+    if args.verify:
+        print(json.dumps({"verified": manifest["release"], **catalog["summary"]}))
+        return
+    from r3_efs.study import Study
+
+    paths = dict(
+        state=(args.state_dir or run / "state").resolve(),
+        checkpoints=(args.checkpoint_dir or run / "checkpoints").resolve(),
+        results=(args.results_dir or run / "results").resolve(),
+    )
+    ledger = Ledger(paths["state"], uuid.uuid4().hex, static=bool(args.shard))
+    study = Study(HERE, paths["state"], paths["results"], ledger)
+    if manifest["deadline"] != study.data["deadline"]:
+        raise ValueError("scientific deadline differs from the frozen release")
+    assigned = configure(
+        run,
+        paths,
+        manifest,
+        study.models,
+        args.shard,
+        args.init,
+        readonly=args.status or args.list or args.drain or args.refill,
+    )
+    if args.status:
+        print(json.dumps(study.status(), ensure_ascii=False))
+        return
+    if args.list:
+        for row in study.ready(assigned, readonly=True):
+            print(json.dumps(row, ensure_ascii=False))
+        return
+    if args.init:
+        return
+    if args.drain:
+        publish(paths["state"] / "drain", {"drain": True}, replace=True)
+        return
+    if args.refill:
+        (paths["state"] / "drain").unlink(missing_ok=True)
+        return
+    if args.task and args.task not in study.names:
+        if not args.task.startswith(("seg/", "held/")):
+            p.error("未知任务 ID")
+    # Bind the measurement population once; all cooperating jobs use the same site.
+    bind(paths["state"] / "site.json", {"site": args.site}, not ledger.static)
+    from r3_efs.node import serve
+
+    serve(args, study, objects, paths["checkpoints"], manifest, assigned)
+
+
+if __name__ == "__main__":
+    main()
