@@ -50,7 +50,7 @@ def wait_for_selection(out, plan, case, generation, tokens, rank, deadline):
         require(read(marker)==identity,'selection readiness belongs to another generation')
 
 
-def run(args, area, plan, case, out):
+def run(args, area, plan, case, out, *, deadline=None):
     import torch
     import torch.distributed as dist
     from pilotlab import data3, worker3 as w
@@ -58,6 +58,8 @@ def run(args, area, plan, case, out):
     from pilotlab.worker import StreamBatch, digest_tree
     from benchmark_tide_data_parallel import ParallelTide
 
+    if deadline is None:
+        deadline = plan['deadline']
     rank, world = args.rank, case['ranks']
     require(os.environ.get('RUNQ_DEVICE') == 'npu:0' and 0 <= rank < world, 'rank lacks an NPU allocation')
     key = case['task']
@@ -280,16 +282,16 @@ def run(args, area, plan, case, out):
             # The prior owner may die between publishing the rank set and its last done receipt.
             count=case.get('milestone_eval_tokens') or case['eval_tokens']
             if rank==0:
-                ev=w.evaluate(model,store,task,dev,plan['deadline'],tokens=count)
+                ev=w.evaluate(model,store,task,dev,deadline,tokens=count)
                 require(ev['status']=='completed' and ev['tokens']==count, 'incomplete resumed endpoint evaluation')
                 write(out/f'selection-{tokens}.json',{**basis,'tokens':tokens,'steps':steps,'coverage':chain,
                       'stream_rng':digest_tree(stream.state_dict()['rng']),'selection':ev,
                       'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time()})
-            if world>1:wait_for_selection(out,args.digest,args.case,args.generation,tokens,rank,plan['deadline'])
+            if world>1:wait_for_selection(out,args.digest,args.case,args.generation,tokens,rank,deadline)
             barrier()
             save()
         while tokens < limit:
-            if time.time() >= plan['deadline']:
+            if time.time() >= deadline:
                 raise TimeoutError('segmented study deadline')
             if timing and tokens==timing['begin'] and clock_start is None:
                 w.synchronize(dev)
@@ -324,14 +326,14 @@ def run(args, area, plan, case, out):
                 require(stream.cursor==length*chunks,'evaluation point splits a document block')
                 count = case.get('milestone_eval_tokens') or (case['eval_tokens'] if tokens==case['target'] and case['kind']!='short' else 4096)
                 if rank == 0:
-                    evaluation = w.evaluate(model,store,task,dev,plan['deadline'],tokens=count)
+                    evaluation = w.evaluate(model,store,task,dev,deadline,tokens=count)
                     require(evaluation['status']=='completed' and evaluation['tokens']==count
                             and math.isfinite(evaluation['nll']), 'selection endpoint incomplete')
                     write(out/f'selection-{tokens}.json',{**basis,'tokens':tokens,'steps':steps,'coverage':chain,
                           'stream_rng':digest_tree(stream.state_dict()['rng']),'selection':evaluation,
                           'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time()})
                 if world>1 and ('cloud_runtime' in plan or case.get('parent_backend')=='cpu'):
-                    wait_for_selection(out,args.digest,args.case,args.generation,tokens,rank,plan['deadline'])
+                    wait_for_selection(out,args.digest,args.case,args.generation,tokens,rank,deadline)
                 barrier()
             if stream.cursor==chunks*length and (tokens-last_saved>=131072 or tokens==limit):
                 save()
@@ -345,7 +347,7 @@ def run(args, area, plan, case, out):
             dist.destroy_process_group()
 
 
-def main():
+def main(*, deadline=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('area',type=Path)
     p.add_argument('digest')
@@ -377,7 +379,7 @@ def main():
         with contextlib.ExitStack() as stack:
             for m in (worker3,data3):
                 stack.enter_context(module_binding(m,'Path',args.frozen.path))
-            run(args,area,plan,plan['cases'][args.case],out)
+            run(args,area,plan,plan['cases'][args.case],out,deadline=deadline)
     except Exception:
         write(out/f'failure-g{args.generation}-r{args.rank}.json',dict(at=time.time(),trace=traceback.format_exc()))
         raise

@@ -177,7 +177,7 @@ class Execution:
             "--device",
             "cpu" if w["backend"] == "cpu" else "npu:0",
             "--deadline-unix",
-            str(self.study.data["deadline"]),
+            "inf",  # The frozen native worker takes a numeric upper bound.
             "--runtime-plan",
             str(a / "runtime-plan.json"),
             "--runtime-plan-sha",
@@ -422,4 +422,4 @@ def run_rank(area, plan, case, rank, generation, limit):
         "rank group placement differs",
     )
     sys.argv = [sys.argv[0], str(area), plan, case, str(rank), str(generation), "--until", str(limit)]
-    main()
+    main(deadline=math.inf)

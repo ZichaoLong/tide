@@ -68,7 +68,7 @@ def replay_documents(store,task,case,rec,parent):
     return last
 
 
-def run_confirmation(area,seal_sha,mid,queue_key,*,account=False):
+def run_confirmation(area,seal_sha,mid,queue_key,*,account=False,deadline=None):
     import numpy as np
     import torch
     if account:
@@ -97,12 +97,14 @@ def run_confirmation(area,seal_sha,mid,queue_key,*,account=False):
         require(runtime==migration.SOURCE==migration.source_runtime(task),'local confirmation runtime changed')
         allocation=migration.LOCAL_NPU
         chip=int(os.environ['ASCEND_RT_VISIBLE_DEVICES'])
-        deadline=plan['deadline']
+        if deadline is None:
+            deadline=plan['deadline']
     else:
         allocation=migration.active_allocation()['name']
         require(runtime==migration.TARGET==plan['cloud_runtime'],'confirmation runtime changed')
         chip=int(os.environ['RUNQ_PHYSICAL_CHIP'])
-        deadline=min(plan['deadline'],read(Path(os.environ['MAFLOW_WORK'])/'runq-project.json')['deadline'])
+        if deadline is None:
+            deadline=min(plan['deadline'],read(Path(os.environ['MAFLOW_WORK'])/'runq-project.json')['deadline'])
     with contextlib.ExitStack() as stack:
         for module in (w,data3):stack.enter_context(module_binding(module,'Path',frozen.path))
         identity=task['source_identity'];declared={**identity,'python_version':runtime['python'],'runtime_packages':{k:runtime[k] for k in identity['runtime_packages']}}

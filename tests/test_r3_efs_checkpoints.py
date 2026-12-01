@@ -216,3 +216,11 @@ def test_periodic_compaction_drains_and_obeys_deadline(shared, monkeypatch):
     monkeypatch.setattr(time, "time", lambda: 101)
     assert len(list(compact_reports(args))) == 1
     assert sleeps == [5]
+
+    (shared.root / "manifest.json").write_text(json.dumps({**shared.manifest, "schema":"tide-r3-efs-run/v4", "deadline":None}))
+    def finish_open(seconds):
+        sleeps.append(seconds)
+        bind(shared.results / "final.json", {})
+    monkeypatch.setattr(time, "sleep", finish_open)
+    assert len(list(compact_reports(args))) == 2
+    assert sleeps == [5, 30]

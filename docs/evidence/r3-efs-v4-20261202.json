@@ -1,0 +1,142 @@
+{
+  "scope": "v4 packaged release, local CPU and local/same-host NFS only; no training or cloud jobs.",
+  "source_release_v3": "b6c7cd96498e4bc31aad914f6bbf9c97b3c6eb38ebbb512de0139ff62c2d9b3e",
+  "release": {
+    "release": "7880967ed968ebc295d97100d00bf1e7c4db46e2c892d9d07614547c5aba4969",
+    "published_files": 17923,
+    "unchanged_publish_files": 17910,
+    "specifications": 479,
+    "worker_files": 10,
+    "source_bases": 2,
+    "new_files": [
+      "FIELD-GUIDE.md"
+    ],
+    "changed": [
+      "CHECKPOINTS.md",
+      "README.md",
+      "checkpoints.py",
+      "job.py",
+      "r3_efs/execution.py",
+      "r3_efs/node.py",
+      "r3_efs/planning.py",
+      "r3_efs/study.py",
+      "results.py",
+      "study.json",
+      "worker/tide_calibration_products.py",
+      "worker/tide_segmented_worker.py"
+    ]
+  },
+  "verification_after_base_plus_update": {
+    "verified": "7880967ed968ebc295d97100d00bf1e7c4db46e2c892d9d07614547c5aba4969",
+    "evidence": 17041,
+    "models": 466,
+    "native_done": 186,
+    "native_remaining": 280,
+    "native_resume": 127,
+    "native_scope": {
+      "excluded_cpu": 69,
+      "excluded_long": 69,
+      "filler": 142
+    },
+    "object_bytes": 102986949895,
+    "object_count": 929,
+    "paused": 5,
+    "segment_endpoints": 137
+  },
+  "delivery": [
+    {
+      "file": "tide-r3-efs-v4-guide.md",
+      "bytes": 33664,
+      "sha256": "51845e5c5d11b4501388a78783f062056831243803e716fce0917190a8a261c2"
+    },
+    {
+      "file": "tide-r3-efs-v4-update.tar.gz",
+      "bytes": 74002310,
+      "sha256": "27ec93dc2daf7a1a8af10551c541df18043e42deecc89138814824658cf4741b"
+    },
+    {
+      "file": "tide-r3-efs-v4-tasks.csv",
+      "bytes": 2857251,
+      "sha256": "9286473eeff1e7e0021f418a53f1a0ecd7ab582e43bcd4a1377d6ae6d638471f"
+    }
+  ],
+  "test_counts": {
+    "cpu_regressions": 62,
+    "efs_regressions_repeated_on_same_host_nfs": 31
+  },
+  "shared_volume_probe": {
+    "result": "dynamic_claims_supported",
+    "peers": 2,
+    "distinct_hosts": 1
+  },
+  "private_queue": {
+    "target": "cpu",
+    "state": "completed",
+    "private_server_alive_after_worker": true
+  },
+  "worker_preparation": {
+    "native_task": "low-activity-exchange-memory_k-n16-d128-k2-afb94b0a0d-b-2026112011",
+    "native_cli_positive_infinity": true,
+    "checked_native_resume": "a5836ad5b58c87a21ba4a414c182d46c066b73f7b2ad0a37ccf199e88ccf1c76",
+    "segmented_resume_plans": [
+      {
+        "case": "seg/1fab82fe4e36474ed00983b17d0a48f25ad9ecaf4aee85ce9a9e3b6a49b97e91/s0-prefix@1048576",
+        "tokens": 655360,
+        "plan": "5ef59bcd286be82ceb9fe41471d08daefdd4a406beda6c43a2e578abb3953425"
+      },
+      {
+        "case": "seg/25bca90edb73bf88cefaef67e1728dbc2d27adccf53368d84c07a748fc18038c/s0-prefix@1048576",
+        "tokens": 786432,
+        "plan": "946d3473a5816147cfddc8587dc5d55357db312074261791e1456385728f76e8"
+      }
+    ]
+  },
+  "crossed_source_cutoff": {
+    "simulated_utc": "2027-01-15T08:00:00+00:00",
+    "date_scope": "job.py --init, --list, --status, --strategy, --plan and session/global drain/refill",
+    "task_count": 8886,
+    "ready_count": 2425,
+    "required_ready": 2283,
+    "paused_fillers": 142,
+    "first_finish": "multiscale_timed-d256-k-mixed9-fa94f99487",
+    "first_shortest": "control-moe-5aa2879397b647f9",
+    "focus_first": "multiscale_timed-d256-k-mixed9-fa94f99487",
+    "default_csv_equal_to_v3": true
+  },
+  "field_return": {
+    "partial_bytes": 5373967,
+    "archived_strategies": 3,
+    "recomputed_v4": {
+      "status": "partial",
+      "originals": 186,
+      "new_b": 0,
+      "confirmations": 0,
+      "paired": 0
+    },
+    "older_versions_recomputed": {
+      "v1": {
+        "originals": 186,
+        "new_b": 0,
+        "confirmations": 0,
+        "status": "partial"
+      },
+      "v2": {
+        "originals": 186,
+        "new_b": 0,
+        "confirmations": 0,
+        "status": "partial"
+      },
+      "v3": {
+        "originals": 186,
+        "new_b": 0,
+        "confirmations": 0,
+        "status": "partial"
+      }
+    }
+  },
+  "onsite_checks": [
+    "Cross-host exclusivity on the target EFS",
+    "Target image/driver and single-/multi-rank execution and HCCL",
+    "Measured per-model speed and memory on allocated hardware"
+  ]
+}

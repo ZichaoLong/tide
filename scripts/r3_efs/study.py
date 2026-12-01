@@ -8,6 +8,8 @@ from tide_calibration_plan import M388, M475, MI, SCREEN, FOLLOW, FORMAL, digest
 from tide_calibration_rules import control_order, frontier, persistent_reversals, seal_cohort
 from tide_portable import require
 
+DEFAULT_STRATEGY = dict(mode="finish", fillers=True, prefer_models=[])
+
 
 class Study:
     def __init__(self, release, state, results, ledger):
@@ -78,6 +80,21 @@ class Study:
     def is_published(self, b, n):
         return (b, n) in self.products
 
+    def strategy(self):
+        try:
+            return read(self.directory / "strategy.json")
+        except FileNotFoundError:
+            return {**DEFAULT_STRATEGY, "prefer_models": []}
+
+    def set_strategy(self, mode, fillers, models):
+        require(mode in ("finish", "first-results") and type(fillers) is bool, "未知派发策略")
+        unknown = set(models) - self.models.keys()
+        require(not unknown, "模型不在本批清单中 " + ", ".join(sorted(unknown)))
+        value = dict(mode=mode, fillers=fillers, prefer_models=list(dict.fromkeys(models)))
+        bind(self.directory / "strategies" / (digest(value) + ".json"), value, not self.ledger.static)
+        publish(self.directory / "strategy.json", value, replace=True)
+        return value
+
     def task_model(self, name):
         if name in self.names:
             return self.names[name]
@@ -146,8 +163,10 @@ class Study:
         if self.seal is None and (self.results / "cohort.json").is_file():
             self.seal = read(self.results / "cohort.json")
 
-    def ready(self, assigned=None, *, readonly=False):
+    def ready(self, assigned=None, *, readonly=False, strategy=None):
         self.refresh()
+        if strategy is None:
+            strategy = self.strategy()
         if not readonly:
             for name, accepted in self.accepted.items():
                 dest = self.results / "accepted" / (key(name) + ".json")
@@ -158,7 +177,7 @@ class Study:
         work = []
         for m, r in self.data["native"].items():
             n = r["task"]
-            if m not in assigned or m not in self.fillers or m in self.native or n in self.blocked:
+            if not strategy["fillers"] or m not in assigned or m not in self.fillers or m in self.native or n in self.blocked:
                 continue
             uses = self.data["priority"].get(m, 0)
             require(r["backend"] == "npu", "non-NPU original B in filler set")
@@ -244,16 +263,22 @@ class Study:
                         **{k: c[k] for k in ("ram_mib", "hbm_mib", "threads")},
                     )
                 )
+        preferred = {mid: i for i, mid in enumerate(strategy["prefer_models"])}
         def priority(w):
             estimate = self.policy[w["model"]]
             if w["kind"] == "native":
-                return (3, w["order"], estimate["remaining_hours"], 0, w["name"])
+                return (1, w["order"], estimate["remaining_hours"], w["name"])
             phase = 0 if w["kind"] == "held" else 1 if w["limit"] == FORMAL else 2
             hours = estimate["full_hours"]
             if phase == 1:
                 hours = self.decisions[w["binding"]].get("projected_suffix_hours", hours)
-            return (phase, -hours, w["order"], -w["world"], w["name"])
+            hours_key = -hours if strategy["mode"] == "finish" else hours
+            return (0, preferred.get(w["model"], len(preferred)), phase, hours_key, w["order"], -w["world"], w["name"])
 
+        if strategy != DEFAULT_STRATEGY:
+            revision = digest(strategy)
+            for w in work:
+                w["strategy_sha256"] = revision
         return sorted(work, key=priority)
 
     def status(self, checkpoints=None):
@@ -292,6 +317,7 @@ class Study:
             sample = path.with_name("status.json")
             beat = self.directory / "sessions" / (owner + ".json")
             sessions[owner] = dict(allocation=read(path)["name"], last_heartbeat=read(beat)["at"] if beat.is_file() else None,
+                                   drain_requested=path.with_name("drain.json").is_file(),
                                    **(read(sample) if sample.is_file() else {}))
         return dict(
             claimed=owners,
@@ -306,6 +332,7 @@ class Study:
             new_formals=sum(p["endpoint"]["tokens"] == FORMAL for p in self.products.values()),
             confirmations=len(self.confirmed),
             draining=(self.directory / "drain").is_file(),
+            strategy=self.strategy(),
             final_published=(self.results / "final.json").is_file(),
             blocked=self.blocked,
             models_requiring_review=self.review,
@@ -321,7 +348,7 @@ class Study:
                 return False
             final = read(path)
             seal = self.seal or read(self.results / "cohort.json")
-            require(final["schema"] == "tide-r3-efs-final/v3" and final["cohort"] == digest(seal)
+            require(final["schema"] == "tide-r3-efs-final/v4" and final["cohort"] == digest(seal)
                     and final["models"].keys() == self.models.keys(), "shared final belongs to another cohort")
             self.finished = True
             return True
@@ -336,7 +363,7 @@ class Study:
         bind(
             self.results / "final.json",
             dict(
-                schema="tide-r3-efs-final/v3",
+                schema="tide-r3-efs-final/v4",
                 cohort=digest(self.seal),
                 seed=2026112011,
                 formal_tokens=FORMAL,

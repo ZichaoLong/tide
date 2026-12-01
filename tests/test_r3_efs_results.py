@@ -19,24 +19,27 @@ def hashed(body):
 
 
 def test_detached_results_survive_fencing_and_late_original(tmp_path):
-    release, run = tmp_path / "releases/v3", tmp_path / "runs/v3"
+    release, run = tmp_path / "releases/v4", tmp_path / "runs/v4"
     state, checkpoints, results = (tmp_path / name for name in ("leases", "tensors", "reports"))
     mid, binding, fp, name = "example", "b" * 64, "f" * 64, "example-b-2026112011"
-    study = dict(models={mid: dict(binding=binding)}, deadline=5, native={mid: dict(task=name, fingerprint=fp)},
+    study = dict(models={mid: dict(binding=binding)}, deadline=None, native={mid: dict(task=name, fingerprint=fp)},
                  completed={}, endpoints={})
     for path, obj in (("study.json", study), ("audit/paths.json", {}), ("campaign/campaign/model-manifest.json", {}),
                       ("campaign/campaign/control-catalog.json", {}), ("campaign/campaign/stage-a-report.json", {})):
         bind(release / path, obj)
     files = {str(p.relative_to(release)): dict(sha256=hashed(p.read_bytes())) for p in release.rglob("*.json")}
-    bind(release / "release.json", dict(schema="tide-r3-efs/v3", production="p", files=files))
-    manifest = dict(schema="tide-r3-efs-run/v3", release=hashed((release / "release.json").read_bytes()),
-                    production="p", deadline=5)
+    bind(release / "release.json", dict(schema="tide-r3-efs/v4", production="p", files=files))
+    manifest = dict(schema="tide-r3-efs-run/v4", release=hashed((release / "release.json").read_bytes()),
+                    production="p", deadline=None)
     bind(run / "manifest.json", manifest)
     configure(run, dict(state=state, checkpoints=checkpoints, results=results), manifest, study["models"], None)
     (checkpoints / "objects").mkdir()
     (checkpoints / "objects" / fp).write_bytes(b"weight-body-not-for-export")
     bind(results / "sessions/example/unbounded-log.json", {"log": "excluded"})
     ledger = Ledger(state, "worker1")
+    schedule = dict(mode="first-results", fillers=False, prefer_models=[mid])
+    bind(state / "strategies" / (hashed(wire(schedule)) + ".json"), schedule)
+    bind(state / "strategy.json", schedule)
     def pack(label):
         target = tmp_path / (label + ".tar.gz")
         status = export(run, release, state, checkpoints, results, target)
@@ -44,6 +47,7 @@ def test_detached_results_survive_fencing_and_late_original(tmp_path):
         with tarfile.open(target) as tar:
             assert not any("objects/" in p or "unbounded-log" in p for p in tar.getnames())
             comparisons = json.load(tar.extractfile("comparisons.json"))
+            assert json.load(tar.extractfile("state/strategy.json")) == schedule
             assert json.load(tar.extractfile("summary.json"))["status"] == status["status"]
         return status, comparisons[mid]
 

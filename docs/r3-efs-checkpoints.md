@@ -1,6 +1,6 @@
 # R3 的检查点占用与故障回传
 
-v3 在 `releases/r3-efs-v3/checkpoints.py` 中自带同一工具，能读 v1、v2 和 v3，其中 v3 支持人工重试后的新代次。也可在开发仓库使用 [tide_efs_checkpoints.py](../scripts/tide_efs_checkpoints.py)。先前单独交付的 `~/Downloads/tide-r3-checkpoints.py` 用于 v1/v2。下面用 v3 的默认目录，v1、v2 的运行目录分别是 `runs/r3-ab`、`runs/r3-ab-v2`。
+v4 自带 `releases/r3-efs-v4/checkpoints.py`，可读 v1 至 v4。v3 和 v4 支持人工重试后的新代次。也可在开发仓库使用 [tide_efs_checkpoints.py](../scripts/tide_efs_checkpoints.py)。下文使用 v4 的 `runs/r3-ab-v4`。旧版分别使用各自原运行目录。
 
 ## 运行时保留什么
 
@@ -12,13 +12,15 @@ v3 在 `releases/r3-efs-v3/checkpoints.py` 中自带同一工具，能读 v1、v
 
 滚动策略的单位是“一次尝试中的一个 rank”。原子写入新文件、替换索引和固定对象期间会增加瞬时占用。成功、失败、接管的各尝试都有独立目录，运行对象按摘要去重。运行端没有全批字节上限，也没有按年龄清除端点的规则。[原生保存](../pilotlab/worker3.py) · [分段保存](../scripts/tide_segmented_worker.py) · [接管和固定](../scripts/r3_efs/execution.py)
 
-三份发布共享的冻结输入占 95.91 GiB，其中 915 个检查点对象合计约 95.65 GiB。137 个既有校准端点的 149 个 rank 共约 30.26 GiB，已计入冻结输入。这些校准样本中，单 rank 端点的整组为 14–401 MiB，双 rank 整组约 0.43–1.76 GiB，两个四 rank 端点各约 3.51 GiB。以 3.51 GiB 的组为例，若前后两个保存点大小接近，单次尝试的两个滚动点和一个固定终点就约占 10.5 GiB。数值为原始文件大小，现场峰值随并发和写盘重叠变化。若运输用的基础 tar 也放在 EFS 上，解包后该 tar 会额外占约 96.34 GiB。
+各版共享的冻结输入占 95.91 GiB，其中 915 个检查点对象合计约 95.65 GiB。137 个既有校准端点的 149 个 rank 共约 30.26 GiB，已计入冻结输入。这些校准样本中，单 rank 端点的整组为 14–401 MiB，双 rank 整组约 0.43–1.76 GiB，两个四 rank 端点各约 3.51 GiB。以 3.51 GiB 的组为例，若前后两个保存点大小接近，单次尝试的两个滚动点和一个固定终点就约占 10.5 GiB。数值为原始文件大小，现场峰值随并发和写盘重叠变化。若运输用的基础 tar 也放在 EFS 上，解包后该 tar 会额外占约 96.34 GiB。
+
+规划整批空间时，按同模型 A3 保存点中位大小给每个 rank 计一份新端点，「原 batch 正式、只延长代表模型」估计新增 0.46 TiB，「最大 batch 正式、全部延长」估计新增 0.80 TiB。另计冻结输入、补位、滚动点、失败现场及同时写盘的占用。149 个导入校准 rank 的实际大小与同模型 A3 中位数之比，中位为 1.02，最大为 2.68。运行中用下节的 `usage` 和实际卷配额更新容量判断。
 
 ## 查看和回收成功尝试的工作副本
 
 ```bash
-tool=/mnt/efs/tide/releases/r3-efs-v3/checkpoints.py
-run=/mnt/efs/tide/runs/r3-ab-v3
+tool=/mnt/efs/tide/releases/r3-efs-v4/checkpoints.py
+run=/mnt/efs/tide/runs/r3-ab-v4
 python3 "$tool" --run-dir "$run" usage
 python3 "$tool" --run-dir "$run" compact --drop-previous
 python3 "$tool" --run-dir "$run" compact --drop-previous --apply
@@ -28,7 +30,7 @@ python3 "$tool" --run-dir "$run" compact --drop-previous --apply
 
 `compact` 默认预览。`duplicate_bytes` 与 `retired_bytes` 分别统计拟合并及淘汰的文件逻辑字节，卷上的实际变化可用 `usage` 复查。加 `--apply` 会先核对该次完整终点组的固定对象与拟处理工作文件的 SHA-256，再把成功尝试的重复终点文件原子替换为相对链接，原路径仍可读。`--drop-previous` 还会删除这个成功尝试已淘汰的上一滚动点和切换边界正文。需要保留这些中间状态时省略该选项。核验出错的尝试会列入 `errors`，其他任务继续整理，该轮完成后可重扫。单次执行或定期复查的末轮仍有错误时，命令以非零状态退出。
 
-需要持续控制重复占用时，可在任意一台持续挂卷的客户机执行下列命令。每次扫描后等 1,800 秒再次整理，已合并的终点跳过大文件重读。到批次截止，或已有 `final.json` 且本轮扫描未见在途认领时结束。关掉该命令只会停止后续整理，可随时再运行。
+需要持续控制重复占用时，可在任意一台持续挂卷的客户机执行下列命令。每次扫描后等 1,800 秒再次整理，已合并的终点跳过大文件重读。v4 在已有 `final.json` 且本轮扫描未见在途认领时结束。提前结束现场作业后，可用 Ctrl-C 停止周期整理。读取 v1～v3 时，周期整理仍遵从该版运行清单。关掉该命令只会停止后续整理，可随时再运行。
 
 ```bash
 python3 "$tool" --run-dir "$run" compact --drop-previous --apply --every 1800
@@ -62,15 +64,15 @@ python3 "$tool" --run-dir "$run" export --task "$task" --generation "$gen" --out
 
 ## 本机 CPU 排查
 
-接收端先校验并解包。下面用 v3 更新包准备冻结源码，已有对应发布目录时直接使用。v2 故障包对应 v2 更新包中的 `releases/r3-efs-v2/`，v1 故障包对应基础包中的 `releases/r3-efs-v1/`。此检查只需发布目录和选出的张量。
+接收端先校验并解包。下面用 v4 更新包准备冻结源码，已有对应发布目录时直接使用。v3 故障包配 `releases/r3-efs-v3/`，v2 故障包对应 v2 更新包中的 `releases/r3-efs-v2/`，v1 故障包对应基础包中的 `releases/r3-efs-v1/`。此检查只需发布目录和选出的张量。
 
 ```bash
 sha256sum -c fault.tar.sha256
 mkdir -p fault release
 tar --keep-old-files -xf fault.tar -C fault
-tar --keep-old-files -xzf ~/Downloads/tide-r3-efs-v3-update.tar.gz -C release releases/r3-efs-v3
-"$HOME/llm/tide-learning-lab/.venv-pilot-r3/bin/python" -B "$PWD/release/releases/r3-efs-v3/checkpoints.py" \
-  inspect --bundle-dir "$PWD/fault" --release-dir "$PWD/release/releases/r3-efs-v3"
+tar --keep-old-files -xzf ~/Downloads/tide-r3-efs-v4-update.tar.gz -C release releases/r3-efs-v4
+"$HOME/llm/tide-learning-lab/.venv-pilot-r3/bin/python" -B "$PWD/release/releases/r3-efs-v4/checkpoints.py" \
+  inspect --bundle-dir "$PWD/fault" --release-dir "$PWD/release/releases/r3-efs-v4"
 ```
 
 `inspect` 按运行发布及模型身份选择冻结的实验源码和基座，在 CPU 上检查文件 SHA-256、完整状态摘要、步数、token 数，以及模型、优化器和私有状态张量的非有限值。对显式带回的 `suspect/` 文件，会校验导出时读到的摘要并报告解码结果或错误。故障发生在两个保存点之间时，保存的是此前完整更新后的状态。重放后续步骤还需要匹配的数据和配方。NPU 内核、HCCL 通信、设备分配或显存竞争问题需要相应的硬件、运行栈和并发条件才能复现。

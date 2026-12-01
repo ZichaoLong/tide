@@ -7,6 +7,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tarfile
@@ -21,9 +22,10 @@ from pilotlab.scheduler3 import evaluation_bound
 from tide_calibration_plan import FILES, FORMAL, MI, raw, digest
 from tide_portable import require
 
-VERSION = "r3-efs-v3"
+VERSION = "r3-efs-v4"
 V1 = "858abb6e10f521170a41f89b7c1ccb9ba193400ed0388d8924f5b2b0b09cead1"
 V2 = "476f7c871c43a51e13047137a785c7764d27eb6ec3f67d3a2dd222529ad125fe"
+V3 = "b6c7cd96498e4bc31aad914f6bbf9c97b3c6eb38ebbb512de0139ff62c2d9b3e"
 FROZEN_WORKER = "fbe66a85b65cad0dc9cc1132efdff3930485fa793f5a09e8f97f60c7e0361a69"
 
 
@@ -395,7 +397,12 @@ def make_policy(args, study, production):
 def seal(args, release, production, runq, report):
     from r3_efs.planning import reference_rates
     study = read(release / "study.json")
-    if not args.from_v2:
+    # Specs and checkpoint plan digests retain the original date as source evidence.
+    # This release has a finite task graph and no campaign wall-clock deadline.
+    study["source_deadline_unix"] = study["deadline"]
+    study["deadline"] = None
+    put(release / "study.json", study)
+    if not (args.from_v2 or args.from_v3):
         put(release / "policy.json", make_policy(args, study, production))
     policy = read(release / "policy.json")
     counts = Counter(v["native_role"] for v in policy["models"].values() if "native_role" in v)
@@ -406,6 +413,8 @@ def seal(args, release, production, runq, report):
     shutil.copyfile(TOOLS / "tide_efs.py", release / "job.py")
     shutil.copyfile(TOOLS / "tide_efs_results.py", release / "results.py")
     shutil.copyfile(TOOLS / "tide_efs_checkpoints.py", release / "checkpoints.py")
+    for name in ("tide_segmented_worker.py", "tide_calibration_products.py"):
+        shutil.copyfile(TOOLS / name, release / "worker" / name)
     put(release / "planning-rates.json", reference_rates(release, study))
     shutil.copytree(TOOLS / "r3_efs", release / "r3_efs", dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("__pycache__", "export.py", "*.pyc"))
@@ -420,6 +429,11 @@ def seal(args, release, production, runq, report):
         .replace("../pilotlab/worker3.py", f"payload/bases/{base}/source/pilotlab/worker3.py")
         .replace("../scripts/tide_segmented_worker.py", "worker/tide_segmented_worker.py")
         .replace("../scripts/r3_efs/execution.py", "r3_efs/execution.py"))
+    # This copy can travel by itself. Show optional source references as paths in the release.
+    manual = (release / "README.md").read_text().replace("(CHECKPOINTS.md)", "(#checkpoint-guide)")
+    manual += '\n<a id="checkpoint-guide"></a>\n\n' + (release / "CHECKPOINTS.md").read_text()
+    (release / "FIELD-GUIDE.md").write_text(re.sub(r"\[([^\]]+)\]\((?!#)([^)]+)\)",
+                                                  r"\1（发布目录内的 `\2`）", manual))
     manifest = {
         str(p.relative_to(release)): dict(size=p.stat().st_size, sha256=sha(p))
         for p in sorted(release.rglob("*"))
@@ -428,7 +442,7 @@ def seal(args, release, production, runq, report):
     put(
         release / "release.json",
         dict(
-            schema="tide-r3-efs/v3",
+            schema="tide-r3-efs/v4",
             production=production,
             image=IMAGE_NAME + ":r1",
             image_digest=IMAGE_DIGEST,
@@ -438,7 +452,7 @@ def seal(args, release, production, runq, report):
         ),
     )
     return dict(
-        schema="tide-r3-efs-run/v3",
+        schema="tide-r3-efs-run/v4",
         release=sha(release / "release.json"),
         production=production,
         deadline=study["deadline"],
@@ -446,8 +460,9 @@ def seal(args, release, production, runq, report):
 
 
 def upgrade(args, release):
-    base = (args.from_v2 or args.from_v1).resolve(strict=True)
-    require(sha(base / "release.json") == (V2 if args.from_v2 else V1), "unexpected base release digest")
+    source, expected = next((p, h) for p, h in ((args.from_v3, V3), (args.from_v2, V2), (args.from_v1, V1)) if p)
+    base = source.resolve(strict=True)
+    require(sha(base / "release.json") == expected, "unexpected base release digest")
     catalog = read(base / "release.json")
     for name, info in catalog["files"].items():
         source = base / name
@@ -462,7 +477,7 @@ def export(args):
     from r3_efs.ledger import bind
 
     out = args.output.resolve()
-    builder = upgrade if args.from_v1 or args.from_v2 else build
+    builder = upgrade if args.from_v1 or args.from_v2 or args.from_v3 else build
     if args.plan:
         with tempfile.TemporaryDirectory(prefix="tide-inventory-") as work:
             builder(args, Path(work) / VERSION)
@@ -478,7 +493,7 @@ def export(args):
         except OSError:
             if not (dest / "release.json").is_file() or sha(dest / "release.json") != manifest["release"]:
                 raise
-        bind(out / "runs/r3-ab-v3/manifest.json", manifest)
+        bind(out / "runs/r3-ab-v4/manifest.json", manifest)
         print("sealed", manifest["release"], flush=True)
 
 
@@ -493,6 +508,7 @@ if __name__ == "__main__":
     source.add_argument("--runq", type=Path)
     source.add_argument("--from-v1", type=Path, help="复用 v1 已封存的发布目录，仅生成新版发布和运行清单")
     source.add_argument("--from-v2", type=Path, help="复用 v2 已封存的科学输入和派发范围")
+    source.add_argument("--from-v3", type=Path, help="复用 v3 的冻结研究输入，导出无全批日期截止的发布")
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--workers", type=int, default=6)
     p.add_argument("--plan", action="store_true", help="build inventory without fetching object bodies")

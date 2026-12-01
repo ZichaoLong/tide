@@ -94,7 +94,7 @@ def verify_final(final, cohort, models, recipes, originals, formals, held):
           and held.keys() == models and formals.keys() == models and recipes.keys() == models,
           "终态与扫描到的必做证据不全，请核对挂载目录后重新导出")
     is_v1 = final["schema"] == "tide-r3-efs-final/v1"
-    check(is_v1 or final["schema"] in ("tide-r3-efs-final/v2", "tide-r3-efs-final/v3"), "未知终态格式")
+    check(is_v1 or final["schema"] in ("tide-r3-efs-final/v2", "tide-r3-efs-final/v3", "tide-r3-efs-final/v4"), "未知终态格式")
     final_rows = final["comparisons"] if is_v1 else final["models"]
     check(final_rows.keys() == models, "终态模型名单不一致")
     if is_v1:
@@ -116,7 +116,7 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
     manifest = json.loads(run_bytes)
     release_bytes = (release / "release.json").read_bytes()
     catalog = json.loads(release_bytes)
-    versions = {"tide-r3-efs-run/" + v: "tide-r3-efs/" + v for v in ("v1", "v2", "v3")}
+    versions = {"tide-r3-efs-run/" + v: "tide-r3-efs/" + v for v in ("v1", "v2", "v3", "v4")}
     check(manifest["schema"] in versions and versions[manifest["schema"]] == catalog["schema"]
           and manifest["release"] == sha(release_bytes) and manifest["production"] == catalog["production"],
           "运行目录与发布版本不匹配")
@@ -143,7 +143,8 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
 
     study_bytes = frozen("study.json")
     study = json.loads(study_bytes)
-    check(study["deadline"] == manifest["deadline"], "运行截止与发布不一致")
+    check(study["deadline"] == manifest["deadline"] and
+          (catalog["schema"] != "tide-r3-efs/v4" or manifest["deadline"] is None), "运行截止与发布不一致")
     archive_bytes(archive, "release/study.json", study_bytes)
     static = ["campaign/campaign/" + n + ".json" for n in ("model-manifest", "control-catalog", "stage-a-report")]
     static.extend(n for n in sorted(catalog["files"]) if n.startswith("specs/") and n.endswith(".json"))
@@ -159,6 +160,12 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
     for path, dest in ((run / "shards.json", "run/shards.json"), (state / "site.json", "state/site.json")):
         if path.is_file():
             archive_json(archive, path, dest)
+    if (state / "strategy.json").is_file():
+        current = archive_json(archive, state / "strategy.json", "state/strategy.json")
+        check((state / "strategies" / (sha(wire(current)) + ".json")).is_file(), "当前派发策略缺少记录")
+    for path in sorted((state / "strategies").glob("*.json")):
+        value = archive_json(archive, path, "state/strategies/" + path.name)
+        check(path.stem == sha(wire(value)), "派发策略摘要不符")
     for path in sorted((results / "sessions").glob("*/allocation.json")):
         archive_json(archive, path, "results/sessions/" + path.parent.name + "/allocation.json")
         sample = path.with_name("status.json")

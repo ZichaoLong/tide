@@ -11,8 +11,8 @@
 |---|---|
 | 查状态 | 只读运行 `python scripts/status.py` 或加 `--json`。R3 从本机账户队列读取原生 CPU、NPU 和分段校准进度，并保留贵阳作业终态。原 B 基线见 `runtime.b_formal`。新 B 见 `runtime.calibration.new_b_formal`。原本机队列从 `.local/pilot-r3/launch.json` 核对 systemd、控制组和驱动 PID。[贵阳作业与接续](docs/portable-execution.md#贵阳-r3-正式续跑) · [状态说明](docs/README.md#查状态) |
 | 手动派发或调整自动并发 | R3 的原生 A、旧 B、校准和新 B 共用本机账户 runq 预约。用 `runq --json status` 和 `runq --json show ID` 查看。`scripts/runq` 属于上一轮本机队列。[贵阳分段派发](docs/portable-execution.md#贵阳全批分段校准) · [本机队列操作](docs/README.md#自动补位与手动派发) |
-| 在目标环境的共享 EFS 接续或取回 R3 结果 | 首次迁出用 v3。相同的 `job.py --run-dir …` 接续，`--plan --tasks-csv …` 查任务与工期，`--status` 查运行。发布自带 `checkpoints.py` 取证和整理，`results.py` 导出并在接收端用 `--check-dir` 重算。[启动与调度](docs/r3-efs.md#解包与启动) · [结果回传](docs/r3-efs.md#从-efs-带回结果) · [检查点与本机排查](docs/r3-efs-checkpoints.md) |
-| 接续同一批 | 对照交接和待办，核对冻结计划、数据、已消费预算、绝对截止、检查点和阶段门禁。在新目录冻结通过验收的改动。[当前交接](docs/STATUS.md) · [当前待办](docs/ROADMAP.md) |
+| 在目标环境的共享 EFS 接续或取回 R3 结果 | 首次迁出用 v4，按任务终点收尾。`--strategy` 热调下一批认领，`--drain-session` 单实例收尾。相同的 `job.py --run-dir …` 接续，`--plan --tasks-csv …` 查任务与工期，`--status` 查运行。发布自带 `checkpoints.py` 取证和整理，`results.py` 导出并在接收端用 `--check-dir` 重算。[启动与调度](docs/r3-efs.md#解包与启动) · [结果回传](docs/r3-efs.md#从-efs-带回结果) · [检查点与本机排查](docs/r3-efs-checkpoints.md) |
+| 接续同一批 | 对照交接和待办，核对冻结计划、数据、已消费预算、当批停止条件、检查点和阶段门禁。在新目录冻结通过验收的改动。[当前交接](docs/STATUS.md) · [当前待办](docs/ROADMAP.md) |
 | 在本机与 ModelArts 之间分工或接续 | 本轮 R3 已退掉全部贵阳作业。Stage A 已正式通过，源站校准和 B 已暂停。新环境从同一共享目录启动，见[共享 EFS 入口](docs/r3-efs.md)。执行范围见 `runtime.execution_scope`，检查点归档华东。见[全批迁回本机](docs/portable-execution.md#全批迁回本机)。新批次生成冻结计划，用 `maflow project list` 找项目和批次，再用同组的 `show`、`collect`、`resume` 检查逐项证据并接续。[跨位置执行](docs/portable-execution.md) |
 | 定位和修改 | 从失败任务、原始证据和独立回归找到维护源码。实验调度、训练封装、选方与报告归本仓 `pilotlab/`。模型算子、梯度和状态修复落在用户指定的基座，数学定义对照用户指定的语义仓库。正式作业冻结验收过的基座版本。[定位入口](docs/README.md#定位和修改) |
 | 开新周期 | 从本线程选定的研究问题和来源起步，按下文确定验证范围与当次授权。[新周期工作规则](#新周期工作规则) |
@@ -35,7 +35,7 @@
 - 只运行有助于当前问题的检查，按受影响范围验证。环境、设备、持久作业、实验测量及 Lens 按任务读取本账户共享 skills；当前用户指令优先。
 - 新作业前实测账号硬配额剩余量和输出文件系统可用空间。磁盘准入取两者较小值，未设硬配额时取文件系统可用空间。固定预留为零，运行中各 worker 的检查点大小估算只用于容量报告。
 - 通过账户队列提交时，从 [runq 使用入口](docs/README.md#自动补位与手动派发) 和账户 `use-runq` skill 接手。准备各后端的 CPU 线程、主机 RAM 及每卡 HBM 申请。开发者可在有余量的共享卡上直接手动试跑，读数和项目元数据按需附带。
-- 长作业固定输入，明确预算、截止、日志、停止和恢复方式；不得修改活动作业读取的源码。
+- 长作业固定输入，明确预算、完成与停止条件、日志和恢复方式。日期截止仅在当批约定时使用；不得修改活动作业读取的源码。
 - 基座、其他项目、共享环境和公共资产保持只读，除非用户另行授权。缺失的外部工作树不自动重建。
 - AI 可按任务需要自行决定是否委派子代理，由主代理负责协调与集成。普通提交和推送按授权执行，不发布站点，不修改服务访问策略。
 

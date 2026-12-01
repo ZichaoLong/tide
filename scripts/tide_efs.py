@@ -3,9 +3,10 @@
 import argparse
 import concurrent.futures
 import json
+import math
 from pathlib import Path
+import re
 import sys
-import time
 import uuid
 
 HERE = Path(__file__).resolve().parent
@@ -19,10 +20,11 @@ def verify(release, objects, manifest, full):
     if (
         manifest["release"] != sha(release / "release.json")
         or manifest["production"] != catalog["production"]
-        or catalog["schema"] != "tide-r3-efs/v3"
+        or catalog["schema"] != "tide-r3-efs/v4"
     ):
         raise ValueError("the mounted run and release have different identities")
-    need = {"job.py", "results.py", "checkpoints.py", "study.json", "policy.json", "objects.json", "planning-rates.json"}
+    need = {"job.py", "results.py", "checkpoints.py", "study.json", "policy.json", "objects.json",
+            "planning-rates.json", "FIELD-GUIDE.md"}
 
     def check(row):
         p, v = row
@@ -43,8 +45,8 @@ def verify(release, objects, manifest, full):
                     ((objects / h, {**v, "sha256": h}) for h, v in read(release / "objects.json").items()),
                 )
             )
-    if read(release / "study.json")["deadline"] != manifest["deadline"]:
-        raise ValueError("scientific deadline differs from the frozen release")
+    if read(release / "study.json")["deadline"] is not None or manifest["deadline"] is not None:
+        raise ValueError("v4 runs to the frozen task endpoints without a calendar deadline")
     return catalog
 
 
@@ -122,9 +124,9 @@ def main():
         from tide_calibration_products import run_confirmation
 
         _, _, area, h, mid, k = sys.argv
-        return run_confirmation(Path(area), h, mid, k)
+        return run_confirmation(Path(area), h, mid, k, deadline=math.inf)
     p = argparse.ArgumentParser(description="在每份作业中启动同一入口，按已分配资源认领并接续 R3。")
-    p.add_argument("--run-dir", type=Path, required=True, help="解包得到的 runs/r3-ab-v3")
+    p.add_argument("--run-dir", type=Path, required=True, help="解包得到的 runs/r3-ab-v4")
     p.add_argument("--state-dir", type=Path, help="共享认领和代次目录")
     p.add_argument("--checkpoint-dir", type=Path, help="共享检查点及各代工作目录")
     p.add_argument("--results-dir", type=Path, help="共享结果目录")
@@ -132,7 +134,7 @@ def main():
     op = p.add_mutually_exclusive_group()
     for flag, help_ in (
         ("verify", "离线逐件回读发布文件、检查点与数据"),
-        ("status", "读取完成量、失败任务和截止时间"),
+        ("status", "读取完成量、阻塞、实例及当前策略"),
         ("list", "列出就绪任务、后端和各 rank 预约"),
         ("plan", "从冻结清单及当前账本生成工作量、资源和工期情景"),
         ("init", "初始化共享布局"),
@@ -142,6 +144,12 @@ def main():
         op.add_argument("--" + flag, action="store_true", help=help_)
     op.add_argument("--retry-blocked", type=int, metavar="GEN", help="为 --task 指定的阻塞代次登记一次人工重试")
     op.add_argument("--probe-share", metavar="TOKEN", help="多客户机用相同的新名称检查共享卷的可见性和排他发布")
+    op.add_argument("--strategy", nargs="?", const="show", choices=("show", "finish", "first-results"),
+                    help="查看或热切换整套派发偏好。finish 优先较长模型，first-results 优先较短模型")
+    p.add_argument("--prefer-model", metavar="ID", nargs="+", action="extend", help="本次策略优先的模型，按列出顺序")
+    p.add_argument("--fillers", choices=("on", "off"), help="本次策略是否认领新的原配方补位，默认 on")
+    op.add_argument("--drain-session", metavar="ID", help="只让指定实例完成在途任务后退出")
+    op.add_argument("--refill-session", metavar="ID", help="撤回指定实例的排空请求，适用于尚在运行的实例")
     p.add_argument("--peer", type=parse_shard, metavar="I/N", help="共享卷测试的本机编号")
     p.add_argument("--timeout", type=int, default=90, help="共享卷测试等待秒数")
     p.add_argument("--tasks-csv", type=Path, help="随 --plan 导出逐项清单到客户机的新文件")
@@ -158,7 +166,7 @@ def main():
         type=int,
         default=300,
         metavar="SECONDS",
-        help="持续无适配任务时自然退出，0 为等待到整批截止",
+        help="持续无适配任务时自然退出，0 为等到结案、排空或作业停止",
     )
     args = p.parse_args()
     if args.resume_from:
@@ -169,13 +177,17 @@ def main():
         p.error("--retry-blocked 需要正代次和 --task")
     if args.tasks_csv and not args.plan:
         p.error("--tasks-csv 需要 --plan")
+    if (args.prefer_model or args.fillers) and args.strategy not in ("finish", "first-results"):
+        p.error("--prefer-model 和 --fillers 需要 --strategy finish 或 first-results")
     if args.idle_exit < 0:
         p.error("--idle-exit 必须非负")
     run = args.run_dir.resolve(strict=True)
     manifest = read(run / "manifest.json")
-    if manifest.get("schema") != "tide-r3-efs-run/v3":
+    if manifest.get("schema") != "tide-r3-efs-run/v4":
         p.error("指定目录没有本批的共享清单")
-    client = args.status or args.list or args.plan or args.drain or args.refill or args.probe_share or args.retry_blocked is not None
+    change = (args.drain or args.refill or args.drain_session or args.refill_session
+              or args.retry_blocked is not None or args.strategy in ("finish", "first-results"))
+    client = change or args.status or args.list or args.plan or args.probe_share or args.strategy == "show"
     objects = (args.object_dir or run.parents[1] / "objects/sha256").resolve(strict=not client)
     catalog = verify(HERE, objects, manifest, args.verify)
     if args.verify:
@@ -212,8 +224,7 @@ def main():
         print(json.dumps(study.status(paths["checkpoints"]), ensure_ascii=False, indent=2))
         return
     if args.list:
-        if (time.time() >= manifest["deadline"] or (paths["results"] / "final.json").is_file()
-                or (paths["state"] / "drain").is_file()):
+        if (paths["results"] / "final.json").is_file() or (paths["state"] / "drain").is_file():
             return
         for row in study.ready(assigned, readonly=True):
             if not ledger.inspect(row["name"])[2]:
@@ -221,11 +232,27 @@ def main():
         return
     if args.init:
         return
-    if (args.drain or args.refill or args.retry_blocked is not None) and not (run / "locations.json").is_file():
+    if change and not (run / "locations.json").is_file():
         p.error("请先用 --init 初始化本批运行布局")
+    if change:
+        ledger.static = bool(read(run / "locations.json")["shards"])
+    if args.strategy:
+        value = study.strategy() if args.strategy == "show" else study.set_strategy(
+            args.strategy, args.fillers != "off", args.prefer_model or [])
+        print(json.dumps(value, ensure_ascii=False))
+        return
+    if args.drain_session or args.refill_session:
+        owner = args.drain_session or args.refill_session
+        folder = paths["results"] / "sessions" / owner
+        if not re.fullmatch(r"[a-f0-9]{32}", owner) or not (folder / "allocation.json").is_file():
+            p.error("会话 ID 未登记，见 --status 的 sessions")
+        if args.drain_session:
+            publish(folder / "drain.json", {"session": owner}, replace=True)
+        else:
+            (folder / "drain.json").unlink(missing_ok=True)
+        return
     if args.retry_blocked is not None:
         study.task_model(args.task)
-        ledger.static = bool(read(run / "locations.json")["shards"])
         print(json.dumps(ledger.retry_blocked(args.task, args.retry_blocked)))
         return
     if args.drain:

@@ -1,7 +1,6 @@
 import csv
 from pathlib import Path
 import sys
-import time
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -31,15 +30,17 @@ def test_live_forecast_uses_paired_site_rates_and_frozen_choice(tmp_path):
         spec=lambda _: spec, manifest={"files": {rates.name: {"sha256": sha(rates)}}},
         decisions={}, blocked={}, review={}, native={}, confirmed={}, endpoints={"b": endpoints},
         products={("b", n): {"attempt": "accepted"} for n in endpoints},
-        data=dict(deadline=time.time()+3600, paused={}, native={"m": dict(task="old", backend="npu")}),
+        data=dict(deadline=None, source_deadline_unix=1, paused={}, native={"m": dict(task="old", backend="npu")}),
         policy={"m": dict(native_role="excluded_long", remaining_hours=15)},
-        status=lambda _: dict(claimed={}, draining=False, final_published=False),
-        ready=lambda *, readonly: [dict(name=name, model="m", limit=FOLLOW)],
+        status=lambda _: dict(claimed={}, draining=False, final_published=False,
+                              strategy=dict(mode="finish", fillers=True, prefer_models=[])),
+        ready=lambda **_: [dict(name=name, model="m", limit=FOLLOW)],
     )
     live = forecast(study, None, [4], 1, "original", "necessary")
     assert live["still_to_run"]["follow"] == 6 and live["scenario"]["onsite_suffix_rates"] == 1
+    assert live["deadline"] is None and "hours_to_deadline" not in live
     study.decisions["b"] = dict(batch=2, ranks=1, calibration_endpoint=SCREEN)
-    study.ready = lambda *, readonly: []
+    study.ready = lambda **_: []
     target = tmp_path / "tasks.csv"
     after = forecast(study, None, [4], 2, "largest", "all", target)
     assert after["still_to_run"].get("follow", 0) == 0

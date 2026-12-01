@@ -82,7 +82,7 @@ def next_work(ready, report, active, ledger, recover):
 
 
 class Queue:
-    def __init__(self, release, local, env, deadline, log):
+    def __init__(self, release, local, env, log):
         self.shared = local / "cluster" / "private"
         self.root = local / "wal"
         self.env = {
@@ -107,8 +107,6 @@ class Queue:
                 "0",
                 "--workers",
                 "1",
-                "--deadline-unix",
-                str(deadline),
             ],
             env=self.env,
             stdout=log,
@@ -274,8 +272,6 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
         observed_runtime() == migration.TARGET,
         "start with the frozen ARM64 training image: " + str(observed_runtime()),
     )
-    end = study.data["deadline"]
-    require(time.time() < end, "scientific deadline has expired")
     os.environ["TIDE_EFS_STATIC"] = str(int(ledger.static))
     stopping = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -315,7 +311,6 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                 release=manifest["release"],
             )
             bind(local / "allocation.json", alloc)
-            bind(local / "runq-project.json", dict(deadline=end))
             env = {
                 "MAFLOW_RUN": alloc["name"],
                 "MAFLOW_WORK": tmp,
@@ -324,13 +319,13 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
             }
             bind(logdir / "allocation.json", alloc, not ledger.static)
             engine = Execution(study, objects, checkpoints, local / "cache")
-            q = Queue(study.release, local, env, end, log)
+            q = Queue(study.release, local, env, log)
             last_work = time.monotonic()
             next_frontier = 0.0
             next_status = 0.0
             candidates = []
             try:
-                while not stopping.is_set() and time.time() < end:
+                while not stopping.is_set():
                     report = q.report()
                     if not report:
                         stopping.wait(0.5)
@@ -388,9 +383,10 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                             exit_reason = "selected_task_terminal"
                             break
                     finished = study.finish()
-                    draining = finished or (ledger.state / "drain").is_file()
+                    session_drain = (logdir / "drain.json").is_file()
+                    draining = finished or session_drain or (ledger.state / "drain").is_file()
                     if draining and not active:
-                        exit_reason = "final" if finished else "drained"
+                        exit_reason = "final" if finished else "session_drained" if session_drain else "drained"
                         break
                     if not draining:
                         chosen = next_work(ready, report, active, ledger, engine.recovery)
@@ -437,6 +433,4 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
     finally:
         beat_stop.set()
         heartbeat.join(timeout=3)
-        if exit_reason == "stopped" and time.time() >= end:
-            exit_reason = "deadline"
         publish(logdir / "status.json", dict(state="stopped", reason=exit_reason, at=time.time(), **last_sample), replace=True)

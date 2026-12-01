@@ -4,7 +4,6 @@ from collections import Counter, defaultdict
 import csv
 import math
 from statistics import median
-import time
 
 from .assets import read, sha
 from tide_calibration_plan import MI, SCREEN, FOLLOW, FORMAL
@@ -45,8 +44,8 @@ def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destinat
     require(sha(rate_file) == study.manifest["files"][rate_file.name]["sha256"], "工期参考速率摘要不符")
     rates = read(rate_file)
     status = study.status(checkpoints)
-    admitting = not status["final_published"] and not status["draining"] and time.time() < study.data["deadline"]
-    frontier = study.ready(readonly=True)
+    admitting = not status["final_published"] and not status["draining"]
+    frontier = study.ready(readonly=True, strategy=status["strategy"])
     ready = {w["name"] for w in frontier} if admitting else set()
     current_extensions = {w["model"] for w in frontier if w.get("limit") == FOLLOW}
     seen_names = set(study.seen.values())
@@ -166,6 +165,7 @@ def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destinat
         state = ("imported" if role == "imported" else "accepted" if mid in study.native else
                  "blocked" if name in study.blocked else "claimed" if name in status["claimed"] else
                  "ready" if name in ready else "closed" if role == "filler" and status["final_published"]
+                 else "paused_by_strategy" if role == "filler" and not status["strategy"]["fillers"]
                  else "waiting" if role == "filler" else "excluded")
         hours = 0 if mid in study.native else policy["remaining_hours"]
         native_tokens = FORMAL if mid in study.native else 0
@@ -179,7 +179,7 @@ def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destinat
         native_todo = max(0, FORMAL - max(native_tokens, visible_tokens))
         if visible_tokens > native_tokens and native_tokens < FORMAL:
             hours *= native_todo / (FORMAL - native_tokens)
-        if role == "filler" and mid not in study.native and state != "closed":
+        if role == "filler" and mid not in study.native and state != "closed" and (status["strategy"]["fillers"] or state == "claimed"):
             reservations["original_b_filler"] += 1
             chip_hours["original_b_filler"] += hours
         counts["original_b"][state] += 1
@@ -193,7 +193,6 @@ def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destinat
     required_hours = sum(v for k, v in chip_hours.items() if k != "original_b_filler")
     longest = max(critical, key=lambda m: critical[m][0])
     path_hours = critical[longest][0] + max(v[1] for v in critical.values())
-    available_hours = max(0, study.data["deadline"] - time.time()) / 3600
     if destination:
         with destination.open("x", encoding="utf-8", newline="") as stream:
             out = csv.DictWriter(stream, fieldnames=rows[0].keys())
@@ -206,6 +205,5 @@ def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destinat
                 chip_hours={k:round(v, 2) for k,v in chip_hours.items()}, required_chip_hours=round(required_hours, 2),
                 longest_model=longest, critical_path_hours=round(path_hours, 2),
                 optimistic_days={n:round(max(required_hours/n, path_hours)/24, 2) for n in chips},
-                hours_to_deadline=round(available_hours, 2), critical_path_fits=path_hours <= available_hours,
-                average_chips_needed=math.ceil(required_hours / available_hours) if available_hours else None,
-                draining=status["draining"], final_published=status["final_published"], deadline=study.data["deadline"])
+                strategy=status["strategy"], draining=status["draining"], final_published=status["final_published"],
+                deadline=None)

@@ -242,7 +242,6 @@ def test_shared_client_probe(shared, monkeypatch, links):
 
 def test_single_preparation_error_does_not_stop_healthy_worker(tmp_path, monkeypatch):
     from types import SimpleNamespace
-    import time
     monkeypatch.syspath_prepend(str(SCRIPTS.parent / "pilotlab"))
     from r3_efs import node
     ledger = Ledger(tmp_path / "state", "instance")
@@ -253,7 +252,7 @@ def test_single_preparation_error_does_not_stop_healthy_worker(tmp_path, monkeyp
     def done():
         return all((rec := ledger.inspect(w["name"])[1]) and rec["status"] in ("completed", "blocked") for w in tasks)
     study = SimpleNamespace(ledger=ledger, release=tmp_path, results=tmp_path / "results", names={}, blocked={},
-                            data={"deadline":time.time() + 30}, ready=lambda _:tasks, finish=done)
+                            data={"deadline":None, "source_deadline_unix":1}, ready=lambda _:tasks, finish=done)
     class Engine:
         def __init__(self, *_): pass
         def recovery(self, c): return None
@@ -281,3 +280,92 @@ def test_single_preparation_error_does_not_stop_healthy_worker(tmp_path, monkeyp
     assert ledger.inspect("healthy")[1]["status"] == "completed"
     assert ledger.inspect("broken")[1]["failures"] == 2
     assert read(study.results / "sessions/instance/status.json")["reason"] == "final"
+
+
+def test_one_session_drains_after_its_own_work(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.syspath_prepend(str(SCRIPTS.parent / "pilotlab"))
+    from r3_efs import node
+    ledger = Ledger(tmp_path / "state", "first")
+    results = tmp_path / "results"
+    cap = dict(capacity=dict(threads=4, memory_limit=2**30, memory_headroom=2**30),
+               cards={str(i):dict(chips={"0":dict(health="OK", total=2**30, used=0)}) for i in range(2)})
+    work = [dict(name=n, world=1, backend="npu", hbm_mib=1, ram_mib=1, threads=1, order=0, kind="segment")
+            for n in ("running", "later")]
+    study = SimpleNamespace(ledger=ledger, release=tmp_path, results=results, ready=lambda _:work, finish=lambda:False)
+    class Engine:
+        def __init__(self, *_): pass
+        def recovery(self, *_): return None
+        def commands(self, *_): return [["true"]]
+        def product(self, *_): return {"accepted":True}
+        def folder(self, c): return tmp_path / c.token
+    class Queue:
+        def __init__(self, *_): self.checks = 0
+        def report(self):
+            assert self.checks < 5
+            return cap
+        def submit(self, w, c, cmds, boards, *_):
+            assert w["name"] == "running"
+            return dict(work=w, claim=c, keys=["r0"], boards=boards, port=4000)
+        def states(self, x):
+            self.checks += 1
+            if self.checks == 1:
+                bind(results / "sessions/first/drain.json", {"session":"first"})
+                return ["running"]
+            return ["completed"]
+        def close(self): pass
+    monkeypatch.setattr(node, "observed_runtime", lambda:node.migration.TARGET)
+    monkeypatch.setattr(node, "Queue", Queue)
+    monkeypatch.setattr(node, "Execution", Engine)
+    monkeypatch.setenv("TIDE_EFS_STATIC", "0")
+    node.serve(SimpleNamespace(site="test", task=None, idle_exit=0, resume_from=None), study,
+               tmp_path, tmp_path, {"release":"e"*64}, None)
+    assert ledger.inspect("running")[1]["status"] == "completed" and not ledger.inspect("later")[2]
+    assert not (ledger.state / "drain").exists()
+    assert read(results / "sessions/first/status.json")["reason"] == "session_drained"
+
+
+def test_efs_rank_and_confirmation_get_open_execution_deadlines(tmp_path, monkeypatch):
+    import math
+    monkeypatch.syspath_prepend(str(SCRIPTS.parent / "pilotlab"))
+    import tide_segmented_worker
+    import tide_calibration_products
+    import tide_efs
+    from r3_efs.execution import run_rank
+    bind(tmp_path / "plan.json", {"deadline": 1, "cases":{"s0":{"ranks":1}}})
+    monkeypatch.setenv("RUNQ_PHYSICAL_CHIP", "0")
+    monkeypatch.setenv("MAFLOW_RUN", "cpu-test")
+    monkeypatch.setattr(sys, "argv", ["job.py"])
+    bounds = []
+    monkeypatch.setattr(tide_segmented_worker, "main", lambda *, deadline:bounds.append(deadline))
+    run_rank(tmp_path, "digest", "s0", 0, 1, 1024)
+    monkeypatch.setattr(sys, "argv", ["job.py", "_held", str(tmp_path), "seal", "model", "queue-key"])
+    monkeypatch.setattr(tide_calibration_products, "run_confirmation", lambda *_, deadline:bounds.append(deadline))
+    tide_efs.main()
+    assert bounds == [math.inf, math.inf]
+    assert read(tmp_path / "plan.json")["deadline"] == 1
+
+
+def test_shared_strategy_edits_preserve_current_work_and_each_published_policy(shared):
+    from r3_efs.study import Study
+    from tide_calibration_plan import digest
+
+    def client(name):
+        study = Study.__new__(Study)
+        study.directory = shared
+        study.ledger = Ledger(shared, name)
+        study.models = {"long": {}, "short": {}}
+        return study
+
+    first, second = client("first"), client("second")
+    default = first.strategy()
+    claim = first.ledger.claim("in-flight", 1)
+    preferred = first.set_strategy("first-results", False, ["short", "short"])
+    assert second.strategy() == {"mode": "first-results", "fillers": False, "prefer_models": ["short"]}
+    with pytest.raises(ValueError, match="模型不在本批"):
+        second.set_strategy("finish", True, ["unknown"])
+    assert first.strategy() == preferred
+    assert second.set_strategy("finish", True, []) == first.strategy() == default
+    for policy in (preferred, default):
+        assert read(shared / "strategies" / (digest(policy) + ".json")) == policy
+    assert first.ledger.decide(claim, "completed", product={"original_owner": "first"})
