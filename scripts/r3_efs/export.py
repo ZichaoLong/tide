@@ -21,7 +21,8 @@ from pilotlab.scheduler3 import evaluation_bound
 from tide_calibration_plan import FILES, FORMAL, MI, raw, digest
 from tide_portable import require
 
-VERSION = "r3-efs-v1"
+VERSION = "r3-efs-v2"
+V1 = "858abb6e10f521170a41f89b7c1ccb9ba193400ed0388d8924f5b2b0b09cead1"
 FROZEN_WORKER = "fbe66a85b65cad0dc9cc1132efdff3930485fa793f5a09e8f97f60c7e0361a69"
 
 
@@ -335,17 +336,6 @@ def build(args, release):
     for name in files:
         shutil.copyfile(TOOLS / name, target / name)
     shutil.copyfile(REPO / "pilotlab/runtime_migration3.py", target / "runtime_migration3.py")
-    shutil.copyfile(TOOLS / "tide_efs.py", release / "job.py")
-    shutil.copytree(
-        TOOLS / "r3_efs",
-        release / "r3_efs",
-        dirs_exist_ok=True,
-        ignore=shutil.ignore_patterns("__pycache__", "export.py", "*.pyc"),
-    )
-    guide = (REPO / "docs/r3-efs.md").read_text()
-    (release / "README.md").write_text(
-        guide.replace("../scripts/tide_calibration_rules.py", "worker/tide_calibration_rules.py")
-    )
     receipt = REPO / "docs/evidence/r3-efs-local-qualification-20261201.json"
     (release / "evidence").mkdir(exist_ok=True)
     shutil.copyfile(receipt, release / "evidence" / receipt.name)
@@ -372,10 +362,47 @@ def build(args, release):
         object_bytes=sum(v["size"] for v in objects.catalog.values()),
         evidence=len(evidence.paths),
     )
+    if not args.plan:
+        objects.fetch(args.workers)
+    return seal(args, release, state["production_sha256"], ref, report)
+
+
+def seal(args, release, production, runq, report):
+    study = read(release / "study.json")
+    forecast = args.control / "completion-plan.json"
+    plan = read(forecast)
+    require(plan["production_sha256"] == production, "duration forecast belongs to another campaign")
+    rows = {r["model"]: r for r in plan["tasks"] if r["phase"] == "b"}
+    require(rows.keys() == study["models"].keys(), "duration forecast has a different model population")
+    models = {}
+    for mid, row in rows.items():
+        rate = row["tokens_per_second"]
+        require(rate and math.isfinite(rate) and rate > 0 and row["target_tokens"] == FORMAL
+                and row["seed"] == 2026112011, "invalid baseline forecast for " + mid)
+        item = {"full_hours": FORMAL / rate / 3600}
+        if mid in study["native"]:
+            native = study["native"][mid]
+            remaining = row["hours"]
+            require(math.isfinite(remaining) and remaining >= 0
+                    and row.get("fingerprint") in (None, native["fingerprint"]), "wrong native forecast " + mid)
+            item.update(remaining_hours=remaining, native_role="filler" if native["backend"] == "npu"
+                        and remaining <= 12 else "excluded_cpu" if native["backend"] == "cpu" else "excluded_long")
+        models[mid] = item
+    counts = Counter(v["native_role"] for v in models.values() if "native_role" in v)
+    policy = dict(schema="tide-r3-efs-policy/v2", max_filler_hours=12, forecast_sha256=sha(forecast), models=models)
+    put(release / "policy.json", policy)
+    report = {**report, "native_scope": dict(counts)}
     print(json.dumps(report), flush=True)
     if args.plan:
         return
-    objects.fetch(args.workers)
+    shutil.copyfile(TOOLS / "tide_efs.py", release / "job.py")
+    shutil.copyfile(TOOLS / "tide_efs_results.py", release / "results.py")
+    shutil.copytree(TOOLS / "r3_efs", release / "r3_efs", dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("__pycache__", "export.py", "*.pyc"))
+    guide = (REPO / "docs/r3-efs.md").read_text()
+    (release / "README.md").write_text(
+        guide.replace("../scripts/tide_calibration_rules.py", "worker/tide_calibration_rules.py")
+    )
     manifest = {
         str(p.relative_to(release)): dict(size=p.stat().st_size, sha256=sha(p))
         for p in sorted(release.rglob("*"))
@@ -384,43 +411,57 @@ def build(args, release):
     put(
         release / "release.json",
         dict(
-            schema="tide-r3-efs/v1",
-            production=state["production_sha256"],
+            schema="tide-r3-efs/v2",
+            production=production,
             image=IMAGE_NAME + ":r1",
             image_digest=IMAGE_DIGEST,
             files=manifest,
-            runq=ref,
+            runq=runq,
             summary=report,
         ),
     )
     return dict(
-        schema="tide-r3-efs-run/v1",
+        schema="tide-r3-efs-run/v2",
         release=sha(release / "release.json"),
-        production=state["production_sha256"],
-        deadline=production["deadline_unix"],
+        production=production,
+        deadline=study["deadline"],
     )
+
+
+def upgrade(args, release):
+    base = args.from_v1.resolve(strict=True)
+    require(sha(base / "release.json") == V1, "expected the sealed r3-efs-v1 release")
+    catalog = read(base / "release.json")
+    for name, info in catalog["files"].items():
+        source = base / name
+        dest = release / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, dest)
+        require(sha(dest) == info["sha256"], "changed v1 input " + name)
+    return seal(args, release, catalog["production"], catalog["runq"], catalog["summary"])
 
 
 def export(args):
     from r3_efs.ledger import bind
 
     out = args.output.resolve()
+    builder = upgrade if args.from_v1 else build
     if args.plan:
         with tempfile.TemporaryDirectory(prefix="tide-inventory-") as work:
-            build(args, Path(work) / VERSION)
+            builder(args, Path(work) / VERSION)
         return
     releases = out / "releases"
     releases.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=releases, prefix=".building-") as workspace:
         staged = Path(workspace) / VERSION
-        manifest = build(args, staged)
+        manifest = builder(args, staged)
         dest = releases / VERSION
         try:
             os.rename(staged, dest)
         except OSError:
             if not (dest / "release.json").is_file() or sha(dest / "release.json") != manifest["release"]:
                 raise
-        bind(out / "runs/r3-ab/manifest.json", manifest)
+        bind(out / "runs/r3-ab-v2/manifest.json", manifest)
         print("sealed", manifest["release"], flush=True)
 
 
@@ -431,7 +472,9 @@ if __name__ == "__main__":
     p.add_argument(
         "--cache", type=Path, default=Path("/mi/sfs_turbo/zlong/tide-learning-lab-cloud/r3-20261128/objects")
     )
-    p.add_argument("--runq", type=Path, required=True)
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--runq", type=Path)
+    source.add_argument("--from-v1", type=Path, help="复用 v1 已封存的发布目录，仅生成新版发布和运行清单")
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--workers", type=int, default=6)
     p.add_argument("--plan", action="store_true", help="build inventory without fetching object bodies")

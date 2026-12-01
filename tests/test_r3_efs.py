@@ -164,3 +164,25 @@ def test_allocate_within_cpu_ram_and_individual_chips(monkeypatch):
     assert placement(task, report, [{"work": task, "boards": ["0", "0", "1", "1"]}]) is None
     assert placement({**task, "threads": 5}, report, []) is None
     assert placement({**task, "ram_mib": 16384}, report, []) is None
+
+
+def test_group_waits_only_on_capable_instances(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS.parent / "pilotlab"))
+    from r3_efs.node import next_work
+
+    gib = 2**30
+    report = dict(capacity=dict(threads=16, memory_limit=40*gib, memory_headroom=30*gib),
+                  cards={str(i): {"chips": {"0": dict(health="OK", total=16*gib, used=0)}} for i in range(4)})
+    group = dict(name="group", world=4, threads=1, ram_mib=100, backend="npu", hbm_mib=8192)
+    filler = {**group, "name": "filler", "world": 1}
+    small = {**report, "cards": {k: v for k, v in report["cards"].items() if k != "3"}}
+    active = {"existing": {"work": {**filler, "name": "existing"}, "boards": ["0"]}}
+    ledger = Ledger(tmp_path, "one")
+    other = Ledger(tmp_path, "two")
+    candidates = [group, filler]
+    assert next_work(candidates, report, active, ledger, lambda _: None) is None
+    assert ledger.inspect("group")[2] is None
+    assert next_work(candidates, small, active, ledger, lambda _: None)[0] == filler
+    assert next_work(candidates, report, {}, other, lambda _: None)[0] == group
+    second = {**filler, "name": "second"}
+    assert next_work([group, second], report, active, ledger, lambda _: None)[0] == second

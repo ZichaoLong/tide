@@ -1,8 +1,10 @@
 """Derive the ready R3 work from sealed inputs and the accepted generation of each task."""
 
+from collections import Counter
+
 from .assets import read, sha
 from .ledger import bind, key, publish
-from tide_calibration_plan import M388, M475, SCREEN, FOLLOW, FORMAL, digest, pairs
+from tide_calibration_plan import M388, M475, MI, SCREEN, FOLLOW, FORMAL, digest, pairs
 from tide_calibration_rules import control_order, frontier, persistent_reversals, seal_cohort
 from tide_portable import require
 
@@ -14,6 +16,9 @@ class Study:
         self.manifest = read(release / "release.json")
         self.data = read(release / "study.json")
         self.models = self.data["models"]
+        self.policy = read(release / "policy.json")["models"]
+        require(self.policy.keys() == self.models.keys(), "dispatch policy has a different cohort")
+        self.fillers = {m for m, r in self.policy.items() if r.get("native_role") == "filler"}
         self.specs = {}
         self.native = dict(self.data["completed"])
         self.endpoints = {}
@@ -27,6 +32,7 @@ class Study:
         self.review = {}
         self.state = dict(endpoints=self.endpoints, decisions=self.decisions, model_review=self.review)
         self.seal = None
+        self.finished = False
         self.names = {r["task"]: m for m, r in self.data["native"].items()}
         for b, points in self.data["endpoints"].items():
             for n, p in points.items():
@@ -133,23 +139,16 @@ class Study:
         work = []
         for m, r in self.data["native"].items():
             n = r["task"]
-            if m not in assigned or m in self.native or n in self.blocked:
+            if m not in assigned or m not in self.fillers or m in self.native or n in self.blocked:
                 continue
             uses = self.data["priority"].get(m, 0)
-            resume = r["resume"] or {}
-            score = (
-                -10000
-                if resume and resume["steps"] and m == "exchange-d128-x_reverse-pool-26a8635043"
-                else -100 - min(uses, 100)
-                if uses
-                else -min(self.models[m].get("legacy_hours") or 0, 96)
-            )
+            require(r["backend"] == "npu", "non-NPU original B in filler set")
             work.append(
                 dict(
                     kind="native",
                     model=m,
                     name=n,
-                    order=score,
+                    order=-uses,
                     world=1,
                     **{k: r[k] for k in ("backend", "ram_mib", "hbm_mib", "threads")},
                 )
@@ -227,9 +226,19 @@ class Study:
                         **{k: c[k] for k in ("ram_mib", "hbm_mib", "threads")},
                     )
                 )
-        return sorted(work, key=lambda r: (r["order"], r["name"]))
+        def priority(w):
+            estimate = self.policy[w["model"]]
+            if w["kind"] == "native":
+                return (3, w["order"], estimate["remaining_hours"], 0, w["name"])
+            phase = 0 if w["kind"] == "held" else 1 if w["limit"] == FORMAL else 2
+            hours = estimate["full_hours"]
+            if phase == 1:
+                hours = self.decisions[w["binding"]].get("projected_suffix_hours", hours)
+            return (phase, -hours, w["order"], -w["world"], w["name"])
 
-    def status(self):
+        return sorted(work, key=priority)
+
+    def status(self, checkpoints=None):
         self.refresh()
         owners = {}
         for directory, name in self.seen.items():
@@ -240,44 +249,74 @@ class Study:
                 marker = self.directory / "sessions" / (claim["owner"] + ".json")
                 beat = read(marker) if marker.exists() else {}
                 owners[name] = dict(owner=claim["owner"], generation=g, last_heartbeat=beat.get("at"))
+                if checkpoints is not None:
+                    path = checkpoints / "attempts" / f"{directory}-g{g}-{claim['owner']}"
+                    if name.startswith("seg/"):
+                        _, binding, point = name.split("/")
+                        case, limit = point.split("@")
+                        area = path / "models" / binding / "out" / case
+                        owners[name]["target_tokens"] = int(limit)
+                        latest = [read(p).get("tokens", 0) for p in (area / "training-0.json",
+                                  area / "progress-0.json", area / "resume.json") if p.is_file()]
+                        if latest:
+                            owners[name]["observed_tokens"] = max(latest)
+                    elif name in self.names:
+                        obs = path / "output/resume-observation.json"
+                        if obs.is_file():
+                            owners[name]["checkpoint_tokens"] = read(obs)["checkpoint"]["tokens"]
+                    owners[name]["attempt_prepared"] = (path / "task.json").is_file()
+        classified = Counter(v.get("native_role", "imported") for v in self.policy.values())
+        milestones = {MI: "prefix_1mi", SCREEN: "screen", FOLLOW: "follow", FORMAL: "formal_12mi"}
+        onsite = Counter(milestones[p["endpoint"]["tokens"]] for p in self.products.values() if "attempt" in p)
         return dict(
             claimed=owners,
             models=len(self.models),
             native_completed=len(self.native),
-            native_remaining=len(self.models) - len(self.native),
+            original_b_scope=dict(classified),
+            native_filler_remaining=len(self.fillers - self.native.keys()),
             imported_endpoints=sum(map(len, self.data["endpoints"].values())),
+            onsite_endpoints={stage: onsite[stage] for stage in milestones.values()},
             decisions=len(self.decisions),
             new_formals=sum(p["endpoint"]["tokens"] == FORMAL for p in self.products.values()),
             confirmations=len(self.confirmed),
+            final_published=(self.results / "final.json").is_file(),
             blocked=self.blocked,
             models_requiring_review=self.review,
             deadline=self.data["deadline"],
         )
 
     def finish(self):
-        if len(self.native) != len(self.models) or len(self.confirmed) != len(self.models):
-            return False
-        comparisons = {}
-        for m, old in self.native.items():
+        if self.finished:
+            return True
+        if not self.seal or self.confirmed.keys() != self.models.keys():
+            path = self.results / "final.json"
+            if not path.is_file():
+                return False
+            final = read(path)
+            seal = self.seal or read(self.results / "cohort.json")
+            require(final["schema"] == "tide-r3-efs-final/v2" and final["cohort"] == digest(seal)
+                    and final["models"].keys() == self.models.keys(), "shared final belongs to another cohort")
+            self.finished = True
+            return True
+        endpoints = {}
+        for m in self.models:
             entry = self.seal["models"][m]
-            comparisons[m] = dict(
-                original_nll=old["nll"],
+            endpoints[m] = dict(
                 selected_nll=entry["selection_nll"],
-                delta=entry["selection_nll"] - old["nll"],
-                original=old["fingerprint"],
                 decision=entry["decision_sha256"],
                 confirmation=self.confirmed[m]["confirmation"]["nll"],
             )
         bind(
             self.results / "final.json",
             dict(
-                schema="tide-r3-efs-final/v1",
+                schema="tide-r3-efs-final/v2",
                 cohort=digest(self.seal),
                 seed=2026112011,
                 formal_tokens=FORMAL,
                 confirmation_tokens=131072,
-                comparisons=comparisons,
+                models=endpoints,
             ),
             not self.ledger.static,
         )
+        self.finished = True
         return True

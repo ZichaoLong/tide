@@ -18,10 +18,10 @@ def verify(release, objects, manifest, full):
     if (
         manifest["release"] != sha(release / "release.json")
         or manifest["production"] != catalog["production"]
-        or catalog["schema"] != "tide-r3-efs/v1"
+        or catalog["schema"] != "tide-r3-efs/v2"
     ):
         raise ValueError("the mounted run and release have different identities")
-    need = {"job.py", "study.json", "objects.json"}
+    need = {"job.py", "results.py", "study.json", "policy.json", "objects.json"}
 
     def check(row):
         p, v = row
@@ -113,7 +113,7 @@ def main():
         _, _, area, h, mid, k = sys.argv
         return run_confirmation(Path(area), h, mid, k)
     p = argparse.ArgumentParser(description="在每份作业中启动同一入口，按已分配资源认领并接续 R3。")
-    p.add_argument("--run-dir", type=Path, required=True, help="解包得到的 runs/r3-ab")
+    p.add_argument("--run-dir", type=Path, required=True, help="解包得到的 runs/r3-ab-v2")
     p.add_argument("--state-dir", type=Path, help="共享认领和代次目录")
     p.add_argument("--checkpoint-dir", type=Path, help="共享检查点及各代工作目录")
     p.add_argument("--results-dir", type=Path, help="共享结果目录")
@@ -148,9 +148,9 @@ def main():
         p.error("--idle-exit 必须非负")
     run = args.run_dir.resolve(strict=True)
     manifest = read(run / "manifest.json")
-    if manifest.get("schema") != "tide-r3-efs-run/v1":
+    if manifest.get("schema") != "tide-r3-efs-run/v2":
         p.error("指定目录没有本批的共享清单")
-    objects = (args.object_dir or run.parents[1] / "objects/sha256").resolve(strict=True)
+    objects = (args.object_dir or run.parents[1] / "objects/sha256").resolve(strict=not (args.status or args.list))
     catalog = verify(HERE, objects, manifest, args.verify)
     if args.verify:
         print(json.dumps({"verified": manifest["release"], **catalog["summary"]}))
@@ -176,7 +176,7 @@ def main():
         readonly=args.status or args.list or args.drain or args.refill,
     )
     if args.status:
-        print(json.dumps(study.status(), ensure_ascii=False))
+        print(json.dumps(study.status(paths["checkpoints"]), ensure_ascii=False, indent=2))
         return
     if args.list:
         for row in study.ready(assigned, readonly=True):
@@ -193,6 +193,8 @@ def main():
     if args.task and args.task not in study.names:
         if not args.task.startswith(("seg/", "held/")):
             p.error("未知任务 ID")
+    if args.task in study.names and study.names[args.task] not in study.fillers:
+        p.error("原配方任务在本次执行范围之外，见 policy.json")
     # Bind the measurement population once; all cooperating jobs use the same site.
     bind(paths["state"] / "site.json", {"site": args.site}, not ledger.static)
     from r3_efs.node import serve

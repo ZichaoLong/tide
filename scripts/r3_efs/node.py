@@ -21,7 +21,7 @@ import runtime_migration3 as migration
 END = {"completed", "failed", "blocked", "cancelled", "unconfirmed"}
 
 
-def placement(w, report, active):
+def placement(w, report, active, *, after_drain=False):
     cap = report["capacity"]
     threads = sum(x["work"]["world"] * x["work"]["threads"] for x in active)
     ram = sum(x["work"]["world"] * x["work"]["ram_mib"] * 2**20 for x in active)
@@ -31,11 +31,11 @@ def placement(w, report, active):
         for v in Path("/proc/meminfo").read_text().splitlines()
         if v.startswith(("MemTotal:", "MemAvailable:"))
     }
-    available = min(
-        meminfo["MemAvailable"],
-        headroom if headroom is not None else meminfo["MemAvailable"],
-        (cap.get("memory_limit") or meminfo["MemTotal"]) - ram,
-    )
+    available = min(meminfo["MemAvailable"], headroom if headroom is not None else meminfo["MemAvailable"])
+    if after_drain:
+        available += ram
+        threads = ram = 0
+    available = min(available, (cap.get("memory_limit") or meminfo["MemTotal"]) - ram)
     if threads + w["threads"] * w["world"] > cap["threads"] or w["ram_mib"] * 2**20 * w["world"] > available:
         return None
     if w["backend"] == "cpu":
@@ -48,10 +48,37 @@ def placement(w, report, active):
             (v["total"] - v["used"] for v in chips if v["total"] - v["used"] >= w["hbm_mib"] * 2**20),
             reverse=True,
         )
-        for size in free[: max(0, len(chips) - used[board])]:
+        if after_drain:
+            # At most our own chip count can turn an under-sized free slot into a fit.
+            held_sizes = [v["total"] for v in chips
+                          if v["total"] >= w["hbm_mib"] * 2**20 > v["total"] - v["used"]]
+            free.extend(sorted(held_sizes, reverse=True)[:used[board]])
+        else:
+            free = free[:max(0, len(chips) - used[board])]
+        for size in free:
             options.append((size, board))
     options.sort(reverse=True)
     return [b for _, b in options[: w["world"]]] if len(options) >= w["world"] else None
+
+
+def next_work(ready, report, active, ledger, recover):
+    for w in ready:
+        name = w["name"]
+        if name in active:
+            continue
+        boards = placement(w, report, active.values())
+        if boards:
+            got = ledger.acquire(name, recover)
+            if got:
+                claim, previous = got
+                return w, boards, claim, previous
+        elif w["world"] > 1 and active and placement(w, report, active.values(), after_drain=True):
+            _, previous, owner = ledger.inspect(name)
+            terminal = previous and previous["status"] in ("completed", "blocked")
+            if not terminal and (not owner or ledger.static or ledger.expired(owner["owner"])):
+                # Leave local slots open for this group. A newly arrived free instance can still claim it.
+                return None
+    return None
 
 
 class Queue:
@@ -278,7 +305,6 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
             engine = Execution(study, objects, checkpoints, local / "cache")
             q = Queue(study.release, local, env, end, log)
             last_work = time.monotonic()
-            native_turn = False
             next_frontier = 0.0
             candidates = []
             try:
@@ -338,27 +364,14 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                             args.task
                         ) in study.terminal:
                             break
-                    if study.finish():
-                        break
-                    draining = (ledger.state / "drain").is_file()
+                    draining = study.finish() or (ledger.state / "drain").is_file()
                     if draining and not active:
                         break
                     if not draining:
-                        # Alternate the two frontiers so a stream of short admissions cannot monopolize the node.
-                        ready.sort(
-                            key=lambda w: ((w["kind"] == "native") != native_turn, w["order"], w["name"])
-                        )
-                        for w in ready:
+                        chosen = next_work(ready, report, active, ledger, engine.recovery)
+                        if chosen:
+                            w, boards, c, prev = chosen
                             name = w["name"]
-                            if name in active:
-                                continue
-                            boards = placement(w, report, active.values())
-                            if boards is None:
-                                continue
-                            got = ledger.acquire(name, engine.recovery)
-                            if not got:
-                                continue
-                            c, prev = got
                             recovery = (prev or {}).get("recovery")
                             failures = (prev or {}).get("failures", 0)
                             try:
@@ -369,12 +382,10 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                             except Exception as exc:
                                 ledger.decide(c, "retry", reason=str(exc), recovery=recovery, failures=failures)
                                 raise
-                            native_turn = w["kind"] != "native"
                             print(
                                 json.dumps(dict(claim=name, generation=c.generation, boards=boards)), flush=True
                             )
                             last_work = time.monotonic()
-                            break
                     if active:
                         last_work = time.monotonic()
                     if not active and args.idle_exit and time.monotonic() - last_work >= args.idle_exit:
