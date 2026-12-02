@@ -29,15 +29,19 @@ def short_formal_resume(case, request):
     )
 
 
-def frontier(self, mid, row, end, decisions, representative=False, exhausted=(), ranking=()):
+def frontier(self, mid, row, end, decisions, representative=False, exhausted=(), ranking=(), capacity_exclusions=()):
     dev = row.get("development_binding", row["binding"])
     spec = self.spec(dev)
     results = end.get(dev, {})
     formal = self.spec(row["binding"])
     small = spec["original_batch"]
     baseline = f"g{small}r1"
-    options = [f"g{b}r{w}" for b, w in spec["candidates"]]
+    options = {f"g{b}r{w}": (b, w) for b, w in spec["candidates"]}
     jobs = {}
+    omitted = {(r["batch"], r["ranks"], r["limit"]) for r in capacity_exclusions}
+
+    def omitted_at(limit):
+        return {(b, w) for b, w, stage in omitted if stage <= limit}
 
     def failed(case, limit):
         parent = spec["cases"][case].get("prefix_case")
@@ -69,11 +73,12 @@ def frontier(self, mid, row, end, decisions, representative=False, exhausted=(),
             d = decisions[row["binding"]]
             add(f"s2-g{d['batch']}r{d['ranks']}", FORMAL, -250)
             return set(jobs.values())
-    viable = [arm for arm in options if not any(failed(f"s{i}-{arm}", SCREEN) for i in (0, 1))]
+    viable = [arm for arm, pair in options.items()
+              if pair not in omitted_at(SCREEN) and not any(failed(f"s{i}-{arm}", SCREEN) for i in (0, 1))]
     baseline_failed = any(failed(f"s{i}-{baseline}", SCREEN) for i in (0, 1))
     # Finish both sides of a representative comparison before starting unrelated slow prefixes.
     for seed in (0, 1):
-        for j, arm in enumerate([baseline, *viable] if viable and not baseline_failed else []):
+        for j, arm in enumerate([baseline, *viable] if (viable or omitted) and not baseline_failed else []):
             order = 10 * base_order + seed * 3 + j
             if spec["cases"][f"s{seed}-{arm}"].get("prefix_case") and not representative:
                 order += 78
@@ -83,17 +88,18 @@ def frontier(self, mid, row, end, decisions, representative=False, exhausted=(),
         return all(f"s{i}-{arm}@{limit}" in results for i in (0, 1) for arm in [baseline, *arms])
 
     def disputed(limit):
-        return {(b, w) for b, w in spec["candidates"] if (mid, limit, b, w) in ranking}
+        return {(b, w) for b, w in spec["candidates"] if (mid, limit, b, w) in ranking and (b, w) not in omitted_at(limit)}
 
     groups = [pairs(spec, results, SCREEN, i) for i in (0, 1)]
     complete = paired_all(viable, SCREEN)
-    short = freeze_rule(spec, results, SCREEN, disputed(SCREEN)) if complete else None
+    short = freeze_rule(spec, results, SCREEN, disputed(SCREEN) | omitted_at(SCREEN)) if complete else None
     extend = (
         representative
         or bool(disputed(SCREEN))
         or (complete and (not short or any(p["delta_nll"] > 0 for p in short["pairs"])))
     )
-    longer = [arm for arm in viable if not any(failed(f"s{i}-{arm}", FOLLOW) for i in (0, 1))]
+    longer = [arm for arm in viable if options[arm] not in omitted_at(FOLLOW)
+              and not any(failed(f"s{i}-{arm}", FOLLOW) for i in (0, 1))]
     if extend and not baseline_failed and not any(failed(f"s{i}-{baseline}", FOLLOW) for i in (0, 1)):
         for i in (0, 1):
             for arm in [baseline, *longer] if longer else []:
@@ -109,18 +115,19 @@ def frontier(self, mid, row, end, decisions, representative=False, exhausted=(),
             or not viable
             or (extend and (not longer or any(failed(f"s{i}-{baseline}", FOLLOW) for i in (0, 1))))
         )
-        if unavailable:
+        if unavailable and (not omitted or paired_all([], SCREEN)):
             rule = dict(
                 batch=small,
                 ranks=1,
-                pairs=groups[0] + groups[1],
+                pairs=[p for group in groups for p in group if (p["batch"], p["ranks"]) not in omitted_at(SCREEN)],
                 basis="audited_original_no_feasible_paired_alternative",
                 calibration_endpoint=None,
             )
-        elif complete and (not extend or paired_all(longer, FOLLOW)):
-            rule = freeze_rule(spec, results, stage, disputed(stage))
+        elif not unavailable and complete and (not extend or paired_all(longer, FOLLOW)):
+            rule = freeze_rule(spec, results, stage, disputed(stage) | omitted_at(stage))
             if not rule:
-                observed = [p for i in (0, 1) for p in pairs(spec, results, stage, i)]
+                observed = [p for i in (0, 1) for p in pairs(spec, results, stage, i)
+                            if (p["batch"], p["ranks"]) not in omitted_at(stage)]
                 rule = dict(
                     batch=small,
                     ranks=1,
@@ -129,6 +136,10 @@ def frontier(self, mid, row, end, decisions, representative=False, exhausted=(),
                     calibration_endpoint=stage,
                 )
         if rule:
+            applicable = [r for r in capacity_exclusions if not rule["calibration_endpoint"]
+                          or r["limit"] <= rule["calibration_endpoint"]]
+            if applicable:
+                rule["capacity_exclusions"] = applicable
             decisions[row["binding"]] = {
                 **rule,
                 "model": mid,

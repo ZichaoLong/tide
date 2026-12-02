@@ -174,7 +174,7 @@ def test_busy_host_can_start_single_while_peer_owns_the_group(tmp_path, monkeypa
     policy = SimpleNamespace(config={"sites": {node.NPU: {}}}, refresh_evidence=lambda _: None,
                              work=lambda items, *_: items)
     study = SimpleNamespace(ledger=ledger, release=tmp_path, results=tmp_path / "results", ready=lambda _: tasks,
-                            strategy=lambda: {}, execution_policy=policy,
+                            strategy=lambda: {}, execution_policy=policy, capacity_placement=lambda w, *a, **k: (w, None),
                             exchange=SimpleNamespace(acquire=lambda w, recover: ledger.acquire(w["name"], recover)),
                             finish=lambda: ledger.inspect("single")[1] is not None)
     (tmp_path / "objects.json").write_text("{}")

@@ -39,6 +39,12 @@ def test_live_forecast_uses_paired_site_rates_and_frozen_choice(tmp_path):
     live = forecast(study, None, [4], 1, "original", "necessary")
     assert live["still_to_run"]["follow"] == 6 and live["scenario"]["onsite_suffix_rates"] == 1
     assert live["deadline"] is None and "hours_to_deadline" not in live
+    for limit in (2, 4):
+        trial = []
+        forecast(study, None, [4], 1, "largest", "necessary", rows_out=trial,
+                 strategy={**live["strategy"], "max_candidate_ranks": limit})
+        assert [r["ranks"] for r in trial if r["stage"] == "new_b" and r["scenario_selected"]] == [limit]
+    assert "max_candidate_ranks" not in study.status(None)["strategy"]
     study.decisions["b"] = dict(batch=2, ranks=1, calibration_endpoint=SCREEN)
     study.ready = lambda **_: []
     target = tmp_path / "tasks.csv"
@@ -51,6 +57,10 @@ def test_live_forecast_uses_paired_site_rates_and_frozen_choice(tmp_path):
     assert formals[2]["scenario_selected"] == "1"
     assert formals[4]["state"] == formals[8]["state"] == "not_selected"
     assert all(r["state"] == "not_selected" for r in rows if r["stage"] == "follow")
+    study.decisions["b"] = dict(batch=8, ranks=4, calibration_endpoint=SCREEN)
+    locked = []
+    forecast(study, None, [4], 1, "largest", "necessary", rows_out=locked, strategy={**live["strategy"], "max_candidate_ranks": 2})
+    assert [r["ranks"] for r in locked if r["stage"] == "new_b" and r["scenario_selected"]] == [4]
 
 
 def test_status_counts_fresh_instances_individually_and_allows_missing_observations():

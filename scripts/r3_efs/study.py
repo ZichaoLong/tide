@@ -1,14 +1,41 @@
 """Derive the ready R3 work from sealed inputs and the accepted generation of each task."""
 
 from collections import Counter
+import time
 
 from .assets import read, sha
+from .dispatch import hardware_class
 from .ledger import bind, key, publish
 from tide_calibration_plan import M388, M475, MI, SCREEN, FOLLOW, FORMAL, digest, pairs
 from tide_calibration_rules import control_order, frontier, persistent_reversals, seal_cohort
 from tide_portable import require
 
 DEFAULT_STRATEGY = dict(mode="finish", fillers=True, prefer_models=[])
+
+
+def covered_capacity(chips, ranks, hbm_mib, proofs):
+    """True if this instance cannot offer an untried group of this size."""
+    chips = [p for p in chips if p is None or p["total_mib"] >= hbm_mib]
+    if len(chips) < ranks:
+        return True
+    for rec in proofs:
+        previous = rec["capacity_oom"]["profile"]
+        population = hardware_class(previous)
+        if all(p is not None and hardware_class(p) == population for p in chips):
+            # The best group has the largest possible minimum per-chip capacity.
+            best = sorted((p["available_mib"] for p in chips), reverse=True)[ranks - 1]
+            if best <= previous["available_mib"]:
+                return True
+    return False
+
+
+def exclusion_summary(row):
+    base = {k: row[k] for k in ("batch", "ranks", "limit", "kind")}
+    proof = row["proof"]
+    if row["kind"] == "capacity_oom":
+        return {**base, "evidence_task": proof["task"], "generation": proof["generation"],
+                "profile": proof["capacity_oom"]["profile"]}
+    return {**base, "max_candidate_ranks": proof["max_candidate_ranks"], "strategy_sha256": digest(proof)}
 
 
 class Study:
@@ -19,10 +46,17 @@ class Study:
         self.manifest = read(release / "release.json")
         self.data = read(release / "study.json")
         self.models = self.data["models"]
+        self.capacity_watch = {(r["model"], r["batch"], r["ranks"]) for r in self.data.get("capacity_watch", [])}
+        self.capacity_by_model = {}
+        self.capacity_sessions = []
+        self.frontier_strategy = DEFAULT_STRATEGY
         self.policy = read(release / "policy.json")["models"]
         require(self.policy.keys() == self.models.keys(), "dispatch policy has a different cohort")
         self.fillers = {m for m, r in self.policy.items() if r.get("native_role") == "filler"}
         self.specs = {}
+        for mid, batch, ranks in self.capacity_watch:
+            require(mid in self.models and (batch, ranks) in map(tuple, self.models[mid]["candidates"]),
+                    "capacity review arm is missing from the frozen candidates")
         self.native = dict(self.data["completed"])
         self.endpoints = {}
         self.products = {}
@@ -115,14 +149,176 @@ class Study:
         except FileNotFoundError:
             return dict(self.data.get("initial_strategy", {**DEFAULT_STRATEGY, "prefer_models": []}))
 
-    def set_strategy(self, mode, fillers, models):
+    def set_strategy(self, mode, fillers, models, max_candidate_ranks=None):
         require(mode in ("finish", "first-results") and type(fillers) is bool, "未知派发策略")
         unknown = set(models) - self.models.keys()
         require(not unknown, "模型不在本批清单中 " + ", ".join(sorted(unknown)))
         value = dict(mode=mode, fillers=fillers, prefer_models=list(dict.fromkeys(models)))
+        if max_candidate_ranks is not None:
+            require(type(max_candidate_ranks) is int and max_candidate_ranks > 0, "候选 rank 上限须为正整数")
+            value["max_candidate_ranks"] = max_candidate_ranks
         bind(self.directory / "strategies" / (digest(value) + ".json"), value, not self.ledger.static)
         publish(self.directory / "strategy.json", value, replace=True)
         return value
+
+    def capacity_proofs(self, mid, batch, ranks, limit):
+        row = self.models[mid]
+        binding = row.get("development_binding", row["binding"])
+        return [r for r in self.ledger.capacity_failures.values()
+                if (r["capacity_oom"]["binding"], r["capacity_oom"]["model"], r["capacity_oom"]["batch"], r["capacity_oom"]["ranks"])
+                == (binding, mid, batch, ranks) and r["capacity_oom"]["limit"] <= limit]
+
+    def capacity_placement(self, work, chips, *, after_claim=False):
+        """Return the prospective request and a wait reason for this instance."""
+        if work["kind"] != "segment" or "-g" not in work["case"]:
+            return work, None
+        if work["case"].startswith(("s0-", "s1-")):
+            formal = self.models[work["model"]]["binding"]
+            frozen = formal in self.decisions or (
+                after_claim and (self.directory / "decisions" / (formal + ".json")).is_file())
+            if frozen:
+                return work, "formal_recipe_frozen"
+            policy = self.strategy() if after_claim else self.frontier_strategy
+            if work["world"] > policy.get("max_candidate_ranks", work["world"]):
+                return work, "candidate_deferred_by_policy"
+        if not self.ledger.capacity_failures:
+            return work, None
+        c = self.spec(work["binding"])["cases"][work["case"]]
+        proofs = self.capacity_proofs(work["model"], c["batch"], c["ranks"], work["limit"])
+        eligible = [p for p in chips.values() if p["total_mib"] >= work["hbm_mib"]]
+        if not proofs or len(eligible) < c["ranks"]:
+            return work, None  # The normal placement path reports an instance width or HBM shortage.
+        if covered_capacity(eligible, c["ranks"], work["hbm_mib"], proofs):
+            return work, "capacity_exhausted_on_instance"
+        floor = work["hbm_mib"]
+        for rec in proofs:
+            previous = rec["capacity_oom"]["profile"]
+            hardware = hardware_class(previous)
+            if sum(hardware_class(p) == hardware for p in eligible) >= c["ranks"]:
+                # The private runq chooses the actual chips. Bind its request to the next untried
+                # GiB class, so a group on the old small chips cannot win this larger-capacity trial.
+                floor = max(floor, previous["available_mib"] + 1024)
+        if floor > work["hbm_mib"]:
+            if sum(p["available_mib"] >= floor for p in eligible) < c["ranks"]:
+                return work, "waiting_for_untried_chip_group"
+            return {**work, "capacity_hbm_floor_mib": floor, "hbm_mib": floor}, None
+        return work, None
+
+    def refresh_capacity(self):
+        # A new owner advertises its best observed idle chip sizes before deriving ready work.
+        now = time.time()
+        self.capacity_sessions = []
+        if not self.ledger.capacity_failures:
+            return
+        for path in (self.results / "sessions").glob("*/status.json"):
+            record = read(path)
+            if (record.get("state") == "running" and abs(now - record["at"]) <= self.ledger.lease
+                    and not path.with_name("drain.json").exists()):
+                self.capacity_sessions.append(record.get("chip_profiles", [None] * record.get("healthy_chips", 0)))
+
+    def capacity_exclusions(self, mid, strategy):
+        if not self.ledger.capacity_failures and not strategy.get("max_candidate_ranks"):
+            return []
+        row = self.models[mid]
+        binding = row.get("development_binding", row["binding"])
+        spec = self.spec(binding)
+        end = self.endpoints.get(binding, {})
+        exclusions = []
+        for batch, ranks in spec["candidates"]:
+            for limit in (SCREEN, FOLLOW):
+                points = [f"s{s}-g{batch}r{ranks}@{limit}" for s in (0, 1)]
+                if all(n in end for n in points):
+                    continue
+                proofs = [r for r in self.capacity_proofs(mid, batch, ranks, limit) if r["capacity_oom"]["limit"] == limit]
+                capped = ranks > strategy.get("max_candidate_ranks", ranks)
+                if not capped and not proofs:
+                    continue
+                names = [f"seg/{binding}/{n}" for n in points]
+                in_flight = [self.ledger.inspect(name)[2] for name in names if key(name) in self.seen]
+                if any(c and (c["owner"] == self.ledger.owner or not self.ledger.expired(c["owner"])) for c in in_flight):
+                    break
+                c = spec["cases"][points[0].split("@")[0]]
+                hbm = c["hbm_mib"]
+                if proofs and getattr(self, "execution_policy", None):
+                    remaining = (f"seg/{binding}/{n}" for n in points if n not in end)
+                    policy = self.execution_policy
+                    requests = [policy.resolve(policy.rows[task], "target-npu")["hbm_mib"]
+                                for task in remaining if task in policy.rows]
+                    if requests:
+                        hbm = min(requests)
+                if proofs and all(covered_capacity(chips, ranks, hbm, proofs)
+                                  for chips in self.capacity_sessions):
+                    # Preserve a deterministic, directly auditable generation (including its original limit).
+                    evidence = min(proofs, key=lambda p: (p["capacity_oom"]["limit"],
+                                                           -p["capacity_oom"]["profile"]["available_mib"],
+                                                           p["task"], p["generation"]))
+                    exclusions.append(dict(batch=batch, ranks=ranks, limit=evidence["capacity_oom"]["limit"],
+                                           kind="capacity_oom", proof=evidence))
+                    break
+                if capped:
+                    exclusions.append(dict(batch=batch, ranks=ranks, limit=limit, kind="not_tested", proof=strategy))
+                    break
+        return exclusions
+
+    def capacity_status(self, sessions, strategy):
+        reviewed = self.capacity_watch | {(p["capacity_oom"]["model"], p["capacity_oom"]["batch"],
+                                        p["capacity_oom"]["ranks"]) for p in self.ledger.capacity_failures.values()}
+        for name in self.ledger.capacity_reviews:
+            if name in self.blocked:
+                mid = self.task_model(name)
+                _, binding, point = name.split("/")
+                case = self.spec(binding)["cases"][point.split("@")[0]]
+                reviewed.add((mid, case["batch"], case["ranks"]))
+        observed_widths = [s.get("healthy_chips", 0) for s in sessions.values() if s.get("state") == "running"
+                           and abs(time.time() - s.get("at", 0)) <= self.ledger.lease and not s.get("drain_requested")]
+        out = {}
+        for mid, batch, ranks in sorted(reviewed):
+            row = self.models[mid]
+            binding = row.get("development_binding", row["binding"])
+            decision = self.decisions.get(row["binding"], {})
+            exclusions = decision.get("capacity_exclusions", []) if decision else self.capacity_exclusions(mid, strategy)
+            omitted = next((r for r in exclusions if (batch, ranks) == (r["batch"], r["ranks"])), None)
+            stages = {}
+            for label, limit in (("screen", SCREEN), ("follow", FOLLOW)):
+                stage = []
+                for seed in range(2):
+                    case = f"s{seed}-g{batch}r{ranks}"
+                    n = f"{case}@{limit}"
+                    name = f"seg/{binding}/{n}"
+                    _, last, claim = self.ledger.inspect(name)
+                    if (binding, n) in self.products:
+                        state = "accepted"
+                    elif claim:
+                        state = "claimed"
+                    elif name in self.blocked:
+                        state = "needs_capacity_review" if (last or {}).get("capacity_review_count") else "requires_diagnosis"
+                    elif omitted and limit >= omitted["limit"]:
+                        state = omitted["kind"]
+                    elif decision:
+                        state = "not_selected"
+                    elif limit == FOLLOW and (binding, f"{case}@{SCREEN}") not in self.products:
+                        state = "awaiting_screen"
+                    elif seed and stage[0]["state"] != "accepted":
+                        state = "waiting_for_first_seed"
+                    elif observed_widths and max(observed_widths) < ranks:
+                        state = "waiting_for_wider_instance"
+                    else:
+                        state = "awaiting_admission" if limit == SCREEN else "conditional_follow"
+                    stage.append(dict(task=name, state=state, generation=(claim or last or {}).get("generation")))
+                stages[label] = stage
+            proofs = self.capacity_proofs(mid, batch, ranks, FOLLOW)
+            out[f"{mid}/{batch}/{ranks}"] = dict(
+                **stages, exclusions=[exclusion_summary(x) for x in exclusions
+                                         if (x["batch"], x["ranks"]) == (batch, ranks)],
+                target_failures=[dict(task=p["task"], generation=p["generation"], profile=p["capacity_oom"]["profile"])
+                                 for p in proofs],
+                formal_recipe={k: decision[k] for k in ("batch", "ranks", "basis")} if decision else None)
+        return out
+
+    def selection_exclusions(self):
+        chosen = {d["model"]: d.get("capacity_exclusions", []) for d in self.decisions.values()}
+        return {mid: [exclusion_summary(r) for r in rows] for mid, rows in {**self.capacity_by_model, **chosen}.items()
+                if rows}
 
     def task_model(self, name):
         if name in self.names:
@@ -193,6 +389,7 @@ class Study:
             self.seal = read(self.results / "cohort.json")
         if self.exchange:
             self.exchange.refresh()
+        self.refresh_capacity()
 
     def build_seal(self):
         if len(self.decisions) != len(self.models):
@@ -217,6 +414,7 @@ class Study:
             bind(self.results / "cohort.json", self.seal, not self.ledger.static)
         if strategy is None:
             strategy = self.strategy()
+        self.frontier_strategy = strategy
         if not readonly:
             for name, accepted in self.accepted.items():
                 dest = self.results / "accepted" / (key(name) + ".json")
@@ -248,7 +446,12 @@ class Study:
             row = self.models[m]
             f = row["binding"]
             choices = dict(self.decisions)
-            needed = frontier(self, m, row, self.endpoints, choices, m in self.representatives, ranking=ranking)
+            omissions = self.decisions.get(f, {}).get("capacity_exclusions")
+            if omissions is None:
+                omissions = self.capacity_exclusions(m, strategy) if f not in self.decisions else []
+            self.capacity_by_model[m] = omissions
+            needed = frontier(self, m, row, self.endpoints, choices, m in self.representatives, ranking=ranking,
+                              capacity_exclusions=omissions)
             if f in choices and f not in self.decisions:
                 path = self.directory / "decisions" / (f + ".json")
                 if not authority or (readonly and not path.is_file()):
@@ -258,10 +461,13 @@ class Study:
                         publish(path, choices[f], exclusive=not self.ledger.static)
                     self.decisions[f] = read(path)
                     needed = frontier(self, m, row, self.endpoints, self.decisions,
-                                      m in self.representatives, ranking=ranking)
+                                      m in self.representatives, ranking=ranking, capacity_exclusions=omissions)
             for order, case, limit in needed:
                 b = f if case.startswith("s2-") else row.get("development_binding", f)
                 c = self.spec(b)["cases"][case]
+                if (m, c["batch"], c["ranks"]) in self.capacity_watch and case.startswith("s1-g"):
+                    if (b, "s0" + case[2:] + "@" + str(limit)) not in self.products:
+                        continue
                 n = f"seg/{b}/{case}@{limit}"
                 if n in self.blocked:
                     continue
@@ -378,6 +584,7 @@ class Study:
             claimed=owners,
             **({"exchange": self.exchange.status()} if self.exchange else {}),
             sessions=sessions,
+            capacity_reviews=self.capacity_status(sessions, self.strategy()),
             models=len(self.models),
             native_completed=len(self.native),
             original_b_scope=dict(classified),

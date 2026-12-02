@@ -50,7 +50,7 @@ class Execution:
                 p = self.blob(h)
             preserve(self.checkpoints / "objects", p, h, static=self.static)
 
-    def recovery(self, claim):
+    def recovery(self, claim, *, through=None):
         a = self.folder(claim)
         if not (a / "task.json").is_file():
             return None
@@ -61,7 +61,9 @@ class Execution:
             return None
         for suffix in ("", "-previous"):
             try:
-                return self.saved(a, w, suffix)
+                point = self.saved(a, w, suffix)
+                if through is None or point["record"]["tokens"] <= through:
+                    return point
             except FileNotFoundError:
                 continue
             except (KeyError, TypeError, ValueError) as error:
@@ -400,8 +402,10 @@ class Execution:
 
 
 def run_rank(area, plan, case, rank, generation, limit):
-    from tide_segmented_worker import main
+    from .dispatch import rank_capacity_observation
 
+    rank_capacity_observation(area, rank)
+    from tide_segmented_worker import main
     world = read(area / "plan.json")["cases"][case]["ranks"]
     peers = area / "arrivals"
     entry = dict(

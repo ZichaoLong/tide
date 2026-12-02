@@ -216,6 +216,8 @@ def main():
                     help="查看或热切换整套派发偏好。finish 优先较长模型，first-results 优先较短模型")
     p.add_argument("--prefer-model", metavar="ID", nargs="+", action="extend", help="本次策略优先的模型，按列出顺序")
     p.add_argument("--fillers", choices=("on", "off"), help="本次策略是否派发本发布范围内的旧 B 补位")
+    p.add_argument("--max-candidate-ranks", metavar="N|wait",
+                   help="--strategy 热调或 --plan 仅本次预演。N 略过更宽且尚未配对测完的候选，wait 等合适实例")
     op.add_argument("--drain-session", metavar="ID", help="只让指定实例完成在途任务后退出")
     op.add_argument("--refill-session", metavar="ID", help="撤回指定实例的排空请求，适用于尚在运行的实例")
     p.add_argument("--peer", type=parse_shard, metavar="I/N", help="共享卷测试的本机编号")
@@ -257,6 +259,10 @@ def main():
         p.error("--tasks-csv 需要 --plan")
     if (args.prefer_model or args.fillers) and args.strategy not in ("finish", "first-results"):
         p.error("--prefer-model 和 --fillers 需要 --strategy finish 或 first-results")
+    if args.max_candidate_ranks and not args.plan and args.strategy not in ("finish", "first-results"):
+        p.error("--max-candidate-ranks 需要 --plan 或 --strategy finish / first-results")
+    if args.max_candidate_ranks and args.max_candidate_ranks != "wait" and not re.fullmatch(r"[1-9][0-9]*", args.max_candidate_ranks):
+        p.error("--max-candidate-ranks 需要正整数或 wait")
     if args.idle_exit < 0:
         p.error("--idle-exit 必须非负")
     run = args.run_dir.resolve(strict=True)
@@ -403,6 +409,7 @@ def main():
         status = study.status(paths["checkpoints"])
         now = time.time()
         offered = [] if status["draining"] or status["final_published"] else study.ready(readonly=True, all_sites=True)
+        status["candidate_exclusions"] = study.selection_exclusions()
         status["target_capacity"] = target_capacity(status["sessions"], offered, status["claimed"], now, ledger.lease)
         reasons = {}
         task_waits = {}
@@ -445,6 +452,17 @@ def main():
                 scope=row["scope"],
                 ranks=int(row["ranks"]),
             )
+            if row["stage"] in ("screen", "follow"):
+                phase = int(args.task.rsplit("@", 1)[1])
+                info["candidate_exclusion"] = next((r for r in status["candidate_exclusions"].get(mid, [])
+                    if (r["batch"], r["ranks"]) == (int(row["batch"]), int(row["ranks"])) and r["limit"] <= phase), None)
+                if info["candidate_exclusion"] and not claim:
+                    info["waiting"] = {"reason": info["candidate_exclusion"]["kind"]}
+                review = status["capacity_reviews"].get(f"{mid}/{row['batch']}/{row['ranks']}")
+                if review:
+                    point = next((p for p in review[row["stage"]] if p["task"] == args.task), None)
+                    if point and not claim and not info["waiting"] and point["state"].startswith("waiting_for_"):
+                        info["waiting"] = {"reason": point["state"]}
             identity = claim or decision
             if identity:
                 c = Claim(identity["task"], identity["generation"], identity["owner"])
@@ -517,9 +535,13 @@ def main():
     if change:
         ledger.static = bool(read(run / "locations.json")["shards"])
     if args.strategy:
-        value = study.strategy() if args.strategy == "show" else study.set_strategy(
+        current = study.strategy()
+        limit = current.get("max_candidate_ranks")
+        if args.max_candidate_ranks:
+            limit = None if args.max_candidate_ranks == "wait" else int(args.max_candidate_ranks)
+        value = current if args.strategy == "show" else study.set_strategy(
             args.strategy, manifest["schema"] != "tide-r3-efs-run/v6" and args.fillers != "off",
-            args.prefer_model or [])
+            args.prefer_model or (current["prefer_models"] if args.max_candidate_ranks else []), limit)
         print(json.dumps(value, ensure_ascii=False))
         return
     if args.drain_session or args.refill_session:

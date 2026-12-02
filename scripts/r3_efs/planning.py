@@ -38,7 +38,7 @@ def reference_rates(release, study):
     return rates
 
 
-def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destination=None, *, rows_out=None):
+def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destination=None, *, rows_out=None, strategy=None):
     require(
         chips and all(c > 0 for c in chips) and math.isfinite(speedup) and speedup > 0, "芯片数和倍率须为正"
     )
@@ -46,6 +46,8 @@ def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destinat
     require(sha(rate_file) == study.manifest["files"][rate_file.name]["sha256"], "工期参考速率摘要不符")
     rates = read(rate_file)
     status = study.status(checkpoints)
+    if strategy is not None:
+        status["strategy"] = strategy
     admitting = not status["final_published"] and not status["draining"]
     frontier = study.ready(readonly=True, strategy=status["strategy"], **({"all_sites": True} if hasattr(study,"exchange") and study.exchange else {}))
     ready = {w["name"] for w in frontier} if admitting else set()
@@ -60,12 +62,19 @@ def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destinat
         formal = model["binding"]
         dev = model.get("development_binding", formal)
         decision = study.decisions.get(formal, {})
+        omissions = (decision.get("capacity_exclusions", []) if decision else
+                     getattr(study, "capacity_by_model", {}).get(mid, []))
+        omitted = {(r["batch"], r["ranks"]): r for r in omissions}
         rule = study.spec(formal)
-        planned = (decision["batch"], decision["ranks"]) if decision else (
-            (rule["original_batch"], 1) if formal_choice == "original" else max(map(tuple, rule["candidates"])))
         seen_follow = any(f"@{FOLLOW}" in n for n in study.endpoints.get(dev, {}))
         extend = (decision.get("calibration_endpoint") == FOLLOW if decision else
                   follow == "all" or mid in study.representatives or mid in current_extensions or seen_follow)
+        stage_limit = FOLLOW if extend else SCREEN
+        choices = [(rule["original_batch"], 1), *(tuple(p) for p in rule["candidates"]
+                   if p[1] <= status["strategy"].get("max_candidate_ranks", p[1])
+                   and (tuple(p) not in omitted or omitted[tuple(p)]["limit"] > stage_limit))]
+        planned = (decision["batch"], decision["ranks"]) if decision else (
+            (rule["original_batch"], 1) if formal_choice == "original" else max(choices))
         times = {}
         ref = rates[mid]
         for b in sorted({dev, formal}):
@@ -82,15 +91,25 @@ def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destinat
                     stage = "prefix" if kind == "prefix" else "new_b" if kind == "formal" else (
                         "screen" if limit == SCREEN else "follow")
                     chosen = (stage != "new_b" or (c["batch"], c["ranks"]) == planned)
-                    included = chosen and (stage != "follow" or extend)
+                    included = chosen and (stage != "follow" or extend and len(choices) > 1)
+                    if kind == "development" and not spec["candidates"]:
+                        included = False
+                    skip = omitted.get((c["batch"], c["ranks"])) if stage in ("screen", "follow") else None
+                    if skip and skip["limit"] <= limit:
+                        included = False
+                    else:
+                        skip = None
                     start = SCREEN if stage == "follow" else c["start"]
                     dep = f"seg/{b}/{case}@{SCREEN}" if stage == "follow" else parent_id
                     if stage == "new_b":
                         dep += " + recipe/" + formal
+                    if (stage in ("screen", "follow") and case.startswith("s1-g")
+                            and (mid, c["batch"], c["ranks"]) in getattr(study, "capacity_watch", ())):
+                        dep += f" + seg/{b}/s0{case[2:]}@{limit}"
                     accepted = study.products.get((b, f"{case}@{limit}"))
                     owner = status["claimed"].get(name, {})
                     state = ("accepted" if "attempt" in accepted else "imported") if accepted else (
-                        "blocked" if name in study.blocked else "review" if mid in study.review else
+                        skip["kind"] if skip else "blocked" if name in study.blocked else "review" if mid in study.review else
                         "claimed" if owner else "ready" if name in ready else
                         "not_selected" if decision and not included else "waiting")
                     start = max(start, min(limit, owner.get("observed_tokens", 0)))
@@ -138,8 +157,14 @@ def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destinat
             return times.get((case, limit), 0.0)
 
         arms = [(rule["original_batch"], 1), *study.spec(dev)["candidates"]]
-        screening = max(duration(f"s{i}-prefix", MI) + duration(f"s{i}-g{batch}r{rank}", SCREEN)
-                        + duration(f"s{i}-g{batch}r{rank}", FOLLOW) for i in (0, 1) for batch, rank in arms)
+        screening = 0.0
+        for batch, rank in arms:
+            watch = (mid, batch, rank) in getattr(study, "capacity_watch", ())
+            first = duration("s0-prefix", MI) + duration(f"s0-g{batch}r{rank}", SCREEN)
+            second = max(duration("s1-prefix", MI), first if watch else 0) + duration(f"s1-g{batch}r{rank}", SCREEN)
+            first += duration(f"s0-g{batch}r{rank}", FOLLOW)
+            second = max(second, first if watch else 0) + duration(f"s1-g{batch}r{rank}", FOLLOW)
+            screening = max(screening, first, second)
         formal_case = f"s2-g{planned[0]}r{planned[1]}"
         c = rule["cases"][formal_case]
         formal_task = rule["tasks"][c["task"]]
@@ -220,17 +245,26 @@ def hybrid_plan(study, checkpoints, args):
     from .simulation import scenarios
 
     rows = []
+    strategy = dict(study.strategy())
+    rank_override = getattr(args, "max_candidate_ranks", None)
+    if rank_override == "wait":
+        strategy.pop("max_candidate_ranks", None)
+    elif rank_override is not None:
+        strategy["max_candidate_ranks"] = int(rank_override)
     report = forecast(
-        study, checkpoints, args.chips, args.candidate_speedup, args.formal_choice, args.follow, rows_out=rows
+        study, checkpoints, args.chips, args.candidate_speedup, args.formal_choice, args.follow, rows_out=rows,
+        strategy=strategy
     )
+    if rank_override is not None:
+        report["scenario"]["max_candidate_ranks_override"] = rank_override
     policy = study.execution_policy
     owners = study.exchange.current_owners()
     backlog = Counter(owners.values())
     config = policy.config
-    policy.mode = study.strategy()["mode"]
+    policy.mode = strategy["mode"]
     policy.refresh_evidence(study)
     saved = {}
-    for w in study.ready(readonly=True, all_sites=True):
+    for w in study.ready(readonly=True, all_sites=True, strategy=strategy):
         previous = study.ledger.head.get(w["name"], (None, None))[1]
         _, parent = policy.work_context(w, study, (previous or {}).get("recovery"))
         if parent:
@@ -251,7 +285,7 @@ def hybrid_plan(study, checkpoints, args):
             share_width=placement["share_width"] if dispatchable else 0,
             site_rate_basis=placement["timing_source"],
             expected_seconds=placement["estimated_seconds"]
-            if dispatchable and row["state"] not in ("imported", "accepted")
+            if dispatchable and row["state"] not in ("imported", "accepted", "capacity_oom", "not_tested")
             else 0,
             policy_revision=policy.revision,
         )
@@ -280,7 +314,7 @@ def hybrid_plan(study, checkpoints, args):
         report["instance_layout"] = dict(kind="assumed_pattern", repeating_instance_sizes=sim["instance_chips"]
                                          or [sim["chips_per_instance"]], capacity_events=sim["capacity_events"])
     report["scenarios"] = scenarios(
-        rows, owners, forecast_policy, args.chips, study.strategy()["prefer_models"], saved=saved
+        rows, owners, forecast_policy, args.chips, strategy["prefer_models"], saved=saved
     )
     primary = "cpu+npu+sharing" if CPU in owners.values() else "npu+sharing"
     report["full_batch_days"] = {n: v["days"] for n, v in report["scenarios"][primary].items()}
@@ -299,7 +333,7 @@ def hybrid_plan(study, checkpoints, args):
                 proposed,
                 forecast_policy,
                 args.chips,
-                study.strategy()["prefer_models"],
+                strategy["prefer_models"],
                 only_cpu=True,
                 saved=saved,
             ),

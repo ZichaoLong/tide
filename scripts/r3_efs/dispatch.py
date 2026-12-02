@@ -1,6 +1,7 @@
 """One account CPU job or one allocation-local NPU group per fenced R3 attempt."""
 
 import json
+import hashlib
 import re
 from collections import defaultdict
 from functools import lru_cache
@@ -20,6 +21,120 @@ from .ledger import bind, key
 from .policy import CPU, NPU
 
 END = {"completed", "failed", "blocked", "cancelled", "unconfirmed"}
+
+
+def smi_models(table):
+    models = {}
+    for line in table.splitlines():
+        columns = line.strip().strip("|").split("|")
+        words = columns[0].split()
+        if len(columns) >= 3 and len(words) >= 2 and words[0].isdigit() and not words[1].isdigit():
+            models[words[0]] = " ".join(words[1:])
+    return models
+
+
+def smi_driver(table):
+    match = re.search(r"npu-smi[^\n]*?\bVersion\s*:\s*([^\s|]+)", table, re.IGNORECASE)
+    return match[1] if match else None
+
+
+@lru_cache(maxsize=1)
+def device_stack():
+    info = {}
+    try:
+        body = Path("/usr/local/Ascend/driver/version.info").read_bytes()
+    except OSError:
+        pass
+    else:
+        versions = dict(line.split("=", 1) for line in body.decode(errors="replace").splitlines() if "=" in line)
+        info["driver"] = dict(version=versions.get("Version"), sha256=hashlib.sha256(body).hexdigest())
+    settings = ("PYTORCH_NPU_ALLOC_CONF", "PYTORCH_ALLOC_CONF", "PYTORCH_NO_NPU_MEMORY_CACHING")
+    allocator = {k: os.environ[k] for k in settings if os.environ.get(k)}
+    if allocator:
+        info["allocator"] = allocator
+    return info
+
+
+def hardware_class(profile):
+    return {k: v for k, v in profile.items() if k != "available_mib"}
+
+
+def chip_profiles(cards, models, allocation, previous=None, *, driver_version=None):
+    """Keep the last clean admission size while a chip runs a job. Unknown headroom is an upper bound."""
+    profiles = {}
+    stack = dict(device_stack())
+    if "driver" not in stack:
+        # With no verifiable driver identity, an unrelated host gets its own trial.
+        stack["driver"] = {"smi_version": driver_version} if driver_version else {"unobserved_host": os.uname().nodename}
+    for board_id, board in cards.items():
+        for physical, chip in board["chips"].items():
+            if board.get("health", "OK") != "OK" or chip["health"] != "OK":
+                continue
+            name = str(board_id) + "/" + str(physical)
+            total = chip["total"] // 2**20
+            model = chip.get("chip_model") or board.get("chip_model") or models.get(str(board_id))
+            hardware = dict(chip_model=model, total_mib=total, runtime=allocation["runtime"],
+                            image_digest=allocation["image_digest"], **stack)
+            clean = bool(board.get("process_table_observed")) and chip.get("processes") == []
+            if clean:
+                # Use whole GiB classes; small driver fluctuations do not open a new experiment.
+                available = (chip["total"] - chip["used"]) // 2**30 * 1024
+            else:
+                last = (previous or {}).get(name)
+                available = last["available_mib"] if last and hardware_class(last) == hardware else total
+            profiles[name] = dict(hardware, available_mib=available)
+    return profiles
+
+
+def rank_capacity_observation(area, rank):
+    """Observe the actual rank's clean chip before torch starts its computation."""
+    folder = area.parents[1]
+    plan = folder / "task.json"
+    if not plan.is_file() or os.environ.get("RUNQ_DEVICE") != "npu:0":
+        return
+    work = read(plan)
+    if not work.get("case", "").startswith(("s0-g", "s1-g")):
+        return
+    try:
+        # This is the same signed runq installation that dispatched the rank.
+        tools = Path(__file__).resolve().parents[1] / "tools/runq"
+        sys.path.insert(0, str(tools))
+        try:
+            from runqlib.cloud_devices import mapping, sample, smi
+        finally:
+            sys.path.remove(str(tools))
+        table, devices = smi(), mapping(smi("-m"))
+        cards = sample(table, devices)["cards"]
+        alloc = read(os.environ["TIDE_EFS_ALLOCATION"])
+        physical = int(os.environ["RUNQ_PHYSICAL_CHIP"])
+        profiles = chip_profiles(cards, smi_models(table), alloc, driver_version=smi_driver(table))
+        for board, card in cards.items():
+            chip = card["chips"].get(str(physical))
+            profile = profiles.get(str(board) + "/" + str(physical))
+            if (chip and card["process_table_observed"] and chip["processes"] == [] and profile
+                    and profile["chip_model"] and profile["available_mib"] > 0):
+                bind(folder / f"capacity-rank-{rank}.json",
+                     dict(rank=rank, card=int(board), physical=physical, profile=profile),
+                     os.environ.get("TIDE_EFS_STATIC") != "1")
+                return
+    except (ImportError, OSError, ValueError, KeyError, subprocess.SubprocessError) as err:
+        print(f"capacity admission sample unavailable for rank {rank}: {err}", file=sys.stderr, flush=True)
+
+
+def group_profile(folder, placements):
+    """Bind the observed lower capacity of this group to the actual ordered runq placements."""
+    group = []
+    for rank, place in enumerate(placements):
+        path = folder / f"capacity-rank-{rank}.json"
+        if not path.is_file():
+            return None
+        sample = read(path)
+        if (sample["rank"], sample["card"], sample["physical"]) != (rank, int(place["card"]), int(place["physical"])):
+            return None
+        group.append(sample["profile"])
+    if not group or any(hardware_class(p) != hardware_class(group[0]) for p in group):
+        return None
+    return {**group[0], "available_mib": min(p["available_mib"] for p in group)}
 
 
 def duration(work):

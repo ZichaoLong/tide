@@ -7,6 +7,7 @@ from pathlib import Path
 import signal
 import socket
 import subprocess
+import shutil
 import sys
 import threading
 import time
@@ -14,12 +15,16 @@ import time
 from .assets import read, sha
 from .dispatch import (
     AccountQueue,
+    chip_profiles,
     cpu_backfill,
     cpu_opening,
+    group_profile,
     missing_inputs,
     offer,
     retire_workspace,
     session_directory,
+    smi_driver,
+    smi_models,
     submission,
 )
 from .policy import CPU, NPU
@@ -112,6 +117,9 @@ class Queue:
         }
         self.next_sample = 0.0
         self.observed_cards = {}
+        self.chip_models = {}
+        self.driver_version = None
+        self.next_model_query = 0.0
         self.runq_status = {}
         self.cmd = [sys.executable, "-B", "-I", str(release / "tools/runq/launcher.py"),
                     "--root", str(self.root), "--json", "cluster"]
@@ -165,6 +173,17 @@ class Queue:
             if result.returncode:
                 raise RuntimeError("allocated NPU discovery failed: " + (result.stdout + result.stderr)[-1000:])
             self.observed_cards = json.loads(result.stdout)["cards"]
+            if self.observed_cards.keys() - self.chip_models.keys() and time.monotonic() >= self.next_model_query:
+                self.next_model_query = time.monotonic() + 300
+                smi = shutil.which("npu-smi") or next((p for p in ("/usr/local/sbin/npu-smi",
+                    "/usr/local/Ascend/driver/tools/npu-smi") if Path(p).is_file()), None)
+                if smi:
+                    try:
+                        names = subprocess.run([smi, "info"], capture_output=True, text=True, timeout=7, check=True)
+                        self.chip_models.update(smi_models(names.stdout))
+                        self.driver_version = smi_driver(names.stdout)
+                    except (OSError, subprocess.SubprocessError):
+                        pass  # Unknown hardware may still execute; only identified hardware can certify an exclusion.
             status = subprocess.run(
                 [*self.cmd[:-1], "status"], env=self.env, capture_output=True, text=True, timeout=25
             )
@@ -172,7 +191,8 @@ class Queue:
                 raise RuntimeError("private queue status failed: " + (status.stdout + status.stderr)[-1000:])
             self.runq_status = json.loads(status.stdout)
             self.next_sample = time.monotonic() + 3
-        return {**r, "cards": self.observed_cards, "runq_status": self.runq_status}
+        return {**r, "cards": self.observed_cards, "chip_models": self.chip_models, "runq_status": self.runq_status,
+                "driver_version": self.driver_version}
 
     def submit(self, w, claim, commands, boards, active, folder):
         args, port = submission(self.release, w, claim, commands, active, folder, self.env)
@@ -229,7 +249,8 @@ def selected_resume(engine, w, restored, path):
                 require(sha(engine.blob(r["sha256"])) == r["sha256"], "explicit rank file is missing")
 
 
-def fail_attempt(engine, ledger, claim, previous, failures, error):
+def fail_attempt(engine, ledger, claim, previous, failures, error, *, disposition="failure", capacity=None,
+                 remeasure_after=None):
     reason = str(error)
     try:
         recovery = engine.recovery(claim) or previous
@@ -245,10 +266,65 @@ def fail_attempt(engine, ledger, claim, previous, failures, error):
                 bind(ledger.state / "discarded-anchors" / (key(name) + ".json"), anchor, not ledger.static)
                 recovery = None
                 reason += " (next attempt resumes from the target screening checkpoint)"
-    failures += 1
-    ledger.decide(claim, "blocked" if failures >= 2 else "retry", reason=reason,
-                  recovery=recovery, failures=failures)
+    if remeasure_after is not None and ((recovery or {}).get("record") or {}).get("tokens", 0) > remeasure_after:
+        # A usable checkpoint from this attempt still exists for diagnostics. Its contaminated
+        # timed suffix cannot be combined with a fresh hardware or contention-free measurement.
+        recovery = previous if ((previous or {}).get("record") or {}).get("tokens", 0) <= remeasure_after else None
+        try:
+            recovery = engine.recovery(claim, through=remeasure_after) or recovery
+        except (OSError, KeyError, ValueError, TypeError) as snapshot_error:
+            reason += f" (earlier checkpoint: {snapshot_error})"
+        reason += " (repeating the timed calibration interval)"
+    reviews = None
+    status = "retry"
+    if disposition == "capacity_review":
+        reviews = ledger.capacity_reviews.get(claim.task, 0) + 1
+        if reviews >= 2:
+            status = "blocked"
+    elif disposition in ("temporary", "contention"):
+        status = "released"
+    elif disposition in ("failure", "timing_review"):
+        failures += 1
+        if failures >= 2:
+            status = "blocked"
+    ledger.decide(claim, status, reason=reason, recovery=recovery, failures=failures, capacity_oom=capacity,
+                  capacity_review_count=reviews)
     print(f"{claim.task} generation {claim.generation}: {reason}", file=sys.stderr, flush=True)
+
+
+def classify_failure(engine, work, claim, receipt, release, error):
+    """Only a certified development alternative may be removed from a paired comparison."""
+    from .capacity import has_target_oom, target_oom
+
+    case = work.get("case", "")
+    if work.get("backend") != "npu" or not case.startswith(("s0-g", "s1-g")):
+        return "failure", error, None
+    samples = receipt.get("rank_observations") or []
+    external = any(r.get("external_seen") or r.get("max_queue_peers") for r in samples)
+    folder = engine.folder(claim)
+    try:
+        oom = has_target_oom(folder, work["world"])
+    except OSError as log_error:
+        return "failure", f"{error} (rank log unavailable: {log_error})", None
+    if not oom:
+        if "calibration timing has interference or missing placement samples" in str(error):
+            return "contention" if external else "timing_review", error, None
+        if receipt.get("state") in ("cancelled", "unconfirmed"):
+            return "temporary", f"interrupted calibration: {error}", None
+        return "failure", error, None
+    if external:
+        return "contention", "NPU OOM with observed external or co-resident use", None
+    try:
+        spec = engine.study.spec(work["binding"])
+        row = spec["cases"][case]
+        if (row["batch"], row["ranks"]) in map(tuple, spec["candidates"]):
+            profile = group_profile(folder, receipt.get("placements") or [])
+            proof = target_oom(work, claim, folder, receipt, profile, release)
+            if proof:
+                return "capacity_oom", "exclusive NPU capacity exhausted on this hardware", proof
+    except (OSError, ValueError, TypeError, KeyError) as evidence_error:
+        return "capacity_review", f"NPU OOM with incomplete placement evidence: {evidence_error}", None
+    return "capacity_review", "NPU OOM requiring capacity evidence review on this placement", None
 
 
 def adopt_account_generation(study, engine, queue, work, checkpoints):
@@ -325,6 +401,7 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
     logdir = study.results / "sessions" / ledger.owner
     logdir.mkdir(parents=True, exist_ok=True)
     last_sample = {}
+    observed_chips = {}
     exit_reason = "stopped"
     try:
         if policy:
@@ -374,12 +451,16 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                     if not report:
                         stopping.wait(0.5)
                         continue
-                    if time.monotonic() >= next_status:
+                    updated_chips = chip_profiles(report["cards"], report.get("chip_models", {}), alloc, observed_chips,
+                                                  driver_version=report.get("driver_version")) if policy and role == NPU else {}
+                    if time.monotonic() >= next_status or updated_chips != observed_chips:
+                        observed_chips = updated_chips
                         chips = [chip for board in report["cards"].values() if board.get("health", "OK") == "OK"
                                  for chip in board["chips"].values() if chip["health"] == "OK"]
                         last_sample = dict(healthy_chips=len(chips), threads=report["capacity"]["threads"],
                                            memory_headroom=report["capacity"].get("memory_headroom"),
-                                           free_hbm_bytes_per_chip=sorted(v["total"] - v["used"] for v in chips))
+                                           free_hbm_bytes_per_chip=sorted(v["total"] - v["used"] for v in chips),
+                                           chip_profiles=list(observed_chips.values()))
                         publish(logdir / "status.json", dict(state="running", at=time.time(), **last_sample), replace=True)
                         next_status = time.monotonic() + 60
                     completed = []
@@ -446,6 +527,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                                         for r in samples
                                     ):
                                         raise ValueError("calibration timing has interference or missing placement samples")
+                                    product["execution"]["capacity_profile"] = group_profile(
+                                        engine.folder(c), receipt.get("placements") or [])
                             if ledger.decide(c, "completed", product=product):
                                 bind(
                                     study.results / "accepted" / (key(name) + ".json"),
@@ -453,7 +536,12 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                                     not ledger.static,
                                 )
                         except (OSError, ValueError, KeyError, TypeError) as exc:
-                            fail_attempt(engine, ledger, c, x["recovery"], x["failures"], exc)
+                            disposition, reason, cap = (classify_failure(engine, w, c, x.get("receipt", {}),
+                                manifest["release"], exc) if policy else ("failure", exc, None))
+                            remeasure = w["limit"] - 131072 if disposition in (
+                                "capacity_oom", "capacity_review", "contention", "timing_review") else None
+                            fail_attempt(engine, ledger, c, x["recovery"], x["failures"], reason,
+                                         disposition=disposition, capacity=cap, remeasure_after=remeasure)
                         completed.append(name)
                     for n in completed:
                         del active[n]
@@ -501,6 +589,10 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                                 if role == CPU and adopt_account_generation(study, engine, q, w, checkpoints):
                                     waits[w["name"]] = {"reason": "existing_account_generation"}
                                     continue
+                                w, wait_reason = study.capacity_placement(w, observed_chips) if role == NPU else (w, None)
+                                if wait_reason:
+                                    waits[w["name"]] = {"reason": wait_reason}
+                                    continue
                                 limits = policy.config["sites"][role]
                                 if protected:
                                     large, opening = protected
@@ -513,6 +605,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                                 boards, why = offer(w, report, active, limits)
                                 if not boards:
                                     waits[w["name"]] = {"reason": why}
+                                    if w.get("capacity_hbm_floor_mib"):
+                                        waits[w["name"]]["capacity_hbm_floor_mib"] = w["capacity_hbm_floor_mib"]
                                     protect_host = (
                                         why == "waiting_for_cpu_or_ram"
                                         and w["threads"] > 1
@@ -524,9 +618,22 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                                     continue
                                 got = study.exchange.acquire(w, engine.recovery)
                                 if got:
+                                    # A previous owner may have published a capacity decision since ready() was read.
+                                    checked, wait_reason = (study.capacity_placement(w, observed_chips, after_claim=True)
+                                                            if role == NPU else (w, None))
+                                    if not wait_reason and checked["hbm_mib"] != w["hbm_mib"]:
+                                        boards, why = offer(checked, report, active, limits)
+                                        if not boards:
+                                            wait_reason = why
+                                    if wait_reason:
+                                        c, prev = got
+                                        ledger.decide(c, "released", reason=wait_reason,
+                                                      recovery=(prev or {}).get("recovery"), failures=(prev or {}).get("failures", 0))
+                                        next_frontier = 0.0
+                                        continue
                                     waits.pop(w["name"], None)
                                     chosen = (
-                                        {**w, "pending_start_window": why == "waiting_group"},
+                                        {**checked, "pending_start_window": why == "waiting_group"},
                                         boards,
                                         *got,
                                     )
@@ -554,7 +661,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                                     # An expired owner may have written a newer checkpoint between
                                     # the frontier snapshot and this generation's exclusive claim.
                                     new = policy.work_settings(w, role, len(ready), study, recovery)
-                                    if new["threads"] != w["threads"]:
+                                    new["hbm_mib"] = max(new["hbm_mib"], w.get("capacity_hbm_floor_mib", 0))
+                                    if any(new[k] != w[k] for k in ("threads", "hbm_mib", "ram_mib")):
                                         places, why = offer(
                                             {**w, **new}, report, active, policy.config["sites"][role]
                                         )

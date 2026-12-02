@@ -93,6 +93,8 @@ class Ledger:
         self.observed = {}
         self.head = {}
         self.committed = {}
+        self.capacity_failures = {}
+        self.capacity_reviews = {}
         self.beats = 0
 
     def files(self, name, g):
@@ -131,6 +133,15 @@ class Ledger:
             if decision is not None:
                 if decision["task"] != name or decision["generation"] != g:
                     raise ValueError("generation identity differs")
+                if "capacity_oom" in decision:
+                    from .capacity import validate_target_oom
+                    validate_target_oom(decision["capacity_oom"])
+                    if decision["status"] != "retry" or any(decision[k] != decision["capacity_oom"][k]
+                            for k in ("task", "generation", "owner")):
+                        raise ValueError("capacity decision belongs to another attempt")
+                    self.capacity_failures[name, g] = decision
+                if "capacity_review_count" in decision:
+                    self.capacity_reviews[name] = decision["capacity_review_count"]
                 if decision["status"] == "completed":
                     self.committed[name] = (g, decision, None)
                     return self.committed[name]
@@ -141,6 +152,7 @@ class Ledger:
                     if read(permit) != retry_authorization(decision):
                         raise ValueError(f"retry authorization differs at {folder}")
                     decision = {**decision, "status": "retry", "failures": 0}
+                    self.capacity_reviews.pop(name, None)
                 g += 1
                 previous = decision
                 self.head[name] = (g, previous)
@@ -160,7 +172,8 @@ class Ledger:
             return c
         return None
 
-    def decide(self, c, status, *, recovery=None, product=None, reason=None, failures=0):
+    def decide(self, c, status, *, recovery=None, product=None, reason=None, failures=0, capacity_oom=None,
+               capacity_review_count=None):
         folder = self.files(c.task, c.generation)
         if read(folder / "owner.json") != vars(c):
             raise ValueError("decision belongs to another owner")
@@ -172,6 +185,12 @@ class Ledger:
             "reason": reason,
             "failures": failures,
         }
+        if capacity_oom is not None:
+            if status != "retry":
+                raise ValueError("capacity evidence belongs to a retry on eligible hardware")
+            rec["capacity_oom"] = capacity_oom
+        if capacity_review_count is not None:
+            rec["capacity_review_count"] = capacity_review_count
         return publish(folder / "decision.json", rec, exclusive=not self.static)
 
     def close_with_snapshot(self, claim, status, snapshot, previous, reason):
