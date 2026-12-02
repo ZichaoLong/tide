@@ -95,6 +95,83 @@ class Evidence:
         freeze = {**base, "schema": "tide-portable/v1", "files": files, "tasks": tasks}
         return hashed({**spec, "tasks": {k: t["fingerprint"] for k, t in tasks.items()}, "freeze_sha256": hashed(freeze)})
 
+    def foundation(self, fork, frozen, catalog):
+        from r3_window_recovery_proof import verify_receipt
+
+        model, binding = fork["model"], fork["binding"]
+        row = self.models[model]
+        spec = self.spec(binding)
+        seeds = spec["seed_order"][:2]
+        check(fork["schema"] == "tide-r3-foundation-fork/v1" and fork["producer_release"] == catalog["source_release"]
+              and binding == row.get("development_binding", row["binding"]) == row["binding"]
+              and fork["source"] == spec["source"] and fork["old_source"] != fork["source"]
+              and fingerprint(fork["old_binding"]) and fork["old_binding"] != binding
+              and fingerprint(fork["validation_release"]) and len(seeds) == len(set(seeds)) == 2
+              and set(fork["parents"]) == set(map(str, seeds)), "基座资格证据与本批模型、来源或双种子不符")
+        original = json.loads(frozen(f"specs/{fork['old_binding']}.json"))
+        check(hashed(original) == fork["old_binding"] and original["source"] == fork["old_source"]
+              and original["model"] == model and original["seed_order"][:2] == seeds,
+              "迁移的原始基座、模型或配对种子不符")
+        base = json.loads(frozen(f"payload/bases/{fork['source']}/base.json"))
+        check(base["identity"] == fork["source"] and fork["changed_files"] and
+              all(base["files"][p]["sha256"] == h for p, h in fork["changed_files"].items()), "基座变更文件不符")
+        for i, seed in enumerate(seeds):
+            parent = fork["parents"][str(seed)]
+            src = json.loads(frozen("window/results/" + parent["receipt"] + ".json"))
+            point = src["checkpoints"][0]
+            check(fingerprint(parent["receipt"]) and hashed(src) == parent["receipt"]
+                  and src["status"] == "completed" and src["mode"] == "prefix" and src["model"] == model
+                  and src["binding"] == fork["old_binding"] and src["release"] == fork["producer_release"]
+                  and src["tokens"] == 1048576 and src["case"] == f"s{i}-prefix" and src["seed"] == seed
+                  and point["sha256"] == parent["checkpoint"] and point["state_sha256"] == parent["state"]
+                  and all(fingerprint(parent[k]) for k in ("receipt", "checkpoint", "state")),
+                  "旧基座的原始父权重或状态回执不符")
+        hashes = fork["local_screen_results"]
+        check(len(hashes) == len(set(hashes)) == 2 and all(fingerprint(h) for h in hashes)
+              and {"window/foundation/" + h + ".json" for h in hashes} ==
+              {n for n in catalog["files"] if n.startswith("window/foundation/")}, "基座窗口原始回执不全")
+        measured, restarts = set(), 0
+        for h in hashes:
+            v = json.loads(frozen("window/foundation/" + h + ".json"))
+            j = v["work_order"]
+            s = seeds.index(j["seed"])
+            c = spec["cases"][j["case"]]
+            parent = fork["parents"][str(j["seed"])]
+            selection = v["records"][f"selection-{SCREEN}.json"]
+            resume, ep = v["records"]["resume.json"], v["endpoint"]
+            check(hashed(v) == h and hashed(j) == v["task_sha256"] and v["task"] == j["id"]
+                  and v["status"] == "completed" and v["mode"] == j["mode"] == "screen"
+                  and v["release"] == fork["validation_release"] and v["binding"] == j["binding"] == binding
+                  and v["model"] == j["model"] == model and v["case"] == j["case"] == f"s{s}-g64r4"
+                  and v["batch"] == c["batch"] == 64 and v["ranks"] == c["ranks"] == 4 and v["seed"] == j["seed"]
+                  and j["start_tokens"] == c["start"] == 1048576 and j["target_tokens"] == v["tokens"] == SCREEN
+                  and c["parent"]["sha256"] == v["parent"] == parent["checkpoint"]
+                  and c["parent"]["state_sha256"] == parent["state"]
+                  and v["plan"] == v["execution_plan"] == self.plan(binding) == ep["plan"] == resume["plan"]
+                  and ep["case"] == resume["case"] == v["case"]
+                  and ep["seed"] == j["seed"] and ep["tokens"] == resume["tokens"] == selection["tokens"] == SCREEN
+                  and selection["selection"]["nll"] == ep["nll"] and math.isfinite(ep["nll"])
+                  and ep["coverage"] == resume["coverage"] == selection["coverage"] and fingerprint(ep["coverage"])
+                  and ep["checkpoints"] == resume["ranks"] and len(v["checkpoints"]) == len(ep["checkpoints"]) == 4,
+                  "新版基座本机双种子初筛身份或实测不符")
+            for i, (body, part) in enumerate(zip(v["checkpoints"], resume["ranks"])):
+                check(body["rank"] == i and body["sha256"] == part["sha256"] and body["state_sha256"] == part["state_sha256"]
+                      and fingerprint(body["sha256"]) and fingerprint(body["state_sha256"])
+                      and part["generation"] == v["run_generation"] and part["task_id"] == c["task"]
+                      and part["coverage"] == ep["coverage"], "新版基座实测的各 rank 回执不符")
+            measurements = v["measurements"]
+            check(measurements["site"] == "local-window-npu" and measurements["runtime"] == spec["cloud_runtime"]
+                  and measurements["train_tokens"] == 131072 and math.isfinite(measurements["train_tps"])
+                  and measurements["train_seconds"] > 0
+                  and measurements["train_tps"] == measurements["train_tokens"] / measurements["train_seconds"],
+                  "新版基座本机校准的站点或训练计时不符")
+            if j.get("verify_restart_after_updates"):
+                check(s == 0 and j["verify_restart_after_updates"] == 4, "恢复边界或种子不符")
+                verify_receipt(fork["restart_proof"], j, v, fork, spec)
+                restarts += 1
+            measured.add(j["seed"])
+        check(measured == set(seeds) and restarts == 1, "新版基座缺少配对实测或跨代恢复")
+
     def transfers(self, history):
         """Validate all ancestry from genesis; no heartbeat or wall clock grants ownership."""
         current = {mid: (site, 0) for mid, site in self.owners.items()}
@@ -458,11 +535,18 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
     if hybrid:
         static.extend(("owners.json", "execution-policy.json"))
         static.extend(n for n in catalog["files"] if n.startswith("payload/bases/") and n.endswith("/base.json"))
+    fork = None
     if catalog["schema"]=="tide-r3-efs/v6":
         static.extend(n for n in catalog["files"] if n in ("window-plan.json", "window-handoff.json", "window-measurements.json")
                       or n.startswith("window/results/"))
         if "r3_efs/capacity.py" in catalog["files"]:
             static.extend(("results.py", "r3_efs/capacity.py"))
+        if "foundation-fork.json" in catalog["files"]:
+            fork = json.loads(frozen("foundation-fork.json"))
+            static.extend(("foundation-fork.json", "r3_window_recovery_proof.py"))
+            static.extend(n for n in catalog["files"] if n.startswith("window/foundation/"))
+        else:
+            check(not any(n.startswith("window/foundation/") for n in catalog["files"]), "缺少本机基座资格清单")
     for name in static:
         archive_bytes(archive, "release/" + name, frozen(name))
     if catalog["schema"] == "tide-r3-efs/v6":
@@ -488,8 +572,13 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                   and item["accepted_generation"] == receipt["run_generation"], "本机移入点与原始验收不符")
             b, c = receipt["binding"], receipt["case"]
             if item["mode"] == "prefix":
-                check(study["endpoints"][b][c + "@1048576"] == {"endpoint": receipt["endpoint"], "records": receipt["records"]},
-                      "本机前缀与原始验收不符")
+                if item.get("transfer_as") == "foundation_parent":
+                    check(fork and b == fork["old_binding"] and receipt["model"] == fork["model"]
+                          and item["sha256"] == fork["parents"][str(receipt["seed"])]["receipt"],
+                          "迁移父权重与原窗口验收摘要不符")
+                else:
+                    check(study["endpoints"][b][c + "@1048576"] == {"endpoint": receipt["endpoint"], "records": receipt["records"]},
+                          "本机前缀与原始验收不符")
             else:
                 check(item["mode"] == "anchor" and study["warm_starts"][b + "/" + c] == {
                     "screen_ancestry": receipt["screen_ancestry"], "resume": receipt["records"]["resume.json"],
@@ -517,6 +606,8 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
 
     if hybrid:
         proof = Evidence(release, manifest["release"], json.loads(frozen("owners.json")), study["models"], study["native"])
+        if fork:
+            proof.foundation(fork, frozen, catalog)
         known_policies.add(proof.default_policy)
         current_policy = proof.default_policy
         if (state / "execution-policy.json").is_file():
@@ -787,6 +878,11 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                    confirmations=len(held), paired=sum(r["delta"] is not None for r in comparisons.values()),
                    generations=dict(states), blocked=blocked)
     if hybrid:
+        if fork:
+            restart = fork["restart_proof"]
+            summary["foundation_qualification"] = dict(model=fork["model"], binding=fork["binding"],
+                revision=fork["revision"], source=fork["source"], local_screen_results=fork["local_screen_results"],
+                boundary_tokens=restart["boundary_tokens"], recovered_generations=[r["generation"] for r in restart["generations"]])
         if proof.capacity_protocol or capacity_decisions:
             capacity_summary = dict(
                 local_risks=[dict(model=r["model"], batch=r["batch"], ranks=r["ranks"],
