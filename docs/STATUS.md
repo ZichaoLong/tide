@@ -10,7 +10,9 @@ Stage A 已于 2026-12-01 00:39（北京时间）正式通过。344 个 Tide 主
 
 新环境首次开跑使用 v4，以校准、466 项新 B 和独立确认为必做。142 项预计剩余不超过 12 小时的 NPU 原配方可补位，69 项长 NPU 和 69 项 CPU 从派发范围移出。每份作业以相同的 `job.py --run-dir …` 接续。客户机可直接挂卷看进度，使用 `results.py` 导出脱离权重可读的结果包。本批按各任务终点和验收门禁推进，无固定日期截止。运行中可调长短模型优先、点名优先、短原配方补位，并单独排空实例。正式进度以目标运行目录为准。[现场热调](r3-efs.md#现场热调与扩缩容) · [EFS 运行和回传](r3-efs.md) · [原站点执行记录](portable-execution.md)
 
-去程使用 `~/Downloads/tide-r3-efs-v1.tar` 和 `tide-r3-efs-v4-update.tar.gz` 及各自校验文件。v4 更新包为 74,002,310 字节，SHA-256 为 `27ec93dc2daf7a1a8af10551c541df18043e42deecc89138814824658cf4741b`。随包附 `FIELD-GUIDE.md`，也单独交付为 `~/Downloads/tide-r3-efs-v4-guide.md`。镜像位于华东 OBS 的 `east:/tide-learning-lab/images/`。v4 在 `runs/r3-ab-v4` 接续冻结迁出点，旧版现场进度以各自账本为准。[镜像与解包](r3-efs.md#解包与启动)
+本轮按检查点单独交付。华东 OBS 目录 `east:/tide-learning-lab/handoff/r3-efs-v4/` 中的 `tide-r3-efs-v4-no-checkpoints.tar.gz` 为 248,481,376 字节，SHA-256 为 `b4e547ae1698c55e8c3ec88b293f328edfe98e30e22c871121a5caa80f010173`。同目录有校验文件和下载部署说明 `tide-r3-efs-v4-obs.md`，本机副本在 `~/Downloads/`。已从 OBS 完整下载并核对 14 个数据对象、466 个模型和 8,886 个任务 ID。包内的 `r3-efs-v4-checkpoints.sha256` 列出另行交付的 915 个检查点及目标相对路径，到齐后在目标卷执行 `job.py --run-dir … --verify`。训练镜像在 `east:/tide-learning-lab/images/`。
+
+携带整套本机运输包时，沿用 `tide-r3-efs-v1.tar` 和 `tide-r3-efs-v4-update.tar.gz`。两种方式使用同一份冻结 v4、现场手册及初始运行目录 `runs/r3-ab-v4`，旧版现场进度以各自账本为准。[镜像与完整运输包解包](r3-efs.md#解包与启动)
 
 冻结起点的 `~/Downloads/tide-r3-efs-v4-tasks.csv` 有 8,886 个唯一任务 ID，2,425 个初始就绪 ID 与派发入口逐项一致。剩 951 个前缀、2,796 个筛查、60～2,796 个延长、466 个正式后段和 466 个确认。现场 `--plan` 可结合实际选方、接受的速度和当前认领更新估算。故障用 `--task ID --retry-blocked GEN` 显式接续已排查的阻塞代次。[任务与工期](r3-efs.md#具体任务与调度) · [带回与复核](r3-efs.md#从-efs-带回结果)
 
