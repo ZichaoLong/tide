@@ -256,6 +256,10 @@ def main():
     ops.add_parser("stop", help="暂停本批并保留可恢复的检查点")
     ops.add_parser("upgrade-launcher", help="为新认领切换本机启动器，已有 rank 沿用原代次")
     ops.add_parser("optional", help="热调 D128 深测").add_argument("value", choices=("on", "off"))
+    ops.add_parser("backfill", help="可恢复补位的最短预测空档，单位分钟。off 关闭新借用").add_argument("value", metavar="分钟|off")
+    relinquish = ops.add_parser("yield", help="让一条正在借卡的前缀保存并归还资源")
+    relinquish.add_argument("task")
+    relinquish.add_argument("--generation", type=int, required=True)
     ops.add_parser("anchor", help="明确选择一条延长计时起点及其前件").add_argument("task")
     ops.add_parser("retry", help="重试一个已修复或可重试的失败项").add_argument("task")
     transport = ops.add_parser("pack", help="冻结当前可移交成果和全部目标输入为一个 tar")
@@ -317,8 +321,10 @@ def operate(root, args):
             cmd.append("--include-optional")
         if args.max_hours is not None:
             cmd += ["--max-hours", str(args.max_hours)]
-    elif args.action == "optional":
+    elif args.action in ("optional", "backfill"):
         cmd.append(args.value)
+    elif args.action == "yield":
+        cmd += [args.task, "--generation", str(args.generation)]
     elif args.action in ("anchor", "retry"):
         cmd.append(args.task)
     subprocess.run(cmd, check=True)

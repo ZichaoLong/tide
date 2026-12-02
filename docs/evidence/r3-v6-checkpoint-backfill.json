@@ -1,0 +1,188 @@
+{
+  "active_devices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "automatic_full_group_recall": "covered by planner and controller regression tests; not observed live in this sample",
+  "counts": {
+    "accepted": 50,
+    "disabled": 30,
+    "pending": 48,
+    "running": 8
+  },
+  "forecast_holds": {
+    "4": {
+      "opens_at": 1796216912.4526114,
+      "task": "probe-e281aeb8c385-s0-g16r4"
+    },
+    "5": {
+      "opens_at": 1796216912.4526114,
+      "task": "probe-e281aeb8c385-s0-g16r4"
+    },
+    "6": {
+      "opens_at": 1796216912.4526114,
+      "task": "probe-e281aeb8c385-s0-g16r4"
+    }
+  },
+  "frozen_worker_sha256": "b99b5ed6e9599d96c001972b5f06db1b356fe219a3b9e2acc9d31ade2412b7a0",
+  "launcher_sha256": "7bb816072f5c724636f64f7b09dda66bc10c887d705b119f351edb7fd37c0b0d",
+  "loans": [
+    {
+      "checkpointable": true,
+      "current_runq": 535,
+      "device": 4,
+      "generation": 1,
+      "model": "multiscale_timed-d256-s-mixed9-b15cc248ef",
+      "original_runq": 535,
+      "reservation": "probe-e281aeb8c385-s0-g16r4",
+      "task": "prefix-0f2d9e6938c4-s0-prefix",
+      "tokens": 65536
+    },
+    {
+      "checkpointable": true,
+      "current_runq": 537,
+      "device": 5,
+      "generation": 1,
+      "model": "multiscale_timed-d256-x_reverse-singleton7-7307401cb8",
+      "original_runq": 537,
+      "reservation": "probe-e281aeb8c385-s0-g16r4",
+      "task": "prefix-9252730c2c87-s0-prefix",
+      "tokens": 106496
+    },
+    {
+      "checkpointable": true,
+      "current_runq": 540,
+      "device": 6,
+      "generation": 3,
+      "model": "low-activity-multiscale_timed-shannon-n16-d128-k4-f0cc52e3c1",
+      "original_runq": 536,
+      "reservation": "probe-e281aeb8c385-s0-g16r4",
+      "task": "prefix-1fab82fe4e36-s0-prefix",
+      "tokens": 729088
+    }
+  ],
+  "location": "local",
+  "min_seconds": 1800.0,
+  "physical_yield_check": {
+    "checkpoint_reuse": {
+      "first_ungranted_reason": "could not grant the whole group before its start window",
+      "first_ungranted_runq": 539,
+      "first_ungranted_started_training": false,
+      "resumed_generation": 3,
+      "resumed_runq": 540,
+      "source_sha256_is_yielded": true
+    },
+    "independent_control": {
+      "all_four_checkpoint_state_hashes_verified": true,
+      "cause": "independent runs diverged; one pair cannot attribute the difference to interruption or establish an operator cause",
+      "common_start_file": true,
+      "common_start_tokens": 655360,
+      "control": {
+        "coverage": "9935765d07b76c051c78fa477df0b747b9f352c50c1878f71a9453d6e58bd2bc",
+        "device": 6,
+        "end": 684032,
+        "parameters": "c45fb439d5f64c07275278e89511c00c865e6caf31874a85120b86e194dec1aa",
+        "paused": 667648,
+        "start": 655360,
+        "state_sha256": "651567435ffda7db867ac436360462cca82a98862554d9a7fed8ea3b696b832f"
+      },
+      "coverage_equal": true,
+      "diagnostic_files": [
+        "at-yield.pt",
+        "after-resume.pt",
+        "continuous.pt",
+        "control-start-r0.pt",
+        "comparison.json",
+        "state-analysis.json",
+        "replay.py"
+      ],
+      "end_steps": 1336,
+      "end_tokens": 684032,
+      "identical_components": {
+        "model": false,
+        "optimizer": false,
+        "private_state": false,
+        "rng": true,
+        "steps": true,
+        "stream": true,
+        "tokens": true
+      },
+      "model_max_absolute": 0.024355784058570862,
+      "model_relative_l2": 0.004389192321506988,
+      "parameters_bitwise_equal": false,
+      "raw_dir": "~/r3-window-v6/run/qualification/checkpoint-backfill-20261202",
+      "resumed": {
+        "coverage": "9935765d07b76c051c78fa477df0b747b9f352c50c1878f71a9453d6e58bd2bc",
+        "parameters": "c6fbb01f8bb4a2a3c16c0a5ece72f515fb623bdacbc972720d0b17344b54758b",
+        "state_sha256": "17fbc76e69a1567c1465c37e5628a1918e59ceead23c788fc4c92fa85adb21af"
+      },
+      "same_execution_profile_and_training_contract": true,
+      "yield_tokens": 667648
+    },
+    "original_task": "prefix-1fab82fe4e36-s0-prefix",
+    "physical_device": 6,
+    "runq": 538,
+    "seconds_request_to_other_job_first_npu_operation": 58.122966051101685,
+    "seconds_request_to_verified_checkpoint": 42.910316705703735,
+    "yielded": {
+      "checkpoint_sha256": [
+        "f9abe73ed2f660acbe8db31b3af118d7fbe122cf501acd814f9ff105a4d55506"
+      ],
+      "devices": [
+        6
+      ],
+      "generation": 1,
+      "released": 1796206738.4072556,
+      "requested": 1796206695.496939,
+      "resume": "jobs/prefix-1fab82fe4e36-s0-prefix/generations/1/models/1fab82fe4e36474ed00983b17d0a48f25ad9ecaf4aee85ce9a9e3b6a49b97e91/out/s0-prefix/resume.json",
+      "task": "prefix-1fab82fe4e36-s0-prefix",
+      "tokens": 667648,
+      "yield_for": "operator"
+    }
+  },
+  "planner_commit": "34df8bf416ff290b669341e5991d4fe374fa17f0",
+  "planner_sha256": "d41037f7da42e5186acb1e65b5af4c65aeab4ac362b9a9b311235570c3b3c5cc",
+  "previous_jobs_same_pid_and_start_ticks": [
+    {
+      "device": 0,
+      "pid": 3952808,
+      "runq": 452,
+      "start_ticks": 2377816777
+    },
+    {
+      "device": 1,
+      "pid": 3953522,
+      "runq": 453,
+      "start_ticks": 2377817537
+    },
+    {
+      "device": 7,
+      "pid": 3952203,
+      "runq": 454,
+      "start_ticks": 2377816081
+    },
+    {
+      "device": 3,
+      "pid": 3970037,
+      "runq": 460,
+      "start_ticks": 2377830263
+    },
+    {
+      "device": 2,
+      "pid": 73329,
+      "runq": 490,
+      "start_ticks": 2378122717
+    }
+  ],
+  "project_tests": 84,
+  "runq_tests": 34,
+  "sample": "2026-12-02T18:41:44+08:00",
+  "schema": "tide-r3-local-checkpoint-backfill/v1",
+  "window": "ec0b34cbee1442cc"
+}

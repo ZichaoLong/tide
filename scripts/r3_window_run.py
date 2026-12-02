@@ -8,6 +8,7 @@ from contextlib import contextmanager
 import fcntl
 from functools import lru_cache
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -233,6 +234,8 @@ def upgrade_launcher(root):
             raise ValueError("a launcher upgrade must use the active training and segmented worker versions")
         revision = source["r3_window_run.py"]
         updated = {**cfg, "launcher_revision": revision}
+        if cfg.get("backfill_planner") or cfg.get("backfill_min_seconds") is not None:
+            updated["backfill_planner"] = installed_planner()
         dst = code_dir(root, updated)
         if not dst.exists():
             tmp = Path(tempfile.mkdtemp(dir=root / "code"))
@@ -253,7 +256,7 @@ def upgrade_launcher(root):
         if active and previous != revision and dispatch:
             # runq reservations and container processes have their own units. The lock fences cycle().
             command(["systemctl", "--user", "stop", controller])
-        if previous != revision:
+        if updated != cfg:
             write(root / "window-state.json", updated)
         if dispatch and (not active or previous != revision):
             try:
@@ -265,7 +268,8 @@ def upgrade_launcher(root):
                     service(root, cfg)
                 raise
     return dict(window=cfg["window"], previous_revision=previous or cfg["source"]["r3_window_run.py"],
-                launcher_revision=revision, frozen_worker_sha256=source["r3_window_worker.py"])
+                launcher_revision=revision, frozen_worker_sha256=source["r3_window_worker.py"],
+                backfill_planner=updated.get("backfill_planner"))
 
 
 def service(root, cfg):
@@ -437,6 +441,8 @@ def start(args, *, dry=False):
                 source={n: sha(root / "code" / n) for n in SOURCES},
                 paused=False,
                 include_optional=bool(args.include_optional),
+                backfill_min_seconds=1800,
+                backfill_planner=installed_planner(),
             )
             write(
                 root / "allocation.json",
@@ -592,15 +598,19 @@ def running_finishes(root, rows, active, now):
     return finishes
 
 
-def assignment(rows, state, free, optional, *, threads=math.inf, ram=math.inf, inventory=None, finishes=None):
+def assignment(rows, state, free, optional, *, threads=math.inf, ram=math.inf, inventory=None,
+               finishes=None, holds=None, now=None, candidates=None):
     done = {k for k, v in state.items() if v["state"] == "accepted"}
     choices = []
-    openings = {}
-    now = time.time()
-    for n, r in sorted(rows.items(), key=lambda t: (t[1]["priority"], t[0])):
+    now = time.time() if now is None else now
+    openings = {d: h["opens_at"] if h["opens_at"] is not None else now
+                for d, h in (holds or {}).items() if d in free}
+    order = sorted(rows if candidates is None else candidates, key=lambda n: (rows[n]["priority"], n))
+    for n in order:
+        r = rows[n]
         if (
             state.get(n, {}).get("state", "pending") not in ("pending", "retry")
-            or state.get(n, {}).get("after", 0) > time.time()
+            or state.get(n, {}).get("after", 0) > now
             or not set(r["dependencies"]) <= done
             or r["optional"]
             and not optional
@@ -609,12 +619,14 @@ def assignment(rows, state, free, optional, *, threads=math.inf, ram=math.inf, i
         allowed = [
             d
             for d, hbm in free.items()
-            if hbm >= r["hbm_mib_per_rank"] and now + r["expected_seconds"] <= openings.get(d, math.inf)
+            if hbm >= r["hbm_mib_per_rank"] and (
+                now + r["expected_seconds"] <= openings.get(d, math.inf)
+                or holds and d in holds and holds[d]["task"] == n)
         ]
         if len(allowed) < r["ranks"]:
             releases = []
             for key, attempt in state.items():
-                if attempt["state"] != "running" or key not in rows:
+                if attempt["state"] != "running" or attempt.get("loan") or key not in rows:
                     continue
                 prior = rows[key]
                 projected_finish = (finishes or {}).get(key, attempt.get("started", now) + prior["expected_seconds"])
@@ -628,7 +640,11 @@ def assignment(rows, state, free, optional, *, threads=math.inf, ram=math.inf, i
             if len(releases) >= need:
                 # Permit a shorter job to leave before the complete group can start.
                 for d in allowed:
-                    openings[d] = min(openings.get(d, math.inf), max(now, releases[need - 1]))
+                    opening = max(now, releases[need - 1])
+                    if opening < openings.get(d, math.inf):
+                        openings[d] = opening
+                        if holds is not None:
+                            holds[d] = {"task": n, "opens_at": opening}
             continue
         t = r["threads_per_rank"] * r["ranks"]
         m = r["ram_mib_per_rank"] * r["ranks"] * 2**20
@@ -641,6 +657,134 @@ def assignment(rows, state, free, optional, *, threads=math.inf, ram=math.inf, i
         for d in picked:
             free.pop(d)
     return choices
+
+
+def ready_rows(rows, tasks, now):
+    return sorted(
+        (r for name, r in rows.items()
+         if tasks.get(name, {}).get("state", "pending") in ("pending", "retry")
+         and tasks.get(name, {}).get("after", 0) <= now
+         and all(tasks.get(dep, {}).get("state") == "accepted" for dep in r["dependencies"])),
+        key=lambda r: (r["priority"], r["id"]),
+    )
+
+
+@lru_cache(maxsize=4)
+def backfill_planner(path):
+    spec = importlib.util.spec_from_file_location("runq_checkpoint_backfill", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def installed_planner():
+    release = (Path.home() / ".local/bin/runq").resolve().parent
+    path = release / "runqlib/checkpoint_backfill.py"
+    if not path.is_file():
+        raise ValueError("the installed runq needs checkpoint backfill support")
+    return str(path)
+
+
+def resource_request(row):
+    return dict(task=row["id"], chips=row["ranks"], hbm_mib=row["hbm_mib_per_rank"],
+                threads=row["threads_per_rank"] * row["ranks"], ram_mib=row["ram_mib_per_rank"] * row["ranks"])
+
+
+def group_holds(rows, tasks, groups, free, inventory, finishes, borrowers, previous, now):
+    """Keep live reservations through loans, temporary loss of the ETA, and controller restarts."""
+    remembered = {int(d): h for d, h in (previous or {}).items()}
+    virtual = dict(free)
+    for attempt in tasks.values():
+        if attempt["state"] in ("reserving", "running") and attempt.get("loan"):
+            dev = attempt["devices"][0]
+            remembered.setdefault(dev, attempt["loan"])
+            # Missing ownership evidence can protect a reservation, but cannot trigger a recall.
+            reserved_for = rows.get(attempt["loan"]["task"], {})
+            estimate = inventory.get(str(dev), {}).get("total_hbm_mib") or reserved_for.get("hbm_mib_per_rank", 0)
+            virtual[dev] = borrowers.get(dev, {}).get("hbm_mib", estimate)
+    if not groups or not remembered:
+        return {}
+    holds = {}
+    projected = assignment(rows, tasks, virtual, True, inventory=inventory, finishes=finishes,
+                           holds=holds, now=now, candidates=groups)
+    for name, devices in projected:
+        for dev in devices:
+            holds[dev] = dict(task=name, opens_at=now)
+    renewed = {hold["task"] for hold in holds.values()}
+    for dev, hold in remembered.items():
+        name = hold["task"]
+        if name in groups and name not in renewed and group_can_fit(rows[name], inventory):
+            holds.setdefault(dev, dict(task=name, opens_at=None))
+    return holds
+
+
+def loan_schedule(rows, tasks, free, inventory, finishes, borrowers, threads, ram, now, minimum, returning,
+                  planner_path=None, previous_holds=None):
+    """Protect an actual group before lending its forecast idle chips. All sizes except ram are in MiB."""
+    ready = ready_rows(rows, tasks, now)
+    groups = [r for r in ready if r["ranks"] > 1]
+    # Finish a recall across dispatcher restarts and staggered worker exits.
+    if returning and any(r["id"] == returning["task"] for r in groups):
+        groups.sort(key=lambda r: r["id"] != returning["task"])
+    else:
+        returning = None
+    starts = []
+    recall = None
+    placement = None
+    if (borrowers or returning) and groups:
+        planner = backfill_planner(planner_path or installed_planner())
+        if returning and any(tasks.get(n, {}).get("generation") == g and
+                             tasks[n]["state"] in ("running", "reserving")
+                             for n, g in returning["victims"].items()):
+            # A notice is irreversible. Replay it, also allowing a fresh, entirely idle group.
+            placement = planner.select_group([resource_request(groups[0])], free, {}, threads, ram / 2**20)
+            if not placement:
+                placement = returning
+        else:
+            placement = planner.select_group([resource_request(r) for r in groups], free, borrowers,
+                                             threads, ram / 2**20)
+    if placement:
+        target = rows[placement["task"]]
+        if placement["victims"]:
+            recall = placement
+            for device in placement["devices"]:
+                free.pop(device, None)
+        elif returning and target["id"] == returning["task"]:
+            starts.append((target["id"], placement["devices"]))
+            for device in placement["devices"]:
+                free.pop(device)
+            threads -= target["ranks"] * target["threads_per_rank"]
+            ram -= target["ranks"] * target["ram_mib_per_rank"] * 2**20
+    reserved = {name for name, _ in starts}
+    if recall:
+        reserved.add(recall["task"])
+        target = rows[recall["task"]]
+        returning_resources = [v for v in borrowers.values() if recall["victims"].get(v["task"]) == v["generation"]]
+        threads = max(0, threads - max(0, target["ranks"] * target["threads_per_rank"]
+                                      - sum(v["threads"] for v in returning_resources)))
+        ram = max(0, ram - max(0, target["ranks"] * target["ram_mib_per_rank"] * 2**20
+                               - sum(v["ram_mib"] * 2**20 for v in returning_resources)))
+    ordinary = {n: r for n, r in rows.items() if n not in reserved}
+    holds = {}
+    if not recall:
+        holds = group_holds(rows, tasks, {r["id"] for r in groups if r["id"] not in reserved},
+                            free, inventory, finishes, borrowers, previous_holds, now)
+    normal = assignment(ordinary, tasks, free, True, threads=threads, ram=ram,
+                        inventory=inventory, finishes=finishes, holds=holds, now=now)
+    starts.extend(normal)
+    loans = {}
+    if minimum is not None and not recall and free and holds:
+        scheduled = {n for n, _ in starts}
+        threads -= sum(rows[n]["threads_per_rank"] * len(ds) for n, ds in normal)
+        ram -= sum(rows[n]["ram_mib_per_rank"] * len(ds) * 2**20 for n, ds in normal)
+        candidates = [resource_request(r) for r in ready
+                      if r["id"] not in scheduled and r["mode"] == "prefix" and r["ranks"] == 1]
+        if candidates:
+            planner = backfill_planner(planner_path or installed_planner())
+            for choice in planner.select_loans(candidates, free, holds, threads, ram / 2**20, minimum, now):
+                starts.append((choice["task"], [choice["device"]]))
+                loans[choice["task"]] = {**choice["reservation"], "at": now}
+    return starts, loans, holds, recall
 
 
 def submit_args(root, cfg, row, a, rank, now):
@@ -1122,6 +1266,70 @@ def observations(root, cfg, a, inv):
             rec["peak_hbm_bytes"] = max(rec.get("peak_hbm_bytes", 0), r["owned_hbm_bytes"])
     summary["last"] = time.time()
     write(coverage, summary)
+    return samples
+
+
+def loan_capacity(row, attempt, samples, queue, inv):
+    """Only credit an explicitly lent singleton and memory attributable to its own container."""
+    if not attempt.get("loan") or len(attempt["devices"]) != 1 or not samples:
+        return None
+    dev = attempt["devices"][0]
+    sample = samples[0]
+    hw = inv.get(str(dev), {})
+    cap = queue["cards"].get(str(dev), {})
+    if (hw.get("health") != "OK" or not sample["process_table_observed"] or not sample["owned_hbm_bytes"]
+            or sample["observed_other_processes"] != 0 or cap.get("active_workers") != 1):
+        return None
+    own = sample["owned_hbm_bytes"]
+    physical = hw["total"] - hw["used"] + own
+    after_release = cap["available_bytes"] + cap["outstanding_bytes"] + own
+    return dict(task=row["id"], generation=attempt["generation"], started=attempt["started"],
+                yielding=bool(attempt.get("yield_for")), hbm_mib=min(physical, after_release) // 2**20,
+                threads=row["threads_per_rank"], ram_mib=row["ram_mib_per_rank"])
+
+
+def request_yield(root, attempt, generation, owner):
+    if (not attempt.get("loan") or attempt["generation"] != generation
+            or attempt["state"] != "running"):
+        raise ValueError("yield requires this running loan and its exact generation")
+    marker = folder(root, attempt["task"], generation) / "pause.json"
+    if not marker.exists():
+        write(marker, dict(at=time.time(), task=attempt["task"], generation=generation, yield_for=owner))
+    notice = load(marker)
+    attempt["yield_for"] = notice.get("yield_for", owner)
+    return notice
+
+
+def yield_receipt(root, row, a, saved):
+    from r3_window_worker import existing_state, fingerprint, physical_group
+
+    directory = folder(root, row["id"], a["generation"])
+    notice = load(directory / "pause.json")
+    generation = root / "jobs" / row["id"] / "generations" / str(a["generation"])
+    receipt = dict(requested=notice["at"], released=time.time(), task=row["id"], generation=a["generation"],
+                   yield_for=notice.get("yield_for"), devices=a["devices"])
+    if saved.get("tokens") is None or saved["tokens"] == a["begin_tokens"]:
+        # A stop during preparation hasn't opened the predecessor yet.
+        receipt.update(tokens=saved.get("tokens"), resume="previous input")
+    else:
+        out = generation / "models" / row["binding"] / "out" / row["case"]
+        manifest = load(out / "resume.json")
+        if (manifest["plan"] != load(generation / "prepared.json")["execution_plan"]
+                or manifest["case"] != row["case"] or manifest["tokens"] != saved["tokens"]
+                or len(manifest["ranks"]) != row["ranks"]):
+            raise ValueError("yielded progress differs from its resume manifest")
+        physical_group(manifest["ranks"], row["ranks"], generation=a["generation"])
+        for i, part in enumerate(manifest["ranks"]):
+            if (part["window_usage"]["task"] != row["id"] or part["tokens"] != saved["tokens"]
+                    or part["window_usage"]["end"] != part["tokens"] or not fingerprint(part["state_sha256"])
+                    or part["coverage"] != manifest["coverage"]
+                    or Path(part["path"]).name != f"g{a['generation']}-t{saved['tokens']}-r{i}.pt"):
+                raise ValueError("yielded checkpoint belongs to a different task or position")
+        existing_state(manifest, None, row["target_tokens"], local_checkpoint_dir=out / "checkpoints")
+        receipt.update(tokens=manifest["tokens"], resume=str((out / "resume.json").relative_to(root)),
+                       checkpoint_sha256=[part["sha256"] for part in manifest["ranks"]])
+    write(directory / "yielded.json", receipt)
+    return receipt
 
 
 def coprocessor_samples(root, active, inv):
@@ -1242,6 +1450,14 @@ def advance(root, cfg, row, a, jobs, now, fresh_devices):
         if not result.is_file() and progress.is_file():
             saved = load(progress)
             if saved.get("generation") == a["generation"] and saved.get("state") == "paused":
+                if a.get("loan") and (d / "pause.json").is_file() and load(d / "pause.json").get("yield_for"):
+                    try:
+                        a["last_yield"] = yield_receipt(root, row, a, saved)
+                    except (OSError, ValueError, KeyError, TypeError) as error:
+                        why = f"checkpoint validation after yield: {error}"
+                        finish_attempt(root, cfg, a, jobs, why)
+                        a.update(state="failed", finished=now, reason=why)
+                        return
                 finish_attempt(root, cfg, a, jobs, "checkpoint saved before pause")
                 a.update(
                     state="retry", finished=now, after=cfg["deadline"] if now >= end_time(cfg) - 90 else now
@@ -1402,9 +1618,13 @@ def cycle(root, *, read_queue=runq):
             if now - rec.get("last_utilization_sample", 0) >= 60:
                 coprocessor_samples(root, active, inv)
                 rec["last_utilization_sample"] = now
+            borrowers = {}
             for a in active:
                 if a["state"] == "running":
-                    observations(root, cfg, a, inv)
+                    samples = observations(root, cfg, a, inv)
+                    loan = loan_capacity(rows[a["task"]], a, samples, queue, inv)
+                    if loan is not None:
+                        borrowers[a["devices"][0]] = loan
             if can_submit:
                 occupied = {d for a in active for d in a["devices"]}
                 free_t = queue["available_threads"]
@@ -1423,9 +1643,20 @@ def cycle(root, *, read_queue=runq):
                             free_t -= prior["threads_per_rank"]
                             free_r -= prior["ram_mib_per_rank"] * 2**20
                 free, rec["inventory"] = inventory_snapshot(cfg, inv, queue, occupied, free_t, free_r, now)
-                choices = assignment(selected, tasks, free, True, threads=free_t, ram=free_r,
-                                     inventory=rec["inventory"]["devices"],
-                                     finishes=running_finishes(root, rows, active, now))
+                choices, loans, holds, recall = loan_schedule(
+                    selected, tasks, free, rec["inventory"]["devices"], running_finishes(root, rows, active, now),
+                    borrowers, free_t, free_r, now, cfg.get("backfill_min_seconds"), rec.get("recall"),
+                    cfg.get("backfill_planner"), rec.get("holds"),
+                )
+                rec["holds"] = holds
+                rec["recall"] = recall
+                if recall:
+                    # Durable intent precedes all per-attempt notifications. A restarted controller replays it.
+                    write(root / "controller.json", rec)
+                    for victim, gen in recall["victims"].items():
+                        attempt = tasks[victim]
+                        if attempt["state"] == "running" and attempt["generation"] == gen:
+                            request_yield(root, attempt, gen, recall["task"])
                 for name, devs in choices:
                     row = rows[name]
                     g = tasks.get(name, {}).get("generation", 0) + 1
@@ -1451,6 +1682,10 @@ def cycle(root, *, read_queue=runq):
                         a["launcher_revision"] = cfg["launcher_revision"]
                     if row["ranks"] > 1:
                         a["group_container"] = True
+                    if name in loans:
+                        a["loan"] = loans[name]
+                    if tasks.get(name, {}).get("last_yield"):
+                        a["last_yield"] = tasks[name]["last_yield"]
                     progress = root / "jobs" / name / "progress.json"
                     a["begin_tokens"] = (
                         load(progress).get("tokens", row["start_tokens"])
@@ -1533,6 +1768,13 @@ def select(root, operation, value):
             raise ValueError("the explicitly configured time limit has elapsed")
         if operation == "optional":
             cfg["include_optional"] = value == "on"
+        elif operation == "backfill":
+            seconds = None if value == "off" else float(value) * 60
+            if seconds is not None and (not math.isfinite(seconds) or seconds < 0):
+                raise ValueError("backfill requires a nonnegative number of minutes or off")
+            if seconds is not None and not cfg.get("backfill_planner"):
+                cfg["backfill_planner"] = installed_planner()
+            cfg["backfill_min_seconds"] = seconds
         elif operation == "anchor":
             if value not in rows or rows[value].get("tier") != "anchor":
                 raise ValueError("choose one anchor task ID from the frozen matrix")
@@ -1590,7 +1832,8 @@ def status(root):
                 state = "blocked"
         obs = {
             k: a.get(k)
-            for k in ("generation", "devices", "started", "finished", "reason", "rank_failures")
+            for k in ("generation", "devices", "started", "finished", "reason", "rank_failures",
+                      "loan", "yield_for", "last_yield")
             if k in a
         }
         if state in ("pending", "retry", "blocked"):
@@ -1675,6 +1918,10 @@ def status(root):
         include_optional=cfg["include_optional"],
         enabled_anchors=[n for n in cfg.get("enabled_tasks", []) if rows[n].get("tier") == "anchor"],
         inventory=inventory,
+        backfill=dict(min_seconds=cfg.get("backfill_min_seconds"), planner=cfg.get("backfill_planner"), holds=rec.get("holds", {}),
+                      recall=rec.get("recall"),
+                      borrowers={name: a["devices"] for name, a in rec["tasks"].items()
+                                 if a.get("loan") and a["state"] in ("running", "reserving")}),
         tasks=tasks,
     )
 
@@ -1688,6 +1935,8 @@ def cli():
         "status",
         "stop",
         "optional",
+        "backfill",
+        "yield",
         "anchor",
         "retry",
         "upgrade-launcher",
@@ -1718,6 +1967,11 @@ def cli():
             q.add_argument("value", choices=("on", "off"))
         elif name in ("anchor", "retry"):
             q.add_argument("value")
+        elif name == "backfill":
+            q.add_argument("value", metavar="MINUTES|off")
+        elif name == "yield":
+            q.add_argument("task")
+            q.add_argument("--generation", type=int, required=True)
     return p
 
 
@@ -1732,8 +1986,17 @@ def main():
         return upgrade_launcher(root)
     if a.op in ("stop", "_expire"):
         return terminate(root, "expired" if a.op == "_expire" else "paused")
-    if a.op in ("optional", "anchor", "retry"):
+    if a.op in ("optional", "anchor", "retry", "backfill"):
         return select(root, a.op, a.value)
+    if a.op == "yield":
+        with locked(root):
+            rec = load(root / "controller.json")
+            attempt = rec["tasks"].get(a.task)
+            if not attempt:
+                raise ValueError("unknown running loan")
+            notice = request_yield(root, attempt, a.generation, "operator")
+            write(root / "controller.json", rec)
+            return notice
     if a.op == "_serve":
         return supervise(root)
     cfg = load(root / "window-state.json")

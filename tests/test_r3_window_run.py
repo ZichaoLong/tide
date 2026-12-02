@@ -77,6 +77,7 @@ def fixture(tmp, monkeypatch, *, max_hours=None):
     monkeypatch.setattr(w, "pinned_image", lambda: w.IMAGE_ID)
     monkeypatch.setattr(w, "service", lambda *_: "test.service")
     monkeypatch.setattr(w, "storage", lambda root: [{"available_bytes": 2**40}])
+    monkeypatch.setattr(w, "installed_planner", lambda: str(tmp / "runq-planner.py"))
     w.start(args)
     return root, args, w.load(root / "window-state.json"), tasks
 
@@ -545,3 +546,136 @@ def test_last_barrier_rechecks_all_grants_and_soft_stop_keeps_a_retry(tmp_path, 
     w.advance(root, cfg, row, attempt, jobs, cfg["deadline"] - 10, lambda: {})
     assert finishes[-1] == "checkpoint saved before pause"
     assert attempt["state"] == "retry" and attempt["after"] == cfg["deadline"]
+
+
+@pytest.fixture
+def planner_path():
+    try:
+        return w.installed_planner()
+    except ValueError:
+        pytest.skip("install runq with checkpoint backfill to exercise the controller integration")
+
+
+def test_checkpoint_loans_protect_the_real_group_and_resume_after_restart(tmp_path, planner_path):
+    now = time.time()
+    active = dict(task="incumbent", state="running", devices=[7], started=now, generation=1)
+    rows = {r["id"]: r for r in [row("wide", 4, 1), row("incumbent", 1, 2)]}
+    for dev in (4, 5, 6):
+        name = f"prefix{dev}"
+        rows[name] = dict(row(name, 1, dev), mode="prefix", expected_seconds=30_000)
+    tasks = {"incumbent": active}
+    inv = {str(d): dict(total_hbm_mib=64, hbm_headroom_mib=40) for d in (4, 5, 6, 7)}
+    def plan(free, borrowed, remaining, returning=None):
+        return w.loan_schedule(rows, tasks, dict.fromkeys(free, 64), inv, {"incumbent": now + remaining},
+                               borrowed, 64, 4096 << 20, now, 1800, returning, planner_path)
+    assert plan([4, 5, 6], {}, 1799)[0] == []
+    starts, loans, holds, recall = plan([4, 5, 6], {}, 3600)
+    assert starts == [(f"prefix{d}", [d]) for d in (4, 5, 6)]
+    assert set(holds) == {4, 5, 6} and not recall
+    borrowers = {}
+    for d in (4, 5, 6):
+        name = f"prefix{d}"
+        tasks[name] = dict(task=name, generation=1, devices=[d], loan=loans[name], started=now, state="running")
+        borrowers[d] = dict(task=name, generation=1, hbm_mib=64, threads=2, ram_mib=128,
+                            started=now, yielding=False)
+    assert plan([], borrowers, 0)[3] is None
+    tasks["incumbent"]["state"] = "accepted"
+    assert plan([7], {k: v for k, v in borrowers.items() if k != 6}, 0)[3] is None
+    starts, _, _, recall = plan([7], borrowers, 0)
+    assert starts == [] and set(recall["victims"]) == {"prefix4", "prefix5", "prefix6"}
+    _, _, _, smaller = plan([7, 8, 9], borrowers, 0)
+    assert len(smaller["victims"]) == 1
+    _, _, _, replay = plan([7, 8, 9], {}, 0, recall)
+    assert replay == recall
+    for name in recall["victims"]:
+        first = w.request_yield(tmp_path, tasks[name], 1, "wide")
+        assert w.request_yield(tmp_path, dict(tasks[name]), 1, "wide") == first
+        with pytest.raises(ValueError):
+            w.request_yield(tmp_path, tasks[name], 2, "wide")
+    for d in (4, 5, 6):
+        tasks[f"prefix{d}"]["state"] = "retry"
+    starts, _, _, recall = plan([4, 5, 6, 7], {}, 0, recall)
+    assert starts == [("wide", [4, 5, 6, 7])] and not recall
+
+
+@pytest.mark.parametrize("samples", [True, False])
+def test_new_vacancy_remains_lendable_while_other_reserved_chips_are_lent(planner_path, samples):
+    rows = {r["id"]: r for r in [row("wide", 4, 1), row("ordinary", 1, 2), row("late", 1, 3)]}
+    for d in (4, 5, 6):
+        name = f"prefix{d}"
+        rows[name] = dict(row(name, 1, d), mode="prefix", expected_seconds=30_000)
+    rows["ordinary"]["expected_seconds"] = 20_000
+    now = 100
+    reservation = dict(task="wide", opens_at=now + 1800)
+    tasks = {"late": dict(state="running", devices=[7], started=now)}
+    for d in (4, 5):
+        tasks[f"prefix{d}"] = dict(state="running" if samples else "reserving", generation=1,
+                                   devices=[d], loan=reservation, started=now)
+    loans = {d: dict(task=f"prefix{d}", generation=1, hbm_mib=64, threads=2, ram_mib=128,
+                     started=now, yielding=False) for d in (4, 5)} if samples else {}
+    inv = {str(d): dict(total_hbm_mib=64, hbm_headroom_mib=40) for d in (4, 5, 6, 7)}
+    starts, new, holds, recall = w.loan_schedule(rows, tasks, {6:64}, inv, {"late": now+1800}, loans,
+                                                 64, 4096 << 20, now, 1800, None, planner_path)
+    assert starts == [("prefix6", [6])] and new["prefix6"]["task"] == "wide"
+    assert holds[6] == reservation and not recall
+    tasks["late"]["state"] = "accepted"
+    starts, _, _, recall = w.loan_schedule(rows, tasks, {6:64, 7:64}, inv, {}, loans,
+                                           64, 4096 << 20, now, 1800, None, planner_path)
+    assert not starts
+    if samples:
+        assert recall["victims"] == {"prefix4": 1, "prefix5": 1}
+    else:
+        assert recall is None
+
+
+def test_reclaim_credit_requires_observed_owned_hbm():
+    chip = {"6": dict(health="OK", total=64<<20, used=22<<20)}
+    queue = dict(cards={"6": dict(available_bytes=36<<20, outstanding_bytes=6<<20, active_workers=1)})
+    attempt = dict(loan={"task": "wide"}, devices=[6], generation=3, started=5)
+    sample = dict(process_table_observed=True, observed_other_processes=0, owned_hbm_bytes=20<<20)
+
+    def credit(**override):
+        return w.loan_capacity(row("prefix",1,2), attempt, [{**sample, **override}], queue, chip)
+
+    assert credit()["hbm_mib"] == 62
+    assert credit(owned_hbm_bytes=None) is None
+    assert credit(observed_other_processes=1) is None
+    assert credit(process_table_observed=False) is None
+
+
+def test_missing_forecast_preserves_reservation_without_an_unproven_loan(planner_path):
+    rows = {r["id"]: r for r in [row("wide", 4, 1), row("ordinary", 1, 2),
+                                  dict(row("prefix", 1, 3), mode="prefix")]}
+    old = {str(d): dict(task="wide", opens_at=5000) for d in (4, 5, 6)}
+    inventory = {str(d): dict(total_hbm_mib=64, hbm_headroom_mib=40) for d in (4, 5, 6, 7)}
+    def plan(free, tasks, holds):
+        return w.loan_schedule(rows, tasks, dict.fromkeys(free, 64), inventory, {}, {},
+                               64, 4096 << 20, 100, 0, None, planner_path, holds)
+    starts, loans, holds, recall = plan([4, 5, 6], {}, old)
+    assert not starts and not loans and not recall
+    assert set(holds) == {4, 5, 6} and all(h["opens_at"] is None for h in holds.values())
+    starts, _, _, _ = plan([4, 5, 6, 7], {}, holds)
+    assert starts == [("wide", [4, 5, 6, 7])]
+    starts, _, _, _ = plan([4, 5, 6], {"wide": {"state":"failed"}}, holds)
+    assert {name for name, _ in starts} == {"ordinary", "prefix"}
+
+
+def test_yield_receipt_requires_complete_published_checkpoint(tmp_path):
+    root = tmp_path
+    job = dict(row("loan", 1, 2), mode="prefix")
+    attempt = dict(task="loan", state="running", generation=3, begin_tokens=4, devices=[6], loan={"at":1})
+    w.request_yield(root, attempt, 3, "wide")
+    base = root / "jobs/loan/generations/3"
+    w.write(base / "prepared.json", {"execution_plan": "real-plan"})
+    area = base / "models/fake/out/s0"
+    body = area / "checkpoints/g3-t8-r0.pt"
+    w.write(body, {"steps":2, "tokens":8, "payload":"saved"})
+    saved = {"generation":3, "state":"paused", "tokens":8}
+    part = dict(generation=3, coverage="a"*64, parameters="b"*64, state_sha256="c"*64,
+                tokens=8, window_usage={"task":"loan", "end":8}, sha256=w.sha(body), path=str(body))
+    w.write(area / "resume.json", dict(case="s0", plan="real-plan", tokens=8, ranks=[part], coverage="a"*64))
+    receipt = w.yield_receipt(root, job, attempt, saved)
+    assert receipt["tokens"] == 8 and receipt["checkpoint_sha256"] == [w.sha(body)]
+    body.write_bytes(b"partial write")
+    with pytest.raises(ValueError, match="damaged"):
+        w.yield_receipt(root, job, attempt, saved)
