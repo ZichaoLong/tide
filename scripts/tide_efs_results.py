@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 from functools import lru_cache
 
+from r3_efs.capacity import FOLLOW, SCREEN, validate_exclusion, validate_local_watch, validate_target_oom
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
@@ -60,6 +61,7 @@ class Evidence:
         catalog = json.loads((release / "release.json").read_bytes())
         self.require_state_digest = catalog["schema"] == "tide-r3-efs/v6"
         files = catalog["files"]
+        self.capacity_protocol = "r3_efs/capacity.py" in files
         default = (release / "execution-policy.json").read_bytes()
         check(sha(default) == files["execution-policy.json"]["sha256"], "发布的默认资源策略摘要不符")
         self.default_policy = policy_revision(json.loads(default))
@@ -113,17 +115,43 @@ class Evidence:
         rows = recipe["pairs"]
         basis = recipe["basis"]
         limit = recipe["calibration_endpoint"]
+        candidates = set(map(tuple, spec["candidates"]))
+        excluded = {}
+        for row in recipe.get("capacity_exclusions", []):
+            validate_exclusion(row, release=self.release_hash, binding=recipe["development_binding"],
+                               model=self.bindings[recipe["development_binding"]], candidates=candidates)
+            arm = row["batch"], row["ranks"]
+            check(arm not in excluded and (limit is None or row["limit"] <= limit),
+                  "重复排除或用后续阶段的证据更改此前选方")
+            excluded[arm] = row["limit"]
+        complete = True
         if basis == "audited_original_no_feasible_paired_alternative":
-            check(choice == baseline and limit is None and not spec["candidates"], "不可用候选回退缺少冻结范围证明")
+            check(choice == baseline and limit is None and excluded.keys() == candidates,
+                  "不可用候选回退缺少冻结范围证明")
         else:
-            check(limit in (1179648, 2097152) and rows, "选方缺少两枚种子的校准证据")
-        keys, timing_sites, complete = set(), set(), True
+            check(limit in (SCREEN, FOLLOW) and rows and choice not in excluded, "选方缺少可用候选的配对证据")
+        keys, timing_sites = set(), set()
+
+        # A deferred/failed candidate never supplies a fake score or replaces baseline evidence.
+        # Even with no remaining candidate, both baseline measurements must reach the target screen.
+        if candidates and (self.capacity_protocol or excluded):
+            stop = limit or SCREEN
+            required = (candidates - excluded.keys()) | {baseline}
+            for b, r in required:
+                for seed in range(2):
+                    ep = endpoints.get(f"s{seed}-g{b}r{r}@{stop}")
+                    if ep is None:
+                        complete = False
+                    else:
+                        timing_sites.add(ep["efs_timing"][0]["site"])
+                        check(len(timing_sites) == 1, "候选与基线必须来自同一个计时站点")
         for pair in rows:
             b, r = pair["batch"], pair["ranks"]
             token = pair["tokens"]
             seed = spec["seed_order"].index(pair["seed"])
             check(seed in (0, 1) and (b, r) in map(tuple, spec["candidates"]) and (not limit or token == limit)
                   and (seed, b, r) not in keys, "选方配对种子或候选无效")
+            check((b, r) not in excluded or token < excluded[b, r], "配对数值来自已排除阶段的候选")
             check(all(math.isfinite(pair[k]) for k in ("baseline_nll", "candidate_nll", "delta_nll",
                   "baseline_rate", "candidate_rate", "chip_hours", "hbm_mib"))
                   and pair["delta_nll"] == pair["candidate_nll"] - pair["baseline_nll"], "选方配对数值无效")
@@ -146,6 +174,9 @@ class Evidence:
                   "选中的加速配方不满足双种子质量和速度门禁")
         elif basis == "native_batch_after_paired_review":
             check(choice == baseline and {p[0] for p in keys} == {0, 1}, "双种子回退未选原配方")
+            if self.capacity_protocol or excluded:
+                check(keys == {(s, b, r) for s in (0, 1) for b, r in candidates - excluded.keys()},
+                      "双种子回退缺少仍可用的候选配对")
         else:
             check(basis == "audited_original_no_feasible_paired_alternative", "未知选方依据")
         return complete
@@ -313,7 +344,7 @@ def archive_json(archive, path, name):
     return value
 
 
-def accepted_attempts(archive, state, results, states, blocked, snapshot_policy=None):
+def accepted_attempts(archive, state, results, states, blocked, snapshot_policy=None, capacity=None):
     for folder in sorted((state / "tasks").glob("*")):
         generation = 1
         while (folder / str(generation) / "owner.json").is_file():
@@ -333,6 +364,9 @@ def accepted_attempts(archive, state, results, states, blocked, snapshot_policy=
             check(all(rec[k] == owner[k] for k in ("task", "owner", "generation")), "裁决身份不符 " + dest)
             status = rec["status"]
             states[status] += 1
+            if "capacity_oom" in rec:
+                check(capacity is not None, "容量裁决缺少对应的验证协议")
+                capacity(rec, owner, assignment)
             if status == "blocked":
                 permit = src / "retry.json"
                 if not permit.is_file():
@@ -427,9 +461,22 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
     if catalog["schema"]=="tide-r3-efs/v6":
         static.extend(n for n in catalog["files"] if n in ("window-plan.json", "window-handoff.json", "window-measurements.json")
                       or n.startswith("window/results/"))
+        if "r3_efs/capacity.py" in catalog["files"]:
+            static.extend(("results.py", "r3_efs/capacity.py"))
     for name in static:
         archive_bytes(archive, "release/" + name, frozen(name))
     if catalog["schema"] == "tide-r3-efs/v6":
+        local_watch = study.get("capacity_watch", [])
+        seen_watches = set()
+        for row in local_watch:
+            validate_local_watch(row)
+            arm = row["model"], row["batch"], row["ranks"]
+            check(arm not in seen_watches and arm[0] in study["models"], "容量提示模型冲突")
+            model = study["models"][arm[0]]
+            binding = model.get("development_binding", model["binding"])
+            spec = json.loads(frozen(f"specs/{binding}.json"))
+            check(list(arm[1:]) in spec["candidates"], "容量提示配方不在当前冻结范围")
+            seen_watches.add(arm)
         handoff = json.loads(frozen("window-handoff.json"))
         check(handoff["source_release"] == catalog["source_release"], "本机窗口来源与冻结发布不符")
         for item in handoff["tasks"]:
@@ -509,11 +556,26 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
     if (state / "strategy.json").is_file():
         current = archive_json(archive, state / "strategy.json", "state/strategy.json")
         check((state / "strategies" / (sha(wire(current)) + ".json")).is_file(), "当前派发策略缺少记录")
+    strategies, allocations = {}, {}
+
+    def strategy_snapshot(name):
+        if name not in strategies:
+            path = state / "strategies" / (name + ".json")
+            value = archive_json(archive, path, "state/strategies/" + path.name)
+            check(name == hashed(value), "派发策略摘要不符")
+            strategies[name] = value
+        return strategies[name]
+
+    def allocation_snapshot(name):
+        if name not in allocations:
+            path = results / "sessions" / name / "allocation.json"
+            allocations[name] = archive_json(archive, path, "results/sessions/" + name + "/allocation.json")
+        return allocations[name]
+
     for path in sorted((state / "strategies").glob("*.json")):
-        value = archive_json(archive, path, "state/strategies/" + path.name)
-        check(path.stem == sha(wire(value)), "派发策略摘要不符")
+        strategy_snapshot(path.stem)
     for path in sorted((results / "sessions").glob("*/allocation.json")):
-        archive_json(archive, path, "results/sessions/" + path.parent.name + "/allocation.json")
+        allocation_snapshot(path.parent.name)
         sample = path.with_name("status.json")
         if sample.is_file():
             archive_json(archive, sample, "results/sessions/" + path.parent.name + "/status.json")
@@ -575,11 +637,31 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
     dev_endpoints = {b: {point: p["endpoint"] for point, p in group.items() if p["endpoint"]["case"].endswith("-prefix")}
                      for b, group in study["endpoints"].items()}
     execution_sites = {}
+    capacity_decisions = {}
+
+    def capacity_decision(rec, owner, assignment):
+        raw = rec["capacity_oom"]
+        validate_target_oom(raw)
+        mid, binding = raw["model"], raw["binding"]
+        check(proof and source == NPU_SITE and rec["status"] == "retry"
+              and all(raw[k] == owner[k] for k in ("task", "owner", "generation"))
+              and assignment and all(assignment[k] == owner[k] for k in ("task", "owner", "generation"))
+              and assignment["site"] == NPU_SITE and assignment["epoch"] == 0
+              and assignment["release"] == raw["release"] == manifest["release"]
+              and proof.bindings.get(binding) == mid, "容量回执不属于目标站的开发认领")
+        model = study["models"][mid]
+        check(binding == model.get("development_binding", model["binding"])
+              and [raw["batch"], raw["ranks"]] in proof.spec(binding)["candidates"],
+              "容量回执与本批开发配方不符")
+        identity = allocation_snapshot(owner["owner"])
+        check(identity["release"] == raw["release"] and identity["image_digest"] == raw["profile"]["image_digest"]
+              and identity["runtime"] == raw["profile"]["runtime"], "容量裁决与实际运行栈不符")
+        capacity_decisions[owner["task"], owner["generation"]] = rec
 
     def evidence_rows():
         seen = set()
         for task, p, attempt, owner, dec, assignment in accepted_attempts(
-                archive, state, results, states, blocked, snapshot_policy if proof else None):
+                archive, state, results, states, blocked, snapshot_policy if proof else None, capacity_decision):
             seen.add(task)
             if proof:
                 mid = native_ids[task] if task in native_ids else (p["model"] if task.startswith("held/") else p["endpoint"]["model"])
@@ -660,6 +742,18 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                 stages["calibration_or_prefix"] += 1
                 dev_endpoints.setdefault(binding, {})[point] = ep
     if proof:
+        for recipe in recipes.values():
+            if source != NPU_SITE:
+                # Imported recipe events already carry the target's immutable decision and raw observations.
+                continue
+            for exclusion in recipe.get("capacity_exclusions", []):
+                rec = exclusion["proof"]
+                if exclusion["kind"] == "capacity_oom":
+                    check(capacity_decisions.get((rec["task"], rec["generation"])) == rec,
+                          "配方中的容量证明与实际获胜的任务代次裁决不符")
+                else:
+                    path = state / "strategies" / (hashed(rec) + ".json")
+                    check(path.is_file() and strategy_snapshot(path.stem) == rec, "未测候选缺少当时登记的策略")
         pending = {mid for mid, d in recipes.items() if not proof.recipe_ready(d, dev_endpoints.get(d["development_binding"], {}))}
         check(not pending or not cohort, "封存所依据的开发证据尚不完整")
         recipes = {m: d for m, d in recipes.items() if m not in pending}
@@ -693,6 +787,22 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                    confirmations=len(held), paired=sum(r["delta"] is not None for r in comparisons.values()),
                    generations=dict(states), blocked=blocked)
     if hybrid:
+        if proof.capacity_protocol or capacity_decisions:
+            capacity_summary = dict(
+                local_risks=[dict(model=r["model"], batch=r["batch"], ranks=r["ranks"],
+                                  local_ooms=len(r.get("attempts", []))) for r in study.get("capacity_watch", [])],
+                target_ooms=[dict(task=r["task"], generation=r["generation"], model=r["capacity_oom"]["model"],
+                                  profile=r["capacity_oom"]["profile"], decision_sha256=hashed(r))
+                             for _, r in sorted(capacity_decisions.items())],
+                exclusions={mid: [{**{k: row[k] for k in ("batch", "ranks", "limit", "kind")},
+                                   "proof_sha256": hashed(row["proof"])} for row in d["capacity_exclusions"]]
+                            for mid, d in sorted(recipes.items()) if d.get("capacity_exclusions")},
+            )
+            archive_bytes(archive, "capacity.json", wire(capacity_summary))
+            if detached is not None:
+                check(json.loads((detached / "capacity.json").read_bytes()) == capacity_summary, "容量摘要与逐项证据不符")
+            summary["target_capacity_failures"] = len(capacity_summary["target_ooms"])
+            summary["recipes_with_exclusions"] = len(capacity_summary["exclusions"])
         summary.update(detached_site=source, cross_site_events=len(remote), active_execution_policy=current_policy,
                        execution_policy_revisions=sorted(known_policies))
         model_manifest = json.loads(frozen("campaign/campaign/model-manifest.json"))
