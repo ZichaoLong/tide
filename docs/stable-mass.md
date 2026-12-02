@@ -84,6 +84,25 @@ and retained three known strict xfails. A separate small FP32 fresh-process
 test restored the exact saved data and next forward, then advanced AdamW.
 [Numerical regression list](../tests/numerical-regressions.txt) · [Fresh-process test](../tests/test_training_paths.py)
 
+On December 3, 2026 both original 1 Mi-token development parents completed a
+four-rank local Ascend screen with these two operator files from `63377f15`
+applied to the frozen consumer source. Each seed trained on 131,072 tokens and
+evaluated 16,384 selection tokens. The first seed saved all four ranks after
+four updates and continued in fresh processes. A CPU readback verified that
+each final rank consumed its own predecessor and reached the 16th update.
+
+| Development seed | Train tokens/s | Selection NLL | Peak allocated / reserved (GiB per rank) | Sampled process HBM (GiB per rank) |
+|---|---:|---:|---:|---:|
+| 2026112001, with restart | 146.74 | 5.48546 | 56.57 / 57.60 | 58.32 |
+| 2026112002, continuous | 185.46 | 5.40506 | 56.81 / 60.23 | 60.95 |
+
+Each column reports its maximum across ranks and generations. Training rate
+uses synchronized optimizer time and excludes restart and evaluation. The
+consumer uses the continuous observation for its initial throughput estimate
+and 62,409 MiB per card for admission. These measurements qualify this
+model's short local screen. Target-site paired quality and timing determine
+its formal recipe. [Run and restart evidence](../../tide-learning-lab/docs/evidence/r3-v6-reception-capacity.json)
+
 ## KV Full
 
 `weighted_attention(..., mass_scaled=True)` composes, for each visible row,
