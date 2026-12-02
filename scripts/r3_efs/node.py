@@ -229,6 +229,15 @@ def fail_attempt(engine, ledger, claim, previous, failures, error):
     except (OSError, KeyError, ValueError, TypeError) as snapshot_error:
         recovery = previous
         reason += f" (checkpoint: {snapshot_error})"
+    if hasattr(engine, "folder"):
+        marker = engine.folder(claim) / "local-anchor.json"
+        if marker.is_file():
+            anchor = read(marker)
+            if ((recovery or {}).get("record") or {}).get("tokens", 0) <= anchor["tokens"]:
+                name = anchor["binding"] + "/" + anchor["case"]
+                bind(ledger.state / "discarded-anchors" / (key(name) + ".json"), anchor, not ledger.static)
+                recovery = None
+                reason += " (next attempt resumes from the target screening checkpoint)"
     failures += 1
     ledger.decide(claim, "blocked" if failures >= 2 else "retry", reason=reason,
                   recovery=recovery, failures=failures)

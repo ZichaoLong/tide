@@ -12,9 +12,10 @@ DEFAULT_STRATEGY = dict(mode="finish", fillers=True, prefer_models=[])
 
 
 class Study:
-    def __init__(self, release, state, results, ledger):
+    def __init__(self, release, state, results, ledger, *, object_dirs=()):
         self.release, self.control, self.results, self.ledger = release, release, results, ledger
         self.directory = state
+        self.object_dirs = object_dirs
         self.manifest = read(release / "release.json")
         self.data = read(release / "study.json")
         self.models = self.data["models"]
@@ -87,11 +88,32 @@ class Study:
     def is_published(self, b, n):
         return (b, n) in self.products
 
+    def initial_resume(self, binding, case, limit):
+        """A transport checkpoint can skip work only after the target accepts its own screening trajectory."""
+        name = binding + "/" + case
+        anchor = self.data.get("warm_starts", {}).get(name)
+        if anchor and limit == FOLLOW:
+            target = self.products.get((binding, f"{case}@{SCREEN}"))
+            first = anchor["screen_ancestry"]
+            rejected = self.directory / "discarded-anchors" / (key(name) + ".json")
+            if target and target.get("attempt") and not rejected.is_file():
+                ep = target["endpoint"]
+                observed = [r.get("state_sha256") for r in ep["checkpoints"]]
+                if (ep.get("efs_timing") and first["plan"] == ep["plan"] and first["case"] == case
+                        and first["tokens"] == ep["tokens"] == SCREEN and first["coverage"] == ep["coverage"]
+                        and first["states"] == observed and all(observed)):
+                    point = anchor["resume"]
+                    if not self.object_dirs or all(any((d / rank["sha256"]).is_file() for d in self.object_dirs)
+                                                   for rank in point["ranks"]):
+                        return point
+        paused = self.data["paused"].get(name)
+        return paused if paused and paused["tokens"] <= limit else None
+
     def strategy(self):
         try:
             return read(self.directory / "strategy.json")
         except FileNotFoundError:
-            return {**DEFAULT_STRATEGY, "prefer_models": []}
+            return dict(self.data.get("initial_strategy", {**DEFAULT_STRATEGY, "prefer_models": []}))
 
     def set_strategy(self, mode, fillers, models):
         require(mode in ("finish", "first-results") and type(fillers) is bool, "未知派发策略")
@@ -383,7 +405,7 @@ class Study:
                 return False
             final = read(path)
             seal = self.seal or read(self.results / "cohort.json")
-            require(final["schema"] in ("tide-r3-efs-final/v4", "tide-r3-efs-final/v5") and final["cohort"] == digest(seal)
+            require(final["schema"] in ("tide-r3-efs-final/v4", "tide-r3-efs-final/v5", "tide-r3-efs-final/v6") and final["cohort"] == digest(seal)
                     and final["models"].keys() == self.models.keys(), "shared final belongs to another cohort")
             self.finished = True
             return True
@@ -398,7 +420,7 @@ class Study:
         bind(
             self.results / "final.json",
             dict(
-                schema="tide-r3-efs-final/v5" if getattr(self, "exchange", None) else "tide-r3-efs-final/v4",
+                schema=self.manifest["schema"].replace("efs/", "efs-final/") if getattr(self, "exchange", None) else "tide-r3-efs-final/v4",
                 cohort=digest(self.seal),
                 seed=2026112011,
                 formal_tokens=FORMAL,

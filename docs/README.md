@@ -1,10 +1,10 @@
 # 实验仓导航
 
-Stage A 已正式通过；本机源账本保留原执行范围。新环境的各 NPU 作业共用目标 EFS，本机 CPU 通过账户 runq 承接获准的正式链。两站交换小型记录完成选方和独立确认。[当前交接](STATUS.md) · [v5 启动和离线交接](r3-hybrid.md)
+Stage A 已通过。当前可在本机准备 25 个长后段模型的有限校准，再将一次合成的 v6 运行包带到目标共享卷。[当前交接](STATUS.md) · [本机窗口](r3-local-window.md) · [目标站操作](r3-target-window.md)
 
 ## 查状态
 
-在仓库根目录运行 `python scripts/status.py`。两个分支使用同一个只读入口，`--json` 输出当前分支、提交、工作树修改、采样起止时间、交接原文和 `runtime`。本仓的 `runtime.kind` 按下表解释。记录中的门禁、选方和完成计数来自调度与验收文件。详细任务、心跳和观测错误可沿 `runtime.next_check` 查看。[状态入口](../scripts/status.py) · [实验状态采样](../scripts/status_runtime.py) · [调度报告](../pilotlab/report3.py)
+本机窗口用 `~/r3-window-v6/window status`，目标站在挂卷客户机运行 `job.py --run-dir … --status`。查询源站既有 A/B 记录时在仓库根目录运行 `python scripts/status.py`。两个分支使用同一个只读入口，`--json` 输出当前分支、提交、工作树修改、采样起止时间、交接原文和 `runtime`。本仓的 `runtime.kind` 按下表解释。记录中的门禁、选方和完成计数来自调度与验收文件。详细任务、心跳和观测错误可沿 `runtime.next_check` 查看。[状态入口](../scripts/status.py) · [实验状态采样](../scripts/status_runtime.py) · [调度报告](../pilotlab/report3.py)
 
 | 采样结果 | 可以读出什么 |
 |---|---|

@@ -516,7 +516,7 @@ def missing_inputs(study, w, objects, checkpoints):
         if w["kind"] == "held":
             product(w["case"] + "@" + str(w["limit"]))
         else:
-            rec = recovery.get("record") or study.data["paused"].get(w["binding"] + "/" + w["case"], {})
+            rec = recovery.get("record") or study.initial_resume(w["binding"], w["case"], w["limit"])
             if rec and rec["tokens"] <= w["limit"]:
                 refs.update(r["sha256"] for r in rec["ranks"])
             elif w["limit"] == 2097152:

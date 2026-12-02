@@ -9,11 +9,11 @@
 
 | 用户任务 | 从哪里接手 |
 |---|---|
-| 查状态 | v5 在各站挂卷客户机用 `job.py --run-dir … --status`，两端进度通过交换小包汇总。源站只读运行 `python scripts/status.py` 或加 `--json`。R3 从本机账户队列读取原生 CPU、NPU 和分段校准进度，并保留贵阳作业终态。原 B 基线见 `runtime.b_formal`。新 B 见 `runtime.calibration.new_b_formal`。原本机队列从 `.local/pilot-r3/launch.json` 核对 systemd、控制组和驱动 PID。[贵阳作业与接续](docs/portable-execution.md#贵阳-r3-正式续跑) · [状态说明](docs/README.md#查状态) |
-| 手动派发或调整自动并发 | R3 的原生 A、旧 B、校准和新 B 共用本机账户 runq 预约。用 `runq --json status` 和 `runq --json show ID` 查看。`scripts/runq` 属于上一轮本机队列。[贵阳分段派发](docs/portable-execution.md#贵阳全批分段校准) · [本机队列操作](docs/README.md#自动补位与手动派发) |
-| 在目标环境的共享 EFS 接续或取回 R3 结果 | 首次迁出用 v5。目标作业共用同一套目标站账本，本机 CPU 使用独立运行目录。两端以 `job.py --run-dir … --role ROLE` 接续，目标角色为 `target-npu`，本机为 `local-cpu`。用 `--status` 查运行，`--plan --tasks-csv …` 查逐项归属与工期，`--exchange-export` 和 `--exchange-import` 交接选方、端点和封存。权重留站，结果在接收端用 `results.py --check-dir` 重算。[启动、调度与交接](docs/r3-hybrid.md) · [检查点与本机排查](docs/r3-efs-checkpoints.md) |
+| 查状态 | 本机校准用 `~/r3-window-v6/window status`。目标站在挂卷客户机用 v6 的 `job.py --run-dir … --status`。源站既有 A/B 账本可只读运行 `python scripts/status.py --json`。[本机窗口](docs/r3-local-window.md) · [目标站](docs/r3-target-window.md) · [源站状态](docs/README.md#查状态) |
+| 手动派发或调整自动并发 | 本机 48 小时窗口只由用户指定的八颗 Device 开跑，使用 `window start/optional/anchor/stop`。目标作业用 `--strategy`、`--set-policy` 或 `--drain-session` 热调下一批认领。[本机派发](docs/r3-local-window.md) · [目标调度](docs/r3-target-window.md) |
+| 在目标环境的共享 EFS 接续或取回 R3 结果 | 本机 `window pack` 将可移交开发成果和全部目标输入封成一个 v6 包。目标各作业在同一可写 EFS 用相同的 `job.py --run-dir …` 启动，全部 466 条正式链归目标 NPU。用 `--plan --tasks-csv …` 预测，权重留站，正常带回小结果包并运行 `results.py --check-dir … --require-final`。[迁出、反馈与回传](docs/r3-target-window.md) · [故障取证](docs/r3-efs-checkpoints.md) |
 | 接续同一批 | 对照交接和待办，核对冻结计划、数据、已消费预算、当批停止条件、检查点和阶段门禁。在新目录冻结通过验收的改动。[当前交接](docs/STATUS.md) · [当前待办](docs/ROADMAP.md) |
-| 在本机与 ModelArts 之间分工或接续 | 本轮 R3 已退掉全部贵阳作业。Stage A 已正式通过，源站校准和 B 已暂停。新环境从 v5 接续，同一目标站的各作业挂载其共享目录。[两站入口](docs/r3-hybrid.md)执行范围见 `runtime.execution_scope`，检查点归档华东。见[全批迁回本机](docs/portable-execution.md#全批迁回本机)。新批次生成冻结计划，用 `maflow project list` 找项目和批次，再用同组的 `show`、`collect`、`resume` 检查逐项证据并接续。[跨位置执行](docs/portable-execution.md) |
+| 在本机与 ModelArts 之间分工或接续 | 本轮贵阳作业已结束，Stage A 已通过。本机先在有限窗口测 25 个长后段主体，再一次带到新环境继续。本机与目标计时分别登记。[本机校准](docs/r3-local-window.md) · [目标共享卷](docs/r3-target-window.md) · [其他批次跨位置执行](docs/portable-execution.md) |
 | 定位和修改 | 从失败任务、原始证据和独立回归找到维护源码。实验调度、训练封装、选方与报告归本仓 `pilotlab/`。模型算子、梯度和状态修复落在用户指定的基座，数学定义对照用户指定的语义仓库。正式作业冻结验收过的基座版本。[定位入口](docs/README.md#定位和修改) |
 | 开新周期 | 从本线程选定的研究问题和来源起步，按下文确定验证范围与当次授权。[新周期工作规则](#新周期工作规则) |
 

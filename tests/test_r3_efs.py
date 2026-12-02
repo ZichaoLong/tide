@@ -355,6 +355,7 @@ def test_shared_strategy_edits_preserve_current_work_and_each_published_policy(s
         study = Study.__new__(Study)
         study.directory = shared
         study.ledger = Ledger(shared, name)
+        study.data = {}
         study.models = {"long": {}, "short": {}}
         return study
 

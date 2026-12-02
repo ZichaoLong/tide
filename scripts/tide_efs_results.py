@@ -57,7 +57,9 @@ class Evidence:
         check(owners.keys() == models.keys() and set(owners.values()) <= SITES, "跨站初始模型归属不全")
         self.bindings = {b: m for m, row in models.items() for b in (row["binding"], row.get("development_binding", row["binding"]))}
         self.native = native
-        files = json.loads((release / "release.json").read_bytes())["files"]
+        catalog = json.loads((release / "release.json").read_bytes())
+        self.require_state_digest = catalog["schema"] == "tide-r3-efs/v6"
+        files = catalog["files"]
         default = (release / "execution-policy.json").read_bytes()
         check(sha(default) == files["execution-policy.json"]["sha256"], "发布的默认资源策略摘要不符")
         self.default_policy = policy_revision(json.loads(default))
@@ -268,6 +270,7 @@ class Evidence:
             profile = done["execution_profile"]
             backend = "cpu" if source == CPU_SITE else "npu"
             check(part["generation"] == owner["generation"] and part["task_id"] == c["task"] and fingerprint(part["sha256"])
+                  and (not self.require_state_digest or fingerprint(part.get("state_sha256")))
                   and part["tokens"] == limit and part["coverage"] == ep["coverage"] and fingerprint(part["parameters"])
                   and part["parameters"] == ranks[0]["parameters"] and done["rank"] == i
                   and ep["backend"] == profile["backend"] == backend and ep["execution_profiles"][i] == profile == part["execution_profile"]
@@ -361,7 +364,7 @@ def verify_final(final, cohort, models, recipes, originals, formals, held):
           and held.keys() == models and formals.keys() == models and recipes.keys() == models,
           "终态与扫描到的必做证据不全，请核对挂载目录后重新导出")
     is_v1 = final["schema"] == "tide-r3-efs-final/v1"
-    check(is_v1 or final["schema"] in ("tide-r3-efs-final/v2", "tide-r3-efs-final/v3", "tide-r3-efs-final/v4", "tide-r3-efs-final/v5"), "未知终态格式")
+    check(is_v1 or final["schema"] in ("tide-r3-efs-final/v2", "tide-r3-efs-final/v3", "tide-r3-efs-final/v4", "tide-r3-efs-final/v5", "tide-r3-efs-final/v6"), "未知终态格式")
     final_rows = final["comparisons"] if is_v1 else final["models"]
     check(final_rows.keys() == models, "终态模型名单不一致")
     if is_v1:
@@ -383,7 +386,7 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
     manifest = json.loads(run_bytes)
     release_bytes = (release / "release.json").read_bytes()
     catalog = json.loads(release_bytes)
-    versions = {"tide-r3-efs-run/" + v: "tide-r3-efs/" + v for v in ("v1", "v2", "v3", "v4", "v5")}
+    versions = {"tide-r3-efs-run/" + v: "tide-r3-efs/" + v for v in ("v1", "v2", "v3", "v4", "v5", "v6")}
     check(manifest["schema"] in versions and versions[manifest["schema"]] == catalog["schema"]
           and manifest["release"] == sha(release_bytes) and manifest["production"] == catalog["production"],
           "运行目录与发布版本不匹配")
@@ -410,9 +413,9 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
 
     study_bytes = frozen("study.json")
     study = json.loads(study_bytes)
-    hybrid = catalog["schema"] == "tide-r3-efs/v5"
+    hybrid = catalog["schema"] in ("tide-r3-efs/v5", "tide-r3-efs/v6")
     check(study["deadline"] == manifest["deadline"] and
-          (catalog["schema"] not in ("tide-r3-efs/v4", "tide-r3-efs/v5") or manifest["deadline"] is None), "运行截止与发布不一致")
+          (catalog["schema"] not in ("tide-r3-efs/v4", "tide-r3-efs/v5", "tide-r3-efs/v6") or manifest["deadline"] is None), "运行截止与发布不一致")
     archive_bytes(archive, "release/study.json", study_bytes)
     static = ["campaign/campaign/" + n + ".json" for n in ("model-manifest", "control-catalog", "stage-a-report")]
     static.extend(n for n in sorted(catalog["files"]) if n.startswith("specs/") and n.endswith(".json"))
@@ -421,8 +424,29 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
     if hybrid:
         static.extend(("owners.json", "execution-policy.json"))
         static.extend(n for n in catalog["files"] if n.startswith("payload/bases/") and n.endswith("/base.json"))
+    if catalog["schema"]=="tide-r3-efs/v6":
+        static.extend(n for n in catalog["files"] if n in ("window-plan.json", "window-handoff.json", "window-measurements.json")
+                      or n.startswith("window/results/"))
     for name in static:
         archive_bytes(archive, "release/" + name, frozen(name))
+    if catalog["schema"] == "tide-r3-efs/v6":
+        handoff = json.loads(frozen("window-handoff.json"))
+        check(handoff["source_release"] == catalog["source_release"], "本机窗口来源与冻结发布不符")
+        for item in handoff["tasks"]:
+            if item["status"] != "admitted":
+                continue
+            data = frozen(item["source_result"])
+            receipt = json.loads(data)
+            check(sha(data) == item["sha256"] and receipt["task"] == item["task"]
+                  and item["accepted_generation"] == receipt["run_generation"], "本机移入点与原始验收不符")
+            b, c = receipt["binding"], receipt["case"]
+            if item["mode"] == "prefix":
+                check(study["endpoints"][b][c + "@1048576"] == {"endpoint": receipt["endpoint"], "records": receipt["records"]},
+                      "本机前缀与原始验收不符")
+            else:
+                check(item["mode"] == "anchor" and study["warm_starts"][b + "/" + c] == {
+                    "screen_ancestry": receipt["screen_ancestry"], "resume": receipt["records"]["resume.json"],
+                    "result_sha256": item["sha256"]}, "本机锚点与其各 rank 前件不符")
 
     # Read the batch gate first. New decisions may appear while scanning a live batch.
     final = archive_json(archive, results / "final.json", "results/final.json") if (results / "final.json").is_file() else None

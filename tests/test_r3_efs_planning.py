@@ -34,7 +34,7 @@ def test_live_forecast_uses_paired_site_rates_and_frozen_choice(tmp_path):
         policy={"m": dict(native_role="excluded_long", remaining_hours=15)},
         status=lambda _: dict(claimed={}, draining=False, final_published=False,
                               strategy=dict(mode="finish", fillers=True, prefer_models=[])),
-        ready=lambda **_: [dict(name=name, model="m", limit=FOLLOW)],
+        ready=lambda **_: [dict(name=name, model="m", limit=FOLLOW)], initial_resume=lambda *args: None,
     )
     live = forecast(study, None, [4], 1, "original", "necessary")
     assert live["still_to_run"]["follow"] == 6 and live["scenario"]["onsite_suffix_rates"] == 1

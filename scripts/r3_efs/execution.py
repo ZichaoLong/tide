@@ -249,6 +249,10 @@ class Execution:
             ]
         start = self.segment_resume(w, recovery)
         if start:
+            anchor = self.study.data.get("warm_starts", {}).get(b + "/" + case)
+            if anchor and start == anchor["resume"]:
+                bind(a / "local-anchor.json", dict(binding=b, case=case, tokens=start["tokens"],
+                                                   result=anchor["result_sha256"]), not self.static)
             require(
                 start["plan"] == sha(area / "plan.json")
                 and start["case"] == case
@@ -276,8 +280,8 @@ class Execution:
         b, case, limit = w["binding"], w["case"], w["limit"]
         if recovery:
             return recovery["record"]
-        paused = self.study.data["paused"].get(b + "/" + case)
-        if paused and paused["tokens"] <= limit:
+        paused = self.study.initial_resume(b, case, limit)
+        if paused:
             return paused
         if limit == FOLLOW:
             return self.study.products[b, case + "@" + str(SCREEN)]["records"]["resume.json"]

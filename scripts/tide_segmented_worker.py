@@ -37,6 +37,15 @@ def segmented_steps(task, case, tokens):
     return boundary//(small*length)+(tokens-boundary)//(large*length)
 
 
+def check_engineering_state(payload, window, execution_plan, *, resume):
+    marker=payload.get('engineering_plan')
+    if marker is not None:
+        require(resume and window is not None and window.mode=='probe' and marker==execution_plan,
+                'engineering state belongs only to its own interrupted probe')
+    elif resume and window is not None and window.mode=='probe':
+        raise ValueError('an interrupted probe must resume its own engineering checkpoint')
+
+
 def wait_for_selection(out, plan, case, generation, tokens, rank, deadline):
     """Peers enter the collective only after rank zero has finished its independent evaluation."""
     marker=out/f'evaluated-g{generation}-t{tokens}.json'
@@ -51,7 +60,7 @@ def wait_for_selection(out, plan, case, generation, tokens, rank, deadline):
         require(read(marker)==identity,'selection readiness belongs to another generation')
 
 
-def run(args, area, plan, case, out, *, deadline=None):
+def run(args, area, plan, case, out, *, deadline=None, window=None):
     import torch
     import torch.distributed as dist
     from pilotlab import data3, worker3 as w
@@ -69,6 +78,8 @@ def run(args, area, plan, case, out, *, deadline=None):
     task, dev, profile, allocation, chip = resolve(
         area, original_task, world=world, frozen=args.frozen, account=account, cloud='cloud_runtime' in plan,
         cloud_runtime=plan.get('cloud_runtime'))
+    if window and dev.type=='npu':
+        torch.npu.reset_peak_memory_stats(dev)
     require(dev.type != 'cpu' or case['kind'] in ('prefix','formal'),
             'paired development timing must execute on target NPU')
     binding = sha(area/'spec.json') if os.environ.get('TIDE_R3_SITE') else None
@@ -119,6 +130,9 @@ def run(args, area, plan, case, out, *, deadline=None):
         part = rec['ranks'][rank]
         resumed_sha = part['sha256']
         cp = w._read_checkpoint(Path(part['path']), part['sha256'])
+        check_engineering_state(cp,window,args.digest,resume=True)
+        if 'state_sha256' in part:
+            require(part['state_sha256']==cp['state_sha256'],'resume state differs from its rank receipt')
         tokens, steps = cp['tokens'], cp['steps']
         admit_restore(cp, {**original_task, 'batch_size':large}, w, profile, binding=binding)
         require(cp.get('execution_profile') == part.get('execution_profile'), 'resume producer differs from rank record')
@@ -136,6 +150,9 @@ def run(args, area, plan, case, out, *, deadline=None):
             if not ref.is_file() and not case.get('prefix_case'):
                 ref=area/'objects'/(parent['sha256']+'.pt')
             cp = w._read_checkpoint(ref, parent['sha256'])
+            check_engineering_state(cp,window,args.digest,resume=False)
+            if 'state_sha256' in parent:
+                require(parent['state_sha256']==cp['state_sha256'],'development parent state differs')
             source, producing_backend = admit_restore(
                 cp, original_task, w, profile, legacy_backend=case.get('parent_backend', 'npu'),
                 allow_cpu_parent=case.get('parent_backend')=='cpu' and original_task.get('device')=='cpu',
@@ -203,7 +220,9 @@ def run(args, area, plan, case, out, *, deadline=None):
     efs = bool(os.environ.get('TIDE_EFS_ALLOCATION'))
     timing = None
     clock_start = None
-    if efs and case['kind']=='development':
+    if window:
+        window.begin(task,dev,rank,world,tokens,part if resume_file.exists() else None)
+    if efs and case['kind']=='development' and not window:
         until = args.until or case['target']
         begin = until - 2**17
         site = profile['site']
@@ -216,10 +235,11 @@ def run(args, area, plan, case, out, *, deadline=None):
         timing = dict(site=site,begin=begin,end=until,seconds=elapsed,measured_to=max(begin,tokens))
         if begin<=tokens<until:clock_start=time.monotonic()
     def measured():
+        if window:return window.measured(tokens,w)
         if timing is None:return {}
         elapsed = timing['seconds'] + (time.monotonic()-clock_start if clock_start is not None else 0)
         return {'efs_timing':{**timing,'seconds':elapsed,'measured_to':max(timing['begin'],tokens)}}
-    if dev.type == 'npu':
+    if dev.type == 'npu' and not window:
         torch.npu.reset_peak_memory_stats(dev)
     basis = {'plan':args.digest,'case':args.case,'rank':rank,'world':world,'batch':large,'seed':task['seed'],
              'prefix_tokens':prefix,'prefix_steps':prefix_steps,'parent':parent['sha256'] if parent else None,
@@ -227,6 +247,8 @@ def run(args, area, plan, case, out, *, deadline=None):
              'chip':chip, 'runtime':profile['runtime'], 'execution_profile':profile}
     if account:
         basis.update(worker_sha256=account['worker_sha256'])
+    if window:
+        basis['generation']=args.generation
     last_saved = tokens
     start_tokens = tokens
     milestones = set(case['milestones'])
@@ -237,13 +259,18 @@ def run(args, area, plan, case, out, *, deadline=None):
         payload = w.checkpoint_payload(model,opt,state,stream,model_task,dev,tokens,steps,init)
         payload['execution_profile'] = profile
         payload['predecessor_sha256'] = resumed_sha or basis['parent']
+        if window and window.mode=='probe':
+            payload['engineering_plan'] = args.digest
         dest = checkpoints/f'g{args.generation}-t{tokens}-r{rank}.pt'
         w.atomic_torch_save(dest,payload)
         part = dict(path=str(dest),sha256=sha(dest),task_id=key,execution_profile=profile)
+        if window:part['state_sha256']=payload['state_sha256']
         decoded = w._read_checkpoint(dest,part['sha256'])
-        require(decoded['state_sha256']==payload['state_sha256'], 'segmented save failed readback')
+        state_digest = decoded['state_sha256']
+        require(state_digest==payload['state_sha256'], 'segmented save failed readback')
         del payload, decoded
         write(checkpoints/f'rank-{rank}.json', {**part,'tokens':tokens,'generation':args.generation,
+                                                'state_sha256':state_digest,
                                                 'parameters':digest_tree(model.state_dict()),'coverage':chain,**measured()})
         barrier()
         if rank == 0:
@@ -271,9 +298,39 @@ def run(args, area, plan, case, out, *, deadline=None):
         write(out/f'progress-{rank}.json',{**basis,'at':time.time(),'tokens':tokens,'steps':steps,'coverage':chain,
                                            'elapsed_seconds':prior_wall+time.monotonic()-started,
                                            **observed_usage(started,cpu_start)})
+        if window and rank==0:window.progress(tokens,steps,limit)
+    def window_selection(count):
+        # A long rank-zero evaluation must not spend any peer's HCCL timeout.
+        marker=out/f'window-eval-g{args.generation}-t{tokens}.json'
+        if rank==0:
+            try:
+                if window.stopping():w.STOP=True
+                ev=w.evaluate(model,store,task,dev,window.deadline,tokens=count)
+                if ev['status']=='completed':
+                    require(ev['split']=='selection' and ev['tokens']==count and math.isfinite(ev['nll']),
+                            'local development selection is incomplete')
+                    write(out/f'selection-{tokens}.json',{**basis,'tokens':tokens,'steps':steps,'coverage':chain,
+                          'stream_rng':digest_tree(stream.state_dict()['rng']),'selection':ev,
+                          'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time()})
+                write(marker,{'status':ev['status']})
+            except Exception:
+                write(marker,{'status':'failed'})
+                raise
+        else:
+            while not marker.is_file():
+                if time.time()>window.deadline+60:
+                    window.pause(tokens,steps)
+                time.sleep(.2)
+        status=read(marker)['status']
+        require(status!='failed','selection leader failed')
+        if status!='completed':window.pause(tokens,steps)
     progress()
     try:
-        if efs and tokens==limit:
+        if window and tokens==limit:
+            # A previously stopped group can finish evaluation under this generation.
+            save()
+            if window.selection:window_selection(window.selection)
+        elif efs and tokens==limit:
             # The prior owner may die between publishing the rank set and its last done receipt.
             count=case.get('milestone_eval_tokens') or case['eval_tokens']
             if rank==0:
@@ -286,11 +343,16 @@ def run(args, area, plan, case, out, *, deadline=None):
             barrier()
             save()
         while tokens < limit:
-            if time.time() >= deadline:
+            if window and (tokens==start_tokens or stream.cursor==chunks*length):
+                if window.any_rank(window.stopping()):
+                    if tokens!=last_saved:save()
+                    window.pause(tokens,steps)
+            elif not window and time.time() >= deadline:
                 raise TimeoutError('segmented study deadline')
             if timing and tokens==timing['begin'] and clock_start is None:
                 w.synchronize(dev)
                 clock_start=time.monotonic()
+            step_start=time.monotonic() if window else None
             x,y,reset = stream.next()
             if reset:
                 chain = block_chain(chain,stream.block)
@@ -301,6 +363,7 @@ def run(args, area, plan, case, out, *, deadline=None):
             state = u['state']
             tokens += large*length
             steps += 1
+            if window:window.add_step(step_start)
             if timing and tokens==timing['end'] and clock_start is not None:
                 timing['seconds']+=time.monotonic()-clock_start
                 clock_start=None
@@ -311,7 +374,11 @@ def run(args, area, plan, case, out, *, deadline=None):
                       'loss':u['loss'],'grad_norm':u['grad_norm'],'coverage':chain})
             if steps<=prefix_steps+2 or steps%8==0:
                 progress()
-            if tokens in milestones:
+            if window and tokens==limit:
+                # All ranks publish the complete state before a possibly long evaluation.
+                save()
+                if window.selection:window_selection(window.selection)
+            elif tokens in milestones and not window:
                 if case.get('parent_backend')=='cpu':
                     from pilotlab.gate3 import last_activity
                     write(out/f'training-{rank}.json',{**basis,'tokens':tokens,'steps':steps,'at':time.time(),
@@ -330,7 +397,8 @@ def run(args, area, plan, case, out, *, deadline=None):
                 if world>1 and ('cloud_runtime' in plan or case.get('parent_backend')=='cpu'):
                     wait_for_selection(out,args.digest,args.case,args.generation,tokens,rank,deadline)
                 barrier()
-            if stream.cursor==chunks*length and (tokens-last_saved>=131072 or tokens==limit):
+            interval=window.save_interval if window else 131072
+            if stream.cursor==chunks*length and (tokens-last_saved>=interval or tokens==limit and last_saved!=limit):
                 save()
         barrier()
         progress()
@@ -343,7 +411,7 @@ def run(args, area, plan, case, out, *, deadline=None):
             dist.destroy_process_group()
 
 
-def main(*, deadline=None):
+def main(*, deadline=None, window=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('area',type=Path)
     p.add_argument('digest')
@@ -375,8 +443,11 @@ def main(*, deadline=None):
         with contextlib.ExitStack() as stack:
             for m in (worker3,data3):
                 stack.enter_context(module_binding(m,'Path',args.frozen.path))
-            run(args,area,plan,plan['cases'][args.case],out,deadline=deadline)
+            case=plan['cases'][args.case]
+            if window:case=window.case(case)
+            run(args,area,plan,case,out,deadline=deadline,window=window)
     except Exception:
+        if window and window.paused:return
         write(out/f'failure-g{args.generation}-r{args.rank}.json',dict(at=time.time(),trace=traceback.format_exc()))
         raise
 

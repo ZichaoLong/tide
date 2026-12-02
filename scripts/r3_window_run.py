@@ -1,0 +1,1470 @@
+#!/usr/bin/env python3
+"""A 48-hour calibration window on eight explicitly named account runq devices."""
+
+import argparse
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import fcntl
+from functools import lru_cache
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import socket
+import stat
+from statistics import median
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+DURATION = 48 * 3600
+BARRIER_TIMEOUT = 180
+END = {"completed", "cancelled", "failed", "blocked", "unconfirmed"}
+IMAGE = "l00580095-torch2.10-cann9.1-r1-arm64:r1"
+IMAGE_ID = "sha256:4a0866e8bc122e68c86efd2098638830fad9f056912b5a4446b3c86ea112cdfb"
+MANIFEST = "sha256:99442d9e494fd9b7c7dd0c666c2598bcd076cf3084429a5f0967d4b6b1472c7f"
+PYTHON = "/home/ma-user/anaconda3/envs/PyTorch-2.10.0/bin/python"
+HERE = Path(__file__).resolve().parent
+SOURCES = ("r3_window_run.py", "r3_window_worker.py", "tide_segmented_worker.py")
+
+
+def load(path):
+    return json.loads(path.read_bytes())
+
+
+def sha(path):
+    with path.open("rb") as f:
+        h = hashlib.sha256()
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def write(path, obj):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            f.write((json.dumps(obj, sort_keys=True, allow_nan=False) + "\n").encode())
+            f.flush()
+            os.fsync(f.fileno())
+            os.replace(tmp, path)
+            parent = os.open(path.parent, os.O_DIRECTORY)
+            try:
+                os.fsync(parent)
+            finally:
+                os.close(parent)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+@contextmanager
+def locked(root):
+    with (root / "controller.lock").open("a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def command(argv, *, check=True, timeout=30):
+    p = subprocess.run(
+        [str(s) for s in argv], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout
+    )
+    if check and p.returncode:
+        raise RuntimeError(f"{argv[0]} {argv[1]} exited {p.returncode}: {(p.stderr or p.stdout)[-1500:]}")
+    return p
+
+
+def docker(*args):
+    # Never follow a caller's context to a remote or rootful daemon.
+    return ["/usr/local/bin/docker", "--host", f"unix:///run/user/{os.getuid()}/docker.sock", *args]
+
+
+def pinned_image():
+    security = json.loads(command(docker("info", "--format", "{{json .SecurityOptions}}")).stdout)
+    if "name=rootless" not in security:
+        raise ValueError("the account rootless Docker daemon is required")
+    identity = command(docker("image", "inspect", "--format", "{{.Id}}", IMAGE)).stdout.strip()
+    if identity != IMAGE_ID:
+        raise ValueError(
+            f"expected Docker config {IMAGE_ID}, found {identity}; load the verified target image"
+        )
+    return identity
+
+
+def storage(root):
+    executable = Path.home() / ".local/bin/runq"
+    script = (
+        "import json,sys; from pathlib import Path; sys.path.insert(0,sys.argv[1]); "
+        "from runqlib.host import disk_capacity; print(json.dumps(disk_capacity({Path(sys.argv[2])})))"
+    )
+    return json.loads(
+        command([sys.executable, "-I", "-B", "-c", script, executable.resolve().parent, root]).stdout
+    )
+
+
+def matrix(path):
+    tasks = load(path)["tasks"]
+    rows = {}
+    for r in tasks:
+        name = r["id"]
+        if (
+            not name
+            or name in (".", "..")
+            or Path(name).name != name
+            or name in rows
+            or r["mode"] not in {"prefix", "probe", "screen", "anchor"}
+        ):
+            raise ValueError(f"invalid or duplicate matrix task {name}")
+        for f in ("ranks", "threads_per_rank", "ram_mib_per_rank", "hbm_mib_per_rank", "expected_seconds"):
+            if type(r[f]) not in (int, float) or not math.isfinite(r[f]) or r[f] <= 0:
+                raise ValueError(f"{name}: invalid {f}")
+            if f != "expected_seconds" and type(r[f]) is not int:
+                raise ValueError(f"{name}: {f} must be integral")
+        if r["ranks"] > 8 or type(r["priority"]) is not int or type(r["optional"]) is not bool:
+            raise ValueError(f"invalid row {name}")
+        rows[name] = r
+    resolved = set()
+    while len(resolved) < len(rows):
+        more = {n for n, r in rows.items() if n not in resolved and set(r["dependencies"]) <= resolved}
+        if not more:
+            raise ValueError("missing or cyclic task prerequisites")
+        resolved.update(more)
+    return rows
+
+
+def device_ids(text):
+    try:
+        ids = [int(x) for x in text.split(",")]
+    except (ValueError, AttributeError):
+        raise ValueError("give exactly eight comma-separated physical device IDs") from None
+    if len(ids) != 8 or len(set(ids)) != 8 or min(ids) < 0:
+        raise ValueError("give eight distinct nonnegative physical device IDs")
+    return ids
+
+
+def unit(root):
+    return "tide-r3-window-" + hashlib.sha256(str(root).encode()).hexdigest()[:16]
+
+
+def uid_key(cfg, name, g, rank):
+    short = hashlib.sha256(name.encode()).hexdigest()[:16]
+    return f"r3w-{cfg['window']}-{short}-g{g}-r{rank}"
+
+
+def folder(root, name, g):
+    return root / "attempts" / name / f"g{g}"
+
+
+def name_for(cfg, attempt, rank):
+    return uid_key(cfg, attempt["task"], attempt["generation"], rank)
+
+
+def service(root, cfg):
+    base = unit(root)
+    logfile = root / "controller.log"
+    script = root / "code/r3_window_run.py"
+    # A separate one-shot deadline timer still cancels queued ranks if the dispatcher is down.
+    timer = base + "-expire"
+    if command(["systemctl", "--user", "is-active", "--quiet", timer + ".timer"], check=False).returncode:
+        command(
+            [
+                "systemd-run",
+                "--user",
+                "--collect",
+                "--unit",
+                timer,
+                "--on-calendar=@" + str(math.ceil(cfg["deadline"])),
+                "--timer-property=AccuracySec=1s",
+                "--slice=background.slice",
+                sys.executable,
+                "-B",
+                script,
+                "_expire",
+                "--run-dir",
+                root,
+            ]
+        )
+    if command(["systemctl", "--user", "is-active", "--quiet", base + ".service"], check=False).returncode:
+        command(
+            [
+                "systemd-run",
+                "--user",
+                "--collect",
+                "--unit",
+                base,
+                "--service-type=exec",
+                "--slice=background.slice",
+                "--working-directory=" + str(root),
+                "--property=Restart=on-failure",
+                "--property=RestartSec=8",
+                "--property=TimeoutStopSec=15",
+                "--property=StandardOutput=append:" + str(logfile),
+                "--property=StandardError=append:" + str(logfile),
+                sys.executable,
+                "-B",
+                script,
+                "_serve",
+                "--run-dir",
+                root,
+            ]
+        )
+    props = command(
+        [
+            "systemctl",
+            "--user",
+            "show",
+            base + ".service",
+            "-p",
+            "Slice",
+            "-p",
+            "ControlGroup",
+            "-p",
+            "MainPID",
+        ]
+    ).stdout
+    if "Slice=background.slice" not in props:
+        raise RuntimeError("controller did not start in background.slice: " + props)
+    return base + ".service"
+
+
+def start(args, *, dry=False):
+    root = args.run_dir.expanduser().resolve()
+    devices = device_ids(args.devices)
+    plan = args.plan.expanduser().resolve(strict=True)
+    release = args.release.expanduser().resolve(strict=True)
+    objects = args.objects.expanduser().resolve(strict=True)
+    if not objects.is_dir():
+        raise ValueError("object directory missing")
+    frozen = load(plan)
+    if (
+        frozen.get("duration_seconds") != DURATION
+        or frozen.get("image_config") != IMAGE_ID
+        or frozen.get("source_release") != sha(release / "release.json")
+    ):
+        raise ValueError("matrix release, target image or window binding differs")
+    rows = matrix(plan)
+    ident = dict(
+        plan_sha256=sha(plan),
+        release_sha256=sha(release / "release.json"),
+        release=str(release),
+        objects=str(objects),
+        devices=devices,
+        image=IMAGE,
+        image_id=IMAGE_ID,
+        image_manifest=MANIFEST,
+    )
+    if dry:
+        return {
+            "requests": [
+                {
+                    k: r[k]
+                    for k in (
+                        "id",
+                        "ranks",
+                        "ram_mib_per_rank",
+                        "hbm_mib_per_rank",
+                        "priority",
+                        "dependencies",
+                    )
+                }
+                for r in sorted(rows.values(), key=lambda r: r["priority"])
+                if enabled(dict(include_optional=args.include_optional), r)
+            ],
+            **ident,
+            "duration_seconds": DURATION,
+            "run_dir": str(root),
+        }
+    pinned_image()
+    absent = [
+        h
+        for h, size in frozen["objects"].items()
+        if not (objects / h).is_file() or (objects / h).stat().st_size != size
+    ]
+    if absent:
+        raise ValueError("missing or wrong-size frozen input objects: " + ", ".join(absent))
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    disk = storage(root)
+    cfgpath = root / "window-state.json"
+    with locked(root):
+        if cfgpath.is_file():
+            cfg = load(cfgpath)
+            if any(cfg[k] != v for k, v in ident.items()):
+                raise ValueError("window identity changed; use its original arguments")
+            if cfg.get("expired") or time.time() >= cfg["deadline"]:
+                raise ValueError("the original 48-hour window has ended")
+            if sha(root / "window.json") != cfg["plan_sha256"] or any(
+                sha(root / "code" / p) != h for p, h in cfg["source"].items()
+            ):
+                raise ValueError("the frozen window code or plan changed")
+            cfg["paused"] = False
+            if args.include_optional:
+                cfg["include_optional"] = True
+        else:
+            if (root / "jobs").exists() or (root / "attempts").exists():
+                raise ValueError("existing result directory lacks its window identity")
+            (root / "code").mkdir(exist_ok=True)
+            for name in SOURCES:
+                shutil.copyfile(HERE / name, root / "code" / name)
+            shutil.copyfile(plan, root / "window.json")
+            start_time = time.time()
+            cfg = dict(
+                **ident,
+                window=uuid.uuid4().hex[:16],
+                started=start_time,
+                deadline=start_time + DURATION,
+                storage=disk,
+                source={n: sha(root / "code" / n) for n in SOURCES},
+                paused=False,
+                include_optional=bool(args.include_optional),
+            )
+            write(
+                root / "allocation.json",
+                dict(
+                    name="r3w-" + cfg["window"],
+                    kind="efs",
+                    host=socket.gethostname(),
+                    site="local-window-npu",
+                    image=IMAGE,
+                    image_digest=MANIFEST,
+                    release=cfg["release_sha256"],
+                ),
+            )
+            write(root / "controller.json", {"tasks": {}, "state": "ready", "observed": start_time})
+        write(cfgpath, cfg)
+    return dict(
+        unit=service(root, cfg),
+        run_dir=str(root),
+        started=cfg["started"],
+        deadline=cfg["deadline"],
+        devices=devices,
+    )
+
+
+def runq(*args, check=True):
+    home = Path.home()
+    p = command(
+        [home / ".local/bin/runq", "--root", home / ".local/state/runq", "--json", *args],
+        check=check,
+        timeout=60,
+    )
+    return json.loads(p.stdout) if p.returncode == 0 else None
+
+
+def available(cfg, inv, queue, occupied):
+    free = {}
+    for d in cfg["devices"]:
+        if d in occupied:
+            continue
+        hw = inv.get(str(d), {})
+        cap = queue["cards"].get(str(d), {})
+        if (
+            hw.get("health") != "OK"
+            or hw.get("processes")
+            or hw.get("process_table_observed") is False
+            or cap.get("active_workers")
+        ):
+            continue
+        raw = hw["total"] - hw["used"]
+        free[d] = min(raw, cap.get("available_bytes", raw)) // (2**20)
+    return free
+
+
+def inventory_snapshot(cfg, inv, queue, occupied, threads, ram, now):
+    free = available(cfg, inv, queue, occupied)
+    cards = {}
+    for dev in cfg["devices"]:
+        hw = inv.get(str(dev), {})
+        cap = queue["cards"].get(str(dev), {})
+        total, used = hw.get("total"), hw.get("used")
+        headroom = None
+        if total is not None and used is not None:
+            headroom = min(total - used, cap.get("available_bytes", total - used)) // 2**20
+        if dev in occupied:
+            state = "window allocation"
+        elif hw.get("health") != "OK" or hw.get("process_table_observed") is False:
+            state = "device unavailable or unobserved"
+        elif hw.get("processes") or cap.get("active_workers"):
+            state = "occupied outside this window"
+        else:
+            state = "available"
+        cards[str(dev)] = dict(
+            state=state,
+            hbm_headroom_mib=headroom,
+            total_hbm_mib=total // 2**20 if total is not None else None,
+        )
+    return free, dict(
+        at=now, devices=cards, host_available_threads=threads, host_available_ram_mib=ram // 2**20
+    )
+
+
+def failed_dependencies(rows, tasks):
+    @lru_cache(maxsize=None)
+    def failed(name):
+        hits = set()
+        for parent in rows[name]["dependencies"]:
+            state = tasks.get(parent, {}).get("state")
+            if state == "failed":
+                hits.add(parent)
+            elif state != "accepted":
+                hits.update(failed(parent))
+        return hits
+
+    return {name: sorted(hits) for name in rows if (hits := failed(name))}
+
+
+def admission_reason(row, tasks, failed, inventory):
+    name = row["id"]
+    if name in failed:
+        return {"reason": "failed prerequisites", "dependencies": failed[name]}
+    pending = [dep for dep in row["dependencies"] if tasks.get(dep, {}).get("state") != "accepted"]
+    if pending:
+        return {"reason": "waiting for prerequisites", "dependencies": pending}
+    request = dict(ranks=row["ranks"], hbm_mib_per_rank=row["hbm_mib_per_rank"])
+    if not inventory:
+        return {"reason": "awaiting first device sample", **request}
+    devices = inventory["devices"]
+    occupied = {
+        str(d) for a in tasks.values() if a["state"] in ("reserving", "running") for d in a["devices"]
+    }
+    known = {d for d, v in devices.items() if v["total_hbm_mib"] is not None}
+    possible = {d for d in known if devices[d]["total_hbm_mib"] >= row["hbm_mib_per_rank"]}
+    free = {d for d, v in devices.items() if v["state"] == "available" and d not in occupied}
+    fits = sorted(int(d) for d in free if (devices[d]["hbm_headroom_mib"] or 0) >= row["hbm_mib_per_rank"])
+    if len(possible) + len(devices) - len(known) < row["ranks"]:
+        reason = "requested HBM exceeds physical capacity on enough selected devices"
+    elif len(free) < row["ranks"]:
+        reason = "waiting for a full group of free devices"
+    elif len(fits) < row["ranks"]:
+        reason = "insufficient sampled HBM headroom per rank"
+    elif inventory["host_available_threads"] < row["threads_per_rank"] * row["ranks"]:
+        reason = "insufficient available CPU threads"
+    elif inventory["host_available_ram_mib"] < row["ram_mib_per_rank"] * row["ranks"]:
+        reason = "insufficient available host RAM"
+    else:
+        reason = "eligible, waiting for priority or group backfill"
+    return dict(reason=reason, sample_at=inventory["at"], fitting_devices=fits, **request)
+
+
+def assignment(rows, state, free, optional, *, threads=math.inf, ram=math.inf):
+    done = {k for k, v in state.items() if v["state"] == "accepted"}
+    choices = []
+    openings = {}
+    now = time.time()
+    for n, r in sorted(rows.items(), key=lambda t: (t[1]["priority"], t[0])):
+        if (
+            state.get(n, {}).get("state", "pending") not in ("pending", "retry")
+            or state.get(n, {}).get("after", 0) > time.time()
+            or not set(r["dependencies"]) <= done
+            or r["optional"]
+            and not optional
+        ):
+            continue
+        allowed = [
+            d
+            for d, hbm in free.items()
+            if hbm >= r["hbm_mib_per_rank"] and now + r["expected_seconds"] <= openings.get(d, math.inf)
+        ]
+        if len(allowed) < r["ranks"]:
+            releases = sorted(
+                end
+                for k, v in state.items()
+                if v["state"] == "running"
+                and k in rows
+                and rows[k]["hbm_mib_per_rank"] >= r["hbm_mib_per_rank"]
+                for end in [v.get("started", now) + rows[k]["expected_seconds"]]
+                for _ in v["devices"]
+            )
+            need = r["ranks"] - len(allowed)
+            if len(releases) >= need:
+                # Permit a shorter job to leave before the complete group can start.
+                for d in allowed:
+                    openings[d] = min(openings.get(d, math.inf), max(now, releases[need - 1]))
+            continue
+        t = r["threads_per_rank"] * r["ranks"]
+        m = r["ram_mib_per_rank"] * r["ranks"] * 2**20
+        if t > threads or m > ram:
+            continue
+        picked = allowed[: r["ranks"]]
+        choices.append((n, picked))
+        threads -= t
+        ram -= m
+        for d in picked:
+            free.pop(d)
+    return choices
+
+
+def submit_args(root, cfg, row, a, rank, now):
+    return [
+        "submit",
+        "--target",
+        "npu:" + str(a["devices"][rank]),
+        "--backend",
+        "npu",
+        "--key",
+        name_for(cfg, a, rank),
+        "--priority",
+        str(100000 - row["priority"]),
+        "--chip-mode",
+        "exclusive",
+        "--max-chip-workers",
+        "1",
+        "--threads",
+        str(row["threads_per_rank"]),
+        "--ram-mib",
+        str(row["ram_mib_per_rank"]),
+        "--hbm-mib",
+        str(row["hbm_mib_per_rank"]),
+        "--estimated-seconds",
+        str(max(1, math.ceil(row["expected_seconds"]))),
+        "--timeout",
+        str(max(1, math.floor(cfg["deadline"] - now) - 1)),
+        "--metadata",
+        json.dumps({"window": cfg["window"], "task": row["id"], "generation": a["generation"], "rank": rank}),
+        "--",
+        sys.executable,
+        "-B",
+        str(root / "code/r3_window_run.py"),
+        "_rank",
+        "--run-dir",
+        str(root),
+        "--task",
+        row["id"],
+        "--generation",
+        str(a["generation"]),
+        "--rank",
+        str(rank),
+    ]
+
+
+def docker_info(name):
+    p = command(docker("container", "inspect", name), check=False)
+    if p.returncode and ("no such" in p.stderr.lower() or "not found" in p.stderr.lower()):
+        return None
+    if p.returncode:
+        raise RuntimeError(p.stderr.strip())
+    return json.loads(p.stdout)[0]
+
+
+def remove_container(name, cfg):
+    meta = docker_info(name)
+    if meta:
+        labels = meta["Config"].get("Labels") or {}
+        if labels.get("tide.window") != cfg["window"] or labels.get("tide.rank") != name:
+            raise ValueError("container ownership does not match " + name)
+        result = command(docker("rm", "-f", meta["Id"]), check=False)
+        if result.returncode and docker_info(name) is not None:
+            raise RuntimeError(result.stderr.strip())
+
+
+def env_for(root, cfg, a, rank, row):
+    start = a["port"]
+    dev = a["devices"][rank]
+    return dict(
+        RUNQ_JOB_ID=os.environ["RUNQ_JOB_ID"],
+        RUNQ_THREADS=str(row["threads_per_rank"]),
+        RUNQ_RANK=str(rank),
+        RUNQ_WORLD_SIZE=str(row["ranks"]),
+        RUNQ_DEVICE="npu:0",
+        RUNQ_PHYSICAL_CHIP=str(dev),
+        RUNQ_PHYSICAL_DEVICE=str(dev),
+        MAFLOW_RUN="r3w-" + cfg["window"],
+        MAFLOW_WORK=str(root),
+        TIDE_EFS_ALLOCATION=str(root / "allocation.json"),
+        TIDE_R3_SITE="local-window-npu",
+        TIDE_EFS_STATIC="1",
+        HCCL_NPU_SOCKET_PORT_RANGE=f"{start}-{start + 23}",
+        HCCL_HOST_SOCKET_PORT_RANGE=f"{start + 24}-{start + 47}",
+        MASTER_ADDR="127.0.0.1",
+        MASTER_PORT=str(start + 48),
+        OMP_NUM_THREADS=str(row["threads_per_rank"]),
+        MKL_NUM_THREADS=str(row["threads_per_rank"]),
+        OPENBLAS_NUM_THREADS="1",
+        PYTHONDONTWRITEBYTECODE="1",
+        HOME="/root",
+        ASCEND_VISIBLE_DEVICES=str(dev),
+    )
+
+
+def mount(path, dest=None, writable=False):
+    field = str(path)
+    target = str(dest or path)
+    if "," in field or "," in target:
+        raise ValueError("bind mount paths may not contain comma")
+    return ["--mount", f"type=bind,src={field},dst={target}" + ("" if writable else ",readonly")]
+
+
+def create_args(root, cfg, a, rank, row):
+    dev = a["devices"][rank]
+    name = name_for(cfg, a, rank)
+    argv = docker(
+        "create",
+        "--name",
+        name,
+        "--label",
+        "tide.window=" + cfg["window"],
+        "--label",
+        "tide.rank=" + name,
+        "--init",
+        "--user",
+        "0:0",
+        "--network",
+        "host",
+        "--ipc",
+        "host",
+        "--hostname",
+        socket.gethostname(),
+        "--restart=no",
+        "--stop-timeout",
+        "4",
+        "--workdir",
+        str(root),
+    )
+    for device in [f"/dev/davinci{dev}", "/dev/davinci_manager", "/dev/devmm_svm", "/dev/hisi_hdc"]:
+        # Bind the actual char inode. Rootless cgroup-v1 cannot mknod a new accelerator node.
+        argv += mount(device, writable=True)
+    for path in [
+        "/usr/local/Ascend/driver",
+        "/usr/local/sbin/npu-smi",
+        "/etc/hccn.conf",
+        "/etc/ascend_install.info",
+    ]:
+        if Path(path).exists():
+            argv += mount(path)
+    for path in {cfg["objects"], cfg["release"]}:
+        argv += mount(path)
+    argv += mount(root, writable=True)
+    for k, v in env_for(root, cfg, a, rank, row).items():
+        argv += ["--env", k + "=" + v]
+    return argv + [
+        "--entrypoint",
+        PYTHON,
+        IMAGE_ID,
+        "-B",
+        str(root / "code/r3_window_run.py"),
+        "_inside",
+        "--run-dir",
+        str(root),
+        "--task",
+        row["id"],
+        "--generation",
+        str(a["generation"]),
+        "--rank",
+        str(rank),
+    ]
+
+
+def container_rank(root, cfg, a, row, rank):
+    dev = a["devices"][rank]
+    visible = sorted(int(p.name[7:]) for p in Path("/dev").glob("davinci[0-9]*") if p.name[7:].isdigit())
+    if visible != [dev] or not stat.S_ISCHR(Path(f"/dev/davinci{dev}").stat().st_mode):
+        raise ValueError("wrong container compute device namespace")
+    port = a["port"]
+    base = folder(root, row["id"], a["generation"])
+    host = load(base / f"host-map-{rank}.json")
+    if host["physical"] != dev:
+        raise ValueError("wrong host device proof")
+    # Rootless containers can run CANN even when their DCMI query service is
+    # unavailable. Fresh child interpreters independently check each mask. Only
+    # the granted physical character device is mounted. A tiny real operator
+    # tests logical zero before joining a timed or collective worker.
+    env = dict(os.environ)
+    env.pop("ASCEND_RT_VISIBLE_DEVICES", None)
+    probe = 'import torch,torch_npu; assert torch.npu.device_count()==1; torch.ones(1,device="npu:0").add_(1); torch.npu.synchronize()'
+    attempts = []
+    for mask in dict.fromkeys((None, str(host["logic"]), "0")):
+        if mask is not None:
+            env["ASCEND_RT_VISIBLE_DEVICES"] = mask
+        if time.time() >= cfg["deadline"] - 3:
+            return 124
+        try:
+            response = subprocess.run(
+                [PYTHON, "-c", probe],
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=min(60, cfg["deadline"] - time.time() - 1),
+            )
+            attempts.append({"mask": mask, "rc": response.returncode, "error": response.stderr[-700:]})
+        except subprocess.TimeoutExpired:
+            attempts.append({"mask": mask, "rc": 124, "error": "mapping probe timed out"})
+        if attempts[-1]["rc"] == 0:
+            break
+    write(
+        base / f"mapping-{rank}.json",
+        dict(
+            **host,
+            container_physical_nodes=visible,
+            rank=rank,
+            world=row["ranks"],
+            master_port=port + 48,
+            observed=time.time(),
+            mask_tests=attempts,
+        ),
+    )
+    if attempts[-1]["rc"]:
+        raise ValueError("cannot validate isolated npu:0; see rank mapping")
+    cmd = [
+        PYTHON,
+        "-B",
+        str(root / "code/r3_window_worker.py"),
+        "rank",
+        "--manifest",
+        str(root / "window.json"),
+        "--task",
+        row["id"],
+        "--release",
+        cfg["release"],
+        "--objects",
+        cfg["objects"],
+        "--work-dir",
+        str(root),
+        "--generation",
+        str(a["generation"]),
+        "--deadline-unix",
+        str(cfg["deadline"] - 90),
+    ]
+    if cfg["deadline"] - 90 <= time.time():
+        return 124
+    if (base / "pause.json").is_file():
+        return 75
+    child = subprocess.Popen(cmd, env=env, start_new_session=True)
+    pausing = False
+    try:
+        while child.poll() is None and time.time() < cfg["deadline"] - 1:
+            if not pausing and (base / "pause.json").is_file():
+                pausing = True
+                child.send_signal(signal.SIGTERM)
+            time.sleep(0.25)
+        if child.poll() is not None:
+            return child.returncode
+        return 124
+    finally:
+        if child.poll() is None:
+            os.killpg(child.pid, signal.SIGKILL)
+            child.wait()
+
+
+def outer_rank(root, cfg, a, row, rank):
+    d = folder(root, row["id"], a["generation"])
+    name = name_for(cfg, a, rank)
+    dev = a["devices"][rank]
+    if int(os.environ.get("RUNQ_PHYSICAL_CHIP", "-1")) != dev or os.environ.get("RUNQ_WORLD_SIZE") != "1":
+        raise ValueError("account pin did not grant the requested device")
+    stopped = False
+
+    def stop(*_):
+        nonlocal stopped
+        stopped = True
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    raw = command(["/usr/local/sbin/npu-smi", "info", "-m"]).stdout
+    match = [
+        p
+        for line in raw.splitlines()
+        if len(p := line.strip().strip("|").split()) >= 4
+        and all(v.isdigit() for v in p[:4])
+        and int(p[3]) == dev
+    ]
+    if len(match) != 1:
+        raise ValueError("cannot confirm the granted physical ID in the host driver mapping")
+    write(
+        d / f"host-map-{rank}.json",
+        dict(board=int(match[0][0]), chip=int(match[0][1]), logic=int(match[0][2]), physical=dev),
+    )
+    write(
+        d / f"ready-{rank}.json",
+        dict(runq_id=os.environ["RUNQ_JOB_ID"], key=name, physical=dev, at=time.time()),
+    )
+    with (d / f"rank-{rank}.log").open("ab", buffering=0) as log:
+        try:
+            while not (d / "go.json").is_file():
+                if (
+                    stopped
+                    or (d / "stop.json").exists()
+                    or time.time() >= min(cfg["deadline"] - 90, a["gate_deadline"])
+                ):
+                    return 75
+                time.sleep(0.3)
+            if stopped or (d / "stop.json").exists() or time.time() >= cfg["deadline"] - 90:
+                return 75
+            command(create_args(root, cfg, a, rank, row), timeout=45)
+            # Attaching is synchronous, preserving stdout, stderr and the rank exit status.
+            stream = subprocess.Popen(docker("start", "--attach", name), stdout=log, stderr=subprocess.STDOUT)
+            try:
+                while stream.poll() is None:
+                    if stopped or (d / "stop.json").exists() or time.time() >= cfg["deadline"]:
+                        remove_container(name, cfg)
+                        break
+                    time.sleep(0.4)
+                stream.wait(timeout=10)
+                meta = docker_info(name)
+                if meta is not None:
+                    state = meta["State"]
+                    write(
+                        d / f"container-{rank}.json",
+                        dict(
+                            name=name,
+                            exit_code=state["ExitCode"],
+                            oom_killed=state.get("OOMKilled", False),
+                            error=state.get("Error", ""),
+                            finished=state.get("FinishedAt"),
+                        ),
+                    )
+                return int(meta["State"]["ExitCode"]) if meta else 124
+            finally:
+                if stream.poll() is None:
+                    stream.kill()
+                    stream.wait()
+        finally:
+            remove_container(name, cfg)
+
+
+def observations(root, cfg, a, inv):
+    """Driver PIDs belong to the rootless daemon; attribute them via this container's host PID list."""
+    samples = []
+    for i, dev in enumerate(a["devices"]):
+        name = name_for(cfg, a, i)
+        hw = inv.get(str(dev), {})
+        observed = bool(hw) and hw.get("process_table_observed", True)
+        top = command(docker("top", name, "-eo", "pid,rss,pcpu"), check=False, timeout=8)
+        processes = {}
+        if top.returncode == 0:
+            for line in top.stdout.splitlines()[1:]:
+                f = line.split()
+                if len(f) == 3 and f[0].isdigit() and f[1].isdigit():
+                    processes[int(f[0])] = (int(f[1]) * 1024, float(f[2]))
+        own = [p for p in hw.get("processes", []) if p.get("pid") in processes]
+        other = [p for p in hw.get("processes", []) if p.get("pid") not in processes]
+        samples.append(
+            dict(
+                rank=i,
+                physical_chip=dev,
+                process_table_observed=observed,
+                container_pids_observed=bool(processes),
+                owned_hbm_bytes=sum(p["bytes"] for p in own)
+                if own and all(p.get("bytes") is not None for p in own)
+                else None,
+                used_hbm_bytes=hw.get("used"),
+                observed_other_processes=len(other) if observed and processes else None,
+                aicore_percent_chip=hw.get("core"),
+                aicpu_percent_chip=hw.get("aicpu_percent_chip"),
+                process_rss_bytes=sum(p[0] for p in processes.values()) if processes else None,
+            )
+        )
+    path = folder(root, a["task"], a["generation"]) / "samples.jsonl"
+    with path.open("a") as f:
+        f.write(json.dumps({"at": time.time(), "ranks": samples}) + "\n")
+    coverage = path.parent / "coverage.json"
+    summary = load(coverage) if coverage.exists() else {"ranks": {}, "first": time.time()}
+    for r in samples:
+        rec = summary["ranks"].setdefault(
+            str(r["rank"]),
+            dict(physical_chip=r["physical_chip"], samples=0, clean=0, interference=0, unknown=0),
+        )
+        category = (
+            "unknown"
+            if r["observed_other_processes"] is None
+            else "interference"
+            if r["observed_other_processes"]
+            else "clean"
+            if r["owned_hbm_bytes"] is not None
+            else "unknown"
+        )
+        rec["samples"] += 1
+        rec[category] += 1
+        if r["owned_hbm_bytes"] is not None:
+            rec["peak_hbm_bytes"] = max(rec.get("peak_hbm_bytes", 0), r["owned_hbm_bytes"])
+    summary["last"] = time.time()
+    write(coverage, summary)
+
+
+def coprocessor_samples(root, active, inv):
+    maps = []
+    for a in active:
+        for i, physical in enumerate(a["devices"]):
+            path = folder(root, a["task"], a["generation"]) / f"host-map-{i}.json"
+            if path.exists() and str(physical) in inv:
+                maps.append(load(path))
+
+    def usage(m):
+        try:
+            text = command(
+                ["/usr/local/sbin/npu-smi", "info", "-t", "usages", "-i", m["board"], "-c", m["chip"]],
+                timeout=5,
+            ).stdout
+            value = next(
+                (
+                    v.strip()
+                    for line in text.splitlines()
+                    if ":" in line
+                    for k, v in [line.split(":", 1)]
+                    if k.strip() == "Aicpu Usage Rate(%)"
+                ),
+                "",
+            )
+            if value.isdigit():
+                inv[str(m["physical"])]["aicpu_percent_chip"] = int(value)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired):
+            pass
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(usage, maps))
+
+
+def finish_attempt(root, cfg, a, queue, why):
+    d = folder(root, a["task"], a["generation"])
+    write(d / "stop.json", {"at": time.time(), "reason": why})
+    for i in range(len(a["devices"])):
+        name = name_for(cfg, a, i)
+        row = queue.get(name)
+        if row:
+            # Use the exact immutable key as well as a fresh receipt, never cancel by device.
+            if row["state"] not in END:
+                runq("cancel", name)
+            write(d / f"runq-{i}.json", runq("show", name))
+        remove_container(name, cfg)
+
+
+def rank_failure(root, row, a, seen):
+    base = folder(root, row["id"], a["generation"])
+    samples = []
+    oom = re.compile(
+        r"out of memory|outofmemoryerror|device memory(?: allocation)? exhausted|oom[-_ ]?kill(?:ed)?|memoryerror:",
+        re.I,
+    )
+    for rank, record in enumerate(seen):
+        if not record or record["state"] not in END - {"completed"}:
+            continue
+        log = base / f"rank-{rank}.log"
+        sample = dict(
+            rank=rank,
+            device=a["devices"][rank],
+            runq_state=record["state"],
+            returncode=record.get("rc"),
+            reason=record.get("reason"),
+            log=str(log),
+        )
+        meta = base / f"container-{rank}.json"
+        if meta.is_file() and load(meta).get("oom_killed"):
+            sample["oom_evidence"] = "Docker OOMKilled"
+        elif log.is_file():
+            with log.open("rb") as stream:
+                stream.seek(max(0, log.stat().st_size - 65536))
+                lines = stream.read().decode("utf-8", errors="replace").splitlines()
+            match = next((line for line in reversed(lines) if oom.search(line)), None)
+            if match:
+                sample["oom_evidence"] = match.strip()[-450:]
+        samples.append(sample)
+    return samples
+
+
+def preserve_unaccepted_result(root, name, generation):
+    # Retry must run its own workers. A rank can publish an endpoint just
+    # before its account wrapper fails. Retain the old receipt alongside
+    # its original generation and let the next workers validate its checkpoint.
+    result = root / "jobs" / name / "result.json"
+    if result.is_file():
+        archived = folder(root, name, generation) / ("unaccepted-result-" + sha(result) + ".json")
+        os.replace(result, archived)
+        for path in (result.parent, archived.parent):
+            fd = os.open(path, os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+
+
+def advance(root, cfg, row, a, jobs, now, fresh_devices):
+    d = folder(root, row["id"], a["generation"])
+    ids = [name_for(cfg, a, i) for i in range(row["ranks"])]
+    seen = [jobs.get(k) for k in ids]
+    state = [r["state"] if r else None for r in seen]
+    gate = (d / "go.json").is_file()
+    if gate and all(s == "completed" for s in state):
+        result = root / "jobs" / row["id"] / "result.json"
+        progress = result.parent / "progress.json"
+        if not result.is_file() and progress.is_file():
+            saved = load(progress)
+            if saved.get("generation") == a["generation"] and saved.get("state") == "paused":
+                finish_attempt(root, cfg, a, jobs, "checkpoint saved before pause")
+                a.update(
+                    state="retry", finished=now, after=cfg["deadline"] if now >= cfg["deadline"] - 90 else now
+                )
+                return
+        if result.is_file():
+            from r3_window_worker import validate_result
+
+            try:
+                record = validate_result(root, row, Path(cfg["release"]), check_bodies=False)
+                if record["run_generation"] != a["generation"]:
+                    raise ValueError("different worker generation")
+            except (ValueError, TypeError, KeyError, OSError) as exc:
+                a["reason"] = str(exc)
+            else:
+                for i, k in enumerate(ids):
+                    write(d / f"runq-{i}.json", runq("show", k))
+                a.update(state="accepted", finished=now, result_sha256=sha(result))
+                return
+        why = a.get("reason", "worker returned without an accepted task result")
+        finish_attempt(root, cfg, a, jobs, why)
+        a.update(state="failed", finished=now, reason=why)
+        return
+    bad = any(s in END - {"completed"} for s in state)
+    if bad or (not gate and now >= a["gate_deadline"]):
+        why = "rank failure" if gate else "could not grant the whole group before its start window"
+        if gate:
+            a["rank_failures"] = rank_failure(root, row, a, seen)
+            if any("oom_evidence" in v for v in a["rank_failures"]):
+                why = "out of memory"
+        finish_attempt(root, cfg, a, jobs, why)
+        a.update(state="failed" if gate else "retry", reason=why, finished=now, after=now + 20)
+        return
+    if gate:
+        a["state"] = "running"
+        return
+    for i, r in enumerate(seen):
+        if r is None:
+            if now >= min(cfg["deadline"] - 90, a["gate_deadline"]):
+                return
+            runq(*submit_args(root, cfg, row, a, i, time.time()))
+            # If interrupted before this receipt the next pass discovers the same key.
+    if not all(s == "running" for s in state):
+        return
+    for i, key in enumerate(ids):
+        item = d / f"ready-{i}.json"
+        if not item.is_file():
+            return
+        v = load(item)
+        if v["physical"] != a["devices"][i] or v["key"] != key or int(v["runq_id"]) != seen[i]["id"]:
+            raise ValueError("rank barrier identity mismatch " + key)
+    sample = fresh_devices()
+    grant = {}
+    for dev in a["devices"]:
+        chip = sample.get(str(dev), {})
+        free = (chip.get("total", 0) - chip.get("used", 0)) // 2**20
+        grant[str(dev)] = dict(
+            health=chip.get("health"),
+            observed=bool(chip) and chip.get("process_table_observed", True),
+            processes=len(chip.get("processes", [])),
+            remaining_hbm_mib=free,
+        )
+    write(d / "admission.json", dict(at=time.time(), ranks=grant, requested_hbm_mib=row["hbm_mib_per_rank"]))
+    if any(
+        v["health"] != "OK"
+        or not v["observed"]
+        or v["processes"]
+        or v["remaining_hbm_mib"] < row["hbm_mib_per_rank"]
+        for v in grant.values()
+    ):
+        why = "device occupancy or HBM headroom changed before group start"
+        finish_attempt(root, cfg, a, jobs, why)
+        a.update(state="retry", reason=why, finished=now, after=now + 20)
+        return
+    write(d / "go.json", {"at": now, "account_ids": [r["id"] for r in seen], "devices": a["devices"]})
+    a.update(state="running", started=now)
+
+
+def enabled(cfg, r):
+    return (
+        not r["optional"]
+        or r.get("tier", "upgrade") == "upgrade"
+        and cfg["include_optional"]
+        or r["id"] in cfg.get("enabled_tasks", [])
+    )
+
+
+def cycle(root, *, read_queue=runq):
+    cfg = load(root / "window-state.json")
+    rows = matrix(root / "window.json")
+    rec = load(root / "controller.json")
+    tasks = rec["tasks"]
+    now = time.time()
+    queue = read_queue("status")
+    jobs = {r["job_key"]: r for r in queue["jobs"]}
+
+    @lru_cache(maxsize=1)
+    def fresh_devices():
+        return read_queue("devices")["cards"]
+
+    done = cfg.get("paused") or now >= cfg["deadline"]
+    active = [(n, a) for n, a in tasks.items() if a["state"] in ("reserving", "running")]
+    if done:
+        remaining = False
+        for n, a in active:
+            d = folder(root, n, a["generation"])
+            if a["state"] == "running" and not (d / "pause.json").is_file():
+                write(d / "pause.json", {"at": now})
+            state = [jobs.get(name_for(cfg, a, i), {}).get("state") for i in range(len(a["devices"]))]
+            if (
+                a["state"] == "running"
+                and now < min(cfg["deadline"], cfg.get("pause_until", 0))
+                and any(s not in END for s in state)
+            ):
+                remaining = True
+                continue
+            if (
+                a["state"] == "running"
+                and all(s == "completed" for s in state)
+                and (root / "jobs" / n / "result.json").is_file()
+            ):
+                advance(root, cfg, rows[n], a, jobs, now, fresh_devices)
+                continue
+            why = "window closed"
+            seen = [jobs.get(name_for(cfg, a, i)) for i in range(len(a["devices"]))]
+            failures = rank_failure(root, rows[n], a, seen) if a["state"] == "running" else []
+            if failures:
+                a["rank_failures"] = failures
+            if any("oom_evidence" in v for v in failures):
+                why = "out of memory"
+            finish_attempt(root, cfg, a, jobs, why)
+            a.update(state="failed" if why == "out of memory" else "retry", reason=why, finished=now)
+        if remaining:
+            rec.update(state="pausing", observed=now)
+            write(root / "controller.json", rec)
+            return True
+        rec.update(state="expired" if now >= cfg["deadline"] else "paused", observed=now)
+        write(root / "controller.json", rec)
+        return False
+    for n, a in active:
+        advance(root, cfg, rows[n], a, jobs, now, fresh_devices)
+    active = [a for a in tasks.values() if a["state"] in ("reserving", "running")]
+    selected = {n: r for n, r in rows.items() if enabled(cfg, r)}
+    failed = failed_dependencies(rows, tasks)
+    waiting = [n for n in selected if tasks.get(n, {}).get("state", "pending") in ("pending", "retry")]
+    pending = [n for n in waiting if n not in failed]
+    if pending and now < cfg["deadline"] - 90 or active:
+        # One host-wide sample covers all current attempts and candidate admissions.
+        stamp = rec.get("last_device_sample", 0)
+        if now - stamp >= 15:
+            inv = fresh_devices()
+            rec["last_device_sample"] = now
+            if now - rec.get("last_utilization_sample", 0) >= 60:
+                coprocessor_samples(root, active, inv)
+                rec["last_utilization_sample"] = now
+            for a in active:
+                if a["state"] == "running":
+                    observations(root, cfg, a, inv)
+            if pending and now < cfg["deadline"] - 90:
+                occupied = {d for a in active for d in a["devices"]}
+                free_t = queue["available_threads"]
+                free_r = queue["available_ram_bytes"]
+                budget = queue["limits"].get("ram")
+                if budget is not None:
+                    free_r = min(free_r, budget - queue["committed_ram_bytes"])
+                for attempt in active:
+                    prior = rows[attempt["task"]]
+                    for rank in range(len(attempt["devices"])):
+                        if jobs.get(name_for(cfg, attempt, rank), {}).get("state") not in {
+                            "running",
+                            "starting",
+                            "reserved",
+                        }:
+                            free_t -= prior["threads_per_rank"]
+                            free_r -= prior["ram_mib_per_rank"] * 2**20
+                free, rec["inventory"] = inventory_snapshot(cfg, inv, queue, occupied, free_t, free_r, now)
+                for name, devs in assignment(selected, tasks, free, True, threads=free_t, ram=free_r):
+                    row = rows[name]
+                    g = tasks.get(name, {}).get("generation", 0) + 1
+                    if g > 1:
+                        preserve_unaccepted_result(root, name, g - 1)
+                    used = {a["port"] for a in active}
+                    offset = int(cfg["window"], 16) % 640
+                    port = next(
+                        12000 + 64 * ((offset + i) % 640)
+                        for i in range(640)
+                        if 12000 + 64 * ((offset + i) % 640) not in used
+                    )
+                    a = dict(
+                        task=name,
+                        generation=g,
+                        devices=devs,
+                        port=port,
+                        created=now,
+                        state="reserving",
+                        gate_deadline=min(now + BARRIER_TIMEOUT, cfg["deadline"] - 90),
+                    )
+                    progress = root / "jobs" / name / "progress.json"
+                    a["begin_tokens"] = (
+                        load(progress).get("tokens", row["start_tokens"])
+                        if progress.is_file()
+                        else row["start_tokens"]
+                    )
+                    d = folder(root, name, g)
+                    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    write(d / "attempt.json", a)
+                    tasks[name] = a
+                    active.append(a)
+        rec["state"] = "running"
+        keep = True
+    else:
+        rec["state"] = "blocked" if waiting and not pending else "idle"
+        keep = False
+    rec["observed"] = now
+    write(root / "controller.json", rec)
+    return keep
+
+
+def supervise(root):
+    while True:
+        with locked(root):
+            if not cycle(root):
+                return
+            rec = load(root / "controller.json")
+        # A partial group needs its short barrier soon. Training and capacity
+        # waiting need only one account-wide status read per observation period.
+        delay = (
+            2
+            if any(v["state"] == "reserving" for v in rec["tasks"].values()) or rec["state"] == "pausing"
+            else 12
+        )
+        time.sleep(delay)
+
+
+def terminate(root, reason):
+    with locked(root):
+        cfg = load(root / "window-state.json")
+        if reason == "expired" and time.time() < math.floor(cfg["deadline"]):
+            raise ValueError("the fixed deadline has not arrived")
+        cfg.update(
+            paused=True,
+            expired=reason == "expired" or time.time() >= cfg["deadline"],
+            pause_until=min(cfg["deadline"], time.time() + 45),
+        )
+        write(root / "window-state.json", cfg)
+        # No controller or data service need be alive for release of the original account jobs.
+        more = cycle(root)
+    while more:
+        time.sleep(1)
+        with locked(root):
+            if not load(root / "window-state.json")["paused"]:
+                break
+            more = cycle(root)
+    return status(root)
+
+
+def select(root, operation, value):
+    with locked(root):
+        cfg = load(root / "window-state.json")
+        rows = matrix(root / "window.json")
+        if time.time() >= cfg["deadline"]:
+            raise ValueError("the original window has ended")
+        if operation == "optional":
+            cfg["include_optional"] = value == "on"
+        elif operation == "anchor":
+            if value not in rows or rows[value].get("tier") != "anchor":
+                raise ValueError("choose one anchor task ID from the frozen matrix")
+            selected = set(cfg.get("enabled_tasks", []))
+            stack = [value]
+            while stack:
+                n = stack.pop()
+                if n not in selected:
+                    selected.add(n)
+                    stack.extend(rows[n]["dependencies"])
+            cfg["enabled_tasks"] = sorted(selected)
+        else:
+            rec = load(root / "controller.json")
+            if value not in rec["tasks"] or rec["tasks"][value]["state"] != "failed":
+                raise ValueError("retry accepts a failed task ID")
+            rec["tasks"][value]["state"] = "retry"
+            write(root / "controller.json", rec)
+        write(root / "window-state.json", cfg)
+    if not cfg["paused"]:
+        service(root, cfg)
+    return status(root)
+
+
+def status(root):
+    cfg = load(root / "window-state.json")
+    rec = load(root / "controller.json")
+    rows = matrix(root / "window.json")
+    now = time.time()
+    tasks = {}
+    counts = Counter()
+    remaining_chip_seconds = 0
+    revised_chip_seconds = 0
+    rates = {}
+    blocked = failed_dependencies(rows, rec["tasks"])
+    inventory = rec.get("inventory")
+    for n, a in rec["tasks"].items():
+        if a["state"] != "accepted":
+            continue
+        path = root / "jobs" / n / "result.json"
+        if not path.is_file():
+            continue
+        result = load(path)
+        measure = result["measurements"]
+        r = rows[n]
+        shape = (r["model"], r["batch"], r["ranks"])
+        coverage = folder(root, n, a["generation"]) / "coverage.json"
+        samples = load(coverage)["ranks"] if coverage.is_file() else {}
+        if len(samples) == r["ranks"] and all(s["clean"] and not s["interference"] for s in samples.values()):
+            rates.setdefault(shape, []).append(measure["train_tps"])
+    for n, r in rows.items():
+        a = rec["tasks"].get(n, {})
+        state = a.get("state", "pending")
+        if state in ("pending", "retry"):
+            if not enabled(cfg, r):
+                state = "disabled"
+            elif n in blocked:
+                state = "blocked"
+        obs = {
+            k: a.get(k)
+            for k in ("generation", "devices", "started", "finished", "reason", "rank_failures")
+            if k in a
+        }
+        if state in ("pending", "retry", "blocked"):
+            obs["admission"] = admission_reason(r, rec["tasks"], blocked, inventory)
+        if a.get("generation"):
+            d = folder(root, n, a["generation"])
+            obs["evidence"] = str(d)
+            if (d / "coverage.json").is_file():
+                obs["rank_sampling"] = load(d / "coverage.json")
+        result = root / "jobs" / n / "result.json"
+        if result.is_file():
+            record = load(result)
+            obs.update(measurements=record.get("measurements", {}), endpoint_tokens=record.get("tokens"))
+        elif state == "accepted":
+            obs["receipt_error"] = "accepted result file is no longer present"
+        progress = root / "jobs" / n / "progress.json"
+        tokens = r["start_tokens"]
+        if progress.is_file():
+            obs["progress"] = load(progress)
+            tokens = max(tokens, min(r["target_tokens"], obs["progress"].get("tokens", tokens)))
+        elapsed = max(0, (a.get("finished") or now) - a["started"]) if a.get("started") else 0
+        speed = r.get("train_tps")
+        basis = "frozen estimate"
+        matched = rates.get((r["model"], r["batch"], r["ranks"]))
+        if matched:
+            speed = median(matched)
+            basis = "measured same model/batch/ranks"
+        delta = tokens - a.get("begin_tokens", r["start_tokens"])
+        if (
+            state == "running"
+            and elapsed > 0
+            and delta > 0
+            and obs.get("progress", {}).get("generation") == a["generation"]
+        ):
+            speed = delta / elapsed
+            basis = "live tokens per elapsed wall second"
+        estimate = r["expected_seconds"]
+        if speed:
+            estimate = (r["target_tokens"] - tokens) / speed + (
+                r["eval_tokens"] / r["eval_tps"] if r.get("eval_tps") else 0
+            )
+        if state in ("pending", "retry", "reserving", "running"):
+            remaining_chip_seconds += r["expected_seconds"] * r["ranks"]
+            revised_chip_seconds += estimate * r["ranks"]
+            obs.update(est_remaining_seconds=round(estimate), est_basis=basis, train_tokens_per_second=speed)
+        obs.update(
+            state=state,
+            tier=r.get("tier", "primary"),
+            elapsed_wall_seconds=round(elapsed),
+            planned_seconds=r["expected_seconds"],
+        )
+        tasks[n] = obs
+        counts[state] += 1
+    return dict(
+        window=cfg["window"],
+        state=rec["state"],
+        observed=rec["observed"],
+        deadline=cfg["deadline"],
+        remaining_window_hours=round(max(0, cfg["deadline"] - now) / 3600, 3),
+        devices=cfg["devices"],
+        counts=dict(counts),
+        remaining_planned_chip_hours=round(remaining_chip_seconds / 3600, 3),
+        revised_chip_hours=round(revised_chip_seconds / 3600, 3),
+        remaining_window_chip_hours=round(max(0, cfg["deadline"] - now) * len(cfg["devices"]) / 3600, 3),
+        review_after=cfg["started"] + 24 * 3600,
+        include_optional=cfg["include_optional"],
+        enabled_anchors=[n for n in cfg.get("enabled_tasks", []) if rows[n].get("tier") == "anchor"],
+        inventory=inventory,
+        tasks=tasks,
+    )
+
+
+def cli():
+    p = argparse.ArgumentParser(description=__doc__)
+    sub = p.add_subparsers(dest="op", required=True)
+    for name in (
+        "start",
+        "plan",
+        "status",
+        "stop",
+        "optional",
+        "anchor",
+        "retry",
+        "_serve",
+        "_expire",
+        "_rank",
+        "_inside",
+    ):
+        q = sub.add_parser(name)
+        q.add_argument("--run-dir", type=Path, required=True)
+        if name in ("start", "plan"):
+            q.add_argument("--plan", type=Path, required=True)
+            q.add_argument("--release", type=Path, required=True)
+            q.add_argument("--objects", type=Path, required=True)
+            q.add_argument("--devices", required=True)
+            q.add_argument(
+                "--include-optional",
+                action="store_true",
+                help="include upgrade rows; anchors opt in individually",
+            )
+        if name in ("_rank", "_inside"):
+            q.add_argument("--task", required=True)
+            q.add_argument("--generation", type=int, required=True)
+            q.add_argument("--rank", type=int, required=True)
+        if name == "optional":
+            q.add_argument("value", choices=("on", "off"))
+        elif name in ("anchor", "retry"):
+            q.add_argument("value")
+    return p
+
+
+def main():
+    a = cli().parse_args()
+    root = a.run_dir.expanduser().resolve()
+    if a.op in ("start", "plan"):
+        return start(a, dry=a.op == "plan")
+    if a.op == "status":
+        return status(root)
+    if a.op in ("stop", "_expire"):
+        return terminate(root, "expired" if a.op == "_expire" else "paused")
+    if a.op in ("optional", "anchor", "retry"):
+        return select(root, a.op, a.value)
+    if a.op == "_serve":
+        return supervise(root)
+    cfg = load(root / "window-state.json")
+    rows = matrix(root / "window.json")
+    attempt = load(folder(root, a.task, a.generation) / "attempt.json")
+    if (
+        cfg["paused"]
+        or time.time() >= cfg["deadline"]
+        or (folder(root, a.task, a.generation) / "stop.json").exists()
+    ):
+        return 124
+    if (attempt["task"], attempt["generation"]) != (a.task, a.generation) or not 0 <= a.rank < len(
+        attempt["devices"]
+    ):
+        raise ValueError("invalid rank ticket")
+    return (outer_rank if a.op == "_rank" else container_rank)(root, cfg, attempt, rows[a.task], a.rank)
+
+
+if __name__ == "__main__":
+    try:
+        result = main()
+        if isinstance(result, dict):
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        elif result is not None:
+            sys.exit(result)
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as e:
+        print(str(e), file=sys.stderr)
+        sys.exit(1)

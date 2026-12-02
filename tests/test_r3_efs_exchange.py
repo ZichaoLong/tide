@@ -20,7 +20,7 @@ from tide_efs import configure
 from tide_efs_results import collect, export, hashed, policy_revision
 
 
-def fixture_release(root, full=False):
+def fixture_release(root, full=False, version="v5"):
     """Only subject-0 has a choice. The three-role control catalog has production cardinality in the full test."""
     src = root / "release"
 
@@ -94,7 +94,7 @@ def fixture_release(root, full=False):
             legacy_hours=1,
             candidates=variants,
         )
-        owners[mid] = CPU_SITE if mid == subjects[0] else NPU_SITE
+        owners[mid] = CPU_SITE if version == "v5" and mid == subjects[0] else NPU_SITE
     catalog = dict(
         models=[{"id": m} for m in controls],
         matches=[
@@ -128,7 +128,7 @@ def fixture_release(root, full=False):
         "policy.json",
         dict(
             models={
-                m: dict(full_hours=1, remaining_hours=1, native_role="filler" if m in old else "imported")
+                m: dict(full_hours=1, remaining_hours=1, native_role=("filler" if version == "v5" else "excluded_original") if m in old else "imported")
                 for m in records
             }
         ),
@@ -136,13 +136,16 @@ def fixture_release(root, full=False):
     put("owners.json", owners)
     put("execution-policy.json", DEFAULT)
     put("worker/tide_calibration_products.py", {"fixture": True})
+    if version == "v6":
+        put("window-handoff.json", {"tasks": [], "source_release": key("v5 base")})
+        put("window-measurements.json", {"observations": [], "profiles": {}})
     files = {
         str(p.relative_to(src)): dict(sha256=sha(p), size=p.stat().st_size)
         for p in src.rglob("*")
         if p.is_file()
     }
-    h = put("release.json", dict(schema="tide-r3-efs/v5", production="fixture", files=files))
-    return src, owners, dict(schema="tide-r3-efs-run/v5", release=h, production="fixture", deadline=None)
+    h = put("release.json", dict(schema=f"tide-r3-efs/{version}", source_release=key("v5 base"), production="fixture", files=files))
+    return src, owners, dict(schema=f"tide-r3-efs-run/{version}", release=h, production="fixture", deadline=None)
 
 
 def setup_site(root, src, owners, manifest, role):
@@ -207,6 +210,7 @@ def accept(ctl, mid, case, limit):
         tokens=limit,
         coverage=selection["coverage"],
         parameters=key("parameters"),
+        state_sha256=key(f"{mid}/{case}/{limit}/state"),
         execution_profile=prof,
     )
     resume = dict(plan=common["plan"], case=case, tokens=limit, coverage=rank["coverage"], ranks=[rank])
@@ -565,3 +569,39 @@ def test_incremental_reordered_exchange_seal_and_detached_1032_matches(tmp_path)
     write_packet(tmp_path / "mutated.gz", changed)
     with pytest.raises(ValueError, match="不可变回执不一致"):
         npu.exchange.ingest(tmp_path / "mutated.gz")
+
+
+def test_single_target_v6_seals_and_detached_client_confirms_full_cohort(tmp_path):
+    src, owners, manifest = fixture_release(tmp_path, full=True, version="v6")
+    assert set(owners.values()) == {NPU_SITE}
+    run = tmp_path / "target-run"
+    target = setup_site(run, src, owners, manifest, NPU_SITE)
+    first = "tide-0"
+    for limit in (SCREEN, FOLLOW):
+        for seed in range(2):
+            for batch in (2, 4):
+                accept(target, first, f"s{seed}-g{batch}r1", limit)
+        target.ready()
+    for model in owners:
+        if model in (first, "tide-1"):
+            accept(target, model, "s2-prefix", MI)
+        batch = 4 if model == first else 2
+        accept(target, model, f"s2-g{batch}r1", FORMAL)
+    ready = target.ready()
+    assert len(ready) == 466 and all(r["kind"] == "held" for r in ready)
+    for model in owners:
+        confirm(target, model)
+    target.ready()
+    assert target.finish()
+    assert read(target.results / "final.json")["schema"] == "tide-r3-efs-final/v6"
+    tar = tmp_path / "single-target.tar.gz"
+    report = export(run, src, target.directory, run / "checkpoints", target.results, tar)
+    detached = tmp_path / "detached"
+    with tarfile.open(tar) as bundle:
+        assert not any(name.endswith(".pt") for name in bundle.getnames())
+        bundle.extractall(detached, filter="data")
+    readback = collect(None, detached/"run", detached/"release", detached/"state", None,
+                       detached/"results", detached=detached)
+    for value in (report, readback):
+        assert (value["status"], value["new_b"], value["confirmations"], value["confirmed_relations"]) == (
+            "final", 466, 466, 1032)

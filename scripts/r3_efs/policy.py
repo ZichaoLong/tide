@@ -182,6 +182,10 @@ class Policy:
         self.models = {r["model"] for r in self.rows.values()}
         self.rates = read(self.release / "planning-rates.json")
         self.profiles = read(self.release / "cpu-profiles.json")
+        window = self.release / "window-measurements.json"
+        evidence = read(window) if window.is_file() else {}
+        self.window_rates = evidence.get("profiles", {})
+        self.window_floors = evidence.get("reservation_floors", {})
         self.critical = Counter()
         for row in self.rows.values():
             if row["stage"] == "new_b":
@@ -316,6 +320,21 @@ class Policy:
         hours = float(row["hours"])
         ram = int(row["ram_mib_per_rank"] or 4096)
         timing = row["rate_basis"]
+        warm = None
+        floor = {}
+        if role == NPU and row["stage"] != "original_b":
+            floor = getattr(self, "window_floors", {}).get(f"{row['model']}/{row['batch']}/{row['ranks']}", {})
+            ram = max(ram, floor.get("ram_mib", 0))
+            group = "prefix" if row["stage"] == "prefix" else "arm"
+            warm = getattr(self, "window_rates", {}).get(
+                f"{row['model']}/{row['batch']}/{row['ranks']}/{threads}/{group}"
+            )
+            if warm:
+                ram = max(ram, warm["ram_mib"])
+                if warm["train_tps"] and timing != "site_calibration" and int(row["remaining_train_tokens"] or 0) > 0:
+                    hours = (int(row["remaining_train_tokens"]) / warm["train_tps"]
+                             + int(row["eval_tokens"]) / self.rates[row["model"]]["eval_tps"]) / 3600
+                    timing = "local_window_engineering_estimate"
         if role == CPU and row["state"] not in ("imported", "accepted"):
             ref = self.rates[row["model"]]
             if point.get("qualified") and point.get("train_tps", 0) > 0 and point.get("eval_tps", 0) > 0:
@@ -352,7 +371,8 @@ class Policy:
             )
 
         ram = reservation("ram_mib", ram)
-        hbm = reservation("hbm_mib", int(row["hbm_mib_per_rank"] or 0)) if role == NPU else 0
+        hbm = reservation("hbm_mib", max(int(row["hbm_mib_per_rank"] or 0), floor.get("hbm_mib", 0),
+                                         (warm or {}).get("hbm_mib", 0))) if role == NPU else 0
         seconds = max(1, math.ceil(hours * 3600))
         width = self.config["workers_per_chip"] if shared else 1
         slowdown = 1 + (width - 1) * (self.config["forecast"]["shared_slowdown"] - 1)
@@ -393,11 +413,7 @@ class Policy:
             spec = study.spec(w["binding"])
             case = spec["cases"][w["case"]]
             task = spec["tasks"][case["task"]]
-            resume = (recovery or {}).get("record") or study.data["paused"].get(
-                w["binding"] + "/" + w["case"]
-            )
-            if resume and resume["tokens"] > w["limit"]:
-                resume = None
+            resume = (recovery or {}).get("record") or study.initial_resume(w["binding"], w["case"], w["limit"])
             if resume is None and row["stage"] == "follow":
                 resume = study.products[w["binding"], w["case"] + "@1179648"]["records"]["resume.json"]
             if resume:
@@ -477,6 +493,8 @@ class Policy:
                         hashes.add(c["parent"]["sha256"])
                     point = study.data["paused"].get(b + "/" + name, {})
                     hashes.update(r["sha256"] for r in point.get("ranks", []))
+                    anchor = study.data.get("warm_starts", {}).get(b + "/" + name, {})
+                    hashes.update(r["sha256"] for r in anchor.get("resume", {}).get("ranks", []))
                     for key, v in study.data["endpoints"].get(b, {}).items():
                         if key.split("@")[0] == name and name.endswith("-prefix"):
                             hashes.update(r["sha256"] for r in v["endpoint"]["checkpoints"])

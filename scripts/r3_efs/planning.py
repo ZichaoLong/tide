@@ -97,7 +97,7 @@ def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destinat
                     recovery = None
                     if name in seen_names and not accepted:
                         recovery = (study.ledger.inspect(name)[1] or {}).get("recovery")
-                    saved = (recovery or {}).get("record") or study.data["paused"].get(b + "/" + case)
+                    saved = (recovery or {}).get("record") or study.initial_resume(b, case, limit)
                     if saved and saved["tokens"] <= limit:
                         start = max(start, saved["tokens"])
                     todo = 0 if accepted else max(0, limit - start)

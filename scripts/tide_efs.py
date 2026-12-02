@@ -20,7 +20,8 @@ def verify(release, objects, manifest, full):
     if (
         manifest["release"] != sha(release / "release.json")
         or manifest["production"] != catalog["production"]
-        or catalog["schema"] != "tide-r3-efs/v5"
+        or catalog["schema"] not in ("tide-r3-efs/v5", "tide-r3-efs/v6")
+        or manifest["schema"] != catalog["schema"].replace("efs/", "efs-run/")
     ):
         raise ValueError("the mounted run and release have different identities")
     need = {
@@ -44,13 +45,15 @@ def verify(release, objects, manifest, full):
             raise ValueError("missing or changed " + str(p))
 
     files = catalog["files"]
+    if catalog["schema"] == "tide-r3-efs/v6":
+        need.update(("window-handoff.json", "window-measurements.json", "input-checksums.sha256"))
     if not need <= files.keys():
         raise ValueError("incomplete executable release")
     for n, v in files.items():
         if full or n in need or n.startswith(("r3_efs/", "worker/", "tools/", "campaign/campaign/")):
             check((release / n, v))
     if read(release / "study.json")["deadline"] is not None or manifest["deadline"] is not None:
-        raise ValueError("v5 runs to the frozen task endpoints without a calendar deadline")
+        raise ValueError("this release runs to the frozen task endpoints without a calendar deadline")
     return catalog
 
 
@@ -134,7 +137,7 @@ def main():
         _, _, area, h, mid, k = sys.argv
         return run_confirmation(Path(area), h, mid, k, deadline=math.inf)
     p = argparse.ArgumentParser(description="在每份作业中启动同一入口，按已分配资源认领并接续 R3。")
-    p.add_argument("--run-dir", type=Path, required=True, help="解包得到的 runs/r3-ab-v5")
+    p.add_argument("--run-dir", type=Path, required=True, help="解包得到的 runs/r3-ab-v6 或对应版本的运行目录")
     p.add_argument("--state-dir", type=Path, help="共享认领和代次目录")
     p.add_argument("--checkpoint-dir", type=Path, help="共享检查点及各代工作目录")
     p.add_argument("--results-dir", type=Path, help="共享结果目录")
@@ -150,7 +153,7 @@ def main():
     )
     op.add_argument("--set-policy", type=Path, help="读取完整 JSON 策略，对后续认领生效")
     op.add_argument("--show-policy", action="store_true", help="显示各站预算、线程规则及预测假设")
-    op.add_argument("--verify-all", action="store_true", help="离线核验全部 929 个源站对象及发布代码")
+    op.add_argument("--verify-all", action="store_true", help="离线核验发布清单声明的全部对象及程序")
     op.add_argument("--cpu-candidates", action="store_true", help="列出可审阅并移交的单 rank、CPU 来源模型")
     op.add_argument("--inputs", action="store_true", help="列出本站所需初始对象、大小及缺件")
     p.add_argument(
@@ -172,7 +175,7 @@ def main():
     op.add_argument("--strategy", nargs="?", const="show", choices=("show", "finish", "first-results"),
                     help="查看或热切换整套派发偏好。finish 优先较长模型，first-results 优先较短模型")
     p.add_argument("--prefer-model", metavar="ID", nargs="+", action="extend", help="本次策略优先的模型，按列出顺序")
-    p.add_argument("--fillers", choices=("on", "off"), help="本次策略是否认领新的原配方补位，默认 on")
+    p.add_argument("--fillers", choices=("on", "off"), help="本次策略是否派发本发布范围内的旧 B 补位")
     op.add_argument("--drain-session", metavar="ID", help="只让指定实例完成在途任务后退出")
     op.add_argument("--refill-session", metavar="ID", help="撤回指定实例的排空请求，适用于尚在运行的实例")
     p.add_argument("--peer", type=parse_shard, metavar="I/N", help="共享卷测试的本机编号")
@@ -208,8 +211,11 @@ def main():
         p.error("--idle-exit 必须非负")
     run = args.run_dir.resolve(strict=True)
     manifest = read(run / "manifest.json")
-    if manifest.get("schema") != "tide-r3-efs-run/v5":
+    if manifest.get("schema") not in ("tide-r3-efs-run/v5", "tide-r3-efs-run/v6"):
         p.error("指定目录没有本批的共享清单")
+    if manifest["schema"].endswith("/v6") and (args.role == "local-cpu" or args.cpu_candidates
+            or args.fillers == "on" or args.compare_candidates or exchange.requested(args) and not args.ownership):
+        p.error("v6 在目标 EFS 单站认领全部必做项；归属固定，旧 B 已从补位范围移出")
     change = (
         args.set_policy
         or args.drain
@@ -247,7 +253,7 @@ def main():
         print(json.dumps(probe(paths, args.probe_share, args.peer, args.timeout), indent=2))
         return
     ledger = Ledger(paths["state"], uuid.uuid4().hex, static=bool(args.shard))
-    study = Study(HERE, paths["state"], paths["results"], ledger)
+    study = Study(HERE, paths["state"], paths["results"], ledger, object_dirs=(objects, paths["checkpoints"] / "objects"))
     assigned = configure(
         run,
         paths,
@@ -365,6 +371,8 @@ def main():
             if row is None:
                 p.error("未知任务 ID")
             mid = row["model"]
+            if row["stage"] == "original_b":
+                row = {**row, "scope": study.policy[mid].get("native_role", "imported")}
             gen, decision, claim = ledger.inspect(args.task)
             info = dict(
                 task=args.task,
@@ -386,6 +394,16 @@ def main():
                 for field, file in (("execution", "task.json"), ("runq", "runq-receipt.json")):
                     if (a / file).is_file():
                         info[field] = read(a / file)
+            if row["stage"] == "follow":
+                _, binding, point = args.task.split("/")
+                case, limit = point.split("@")
+                anchor = study.data.get("warm_starts", {}).get(binding + "/" + case)
+                if anchor:
+                    info["local_anchor"] = {
+                        "source_result": anchor["result_sha256"],
+                        "usable_from_matching_target_screen": study.initial_resume(binding, case, int(limit)) == anchor["resume"],
+                        "target_screen_accepted": (binding, case + "@1179648") in study.products,
+                    }
             imported = row["stage"] == "original_b" and mid in study.native
             archived = args.task.startswith("seg/") and tuple(args.task.split("/")[1:]) in study.products
             if (
@@ -442,7 +460,8 @@ def main():
         ledger.static = bool(read(run / "locations.json")["shards"])
     if args.strategy:
         value = study.strategy() if args.strategy == "show" else study.set_strategy(
-            args.strategy, args.fillers != "off", args.prefer_model or [])
+            args.strategy, manifest["schema"] != "tide-r3-efs-run/v6" and args.fillers != "off",
+            args.prefer_model or [])
         print(json.dumps(value, ensure_ascii=False))
         return
     if args.drain_session or args.refill_session:
