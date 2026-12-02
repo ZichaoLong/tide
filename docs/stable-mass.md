@@ -41,6 +41,49 @@ only the last rounds into subnormals. This avoids a device `ldexp` forming
 `2^128` as a separate FP32 infinity when the actual product is representable.
 True public overflow still reaches the explicit range guard.
 
+A broadcast mean has one fraction per reception row and feature. The scale
+helper decomposes these fractions before applying the per-edge exponents.
+For large first-order calls the backward splits independent reception rows
+until a block fits 32 Mi elements or every remaining axis belongs to one
+shared-source reduction. A 32 Mi-element FP32 temporary occupies 128 MiB.
+Weights, activations, gradients and other live tensors also contribute to the
+device peak. Each broadcast source is fully contracted in binary parts inside
+its block. The independent CPU checks include opposite user gradients above
+the FP32 range whose sum is zero, a real range error, and restoration of a
+Timed model and its AdamW state. [Gradient cases](../tests/test_stable_reception.py)
+· [Optimizer continuation](../tests/test_weak_log_mass.py)
+
+### Reception backward capacity measurement
+
+The local D256-X_reverse mixed9 screen used a global batch of 64, four
+Ascend ranks and 16 examples per rank. Two development seeds reached the
+same mean-fraction decode in backward. A 2.58 GiB allocation failed with
+2.49 and 2.03 GiB free respectively. These observations refer to the
+original operator and that runtime. The requested allocation and free space
+describe the point of failure. A successful end-to-end peak requires a
+completed run. [Consumer calibration record](../../tide-learning-lab/docs/r3-local-window.md)
+
+The following local CPU comparison used one fresh process per revision,
+PyTorch `2.12.0+cpu`, four ATen threads, FP32 mass `[24,128,64]`, content
+`[24,128,64,256]`, and cotangent `[24,128,256]`. With seed 62, the inputs
+were generated in that order as `0.3 + rand`, `randn`, and `randn`.
+After forward and a host allocator trim, a sampler read process RSS every
+5 ms during `torch.autograd.grad(output, (mass, content), cotangent)`.
+
+| Implementation | RSS before backward (MiB) | Sampled peak RSS (MiB) |
+|---|---:|---:|
+| Original `3ba32bb3` | 2,964.2 | 3,852.2 |
+| Decode shared fractions first `8b472923` | 2,965.5 | 3,850.6 |
+| Also tile independent rows `63377f15` | 2,964.0 | 3,314.5 |
+
+The byte digests of the output and both source gradients matched across all
+three executions. Run the independent oracle and forced-tile cases with
+`python -m pytest -q tests/test_binary_parts.py tests/test_stable_reception.py tests/test_weak_log_mass.py`.
+The 2026-12-02 CPU numerical regression list at `63377f15` passed 331 cases
+and retained three known strict xfails. A separate small FP32 fresh-process
+test restored the exact saved data and next forward, then advanced AdamW.
+[Numerical regression list](../tests/numerical-regressions.txt) · [Fresh-process test](../tests/test_training_paths.py)
+
 ## KV Full
 
 `weighted_attention(..., mass_scaled=True)` composes, for each visible row,

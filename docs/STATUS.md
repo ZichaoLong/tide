@@ -1,4 +1,8 @@
-# Timed 的反向范围修复与 Shannon 弱质量策略
+# 接收反向分块与 Timed 数值策略
+
+当前交付 `63377f15` 在广播前分解二进制尾数，并对大形状的加权均值反向按独立接收行分块。CPU 数值清单 331 项通过、3 项保留原 strict xfail。独立合成形状上的反向进程峰值由 3,852.2 MiB 降至 3,314.5 MiB，前向及两组源梯度字节相同。本机双种子四卡训练与目标站配方资格由实验仓按实际运行栈验收。[实现与测量](stable-mass.md#reception-backward-capacity-measurement) · [实验仓校准](../../tide-learning-lab/docs/r3-local-window.md)
+
+## 现行数值与状态资格
 
 基座 `889a2ab3` 修复接收加权均值的恒零质量梯度，并标出已识别的反向范围错误。实验仓两项正式 CPU 接续分别越过第 2959、1760 步。可选策略 `weak-log-v1` 固定在 `e9bd1483`，在这两个实际失败窗口的 CPU 与 Ascend FP32 重放中，均以原始损失尺度完成参数更新。实测窗口包含 S、K 普通训练与 selection 验证。CPU 本次定向回归 144 项通过、3 项保留原 strict xfail，Ascend 6 项专用回归通过。[两种策略的数学与状态契约](shannon-positive-floor.md#weak-positive-log-coordinates) · [实验仓配对结果](../../tide-learning-lab/docs/pilot-r3-weak-mass-comparison.md)
 
