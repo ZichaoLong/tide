@@ -63,3 +63,23 @@ def test_restore_overflow_has_correct_sign(device):
     actual = restore_binary_scale(torch.tensor([.75,-.75], device=device),
                                   torch.tensor([130,130], device=device, dtype=torch.int32))
     assert torch.isposinf(actual[0]) and torch.isneginf(actual[1])
+
+
+def test_scale_decodes_shared_fraction_before_edge_broadcast(device, monkeypatch):
+    from tide import scaled_arithmetic
+
+    fractions = torch.tensor([[[2.**-149, -.75]], [[-0., .5]]], device=device)
+    exponents = torch.tensor([[0], [1], [4]], dtype=torch.int32, device=device)
+    decoded = []
+
+    def observe(value):
+        decoded.append(value.shape)
+        return binary_parts(value)
+
+    monkeypatch.setattr(scaled_arithmetic, "binary_parts", observe)
+    got = restore_binary_scale(fractions, exponents).cpu()
+    expected = torch.tensor([[[math.ldexp(float(f), e) for f in row[0]] for e in (0, 1, 4)]
+                             for row in fractions.cpu()], dtype=torch.float32)
+    torch.testing.assert_close(got, expected, rtol=0, atol=0)
+    assert torch.equal(torch.signbit(got), torch.signbit(expected))
+    assert decoded == [fractions.shape]

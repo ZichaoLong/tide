@@ -89,7 +89,9 @@ def restore_binary_scale(fraction, exponent):
         lower, upper, smallest = -1021, 1023, -1074
     else:
         raise ValueError("binary scale restoration requires FP32 or FP64 arithmetic")
-    fraction, exponent = torch.broadcast_tensors(fraction, exponent)
+    # Decode each stored fraction once. The exponent can carry an extra edge
+    # axis: expanding the mean across it before frexp forces the NPU bit
+    # decoder to materialize every copy, including all its scratch tensors.
     normalized, shift = binary_parts(fraction)
     combined = torch.where(normalized != 0, exponent + shift, 0)
     overflow, underflow = combined > upper + 1, combined < smallest
@@ -98,7 +100,7 @@ def restore_binary_scale(fraction, exponent):
     # for the caller's explicit range policy, including their sign.
     safe = torch.where(overflow | underflow, 0, combined)
     first = safe.clamp(min=lower, max=upper)
-    partial = torch.ldexp(normalized, first)
+    partial = torch.ldexp(normalized.expand_as(first), first)
     restored = torch.ldexp(partial, safe - first)
     if fraction.device.type == "npu":
         negative = torch.signbit(normalized)
