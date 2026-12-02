@@ -1,10 +1,11 @@
-"""Measure four frozen configurations on the R3 development split using independent CPU owners."""
+"""Measure frozen configurations on the R3 development split using independent CPU owners."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import math
 import os
 from pathlib import Path
+import shutil
 import statistics
 import subprocess
 import sys
@@ -28,12 +29,12 @@ def members(release):
     return [SETTLE, TIMED, control(SETTLE, "dense_total"), control(TIMED, "moe_joint")]
 
 
-def prepare_all(release, work, objects):
+def prepare_all(release, work, objects, names=None):
     study = read(release / "study.json")
     catalog = read(release / "objects.json")
     inputs = {h: objects / h for h, row in catalog.items() if "data" in row["roles"]}
     areas = {}
-    for model in members(release):
+    for model in (members(release) if names is None else names):
         binding = study["models"][model]["binding"]
         spec = read(release / "specs" / (binding + ".json"))
         areas[model] = prepare(release, None, work / "prepared", spec, binding,
@@ -41,7 +42,7 @@ def prepare_all(release, work, objects):
     return areas
 
 
-def trial(area, folder, tag, threads, initial):
+def trial(area, folder, tag, threads, initial, steps=MEASURE_STEPS):
     # torch is first imported after the process environment and frozen sys.path are set.
     import torch
     frozen = Frozen(area / "frozen")
@@ -70,18 +71,19 @@ def trial(area, folder, tag, threads, initial):
             w.atomic_torch_save(folder / "origin.pt", cp)
             return
         cp = w._read_checkpoint(folder / "origin.pt")
-        require(cp["contract"] == w.contract(task, "cpu"), "initial CPU contract differs")
+        w.validate_checkpoint(cp, task, "cpu")
         state, stream = w.restore_owners(cp, model, opt, store, task, dev)
-        baseline = cp["state_sha256"]
+        baseline, origin_tokens = cp["state_sha256"], cp["tokens"]
         del cp
         metrics, inputs = [], []
         cpu = time.process_time()
         start = time.monotonic()
         count = task["batch_size"] * task["sequence_length"]
-        for step in range(1, MEASURE_STEPS + 1):
+        require(origin_tokens + steps * count <= task["target_tokens"], "window exceeds development target")
+        for step in range(steps):
             x, y, reset = stream.next()
             inputs.append(worker.digest_tree((x,y)))
-            update = w.train_update(model, opt, x, y, None if reset else state, dev, task, step * count)
+            update = w.train_update(model, opt, x, y, None if reset else state, dev, task, origin_tokens + step * count)
             state = update["state"]
             metrics.append({k:update[k] for k in ("loss","objective","grad_norm","lr","backward_divisor") if k in update})
         trained = time.monotonic() - start
@@ -105,20 +107,20 @@ def trial(area, folder, tag, threads, initial):
               and all(math.isclose(v,ref["metrics"][i][k],rel_tol=RTOL,abs_tol=ATOL)
                       for i, step in enumerate(metrics) for k,v in step.items()))
         write(folder / (tag + ".json"), dict(threads=threads, effective=torch.get_num_threads(),
-              interop=torch.get_num_interop_threads(), batch=task["batch_size"], steps=MEASURE_STEPS,
-              train_tokens=MEASURE_STEPS*count, eval_tokens=count, selection_nll=ev["nll"], metrics=metrics,
+              interop=torch.get_num_interop_threads(), batch=task["batch_size"], steps=steps,
+              origin_tokens=origin_tokens, train_tokens=steps*count, eval_tokens=count, selection_nll=ev["nll"], metrics=metrics,
               train_seconds=trained, eval_seconds=ev["seconds"], wall_seconds=wall, cpu_seconds=used,
               mean_cores=used/wall, peak_rss_bytes=w.device_memory(dev)["cpu_rss_peak_bytes"],
               affinity=sorted(os.sched_getaffinity(0)), load=list(os.getloadavg()), origin_state=baseline,
               inputs=inputs, checks=checks, passed=ok, runtime=observed_runtime(), recorded_at=time.time()))
 
 
-def launch(areas, work, name, threads, tag):
+def launch(areas, work, name, threads, tag, steps=MEASURE_STEPS):
     env = {**os.environ, "TORCH_DEVICE_BACKEND_AUTOLOAD":"0", "ASCEND_RT_VISIBLE_DEVICES":"-1",
            "ASCEND_VISIBLE_DEVICES":"-1", "OMP_NUM_THREADS":str(threads), "MKL_NUM_THREADS":str(threads),
            "OPENBLAS_NUM_THREADS":"1", "PYTHONDONTWRITEBYTECODE":"1"}
     subprocess.run([sys.executable, "-B", __file__, "_window", str(areas[name]), str(work/name),
-                    tag, str(threads)], check=True, env=env, timeout=300)
+                    tag, str(threads), str(steps)], check=True, env=env, timeout=300)
 
 
 def curves(samples):
@@ -131,6 +133,38 @@ def curves(samples):
             ram_mib=math.ceil(max(s["peak_rss_bytes"] for s in pair)/2**20),
             qualified=all(s["passed"] for s in pair))
     return widths
+
+
+def measure_model(args):
+    """Compare CPU widths for one model, optionally at a known development checkpoint."""
+    release, work = args.release.resolve(), args.work.resolve()
+    name = args.model
+    require(name in read(release / "study.json")["models"], "unknown frozen model")
+    require(not args.output.exists(), "benchmark output already exists")
+    work.mkdir(parents=True, exist_ok=False)
+    areas = prepare_all(release, work, args.objects, [name])
+    folder = work / name
+    folder.mkdir()
+    if args.parent:
+        shutil.copyfile(args.parent, folder / "origin.pt")
+        require(sha(folder / "origin.pt") == args.parent_sha256, "development checkpoint digest differs")
+    else:
+        launch(areas, work, name, 4, "origin")
+
+    samples = []
+    for threads, repeat in ((4, 0), (8, 0), (16, 0), (16, 1), (8, 1), (4, 1)):
+        tag = f"w{threads}-r{repeat}"
+        launch(areas, work, name, threads, tag, steps=4)
+        sample = read(folder / (tag + ".json"))
+        samples.append(sample)
+        print(tag, sample["train_tokens"] / sample["train_seconds"], sample["passed"], flush=True)
+    require(len({s["origin_state"] for s in samples}) == 1, "initial states differ")
+    write(args.output, dict(schema="tide-r3-cpu-model-windows/v1", model=name, binding=areas[name].name,
+          release_sha256=sha(release / "release.json"), harness_sha256=sha(__file__),
+          parent_sha256=sha(folder / "origin.pt"), origin="checkpoint" if args.parent else "one-update",
+          runq_id=os.environ.get("RUNQ_JOB_ID"), threads=curves(samples), samples=samples,
+          comparison=dict(seed=2026112001, split="selection", reference_threads=4, atol=ATOL, rtol=RTOL,
+                          timeout_per_child_seconds=300)))
 
 
 def measure(args):
@@ -201,12 +235,19 @@ def extend(args):
 
 if __name__=="__main__":
     if len(sys.argv)>1 and sys.argv[1]=="_window":
-        _,_,area,folder,tag,threads=sys.argv
-        trial(Path(area),Path(folder),tag,int(threads),tag=="origin")
+        _,_,area,folder,tag,threads,steps=sys.argv
+        trial(Path(area),Path(folder),tag,int(threads),tag=="origin",int(steps))
     else:
         p=argparse.ArgumentParser(description=__doc__)
         for arg in ("release","objects","work","output"):
             p.add_argument("--"+arg,type=Path,required=True)
         p.add_argument("--extend",type=Path,help="extend a completed initial profile with four wider Timed runs")
+        p.add_argument("--model", help="measure one frozen model at 4, 8 and 16 threads, twice each")
+        p.add_argument("--parent", type=Path, help="start the single-model comparison from this CPU development checkpoint")
+        p.add_argument("--parent-sha256", help="expected file digest of --parent")
         args=p.parse_args()
-        (extend if args.extend else measure)(args)
+        if (args.parent is None) != (args.parent_sha256 is None) or (args.parent and not args.model):
+            p.error("--parent and --parent-sha256 must be supplied together with --model")
+        if args.extend and args.model:
+            p.error("choose either --extend or --model")
+        (measure_model if args.model else extend if args.extend else measure)(args)

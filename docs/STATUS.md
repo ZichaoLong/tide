@@ -12,6 +12,11 @@ Stage A 已于 2026-12-01 00:39（北京时间）正式通过。344 个 Tide 主
 
 本机交付目录为 `~/Downloads/`。`tide-r3-efs-v5-no-checkpoints.tar.gz` 为 249,293,020 字节，SHA-256 为 `7039dcf26f3daa58efee1368055f2e01770c5b5b594722546633a63ccc3f6473`。内附 14 个数据对象、两站初始对象清单、8,886 行任务 CSV/JSON、两种配方情景、统一入口及固定 runq。默认本机需要 14 个对象，目标站共需 500 个对象。历史检查点沿用已有 SHA，可从 `tide-r3-efs-v1.tar` 仅提取缺件。训练镜像在 `east:/tide-learning-lab/images/`；华东 OBS 原有 v4 交付见旧手册。[v5 实物验收](evidence/r3-hybrid-v5-acceptance.json) · [原镜像和 v4 交付](r3-efs.md)
 
-冻结起点有 2,283 项必做就绪及 142 项可选短旧 B，任务清单与实际派发入口逐项核对。初始本机承接 1 条正式链，465 条归目标。134 个单 rank、CPU 来源模型可以审阅是否扩大本机范围。两站同一份新 B 正式或确认结果都尚未产生。本机验证使用开发测量、模拟拓扑和独立测试账本。[任务与归属](r3-hybrid.md#任务与归属) · [后续动作](ROADMAP.md)
+冻结起点有 2,283 项必做就绪及 142 项可选短旧 B。2026-12-02 11:36（北京时间），本机 v5 回读全部 14 个输入，账户 runq 449 领到 `multiscale_settle-d64-k-group5-4eb83f52ae` 的 1 Mi 正式前缀，使用 8 个 CPU 线程、20 GiB RAM。持久账本为 `~/r3-v5/runs/r3-ab-v5`，调度服务为 `tide-r3-v5-local-cpu.service`。进度可用下列命令查看。前缀之后，本机接收目标站的选方回执再跑后段。465 条正式链归目标站。134 个单 rank、CPU 来源模型中，另 133 个可在首次认领前审阅是否改派。[任务与归属](r3-hybrid.md#任务与归属) · [两条超长后段的实测和整批工期](reports/r3-v5-tail-calibration.md)
+
+```bash
+python3 -B ~/r3-v5/releases/r3-efs-v5/job.py --run-dir ~/r3-v5/runs/r3-ab-v5 --status
+runq --json show 449
+```
 
 按同模型 A3 保存大小给每个 rank 计一份固定端点，“原 batch、只延长代表”和“最大 batch、全部延长”分别新增约 0.46 和 0.80 TiB。另计冻结输入 95.91 GiB、滚动点、失败现场及写盘重叠。149 个真实校准 rank 的大小与该模型 A3 的比值中位数为 1.02，最大为 2.68。挂卷后以 `checkpoints.py usage` 和卷配额核实。[冻结输入、工时与容量估算](evidence/r3-efs-handoff-20261202.json)
