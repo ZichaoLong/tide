@@ -331,9 +331,27 @@ def replay(work, policy, chips, sharing, speed, preferred=()):
     while last:
         path.append(last)
         last = critical_parent.get(last)
+    widest = max((max(0, min(stop, chips) - start) for start, stop in spans), default=0)
+    completed_stages, pending_stages, too_wide = Counter(), Counter(), Counter()
+    for name, job in work.items():
+        row = job["row"]
+        if row is None:
+            continue
+        if name in done:
+            completed_stages[row["stage"]] += 1
+        else:
+            pending_stages[row["stage"]] += 1
+            ranks = int(row["ranks"])
+            if (job["role"] == NPU and awaiting[name] == 0 and ranks > widest
+                    and row["state"] not in ("blocked", "review")):
+                too_wide[ranks] += 1
     return dict(
         days=None if remaining else round(stamp / 24, 3),
         unfinished=remaining,
+        last_completion_days=round(max(done.values(), default=0) / 24, 3),
+        completed_tasks_by_stage=dict(completed_stages),
+        remaining_tasks_by_stage=dict(pending_stages),
+        ready_beyond_instance_width_by_ranks=dict(too_wide),
         blocked_examples=[n for n in work if n not in done and awaiting[n] == 0][:4] if remaining else [],
         last_dependency_chain=path[::-1],
         busy_chip_hours=round(chip_busy, 1),
@@ -346,6 +364,9 @@ def replay(work, policy, chips, sharing, speed, preferred=()):
 def scenarios(rows, owners, policy, chips, preferred=(), interval=True, only_cpu=False, saved=None):
     out = {}
     for use_cpu in (True,) if only_cpu else (False, True):
+        if use_cpu and not only_cpu and CPU not in owners.values():
+            out["cpu+npu"], out["cpu+npu+sharing"] = out["npu"], out["npu+sharing"]
+            continue
         work = jobs_for(rows, owners, policy, use_cpu, saved)
         for share in (False, True):
             key = ("cpu+npu" if use_cpu else "npu") + ("+sharing" if share else "")

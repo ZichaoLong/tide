@@ -18,7 +18,7 @@ python3 -B "$rel/job.py" --run-dir "$run" --verify-all
 python3 -B "$rel/job.py" --run-dir "$run" --init
 ```
 
-每个目标实例用相同的前台命令。平台释放实例后，新实例按原账本认领。初始优先 D256-X_reverse、D256-K、K8 及其匹配对照。独占的筛查和条件延长需要同实例容纳候选的全部 rank，短独立项可按 HBM 与热调策略共享。新 B 的 rank 数由目标配方确定。空闲默认 300 秒后实例自然结束。
+每个目标实例用同一条前台命令，单卡、双卡、四卡或更大的实例均可随时加入。各实例从自己的 runq 读取实际获配的 Device，共用 EFS 上的任务、认领代次和检查点。多个作业可以同时启动，启动命令无需指定总卡数、分片或其他作业地址。
 
 ```bash
 exec python3 -B -u /mnt/efs/tide-v6/releases/r3-efs-v6/job.py --run-dir /mnt/efs/tide-v6/runs/r3-ab-v6
@@ -28,6 +28,7 @@ exec python3 -B -u /mnt/efs/tide-v6/releases/r3-efs-v6/job.py --run-dir /mnt/efs
 
 ```bash
 python3 -B "$rel/job.py" --run-dir "$run" --status
+python3 -B "$rel/job.py" --run-dir "$run" --plan --instances 4 2 1 1
 python3 -B "$rel/job.py" --run-dir "$run" --plan --chips 8 16 32 64 100 --tasks-csv remaining.csv
 python3 -B "$rel/job.py" --run-dir "$run" --status --task "$task"
 python3 -B "$rel/job.py" --run-dir "$run" --drain-session "$session"
@@ -35,9 +36,11 @@ python3 -B "$rel/results.py" --run-dir "$run" --output results.tar.gz
 python3 -B "$rel/checkpoints.py" --run-dir "$run" usage
 ```
 
-按需给每条命令传 `--state-dir`、`--checkpoint-dir`、`--results-dir`、`--object-dir`；查结果的 `results.py` 只使用前三项。查看项目优先级用 `--strategy`，按 `--strategy finish --prefer-model 模型 … --fillers off` 热调；导出资源策略用 `--show-policy`，发布修改用 `--set-policy 文件.json`。进程继续完成既有认领。可在两台挂卷客户机同时用 `--probe-share 探测名 --peer 1/2` 和 `--peer 2/2` 检查跨主机排他认领。各实例退出后仍可离线查看或导出。
+按需给每条命令传 `--state-dir`、`--checkpoint-dir`、`--results-dir`、`--object-dir`。查结果的 `results.py` 只使用前三项。查看项目优先级用 `--strategy`，按 `--strategy finish --prefer-model 模型 … --fillers off` 热调。导出资源策略用 `--show-policy`，发布修改用 `--set-policy 文件.json`。进程继续完成既有认领。
 
-结果包包含逐模型质量、确认、1,032 条匹配及可独立复核的小记录。接收端解包后运行 `python3 -B results.py --check-dir 解包目录 --require-final`。如需检查故障权重，按发行内 `CHECKPOINTS.md` 用 `checkpoints.py export` 选择任务、代次与 rank。
+`--status` 的 `target_capacity` 列出最近报告的实例各自有多少健康卡、最大单实例卡数、各 rank 数的就绪未认领任务数。比如 `ready_beyond_observed_width_by_ranks` 中的 `"4": 12` 表示已有 12 项可做，但最近观测到的每个接单实例都不足四卡。无新鲜实例采样时该字段为 `null`。卡数足够后仍须逐项满足独占、HBM、主存、线程条件。用 `--status --task "$task"` 的 `waits_by_session` 看各实例最近的等待原因。
+
+各实例退出后，仍可在挂卷客户机查询进度或用上述 `results.py --output` 导出当前小包。接收端解包后用 `python3 -B results.py --check-dir 解包目录` 重算部分结果。全批完成后加 `--require-final` 验收全部 466 次确认和 1,032 条匹配。如需故障权重，按发行内 `CHECKPOINTS.md` 用 `checkpoints.py export` 选择任务、代次与 rank。
 
 ## 本机窗口与冻结
 
@@ -53,7 +56,22 @@ python3 -B "$rel/checkpoints.py" --run-dir "$run" usage
 
 初始空窗口版本有 8,886 个唯一任务 ID，含互斥配方与条件延长。951 个待跑前缀、2,796 个双种子初筛、60～2,796 个延长、466 个已选正式后段和 466 个确认合计约 4,739～7,475 项。目标站读取本机移交的合格开发前缀后，前缀待跑数随之减少。原 280 个未完成的旧 B 已从补位范围剔除。完整具名任务表可从上述 `--plan --tasks-csv` 命令导出。三条优先长链均含相应匹配对照。
 
-按原 batch 回落、必要延长、短项最多两路共享、每实例至多八颗、参考速度持续的初始情景，8、16、32、64、100 卡到全批确认分别约 **109.0、50.5、25.3、17.6、17.6 天**。采用更快的合格配方可缩短长尾。队列在实例上按实际可见的卡数工作，二或四 rank 须由一个实例整组承接。单 rank 的正式轨迹不会随实例增多自动变成多 rank。作业遭回收时，以已发布的所有 rank 同代保存点和排他认领代次为准。全部作业都退出后，需要在平台重新提交相同命令才能增加算力。闲置实例退出可减少空占；至少保有可容纳下一道多 rank 任务的形状。
+8～100 卡是多个作业合计的可能规模。可从一个单卡实例开始，也可以只使用多卡实例。初始有 2,159 个单 rank 任务就绪，另有 62 个双 rank 和 62 个四 rank 任务就绪。派发优先 D256-X_reverse、D256-K、低活动 K8 与匹配对照。在完工优先策略下，用户优先级和关键路径权重相同的任务会优先尝试较宽的一项。每个实例跳过自身装不下的任务，用能接的任务填充。筛查和条件延长按候选独占，允许共享的短任务按 HBM 预约补位。
+
+双 rank 或四 rank 的一次训练要在**同一个实例**内同时拿齐各 rank 的 Device。四个单卡实例可以同时跑四项独立工作。四卡实例可以跑一个四 rank 任务、两个双 rank 任务或多项独立工作，具体取决于资源和就绪任务。被回收的多 rank 任务等下一个能容纳它的实例，从已发布的同代整组检查点接续。账本中的资源等待不会消耗失败重试次数。在途任务跑完、连续 300 秒无适配任务时，该实例默认自然退出。全部实例退出后，有新资源时由用户在平台再次提交相同的启动命令。
+
+466 个模型中，402 个的全部候选都可单卡执行。余下 64 个 Tide 主体都有单卡基线、双 rank 和四 rank 候选，本机待校准的 25 个长模型均在其中。始终只有单卡时，这 64 个主体可先做前缀和单卡基线。若一直拿不到同实例四卡，按冻结规则，它们的双种子比较和选方无法完成，全批独立确认也会等待。可以随时携回部分结果。若要让缺少四卡实测的模型也进入正式阶段，需要另行决定并冻结新的选方规则。
+
+下表用空窗口基线、同样八张卡和同一份任务清单预演。假设资源持续可用、预约能满足、按 A3 参考速率、使用原 batch 做正式后段，只执行已知必要的延长，短项最多两路共享。表中天数为条件估计。
+
+| 持续可用的实例 | 完成初筛 | 完成正式 12 Mi | 完成独立确认 | 预计进度 |
+|---|---:|---:|---:|---|
+| 8 个单卡 | 2,540 / 2,796 | 402 / 466 | 0 / 466 | 约 53.9 天跑完可执行部分，双 rank 和四 rank 项待接 |
+| 2 个双卡 + 4 个单卡 | 2,668 / 2,796 | 402 / 466 | 0 / 466 | 约 56.9 天跑完可执行部分，余下需要四卡 |
+| 1 个四卡 + 1 个双卡 + 2 个单卡 | 2,796 / 2,796 | 466 / 466 | 466 / 466 | 约 127.6 天到全批确认 |
+| 1 个八卡 | 2,796 / 2,796 | 466 / 466 | 466 / 466 | 约 109.0 天到全批确认 |
+
+`--plan --instances 1x8` 表示八个单卡实例，`--instances 4 2 1 1` 表示上述四个混合实例。这些参数只影响本次只读预演。看 `full_batch_days` 判断给定组合能否结案，值为 `null` 时看 `scenarios` 中 `npu+sharing` 的 `completed_tasks_by_stage`、`last_completion_days` 和 `ready_beyond_instance_width_by_ranks`。`--chips` 按策略中的实例大小分组，默认每组八卡、末组取余。按该假设持续有 8、16、32、64、100 卡时，全批确认约需 109.0、50.6、25.3、17.6、17.6 天。现场有新端点或实例组合变化时，可从当前账本重新预演。
 
 跨主机共享试验应从两个不同实例或主机同时使用同一个新名称和各自的 peer 序号。若选固定分片，部署到独立的新运行目录，用 `--init --shard 1/N` 初始化，并给各实例固定 `--shard I/N`，一片同时一个写者。不要在已开工的动态账本上切换协调方式。
 

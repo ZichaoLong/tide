@@ -423,9 +423,18 @@ def _chip_choices(work, report, active, *, after=False):
 def offer(work, report, active, site_limits):
     """Claim only work this instance can fit or a single viable, protected future group."""
     n = work["world"]
+    cpu = work["backend"] == "cpu"
+    if not cpu:
+        # A group this instance can never host must not reserve its CPU/RAM backfill window.
+        chips = [(board, chip) for board in report["cards"].values() for chip in board["chips"].values()]
+        if len(chips) < n:
+            return None, "instance_chip_count"
+        size = work["hbm_mib"] * MIB
+        if sum(board.get("health", "OK") == "OK" and chip["health"] == "OK" and chip["total"] >= size
+               for board, chip in chips) < n:
+            return None, "instance_chip_health_or_hbm"
     t, r = n * work["threads"], n * work["ram_mib"] * MIB
     mt, mr, site_t, site_r, free_t, free_r, slots, cpu_slots = _host(report, active, site_limits)
-    cpu = work["backend"] == "cpu"
     if t > mt:
         return None, "site_thread_capacity"
     if r > mr:
@@ -450,15 +459,6 @@ def offer(work, report, active, site_limits):
         if not held and t > 1 and not hold:
             return ["cpu"], "waiting_group"
         return None, "waiting_for_cpu_or_ram"
-    size = work["hbm_mib"] * MIB
-    visible = [
-        c
-        for b in report["cards"].values()
-        for c in b["chips"].values()
-        if b.get("health", "OK") == "OK" and c["health"] == "OK" and c["total"] >= size
-    ]
-    if len(visible) < n:
-        return None, "instance_chip_shape_or_hbm"
     choices = _chip_choices(work, report, active)
     if free and len(choices) == n:
         return choices, "ready"

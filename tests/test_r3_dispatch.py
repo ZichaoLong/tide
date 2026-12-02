@@ -43,6 +43,35 @@ def inventory():
     )
 
 
+def test_fragmented_jobs_never_protect_or_claim_a_group_they_cannot_host(tmp_path):
+    from r3_efs.ledger import Ledger
+
+    small = inventory()
+    chip = small["cards"]["20"]["chips"]["3"]
+    small["cards"]["20"]["chips"] = {"3": chip}
+    small["capacity"]["prior_jobs"] = [queue_job("using-host", cpu(30))]
+    wide, single = npu(4), npu(1)
+    assert offer(wide, small, {}, {}) == (None, "instance_chip_count")
+    assert offer(single, small, {}, {})[1] == "ready"
+    a, b = Ledger(tmp_path, "one"), Ledger(tmp_path, "four")
+    assert a.acquire("one-rank", lambda _: None)
+    assert not a.inspect("four-rank")[2]
+    bigger = inventory()
+    bigger["capacity"]["prior_jobs"] = small["capacity"]["prior_jobs"]
+    assert offer(wide, bigger, {}, {}) == (None, "waiting_for_site_host_budget")
+    bigger["capacity"]["prior_jobs"] = []
+    places, reason = offer(wide, bigger, {}, {})
+    assert reason == "ready" and len({p["physical"] for p in places}) == 4
+    first, _ = b.acquire("four-rank", lambda _: None)
+    assert not a.acquire("four-rank", lambda _: None)
+    b.decide(first, "released", recovery={"tokens": 1024})
+    assert offer(wide, small, {}, {})[0] is None
+    second, previous = b.acquire("four-rank", lambda _: None)
+    assert second.generation == 2 and previous["recovery"] == {"tokens": 1024}
+    bigger["cards"]["20"]["chips"]["12"]["total"] = MIB
+    assert offer(wide, bigger, {}, {}) == (None, "instance_chip_health_or_hbm")
+
+
 def queue_job(name, work, remaining=100, physical=()):
     now = time.time()
     b = work["backend"]
@@ -126,6 +155,46 @@ def test_group_opening_allows_only_timely_fill_on_reserved_chips():
     assert offer(npu(1, "shared", seconds=10, share=2), rep, active, {})[0][0]["physical"] != 3
     rep["capacity"]["available_threads"] = 0
     assert offer(npu(1, "shared", seconds=10, share=2), rep, active, {})[0] is None
+
+
+def test_busy_host_can_start_single_while_peer_owns_the_group(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "pilotlab"))
+    from r3_efs import node
+    from r3_efs.ledger import Ledger
+
+    ledger = Ledger(tmp_path / "state", "this-instance")
+    peer = Ledger(ledger.state, "other-instance")
+    peer.heartbeat()
+    peer.acquire("wide", lambda _: None)
+    tasks = [dict(npu(n), name=name, order=i) for i, (name, n) in enumerate((("wide", 4), ("single", 1)))]
+    report = inventory()
+    report["capacity"]["prior_jobs"] = [queue_job("host-busy", cpu(30))]
+    assert offer(tasks[0], report, {}, {}) == (None, "waiting_for_site_host_budget")
+    assert offer(tasks[1], report, {}, {})[1] == "ready"
+    policy = SimpleNamespace(config={"sites": {node.NPU: {}}}, refresh_evidence=lambda _: None,
+                             work=lambda items, *_: items)
+    study = SimpleNamespace(ledger=ledger, release=tmp_path, results=tmp_path / "results", ready=lambda _: tasks,
+                            strategy=lambda: {}, execution_policy=policy,
+                            exchange=SimpleNamespace(acquire=lambda w, recover: ledger.acquire(w["name"], recover)),
+                            finish=lambda: ledger.inspect("single")[1] is not None)
+    (tmp_path / "objects.json").write_text("{}")
+    engine = SimpleNamespace(recovery=lambda _: None, commands=lambda *_: [["true"]], product=lambda *_: {},
+                             folder=lambda claim: tmp_path / claim.token)
+    submissions = []
+
+    def submit(w, c, cmds, boards, *_):
+        submissions.append(w["name"])
+        return dict(work=w, claim=c, keys=[w["name"]], boards=boards, port=4000)
+
+    queue = SimpleNamespace(report=lambda: report, submit=submit, states=lambda _: ["completed"], close=lambda: None)
+    monkeypatch.setattr(node, "observed_runtime", lambda: node.migration.TARGET)
+    monkeypatch.setattr(node, "Execution", lambda *_: engine)
+    monkeypatch.setattr(node, "Queue", lambda *_: queue)
+    monkeypatch.setattr(node, "missing_inputs", lambda *_: [])
+    args = SimpleNamespace(site="test", task=None, idle_exit=1, resume_from=None)
+    node.serve(args, study, tmp_path, tmp_path, {"release": "e" * 64}, None)
+    assert submissions == ["single"] and ledger.inspect("single")[1]["status"] == "completed"
+    assert ledger.inspect("wide")[2]["owner"] == peer.owner
 
 
 def test_submission_reserves_shared_elapsed_time_and_clean_card_mode(tmp_path):

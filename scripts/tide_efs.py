@@ -1,12 +1,14 @@
 """Run the frozen R3 campaign from a writable shared volume."""
 
 import argparse
+from collections import Counter
 import concurrent.futures
 import json
 import math
 from pathlib import Path
 import re
 import sys
+import time
 import uuid
 
 HERE = Path(__file__).resolve().parent
@@ -65,6 +67,44 @@ def parse_shard(value):
         return index, total
     except ValueError as exc:
         raise argparse.ArgumentTypeError("use 1/N through N/N") from exc
+
+
+def parse_instance_group(value):
+    match = re.fullmatch(r"([1-9][0-9]*)(?:x([1-9][0-9]*))?", value)
+    if not match:
+        raise argparse.ArgumentTypeError("实例卡数用正整数，或用 每实例卡数x实例数，如 1x8")
+    return int(match[1]), int(match[2] or 1)
+
+
+def reporting(session, now, lease):
+    return session.get("state") == "running" and not session.get("drain_requested") and all(
+        isinstance(stamp, (int, float)) and abs(now - stamp) <= lease
+        for stamp in (session.get("at"), session.get("last_heartbeat"))
+    )
+
+
+def target_capacity(sessions, ready, claimed, now, lease):
+    eligible = [
+        session for session in sessions.values()
+        if session.get("backend") == "target-npu" and session.get("state") != "stopped"
+        and not session.get("drain_requested")
+    ]
+    widths = Counter(
+        session["healthy_chips"] for session in eligible
+        if reporting(session, now, lease) and type(session.get("healthy_chips")) is int
+    )
+    widest = max(widths, default=None)
+    requests = Counter(w["world"] for w in ready if w["backend"] == "npu" and w["name"] not in claimed)
+    return dict(
+        observed_instances_by_healthy_chips=dict(widths),
+        unobserved_instances=len(eligible) - sum(widths.values()),
+        total_observed_healthy_chips=sum(size * count for size, count in widths.items()),
+        widest_observed_instance=widest,
+        unclaimed_ready_by_ranks=dict(requests),
+        ready_beyond_observed_width_by_ranks=(
+            {width: n for width, n in requests.items() if width > widest} if widest is not None else None
+        ),
+    )
 
 
 def configure(run, paths, manifest, models, shard, init=False, readonly=False):
@@ -181,7 +221,10 @@ def main():
     p.add_argument("--peer", type=parse_shard, metavar="I/N", help="共享卷测试的本机编号")
     p.add_argument("--timeout", type=int, default=90, help="共享卷测试等待秒数")
     p.add_argument("--tasks-csv", type=Path, help="随 --plan 导出逐项清单到客户机的新文件")
-    p.add_argument("--chips", nargs="+", type=int, default=[16, 32, 64], help="工期情景的可用芯片总数")
+    layout = p.add_mutually_exclusive_group()
+    layout.add_argument("--chips", nargs="+", type=int, help="预测不同总卡数，按策略中的实例大小分组")
+    layout.add_argument("--instances", nargs="+", type=parse_instance_group, metavar="N[xK]",
+                        help="仅用于 --plan，按给定的各实例卡数预测，如 4 2 1 1，或 1x8")
     p.add_argument("--candidate-speedup", type=float, default=1.0, help="未测大 batch 相对原 batch 的假设速度倍率")
     p.add_argument("--formal-choice", choices=("original", "largest"), default="original", help="未选方模型的正式配方情景")
     p.add_argument("--follow", choices=("necessary", "all"), default="necessary", help="预测已确定或全部模型进行延长校准")
@@ -197,6 +240,13 @@ def main():
         help="持续无适配任务时自然退出，0 为等到结案、排空或作业停止",
     )
     args = p.parse_args()
+    if args.instances:
+        if not args.plan:
+            p.error("--instances 只用于 --plan")
+        args.instances = sorted(width for width, count in args.instances for _ in range(count))
+        args.chips = [sum(args.instances)]
+    elif args.chips is None:
+        args.chips = [16, 32, 64]
     if args.resume_from:
         args.resume_from = args.resume_from.resolve(strict=True)
     if args.resume_from and not args.task:
@@ -351,17 +401,24 @@ def main():
         return
     if args.status:
         status = study.status(paths["checkpoints"])
+        now = time.time()
+        offered = [] if status["draining"] or status["final_published"] else study.ready(readonly=True, all_sites=True)
+        status["target_capacity"] = target_capacity(status["sessions"], offered, status["claimed"], now, ledger.lease)
         reasons = {}
+        task_waits = {}
         for owner, session in status["sessions"].items():
             report = paths["results"] / "sessions" / owner / "waiting.json"
-            if report.is_file() and session.get("state") == "running":
+            if report.is_file() and reporting(session, now, ledger.lease):
                 observed = read(report)
+                if abs(now - observed["at"]) > ledger.lease:
+                    continue
                 for name, row in observed["items"].items():
+                    if name == args.task and name not in status["claimed"]:
+                        task_waits[owner] = dict(**row, at=observed["at"])
                     if name not in status["claimed"] and (
                         name not in reasons or reasons[name]["at"] < observed["at"]
                     ):
-                        reasons[name] = dict(**row, at=observed["at"])
-        from collections import Counter
+                        reasons[name] = dict(**row, at=observed["at"], session=owner)
 
         status["placement_waits"] = dict(Counter(v["reason"] for v in reasons.values()))
         if args.task:
@@ -382,6 +439,7 @@ def main():
                 decision=(decision or {}).get("status"),
                 observed=status["claimed"].get(args.task),
                 waiting=reasons.get(args.task),
+                waits_by_session=task_waits,
                 formal_owner=study.exchange.current_owners()[mid],
                 dependency=row["dependency"],
                 scope=row["scope"],

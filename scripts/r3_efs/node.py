@@ -71,6 +71,15 @@ def placement(w, report, active, *, after_drain=False):
     return [b for _, b in options[: w["world"]]] if len(options) >= w["world"] else None
 
 
+def can_wait_for_claim(ledger, name):
+    _, previous, owner = ledger.inspect(name)
+    if previous and previous["status"] in ("completed", "blocked"):
+        return False
+    return not owner or (
+        owner["owner"] != ledger.owner and (ledger.static or ledger.expired(owner["owner"]))
+    )
+
+
 def next_work(ready, report, active, ledger, recover):
     for w in ready:
         name = w["name"]
@@ -83,9 +92,7 @@ def next_work(ready, report, active, ledger, recover):
                 claim, previous = got
                 return w, boards, claim, previous
         elif w["world"] > 1 and active and placement(w, report, active.values(), after_drain=True):
-            _, previous, owner = ledger.inspect(name)
-            terminal = previous and previous["status"] in ("completed", "blocked")
-            if not terminal and (not owner or ledger.static or ledger.expired(owner["owner"])):
+            if can_wait_for_claim(ledger, name):
                 # Leave local slots open for this group. A newly arrived free instance can still claim it.
                 return None
     return None
@@ -368,8 +375,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                         stopping.wait(0.5)
                         continue
                     if time.monotonic() >= next_status:
-                        chips = [v for board in report["cards"].values() for v in board["chips"].values()
-                                 if v["health"] == "OK"]
+                        chips = [chip for board in report["cards"].values() if board.get("health", "OK") == "OK"
+                                 for chip in board["chips"].values() if chip["health"] == "OK"]
                         last_sample = dict(healthy_chips=len(chips), threads=report["capacity"]["threads"],
                                            memory_headroom=report["capacity"].get("memory_headroom"),
                                            free_hbm_bytes_per_chip=sorted(v["total"] - v["used"] for v in chips))
@@ -512,7 +519,7 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                                         or why == "waiting_for_site_host_budget"
                                         and (w["world"] > 1 or w["chip_mode"] == "exclusive")
                                     )
-                                    if protect_host and not protected:
+                                    if protect_host and not protected and can_wait_for_claim(ledger, w["name"]):
                                         protected = (w, cpu_opening(w, report, active, limits))
                                     continue
                                 got = study.exchange.acquire(w, engine.recovery)

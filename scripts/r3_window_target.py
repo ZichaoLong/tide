@@ -559,7 +559,7 @@ def build(args):
     releases.mkdir(parents=True, exist_ok=True)
     overlays = {
         f"r3_efs/{name}.py": HERE / "r3_efs" / f"{name}.py"
-        for name in ("study", "execution", "dispatch", "node", "policy", "planning")
+        for name in ("study", "execution", "dispatch", "node", "policy", "planning", "simulation")
     }
     overlays.update(
         {

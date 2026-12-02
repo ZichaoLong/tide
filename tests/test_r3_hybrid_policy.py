@@ -97,6 +97,8 @@ def test_shapes_exclusive_seal_and_release_of_capacity():
     p.config["forecast"]["instance_chips"] = [1]
     result = replay(both, p, 2, True, 1.0)
     assert result["unfinished"] == 5 and result["days"] is None
+    assert result["ready_beyond_instance_width_by_ranks"] == {2: 1}
+    assert result["remaining_tasks_by_stage"] == {"screen": 1, "new_b": 1, "confirmation": 1}
     p.config["forecast"]["instance_chips"] = [2]
     p.config["forecast"]["exchange_hours"] = 2
     result = replay(both, p, 2, False, 1.0)
@@ -110,6 +112,20 @@ def test_shapes_exclusive_seal_and_release_of_capacity():
     assert result["days"] * 24 >= 7  # includes the round-trip to seal and return for CPU confirmation
     p.config["forecast"]["capacity_events"] = [{"hour": 3, "chips": 2}]
     assert replay(both, p, 0, False, 1.0)["days"] > result["days"]
+
+
+def test_mixed_instances_do_not_need_a_dedicated_single_card_job():
+    p = policy()
+    rows = [row("prefix", "prefix"), row("screen", "screen", 4), row("formal"), row("confirm", "confirmation")]
+    work = jobs_for(rows, {"m": NPU}, p, False)
+    for layout in ([1, 1, 2, 4], [4, 4]):
+        p.config["forecast"]["instance_chips"] = layout
+        result = replay(work, p, 8, True, 1.0)
+        assert result["unfinished"] == 0 and result["completed_tasks_by_stage"]["confirmation"] == 1
+    p.config["forecast"]["instance_chips"] = [1, 1, 2]
+    result = replay(work, p, 8, True, 1.0)
+    assert result["days"] is None and result["completed_tasks_by_stage"] == {"prefix": 1}
+    assert result["ready_beyond_instance_width_by_ranks"] == {4: 1}
 
 
 def test_queue_sharing_measures_same_work_and_counts_each_chip_once():

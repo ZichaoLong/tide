@@ -51,3 +51,26 @@ def test_live_forecast_uses_paired_site_rates_and_frozen_choice(tmp_path):
     assert formals[2]["scenario_selected"] == "1"
     assert formals[4]["state"] == formals[8]["state"] == "not_selected"
     assert all(r["state"] == "not_selected" for r in rows if r["stage"] == "follow")
+
+
+def test_status_counts_fresh_instances_individually_and_allows_missing_observations():
+    from tide_efs import parse_instance_group, target_capacity
+    import argparse
+    import pytest
+
+    assert parse_instance_group("1x100") == (1, 100) and parse_instance_group("4") == (4, 1)
+    for bad in ("0", "2x0", "-1", "2,4"):
+        with pytest.raises(argparse.ArgumentTypeError):
+            parse_instance_group(bad)
+    base = dict(backend="target-npu", state="running", healthy_chips=1, at=990, last_heartbeat=994)
+    sessions = {str(i): dict(base) for i in range(4)}
+    sessions.update(old=dict(base, healthy_chips=8, last_heartbeat=500),
+                    closed=dict(base, healthy_chips=8, state="stopped"),
+                    leaving=dict(base, healthy_chips=8, drain_requested=True))
+    ready = [dict(backend="npu", world=n, name=str(n)) for n in (1, 2, 4)]
+    obs = target_capacity(sessions, ready, {"1"}, 1000, 120)
+    assert obs["total_observed_healthy_chips"] == 4 and obs["widest_observed_instance"] == 1
+    assert obs["unobserved_instances"] == 1 and obs["ready_beyond_observed_width_by_ranks"] == {2: 1, 4: 1}
+    sessions["wider"] = dict(base, healthy_chips=4)
+    assert target_capacity(sessions, ready, set(), 1000, 120)["ready_beyond_observed_width_by_ranks"] == {}
+    assert target_capacity({}, ready, set(), 1000, 120)["ready_beyond_observed_width_by_ranks"] is None

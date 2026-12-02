@@ -401,7 +401,9 @@ class Policy:
             if mode == "first-results"
             else -max(self.critical[m] for m in needed)
         )
-        return (row["stage"] == "original_b", rank, row["stage"] != "confirmation", weight)
+        # At equal user and critical-path priority, give a capable instance the wider work first.
+        width = -int(row["ranks"]) if mode == "finish" else 0
+        return (row["stage"] == "original_b", rank, row["stage"] != "confirmation", weight, width)
 
     def work_context(self, w, study, recovery=None):
         """Read the actual parent and remaining exposure before reserving this generation."""

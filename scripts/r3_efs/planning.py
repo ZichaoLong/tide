@@ -215,6 +215,7 @@ def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destinat
 
 def hybrid_plan(study, checkpoints, args):
     import json
+    from copy import copy
     from .policy import CPU, NPU
     from .simulation import scenarios
 
@@ -264,9 +265,25 @@ def hybrid_plan(study, checkpoints, args):
             json.dump(rows, f, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     report["formal_owners"] = dict(backlog)
     report["execution_policy"] = config
+    forecast_policy = policy
+    if getattr(args, "instances", None):
+        # A read-only layout is exact and constant for this replay. Live admission is instance-local.
+        forecast_policy = copy(policy)
+        forecast_policy.config = {
+            **config,
+            "forecast": {**config["forecast"], "instance_chips": args.instances, "capacity_events": []},
+        }
+        report["instance_layout"] = dict(kind="fixed", chips_per_instance=args.instances, total=sum(args.instances))
+        report["workload_days_ignoring_placement"] = report.pop("optimistic_days")
+    else:
+        sim = config["forecast"]
+        report["instance_layout"] = dict(kind="assumed_pattern", repeating_instance_sizes=sim["instance_chips"]
+                                         or [sim["chips_per_instance"]], capacity_events=sim["capacity_events"])
     report["scenarios"] = scenarios(
-        rows, owners, policy, args.chips, study.strategy()["prefer_models"], saved=saved
+        rows, owners, forecast_policy, args.chips, study.strategy()["prefer_models"], saved=saved
     )
+    primary = "cpu+npu+sharing" if CPU in owners.values() else "npu+sharing"
+    report["full_batch_days"] = {n: v["days"] for n, v in report["scenarios"][primary].items()}
     if args.compare_candidates:
         from .policy import cpu_candidates
 
@@ -280,7 +297,7 @@ def hybrid_plan(study, checkpoints, args):
             "results": scenarios(
                 rows,
                 proposed,
-                policy,
+                forecast_policy,
                 args.chips,
                 study.strategy()["prefer_models"],
                 only_cpu=True,
