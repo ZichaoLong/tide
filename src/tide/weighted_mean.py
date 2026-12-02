@@ -13,6 +13,9 @@ at the origin. Reception supplies structural membership separately from mass;
 the raw negative-mass clamp remains outside this helper.
 """
 
+from itertools import product
+from math import prod
+
 import torch
 from torch.autograd.function import once_differentiable
 
@@ -74,6 +77,64 @@ def _reduce_parts(mantissa, exponent, shape):
     return _restore(mantissa, exponent)
 
 
+# Each FP32 edge/feature temporary then occupies at most 128 MiB when
+# independent rows can be tiled to this size. Reductions over a shared
+# source axis stay in the same tile, including cancellation before restore.
+_BACKWARD_BLOCK_ELEMENTS = 32 * 1024**2
+
+
+def _backward_blocks(shape, mass_shape, value_shape):
+    """Choose slices of independent reception rows, keeping edge and feature intact."""
+    count = prod(shape)
+    if count <= _BACKWARD_BLOCK_ELEMENTS:
+        return None
+    blocks = []
+    for axis, size in enumerate(shape[:-2]):
+        step = size
+        if count > _BACKWARD_BLOCK_ELEMENTS and size > 1 and all(
+            sizes is None or sizes[axis] == size for sizes in (mass_shape, value_shape)
+        ):
+            per_row = count // size
+            step = max(1, _BACKWARD_BLOCK_ELEMENTS // per_row)
+            count = per_row * step
+        blocks.append(step)
+    if tuple(blocks) == shape[:-2]:
+        return None
+    ranges = (range(0, size, step) for size, step in zip(shape, blocks))
+    return (tuple(slice(start, start + step) for start, step in zip(starts, blocks))
+            for starts in product(*ranges))
+
+
+def _mass_adjoint(mass, values, mask, mean_m, mean_e, root_m, root_e, den_m, den_e, shape):
+    delta_m, delta_e = _difference_parts(values, mean_m[..., None, :], mean_e[..., None, :])
+    dm_m, dm_e = _sum_parts((delta_m * root_m) / den_m,
+                            delta_e + root_e - den_e, -1)
+    # A singleton positive mean is independent of its own mass. Other real
+    # zero-mass edges retain their right derivative. All-zero is different.
+    positive = mass > 0
+    singleton = positive.sum(-1, keepdim=True) == 1
+    dm_m = torch.where(singleton & positive, 0, dm_m)
+    if mask is not None:
+        # A structurally absent root must be removed before its range check.
+        dm_m = dm_m.masked_fill(~mask, 0)
+    return _reduce_parts(dm_m, dm_e, shape)
+
+
+def _row_adjoints(mass, values, mask, total, mean_m, mean_e, grad, mass_shape, value_shape):
+    denominator = torch.where(total > 0, total, 1)
+    den_m, den_e = _parts(denominator[..., None, None])
+    root_m, root_e = _parts(grad[..., None, :])
+    dm = dv = None
+    if mass_shape is not None:
+        dm = _mass_adjoint(mass, values.to(mean_m.dtype), mask, mean_m, mean_e,
+                           root_m, root_e, den_m, den_e, mass_shape)
+    if value_shape is not None:
+        mass_m, mass_e = _parts(mass[..., None])
+        dv_m, dv_e = (mass_m / den_m) * root_m, mass_e - den_e + root_e
+        dv = _reduce_parts(dv_m, dv_e, value_shape)
+    return dm, dv
+
+
 class _WeightedMean(torch.autograd.Function):
     @staticmethod
     def forward(ctx, mass, values, mask):
@@ -124,38 +185,46 @@ class _WeightedMean(torch.autograd.Function):
         dtype = mean_m.dtype
         shape = torch.broadcast_shapes(ctx.mass_shape, ctx.value_shape[:-1])
         mass = original_mass.to(dtype).expand(shape)
-        values = original_values.to(dtype).expand(*shape, ctx.value_shape[-1])
+        values = original_values.expand(*shape, ctx.value_shape[-1])
         if mask is not None:
             mask = mask.expand(shape)
             mass = mass.masked_fill(~mask, 0)
         grad = grad.to(dtype)
         need_mass, need_values = ctx.needs_input_grad[:2]
-        dm = dv = None
-        if shape[-1] == 0:
+        # Pad only the shape metadata. Public source gradients may collapse
+        # several broadcast axes, and must finish those sums before conversion.
+        mshape = (1,) * (len(shape) - original_mass.ndim) + ctx.mass_shape if need_mass else None
+        vshape = (1,) * (len(shape) + 1 - original_values.ndim) + ctx.value_shape if need_values else None
+        blocks = _backward_blocks(values.shape, mshape, vshape)
+        if values.numel() == 0:
             dm = torch.zeros_like(original_mass) if need_mass else None
             dv = torch.zeros_like(original_values) if need_values else None
-        else:
-            denominator = torch.where(total > 0, total, 1)
-            den_m, den_e = _parts(denominator[..., None, None])
-            root_m, root_e = _parts(grad[..., None, :])
+        elif blocks is None:
+            dm, dv = _row_adjoints(mass, values, mask, total, mean_m, mean_e, grad,
+                                   ctx.mass_shape if need_mass else None, ctx.value_shape if need_values else None)
             if need_mass:
-                delta_m, delta_e = _difference_parts(values, mean_m[..., None, :], mean_e[..., None, :])
-                dm_m, dm_e = _sum_parts((delta_m * root_m) / den_m,
-                                       delta_e + root_e - den_e, -1)
-                # A singleton positive mean is independent of its own mass,
-                # even with other real zero-mass edges. Those other roots
-                # still have their right derivative. All-zero is different.
-                singleton = (mass > 0).sum(-1, keepdim=True) == 1
-                dm_m = torch.where(singleton & (mass > 0), 0, dm_m)
-                if mask is not None:
-                    # These roots do not exist. Remove them before exponent
-                    # restoration/range checks, not after an overflowing VJP.
-                    dm_m = dm_m.masked_fill(~mask, 0)
-                dm = _reduce_parts(dm_m, dm_e, ctx.mass_shape).to(original_mass.dtype)
+                dm = dm.to(original_mass.dtype)
             if need_values:
-                mass_m, mass_e = _parts(mass[..., None])
-                dv_m, dv_e = (mass_m / den_m) * root_m, mass_e - den_e + root_e
-                dv = _reduce_parts(dv_m, dv_e, ctx.value_shape).to(original_values.dtype)
+                dv = dv.to(original_values.dtype)
+        else:
+            dm = original_mass.new_empty(mshape) if need_mass else None
+            dv = original_values.new_empty(vshape) if need_values else None
+            for rows in blocks:
+                mass_dest = dm[rows] if need_mass else None
+                value_dest = dv[rows] if need_values else None
+                mass_grad, value_grad = _row_adjoints(
+                    mass[rows], values[rows], mask[rows] if mask is not None else None,
+                    total[rows], mean_m[rows], mean_e[rows], grad[rows],
+                    mass_dest.shape if need_mass else None, value_dest.shape if need_values else None,
+                )
+                if need_mass:
+                    mass_dest.copy_(mass_grad)
+                if need_values:
+                    value_dest.copy_(value_grad)
+            if need_mass:
+                dm = dm.reshape(ctx.mass_shape)
+            if need_values:
+                dv = dv.reshape(ctx.value_shape)
         _finite("VJP", *(value for value in (dm, dv) if value is not None))
         return dm, dv, None
 

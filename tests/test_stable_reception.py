@@ -222,6 +222,50 @@ def test_broadcast_reduction_precedes_public_gradient_range_check(device):
     torch.testing.assert_close(dv.cpu(), (root[:, None] * .5).expand_as(dv).cpu(), atol=0, rtol=0)
 
 
+def test_tiled_mass_vjp_reduces_all_shared_users_before_restoring(device, monkeypatch):
+    from tide import weighted_mean
+
+    monkeypatch.setattr(weighted_mean, "_BACKWARD_BLOCK_ELEMENTS", 24)
+    observed = []
+    original = weighted_mean._mass_adjoint
+
+    def observe(mass, values, *args):
+        observed.append(tuple(values.shape))
+        return original(mass, values, *args)
+
+    monkeypatch.setattr(weighted_mean, "_mass_adjoint", observe)
+    # Each row has a mass VJP above the FP32 maximum. Opposite roots share
+    # one source mass, and their sum is zero. The third edge is padding.
+    mass = torch.tensor([2.**-130, 2.**-130, 1.], device=device).expand(5, 1, 3).clone().requires_grad_()
+    values = torch.tensor([[1., 2.], [-1., -2.], [3., 4.]], device=device).expand(5, 2, 3, 2).requires_grad_()
+    mask = torch.tensor([True, True, False], device=device)
+    root = torch.tensor([[1e30, 0.], [-1e30, 0.]], device=device).expand(5, 2, 2)
+    result = stable_weighted_mean(mass, values, mask)
+    dm, dv = torch.autograd.grad(result, (mass, values), root, retain_graph=True)
+    torch.testing.assert_close(dm, torch.zeros_like(dm), atol=0, rtol=0)
+    expected = torch.stack((root * .5, root * .5, torch.zeros_like(root)), dim=-2)
+    torch.testing.assert_close(dv, expected, atol=0, rtol=0)
+    assert observed == [(2, 2, 3, 2), (2, 2, 3, 2), (1, 2, 3, 2)]
+    with pytest.raises(ArithmeticError, match="weighted mean VJP.*dtype range"):
+        torch.autograd.grad(result, mass, root.abs())
+
+
+def test_tiled_value_vjp_matches_oracle_for_shared_transposed_content(device, monkeypatch):
+    from tide import weighted_mean
+
+    monkeypatch.setattr(weighted_mean, "_BACKWARD_BLOCK_ELEMENTS", 30)
+    generator = torch.Generator().manual_seed(751)
+    # The first dimension is shared by the content and the second is tiled.
+    # A true zero mass has a right derivative, also on the all-zero row.
+    data = torch.rand((3, 7, 2), generator=generator)
+    data[:, :, 0] = 0
+    data[0, 0] = 0
+    mass = data.to(device).requires_grad_()
+    values = torch.randn((7, 5, 2), generator=generator).transpose(-1, -2).to(device).requires_grad_()
+    root = torch.randn((3, 7, 5), generator=generator).to(device)
+    _compare(mass, values, root)
+
+
 def test_all_zero_keeps_the_existing_denominator_one_mass_branch(device):
     mass = torch.zeros(2, 3, device=device, requires_grad=True)
     values = torch.tensor([[[1., 2.], [-3., 4.], [5., -6.]]], device=device, requires_grad=True)

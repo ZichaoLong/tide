@@ -127,9 +127,23 @@ def test_timed_kv_pending_and_checkpoint_preserve_weak_support(tmp_path, device,
         torch.testing.assert_close(b.readout(),full.readout()[:,8:],rtol=3e-4,atol=3e-5)
 
 
-def test_cpu_weak_log_adamw_restores_the_next_update(tmp_path):
+@pytest.mark.parametrize("block_elements", [None, 1024])
+def test_cpu_weak_log_adamw_restores_the_next_update(tmp_path, monkeypatch, block_elements):
     from benchmarks.continuous import checkpoint_resume
+    from tide import weighted_mean
 
+    tiled = []
+    if block_elements is not None:
+        monkeypatch.setattr(weighted_mean, "_BACKWARD_BLOCK_ELEMENTS", block_elements)
+        planner = weighted_mean._backward_blocks
+
+        def observe(shape, *args):
+            blocks = planner(shape, *args)
+            if blocks is not None:
+                tiled.append(shape)
+            return blocks
+
+        monkeypatch.setattr(weighted_mean, "_backward_blocks", observe)
     model = timed_weak_model("cpu")
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4, foreach=False)
     prefix = model(torch.randn(1, 12, 64))
@@ -142,3 +156,5 @@ def test_cpu_weak_log_adamw_restores_the_next_update(tmp_path):
     assert check["saved_data"]["exact"]
     assert check["next_forward"]["exact"] and check["next_state"]["exact"]
     assert check["next_flush_result"]["exact"] and check["state"] == "within_threshold"
+    if block_elements is not None:
+        assert tiled
