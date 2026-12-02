@@ -1,7 +1,6 @@
 # R3 当前待办
 
-1. 本机窗口由账户队列和用户 systemd 继续补位。用 `~/r3-window-v6/window status` 查运行，用 `window review --details` 查单、双、四 rank 的可用测速、失败代次、逐 rank 峰值及局部 NLL。出现新峰值、故障或双种子标准初筛到齐时复核是否调整预约、优先次序或开启 D128 深测。按现场实例组合用 `window review --instances 4 2 1 1` 更新预演。默认按所选任务收尾。[本机校准与目标调整](r3-local-window.md#按校准结果调整目标站安排)
-   新版 D256-X_reverse mixed9 两枚四卡标准窗已通过。继续用普通队列接续两个已让位前缀。现场如需进一步优化补位，可据两次实际保存耗时比较借用者接近自然完成时的等待代价。[四卡恢复和归还](evidence/r3-v6-reception-capacity.json)
-2. 本机可交付的已验收快照是 `~/r3-window-v6/exports/tide-r3-efs-v6-3581359af65f.tar` 和同名 `.sha256`。若等本机窗口再收尾，临行执行 `window pack` 将新完成的结果打进独立版本。给目标实际获配的各实例挂同一个可写目录并执行同一条前台命令。现场核验跨主机排他发布、可用 HBM、磁盘配额，在拿到多卡实例时核验同实例多 rank。[迁出与入场](r3-target-window.md)
+1. 将本机的 `~/Downloads/tide-r3-v6-site-check.tar.gz` 带到目标站，以解包目录作代码目录，按里面的 `README.md` 运行 `site_check.py`。先用 `entry` 写回执，在另一个挂卷作业或客户机用 `read` 核对摘要、可访问身份与挂载路径。两个不同宿主的实例再同时用同一新 token 做 `share`，各取一个 peer 序号。两边均返回 `dynamic_claims_supported` 和 `ownership_gate=verified` 后，换一个新 token 顺序做 `handover`。第二个作业应报告 `handover_verified`、`generation=2`、`late_commit_accepted=false`，恢复摘要应等于第一代保存值。若只得到 `fixed_shards_only` 且归属检查通过，可在新运行根用固定分片，一片同时一个写者。其他失败先定位挂载、权限或并行时段。保留启动参数形态和两端的 JSON 回执。
+2. 现场接收最终 `~/r3-window-v6/exports/tide-r3-efs-v6-c9456142f2f5.tar` 及同目录的 `.tar.sha256`。用 `sha256sum -c` 校验，解至同一可写 EFS 的新根，按手册执行 `--verify-all` 和一次 `--init`。核对卷配额、可用空间和首个实例的实际 Device、HBM、训练与检查点。先有单卡即可开工；首次有同实例四卡时核对 HCCL 和逐卡峰值，尤其是 D256-X_reverse 64/4 的每卡 62,409 MiB 申请。动态认领通过时，后续实例均使用同一条前台命令加入。[迁出与入场](r3-target-window.md)
 3. 挂卷用 `--status` 查各实例的进度和等待原因，按当前实例组合和独占读数重估工期。优先推进 D256-X_reverse、D256-K、低活动 K8 与匹配对照。有合适实例后，接续双种子选方、466 个正式终点、全批封存与独立确认。长期只有单卡或双卡时，可继续等宽实例，也可用 `--max-candidate-ranks` 让已完成双种子比较的模型进入正式阶段。现场故障按单任务和代次导出，再按原账本重试。[运行与故障取证](r3-target-window.md)
 4. 只带回结果 tar 和校验文件，在本机接收端用 `python3 -B 解包目录/release/results.py --check-dir 解包目录 --require-final` 验证 466 条确认和 1,032 条匹配。验收后按保留需求整理目标 EFS、本机窗口和传输副本。[回传与留存](r3-target-window.md)
