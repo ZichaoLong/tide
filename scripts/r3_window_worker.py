@@ -522,6 +522,11 @@ def measurements(job, case, records, tokens):
                 "peak_ram_mib": measurement["peak_ram_bytes"] / 2**20,
             }
         )
+        if "peak_allocated_bytes" in measurement:
+            allocated = measurement["peak_allocated_bytes"]
+            require(type(allocated) is int and 0 < allocated <= measurement["peak_hbm_bytes"],
+                    "invalid allocated HBM peak")
+            usage[-1]["peak_allocated_mib"] = allocated / 2**20
         duration.append(measurement["seconds"])
     require(
         len({r["chip"] for r in usage}) == world and begin == job["start_tokens"] and begin < tokens,
@@ -549,6 +554,8 @@ class Window:
         self.mode, self.selection = job["mode"], job["eval_tokens"]
         self.paused = False
         self.signalled = False
+        self.updates = 0
+        self.restart_at = None
         self.save_interval = 8 * job["batch"] * 128 * 4
 
     def case(self, case):
@@ -561,10 +568,16 @@ class Window:
             worker.STOP = True
 
     def stopping(self):
-        return self.signalled or time.time() >= self.deadline
+        return (self.signalled or time.time() >= self.deadline
+                or (self.restart_at is not None and self.updates >= self.restart_at))
 
     def begin(self, task, dev, rank, world, tokens, part):
         self.dev, self.rank, self.world = dev, rank, world
+        if self.job.get("verify_restart_after_updates"):
+            quantum = self.job["batch"] * task["sequence_length"]
+            boundary = self.job["start_tokens"] + self.job["verify_restart_after_updates"] * quantum
+            if tokens < boundary:
+                self.restart_at = (boundary - tokens) // quantum
         old = (part or {}).get("window_usage")
         if old and old["task"] == self.job["id"]:
             require(
@@ -573,8 +586,9 @@ class Window:
             )
             self.start, self.seconds = old["begin"], old["seconds"]
             self.hbm, self.ram = old["peak_hbm_bytes"], old["peak_ram_bytes"]
+            self.allocated = old.get("peak_allocated_bytes", 0)
         else:
-            self.start, self.seconds, self.hbm, self.ram = tokens, 0.0, 0, 0
+            self.start, self.seconds, self.hbm, self.ram, self.allocated = tokens, 0.0, 0, 0, 0
         require(tokens >= self.job["start_tokens"], "restored state predates declared exposure")
 
     def any_rank(self, condition):
@@ -589,10 +603,12 @@ class Window:
 
     def add_step(self, start):
         self.seconds += time.monotonic() - start
+        self.updates += 1
 
     def measured(self, tokens, worker):
         m = worker.device_memory(self.dev)
         self.hbm = max(self.hbm, m["npu_peak_reserved_bytes"])
+        self.allocated = max(self.allocated, m.get("npu_peak_allocated_bytes", 0))
         self.ram = max(self.ram, m["cpu_rss_peak_bytes"])
         sample = {
             "task": self.job["id"],
@@ -603,6 +619,8 @@ class Window:
             "peak_ram_bytes": self.ram,
         }
         result = {"window_usage": sample}
+        if self.allocated:
+            sample["peak_allocated_bytes"] = self.allocated
         if self.mode == "screen":
             result["efs_timing"] = {
                 "site": SITE,

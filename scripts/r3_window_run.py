@@ -109,6 +109,10 @@ def storage(root):
     )
 
 
+def prerequisites(row):
+    return [*row["dependencies"], *row.get("after_acceptance", [])]
+
+
 def matrix(path):
     tasks = load(path)["tasks"]
     rows = {}
@@ -132,20 +136,20 @@ def matrix(path):
         rows[name] = r
     resolved = set()
     while len(resolved) < len(rows):
-        more = {n for n, r in rows.items() if n not in resolved and set(r["dependencies"]) <= resolved}
+        more = {n for n, r in rows.items() if n not in resolved and set(prerequisites(r)) <= resolved}
         if not more:
             raise ValueError("missing or cyclic task prerequisites")
         resolved.update(more)
     return rows
 
 
-def device_ids(text):
+def device_ids(text, count=8):
     try:
         ids = [int(x) for x in text.split(",")]
     except (ValueError, AttributeError):
-        raise ValueError("give exactly eight comma-separated physical device IDs") from None
-    if len(ids) != 8 or len(set(ids)) != 8 or min(ids) < 0:
-        raise ValueError("give eight distinct nonnegative physical device IDs")
+        raise ValueError("give comma-separated physical device IDs") from None
+    if not 1 <= count <= 8 or len(ids) != count or len(set(ids)) != count or min(ids) < 0:
+        raise ValueError(f"give {count} distinct nonnegative physical device IDs")
     return ids
 
 
@@ -229,7 +233,8 @@ def upgrade_launcher(root):
         previous = cfg.get("launcher_revision")
         if sha(root / "window.json") != cfg["plan_sha256"]:
             raise ValueError("active scientific plan differs from its manifest")
-        source = {name: sha(HERE / name) for name in SOURCES}
+        paths = {n: (HERE if n == "r3_window_run.py" else root / "code") / n for n in SOURCES}
+        source = {name: sha(path) for name, path in paths.items()}
         if any(source[n] != cfg["source"][n] for n in SOURCES if n != "r3_window_run.py"):
             raise ValueError("a launcher upgrade must use the active training and segmented worker versions")
         revision = source["r3_window_run.py"]
@@ -241,7 +246,7 @@ def upgrade_launcher(root):
             tmp = Path(tempfile.mkdtemp(dir=root / "code"))
             try:
                 for name in SOURCES:
-                    shutil.copyfile(HERE / name, tmp / name)
+                    shutil.copyfile(paths[name], tmp / name)
                 tmp.rename(dst)
             finally:
                 if tmp.exists():
@@ -344,13 +349,13 @@ def service(root, cfg):
 
 def start(args, *, dry=False):
     root = args.run_dir.expanduser().resolve()
-    devices = device_ids(args.devices)
     plan = args.plan.expanduser().resolve(strict=True)
     release = args.release.expanduser().resolve(strict=True)
     objects = args.objects.expanduser().resolve(strict=True)
     if not objects.is_dir():
         raise ValueError("object directory missing")
     frozen = load(plan)
+    devices = device_ids(args.devices, frozen.get("devices", 8))
     if (
         frozen.get("stop_condition") != "selected_tasks_terminal"
         or frozen.get("image_config") != IMAGE_ID
@@ -528,7 +533,7 @@ def failed_dependencies(rows, tasks):
     @lru_cache(maxsize=None)
     def failed(name):
         hits = set()
-        for parent in rows[name]["dependencies"]:
+        for parent in prerequisites(rows[name]):
             state = tasks.get(parent, {}).get("state")
             if state == "failed":
                 hits.add(parent)
@@ -549,7 +554,7 @@ def admission_reason(row, tasks, failed, inventory):
     name = row["id"]
     if name in failed:
         return {"reason": "failed prerequisites", "dependencies": failed[name]}
-    pending = [dep for dep in row["dependencies"] if tasks.get(dep, {}).get("state") != "accepted"]
+    pending = [dep for dep in prerequisites(row) if tasks.get(dep, {}).get("state") != "accepted"]
     if pending:
         return {"reason": "waiting for prerequisites", "dependencies": pending}
     request = dict(ranks=row["ranks"], hbm_mib_per_rank=row["hbm_mib_per_rank"])
@@ -611,7 +616,7 @@ def assignment(rows, state, free, optional, *, threads=math.inf, ram=math.inf, i
         if (
             state.get(n, {}).get("state", "pending") not in ("pending", "retry")
             or state.get(n, {}).get("after", 0) > now
-            or not set(r["dependencies"]) <= done
+            or not set(prerequisites(r)) <= done
             or r["optional"]
             and not optional
         ):
@@ -664,7 +669,7 @@ def ready_rows(rows, tasks, now):
         (r for name, r in rows.items()
          if tasks.get(name, {}).get("state", "pending") in ("pending", "retry")
          and tasks.get(name, {}).get("after", 0) <= now
-         and all(tasks.get(dep, {}).get("state") == "accepted" for dep in r["dependencies"])),
+         and all(tasks.get(dep, {}).get("state") == "accepted" for dep in prerequisites(r))),
         key=lambda r: (r["priority"], r["id"]),
     )
 
@@ -1548,6 +1553,51 @@ def enabled(cfg, r):
     )
 
 
+def lend(root, peer):
+    """Dedicate the peer's selected devices until its frozen window reaches a terminal state."""
+    peer = peer.expanduser().resolve(strict=True)
+    with locked(root):
+        cfg = load(root / "window-state.json")
+        other = load(peer / "window-state.json")
+        if (peer == root or not set(other["devices"]) < set(cfg["devices"])
+                or sha(peer / "window.json") != other["plan_sha256"]):
+            raise ValueError("the receiving window must have a frozen plan on a subset of these devices")
+        record = dict(root=str(peer), window=other["window"], plan=other["plan_sha256"], devices=other["devices"])
+        if cfg.get("peer_window") and cfg["peer_window"] != record and lent_devices(cfg):
+            raise ValueError("another validation window already holds a reservation")
+        cfg["peer_window"] = record
+        write(root / "window-state.json", cfg)
+    return record
+
+
+def lent_devices(cfg):
+    peer = cfg.get("peer_window")
+    if not peer:
+        return set()
+    root = Path(peer["root"])
+    if not (root / "window-state.json").is_file() or not (root / "controller.json").is_file():
+        return set()
+    other = load(root / "window-state.json")
+    if other["window"] != peer["window"] or other["plan_sha256"] != peer["plan"]:
+        return set()
+    if load(root / "controller.json")["state"] in {"completed", "blocked", "paused", "expired", "idle"}:
+        return set()
+    return set(peer["devices"])
+
+
+def peer_victims(cfg, lent, free, borrowers, threads, ram, now):
+    peer = Path(cfg["peer_window"]["root"])
+    ready = ready_rows(matrix(peer / "window.json"), load(peer / "controller.json")["tasks"], now)
+    if not ready or not borrowers:
+        return {}
+    planner = backfill_planner(cfg.get("backfill_planner") or installed_planner())
+    offer = planner.select_group(
+        [resource_request(row) for row in ready], {d:v for d,v in free.items() if d in lent},
+        {d:v for d,v in borrowers.items() if d in lent}, threads, ram / 2**20,
+    )
+    return offer["victims"] if offer else {}
+
+
 def cycle(root, *, read_queue=runq):
     cfg = load(root / "window-state.json")
     deadline = end_time(cfg)
@@ -1643,11 +1693,28 @@ def cycle(root, *, read_queue=runq):
                             free_t -= prior["threads_per_rank"]
                             free_r -= prior["ram_mib_per_rank"] * 2**20
                 free, rec["inventory"] = inventory_snapshot(cfg, inv, queue, occupied, free_t, free_r, now)
+                lent = lent_devices(cfg)
+                if lent:
+                    # Only checkpoint-recall loans owned by this controller. Other running work finishes normally.
+                    for victim, g in peer_victims(cfg, lent, free, borrowers, free_t, free_r, now).items():
+                        request_yield(root, tasks[victim], g, cfg["peer_window"]["window"])
+                    for dev in lent:
+                        free.pop(dev, None)
+                        borrowers.pop(dev, None)
+                        rec["inventory"]["devices"][str(dev)]["state"] = "reserved for validation window"
+                elif cfg.get("peer_window"):
+                    del cfg["peer_window"]
+                    write(root / "window-state.json", cfg)
                 choices, loans, holds, recall = loan_schedule(
                     selected, tasks, free, rec["inventory"]["devices"], running_finishes(root, rows, active, now),
                     borrowers, free_t, free_r, now, cfg.get("backfill_min_seconds"), rec.get("recall"),
                     cfg.get("backfill_planner"), rec.get("holds"),
                 )
+                if lent:
+                    choices = [(n, ds) for n, ds in choices if lent.isdisjoint(ds)]
+                    holds = {d:h for d,h in holds.items() if int(d) not in lent}
+                    if recall and not lent.isdisjoint(recall["devices"]):
+                        recall = None
                 rec["holds"] = holds
                 rec["recall"] = recall
                 if recall:
@@ -1702,7 +1769,7 @@ def cycle(root, *, read_queue=runq):
         if not active and can_submit and rec.get("inventory"):
             ready = [
                 selected[n] for n in pending
-                if all(tasks.get(parent, {}).get("state") == "accepted" for parent in selected[n]["dependencies"])
+                if all(tasks.get(parent, {}).get("state") == "accepted" for parent in prerequisites(selected[n]))
             ]
             if ready and not any(group_can_fit(row, rec["inventory"]["devices"]) for row in ready):
                 rec["state"] = "blocked"
@@ -1784,7 +1851,7 @@ def select(root, operation, value):
                 n = stack.pop()
                 if n not in selected:
                     selected.add(n)
-                    stack.extend(rows[n]["dependencies"])
+                    stack.extend(prerequisites(rows[n]))
             cfg["enabled_tasks"] = sorted(selected)
         else:
             rec = load(root / "controller.json")
@@ -1918,6 +1985,7 @@ def status(root):
         include_optional=cfg["include_optional"],
         enabled_anchors=[n for n in cfg.get("enabled_tasks", []) if rows[n].get("tier") == "anchor"],
         inventory=inventory,
+        peer_window=cfg.get("peer_window") if lent_devices(cfg) else None,
         backfill=dict(min_seconds=cfg.get("backfill_min_seconds"), planner=cfg.get("backfill_planner"), holds=rec.get("holds", {}),
                       recall=rec.get("recall"),
                       borrowers={name: a["devices"] for name, a in rec["tasks"].items()
@@ -1940,6 +2008,7 @@ def cli():
         "anchor",
         "retry",
         "upgrade-launcher",
+        "lend",
         "_serve",
         "_expire",
         "_rank",
@@ -1963,6 +2032,8 @@ def cli():
             q.add_argument("--task", required=True)
             q.add_argument("--generation", type=int, required=True)
             q.add_argument("--rank", type=int, required=True)
+        if name == "lend":
+            q.add_argument("--peer", type=Path, required=True)
         if name == "optional":
             q.add_argument("value", choices=("on", "off"))
         elif name in ("anchor", "retry"):
@@ -1982,6 +2053,8 @@ def main():
         return start(a, dry=a.op == "plan")
     if a.op == "status":
         return status(root)
+    if a.op == "lend":
+        return lend(root, a.peer)
     if a.op == "upgrade-launcher":
         return upgrade_launcher(root)
     if a.op in ("stop", "_expire"):

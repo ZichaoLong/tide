@@ -40,7 +40,7 @@ python3 -B "$rel/checkpoints.py" --run-dir "$run" usage
 
 `--status` 的 `target_capacity` 列出最近报告的实例各自有多少健康卡、最大单实例卡数、各 rank 数的就绪未认领任务数。比如 `ready_beyond_observed_width_by_ranks` 中的 `"4": 12` 表示已有 12 项可做，但最近观测到的每个接单实例都不足四卡。无新鲜实例采样时该字段为 `null`。卡数足够后仍须逐项满足独占、HBM、主存、线程条件。用 `--status --task "$task"` 的 `waits_by_session` 看各实例最近的等待原因。
 
-各实例退出后，仍可在挂卷客户机查询进度或用上述 `results.py --output` 导出当前小包。接收端解包后用 `python3 -B results.py --check-dir 解包目录` 重算部分结果。全批完成后加 `--require-final` 验收全部 466 次确认和 1,032 条匹配。如需故障权重，按发行内 `CHECKPOINTS.md` 用 `checkpoints.py export` 选择任务、代次与 rank。
+各实例退出后，仍可在挂卷客户机查询进度或用上述 `results.py --output` 导出当前小包。接收端解包后用 `python3 -B 解包目录/release/results.py --check-dir 解包目录` 重算部分结果。全批完成后加 `--require-final` 验收全部 466 次确认和 1,032 条匹配。如需故障权重，按发行内 `CHECKPOINTS.md` 用 `checkpoints.py export` 选择任务、代次与 rank。
 
 作业被平台收回后，新的作业用相同入口接管。训练从最近一组可验证的完整检查点继续，尚未保存的训练步需要重算。多 rank 任务要重新凑齐该配方的 rank 数。中断的独立确认从已封存的正式权重重新评估该模型的 131,072 个保留 token，已接受的其他模型结果继续有效。本机校准窗口可主动收回借用卡，目标控制器当前按其 EFS 策略自然补位与失联接管。
 
@@ -62,7 +62,28 @@ python3 -B "$rel/checkpoints.py" --run-dir "$run" usage
 
 双 rank 或四 rank 的一次训练要在**同一个实例**内同时拿齐各 rank 的 Device。四个单卡实例可以同时跑四项独立工作。四卡实例可以跑一个四 rank 任务、两个双 rank 任务或多项独立工作，具体取决于资源和就绪任务。被回收的多 rank 任务等下一个能容纳它的实例，从已发布的同代整组检查点接续。账本中的资源等待不会消耗失败重试次数。在途任务跑完、连续 300 秒无适配任务时，该实例默认自然退出。全部实例退出后，有新资源时由用户在平台再次提交相同的启动命令。
 
-466 个模型中，402 个的全部候选都可单卡执行。余下 64 个 Tide 主体都有单卡基线、双 rank 和四 rank 候选，本机待校准的 25 个长模型均在其中。始终只有单卡时，这 64 个主体可先做前缀和单卡基线。若一直拿不到同实例四卡，按冻结规则，它们的双种子比较和选方无法完成，全批独立确认也会等待。可以随时携回部分结果。若要让缺少四卡实测的模型也进入正式阶段，需要另行决定并冻结新的选方规则。
+466 个模型中，402 个的全部候选都可单卡执行。余下 64 个 Tide 主体都有单卡基线、双 rank 和四 rank 候选，本机首轮校准的 25 个长模型均在其中。始终只有单卡时，这 64 个主体可先做前缀和单卡基线。
+
+### 容量复核和选方
+
+6 个模型登记了全局 batch 64、同实例 4 卡的候选。每个模型先由一项首种子初筛承担容量复核，共享 EFS 给一次认领分配唯一代次。通过后再派第二枚种子。被收回的作业可从已发布的整组检查点接续。原始本机独占 OOM 的栈、型号、准入、采样及原实现摘要随 `study.json` 中的 `capacity_watch` 保存。
+
+挂卷运行 `job.py --run-dir "$run" --status`，查看 `capacity_reviews` 内各候选的种子状态、等待条件、排除证据及正式选择。其他进程挤占、准入资源不足、算子数值异常分别登记。同一模型和配方在目标站有可归属到独占 rank 的分配器 OOM 后，同运行栈与相同或更小可用 HBM 的匹配实例共用该回执。更大可用 HBM 或不同卡型可在正式选方前重试。已冻结的正式轨迹继续原配方。普通回传包的 `capacity.json` 汇集目标故障、排除和两地来源。
+
+默认等待合适的实例。若接下来只打算使用单卡、双卡实例，可在挂卷客户机设置本轮候选宽度。以下命令使用完工优先策略。第一条允许用已完成校准的候选选方，尚缺实测的更宽候选记为“本轮未测”。第二条让仍未锁定配方的模型继续等待宽实例。单卡回退也需要目标站两枚开发种子的基线回执。
+
+```bash
+python3 -B "$rel/job.py" --run-dir "$run" --strategy finish --max-candidate-ranks 2
+python3 -B "$rel/job.py" --run-dir "$run" --strategy finish --max-candidate-ranks wait
+```
+
+可在同一份账本上比较一个四卡实例的两种安排。以下假设对尚未选方的模型采用可选的最大 batch；候选宽度的临时上限影响所有尚未选方的模型。已锁定的配方沿用原决定。读 `scenarios["npu+sharing"]["4"].tracked_formals` 中关注模型到达 12 Mi 正式终点的天数，同一情景中的 `days` 给出全批完成独立确认的天数。从本次预演起算，已到达的终点为 0，现有条件无法到达为 `null`。现场新增配对端点后可重新预演。
+
+```bash
+model=multiscale_timed-d256-x_reverse-mixed9-e7d7132220
+python3 -B "$rel/job.py" --run-dir "$run" --plan --instances 4 --formal-choice largest --max-candidate-ranks 4 --track-model "$model"
+python3 -B "$rel/job.py" --run-dir "$run" --plan --instances 4 --formal-choice largest --max-candidate-ranks 2 --track-model "$model"
+```
 
 下表用空窗口基线、同样八张卡和同一份任务清单预演。假设资源持续可用、预约能满足、按 A3 参考速率、使用原 batch 做正式后段，只执行已知必要的延长，短项最多两路共享。表中天数为条件估计。
 

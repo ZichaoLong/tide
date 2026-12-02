@@ -33,7 +33,7 @@ def jobs_for(rows, owners, policy, with_cpu, saved=None):
         role = owners[r["model"]] if with_cpu and formal_chain else NPU
         checkpoint = (saved or {}).get(name)
         resolved = policy.resolve(r, role, len(chosen), checkpoint)
-        deps = {r["dependency"].split(" + ")[0]} & chosen.keys()
+        deps = set(r["dependency"].split(" + ")) & chosen.keys()
         if phase == "new_b":
             deps.update(cal[r["model"]])
         if phase == "confirmation":
@@ -46,7 +46,7 @@ def jobs_for(rows, owners, policy, with_cpu, saved=None):
     return work
 
 
-def replay(work, policy, chips, sharing, speed, preferred=()):
+def replay(work, policy, chips, sharing, speed, preferred=(), tracked_formals=()):
     cfg = policy.config["forecast"]
     events = cfg["capacity_events"]
     maxchips = max([chips, *[e["chips"] for e in events]])
@@ -345,7 +345,7 @@ def replay(work, policy, chips, sharing, speed, preferred=()):
             if (job["role"] == NPU and awaiting[name] == 0 and ranks > widest
                     and row["state"] not in ("blocked", "review")):
                 too_wide[ranks] += 1
-    return dict(
+    result = dict(
         days=None if remaining else round(stamp / 24, 3),
         unfinished=remaining,
         last_completion_days=round(max(done.values(), default=0) / 24, 3),
@@ -359,10 +359,20 @@ def replay(work, policy, chips, sharing, speed, preferred=()):
         cpu_thread_hours=round(cpu_thread_hours, 1),
         unused_chip_hours_by_reason={k: round(v, 1) for k, v in idle_reasons.items()},
     )
+    if tracked_formals:
+        milestones = {}
+        for row in tracked_formals:
+            name = row["task"]
+            formal_hours = 0.0 if row["state"] in ("accepted", "imported") else done.get(name)
+            milestones[row["model"]] = dict(task=name, batch=int(row["batch"]), ranks=int(row["ranks"]),
+                                            days=round(formal_hours / 24, 3) if formal_hours is not None else None)
+        result["tracked_formals"] = milestones
+    return result
 
 
-def scenarios(rows, owners, policy, chips, preferred=(), interval=True, only_cpu=False, saved=None):
+def scenarios(rows, owners, policy, chips, preferred=(), interval=True, only_cpu=False, saved=None, track_models=()):
     out = {}
+    tracked = [r for r in rows if r["model"] in track_models and r["stage"] == "new_b" and int(r["scenario_selected"])]
     for use_cpu in (True,) if only_cpu else (False, True):
         if use_cpu and not only_cpu and CPU not in owners.values():
             out["cpu+npu"], out["cpu+npu+sharing"] = out["npu"], out["npu+sharing"]
@@ -372,7 +382,7 @@ def scenarios(rows, owners, policy, chips, preferred=(), interval=True, only_cpu
             key = ("cpu+npu" if use_cpu else "npu") + ("+sharing" if share else "")
             results = {}
             for count in chips:
-                center = replay(work, policy, count, share, 1.0, preferred)
+                center = replay(work, policy, count, share, 1.0, preferred, tracked)
                 if interval:
                     rates = reversed(policy.config["forecast"]["rate_range"])
                     if (

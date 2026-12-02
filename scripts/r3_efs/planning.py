@@ -246,6 +246,8 @@ def hybrid_plan(study, checkpoints, args):
 
     rows = []
     strategy = dict(study.strategy())
+    tracked = set(getattr(args, "track_model", None) or ())
+    require(tracked <= study.models.keys(), "预演里没有这些模型 " + ", ".join(sorted(tracked - study.models.keys())))
     rank_override = getattr(args, "max_candidate_ranks", None)
     if rank_override == "wait":
         strategy.pop("max_candidate_ranks", None)
@@ -314,7 +316,7 @@ def hybrid_plan(study, checkpoints, args):
         report["instance_layout"] = dict(kind="assumed_pattern", repeating_instance_sizes=sim["instance_chips"]
                                          or [sim["chips_per_instance"]], capacity_events=sim["capacity_events"])
     report["scenarios"] = scenarios(
-        rows, owners, forecast_policy, args.chips, strategy["prefer_models"], saved=saved
+        rows, owners, forecast_policy, args.chips, strategy["prefer_models"], saved=saved, track_models=tracked
     )
     primary = "cpu+npu+sharing" if CPU in owners.values() else "npu+sharing"
     report["full_batch_days"] = {n: v["days"] for n, v in report["scenarios"][primary].items()}
@@ -336,6 +338,7 @@ def hybrid_plan(study, checkpoints, args):
                 strategy["prefer_models"],
                 only_cpu=True,
                 saved=saved,
+                track_models=tracked,
             ),
         }
     report["estimates"] = (

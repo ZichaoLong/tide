@@ -81,6 +81,23 @@
 
 按冻结 A3 速率、八颗持续可用、申请能装下、每项启动五分钟和任务依赖重放，默认预计约 **41.9 小时**，加入 D128 升级约 **45.6 小时**。实测速率为参考的 80% 时分别约 51.5、56.4 小时，这两种情景均可自然跑完。当地配额、其他进程、HCCL 和高 batch 的显存会影响实际工期。窗口之外的开发、选方和确认由目标站继续。
 
+## 单独验证基座改动
+
+D256-X_reverse mixed9 的原 `64/4` 在两个开发种子的相同反向位置发生 OOM。新验证从该模型原来冻结的源码出发，移入基座提交中的 `scaled_arithmetic.py` 和 `weighted_mean.py`。独立目录记录这两项的 SHA、组合源码摘要、任务表及两枚原始 1 Mi 父检查点。新轨迹从已核验的模型、AdamW、私有状态、数据流和随机状态继续。两枚种子的标准窗各新增 131,072 个训练 token。首枚在第四次更新后保存整组权重，由新进程验证并接续。旧窗口的其他训练继续读取本代冻结代码。
+
+在实验仓可按下列方式复用这一验证。把 `revision` 设置为待验收的基座提交，`validation` 指向新的独立目录，`devices` 是获准让出的四张卡。原窗口对已借出的任务沿用检查点让位，普通在途任务自然结束。验证结束后原窗口自动收回选卡。
+
+```bash
+kit="$HOME/r3-window-v6"
+py=.venv-pilot-r3/bin/python
+"$py" -B scripts/r3_window_fork.py --kit "$kit" --foundation "$HOME/llm/graph-execution-foundation" --revision "$revision" --output "$validation"
+"$py" -B scripts/r3_window_run.py start --run-dir "$validation/run" --release "$validation/release" --objects "$validation/objects" --plan "$validation/window.json" --devices "$devices"
+"$py" -B scripts/r3_window_run.py lend --run-dir "$kit/run" --peer "$validation/run"
+"$py" -B scripts/r3_window_run.py status --run-dir "$validation/run"
+```
+
+`window status` 的 `foundation_validation` 单列当前借卡验证或已打包验证的两枚种子，主窗口保留原始失败记录。双种子通过后执行 `"$kit/window" pack --foundation-window "$validation"`。打包时重新校验源文件、各 rank 端点和四卡恢复前件。目标包中的 `foundation-fork.json` 可查旧父 SHA、新模型绑定和两枚实测。目标正式选方使用同站、同实现的配对数据。以后在同一客户机执行 `window pack` 会自动采用已登记的验证版本，并带入其间新增的合格结果。
+
 ## 一次带到新环境
 
 本机窗口收尾后执行下面一条命令。输出 JSON 给出准备好的发布根、归档路径和摘要。账本中的失败、缺 rank 等情况可从发布内 `window-handoff.json` 核对；每个采用的训练前缀和计时起点带有来源记录。已完成的工程读数用于预约和工期先验，目标站从本批两个开发种子的独占计时和匹配质量完成选方。

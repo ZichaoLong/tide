@@ -74,8 +74,8 @@ def update_tools(root):
         cfg_path = root / "run/window-state.json"
         if cfg_path.is_file():
             cfg = read(cfg_path)
-            if any(sha(HERE / n) != cfg["source"][n] for n in SOURCES if n != "r3_window_run.py"):
-                raise ValueError("changed training worker requires a new calibration window")
+            if any(sha(root / "run/code" / n) != cfg["source"][n] for n in SOURCES):
+                raise ValueError("the active window's frozen workers changed")
         previous = sha(manifest)
         changes = {}
         for name, old in list(kit["files"].items()):
@@ -97,6 +97,17 @@ def update_tools(root):
             if old != new:
                 changes[target] = body
                 kit["files"][name] = new
+        if "software/scripts/r3_window_target.py" in kit["files"]:
+            for name in ("scripts/r3_window_fork.py", "scripts/r3_window_recovery_proof.py",
+                         "scripts/r3_efs/capacity.py"):
+                installed = "software/" + name
+                if installed not in kit["files"]:
+                    body = (REPO / name).read_bytes()
+                    target = root / installed
+                    if target.exists() and target.read_bytes() != body:
+                        raise ValueError("different pre-existing kit file: " + name)
+                    changes[target] = body
+                    kit["files"][installed] = hashlib.sha256(body).hexdigest()
         files = [str(p.relative_to(root)) for p in changes]
         if changes:
             # The manifest is the commit marker. Interrupted updates can repeat with the same source.
@@ -107,7 +118,7 @@ def update_tools(root):
                 try:
                     temp.write(data)
                     temp.flush()
-                    os.fchmod(temp.fileno(), dest.stat().st_mode & 0o777)
+                    os.fchmod(temp.fileno(), dest.stat().st_mode & 0o777 if dest.exists() else 0o600)
                     os.fsync(temp.fileno())
                     os.replace(path, dest)
                     parent = os.open(dest.parent, os.O_DIRECTORY)
@@ -141,6 +152,8 @@ def prepare(source, table, root, source_tar=None, input_list=None):
             "r3_window_run.py",
             "r3_window_worker.py",
             "r3_window_target.py",
+            "r3_window_fork.py",
+            "r3_window_recovery_proof.py",
             "tide_efs.py",
             "tide_efs_results.py",
             "tide_efs_checkpoints.py",

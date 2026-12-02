@@ -317,6 +317,7 @@ def stage_evidence(stage, source, data, catalog, run, manifest_path):
                     mode=mode,
                     result_sha256=digest,
                     measurement=measurements,
+                    binding=b,
                     placement=sampling,
                 )
             )
@@ -358,6 +359,7 @@ def profiles(observations):
             hbm_mib=math.ceil(max(driver_hbm, max(r["peak_hbm_mib_per_rank"] for r in rows))),
             ram_mib=math.ceil(max(r["peak_ram_mib_per_rank"] for r in rows)),
             results=sorted(e["result_sha256"] for e in entries),
+            source_bindings=sorted({e["binding"] for e in entries if "binding" in e}),
         )
     return dict(
         schema="tide-r3-window-measurements/v1",
@@ -574,7 +576,8 @@ def build(args):
     releases.mkdir(parents=True, exist_ok=True)
     overlays = {
         f"r3_efs/{name}.py": HERE / "r3_efs" / f"{name}.py"
-        for name in ("study", "execution", "dispatch", "node", "policy", "planning", "simulation")
+        for name in ("study", "execution", "dispatch", "node", "policy", "planning", "simulation",
+                     "ledger", "exchange", "capacity", "assets")
     }
     overlays.update(
         {
@@ -582,6 +585,9 @@ def build(args):
             "checkpoints.py": HERE / "tide_efs_checkpoints.py",
             "results.py": HERE / "tide_efs_results.py",
             "worker/tide_segmented_worker.py": HERE / "tide_segmented_worker.py",
+            "worker/tide_worker_profile.py": HERE / "tide_worker_profile.py",
+            "worker/tide_calibration_rules.py": HERE / "tide_calibration_rules.py",
+            "r3_window_recovery_proof.py": HERE / "r3_window_recovery_proof.py",
             "FIELD-GUIDE.md": HERE.parent / "docs/r3-target-window.md",
             "README.md": HERE.parent / "docs/r3-target-window.md",
         }
@@ -602,6 +608,10 @@ def build(args):
             out = stage / name
             out.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(overlays.get(name, input_file), out)
+        for name in overlays.keys() - old["files"].keys():
+            path = stage / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(overlays[name], path)
         plan_file = args.window_plan or (args.evidence_dir / "window.json" if args.evidence_dir else None)
         floor = reservation_floors(read(plan_file), source, data) if plan_file else {}
         if plan_file:
@@ -609,6 +619,29 @@ def build(args):
         source_bodies, report, observations = stage_evidence(
             stage, source, data, catalog, args.evidence_dir, plan_file
         )
+        from r3_efs.capacity import local_capacity_watch
+        watch = {(m, 64, 4): dict(model=m, batch=64, ranks=4) for m,row in data["models"].items()
+                 if [64, 4] in row["candidates"]}
+        if args.evidence_dir and plan_file:
+            for entry in local_capacity_watch(args.evidence_dir, read(plan_file)):
+                model, batch, ranks = entry["model"], entry["batch"], entry["ranks"]
+                if [batch, ranks] in data["models"][model]["candidates"]:
+                    watch[model, batch, ranks] = entry
+                else:
+                    report.setdefault("baseline_capacity_evidence", []).append(entry)
+        data["capacity_watch"] = [watch[k] for k in sorted(watch)]
+        if getattr(args, "foundation_window", None):
+            from r3_window_fork import install_validated
+            new_bodies, measurements = install_validated(stage, data, catalog, args.foundation_window)
+            source_bodies.update(new_bodies)
+            observations.extend(measurements)
+            fork = read(stage / "foundation-fork.json")
+            for record in report["tasks"]:
+                if record["model"] == fork["model"] and record["status"] == "admitted":
+                    if record["mode"] == "prefix":
+                        record["transfer_as"] = "foundation_parent"
+                    else:
+                        record.update(status="engineering_only", reason="anchor belongs to the previous foundation")
         put(stage / "window-handoff.json", report)
         put(stage / "window-measurements.json", dict(profiles(observations), reservation_floors=floor))
         put(stage / "study.json", data)
@@ -675,6 +708,7 @@ def main():
     b.add_argument("--from-v5", type=Path, required=True)
     b.add_argument("--output", type=Path, required=True)
     b.add_argument("--object-dir", action="append", type=Path, help="每个文件以 SHA-256 命名，可重复")
+    b.add_argument("--foundation-window", type=Path, help="附入双种子已验收的新基座窗口及原始父权重")
     b.add_argument(
         "--evidence",
         "--evidence-dir",

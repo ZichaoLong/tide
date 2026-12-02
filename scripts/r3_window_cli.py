@@ -64,7 +64,7 @@ def verify(root, *, check_weights=False):
     }
 
 
-def build_args(root, *, baseline):
+def build_args(root, *, baseline, foundation=None):
     scripts, release, objects, run = paths(root)
     verify(root)
     args = [
@@ -83,12 +83,20 @@ def build_args(root, *, baseline):
         if not (run / "window-state.json").is_file() or sha(run / "window.json") != sha(root / "window.json"):
             raise ValueError("尚无本机窗口账本。可用 pack --baseline 取初始目标包")
         args += ["--evidence", str(run)]
+        selected = root / "qualification/selected-foundation.json"
+        if foundation is None and selected.is_file():
+            pinned = read(selected)
+            foundation = Path(pinned["root"])
+            if sha(foundation / "release/release.json") != pinned["release"]:
+                raise ValueError("已登记的基座验证发布摘要发生变化")
+        if foundation is not None:
+            args += ["--foundation-window", str(foundation)]
     return args
 
 
-def pack(root, *, baseline, archive):
+def pack(root, *, baseline, archive, foundation=None):
     scripts = paths(root)[0]
-    args = build_args(root, baseline=baseline)
+    args = build_args(root, baseline=baseline, foundation=foundation)
     # Only add immutable release inputs to the transport. A second export of an
     # evolving window gets a new identity, leaving any in-use target release intact.
     location = root / "exports"
@@ -118,6 +126,10 @@ def pack(root, *, baseline, archive):
         ],
         text=True,
     )
+    if foundation is not None:
+        from r3_window_worker import publish
+        publish(root / "qualification/selected-foundation.json",
+                dict(root=str(foundation), release=sha(foundation / "release/release.json")), replace=True)
     return {**record, "root": str(destination), **json.loads(receipt)}
 
 
@@ -200,10 +212,26 @@ def review_catalog(release, details):
         result["failure_history_errors"] = history_errors
     if details:
         result["measurements"] = measurements
+    fork = release / "foundation-fork.json"
+    if fork.is_file():
+        validation = read(fork)
+        screens = []
+        for digest in validation["local_screen_results"]:
+            receipt = read(release / "window/foundation" / (digest + ".json"))
+            observation = observations[receipt["task"]]
+            measured = observation["measurement"]
+            screen = dict(seed=receipt["seed"], generation=receipt["run_generation"], result_sha256=digest,
+                          selection_nll=receipt["endpoint"]["nll"], train_tps=measured["train_tps"],
+                          peak_reserved_mib_per_rank=measured["peak_hbm_mib_per_rank"],
+                          placement=observation["placement"]["status"])
+            if details:
+                screen["rank_usage"] = measured["rank_usage"]
+            screens.append(screen)
+        result["foundation_validation"] = {**validation, "screens": screens}
     return result
 
 
-def review(root, layouts=None, formal_choice="original", details=False):
+def review(root, layouts=None, formal_choice="original", details=False, *, track_models=None, max_candidate_ranks=None):
     from r3_window_target import RELEASE, RUN
 
     args = build_args(root, baseline=False)
@@ -218,6 +246,10 @@ def review(root, layouts=None, formal_choice="original", details=False):
         for instances in layouts or []:
             cmd = [sys.executable, "-B", str(release / "job.py"), "--run-dir", str(stage / RUN),
                    "--plan", "--formal-choice", formal_choice, "--instances", *instances]
+            if track_models:
+                cmd.extend(["--track-model", *track_models])
+            if max_candidate_ranks is not None:
+                cmd.extend(["--max-candidate-ranks", max_candidate_ranks])
             replay = json.loads(subprocess.check_output(cmd, text=True))
             layout = replay["instance_layout"]
             scenario = replay["scenarios"]["npu+sharing"][str(layout["total"])]
@@ -232,6 +264,8 @@ def review(root, layouts=None, formal_choice="original", details=False):
                     "days", "last_completion_days", "completed_tasks_by_stage", "remaining_tasks_by_stage",
                     "ready_beyond_instance_width_by_ranks", "scenario_days_range",
                 )}))
+            if track_models:
+                forecasts[-1]["tracked_formals"] = scenario["tracked_formals"]
         if forecasts:
             result["target_forecasts"] = forecasts
         return result
@@ -253,6 +287,8 @@ def main():
     check.add_argument("--instances", nargs="+", action="append", metavar="N[xK]",
                        help="每实例卡数，例如 4 2 1 1 或 1x8。重复使用可在同一份回执上比较组合")
     check.add_argument("--formal-choice", choices=("original", "largest"), help="预演未选方模型的正式 batch，默认 original")
+    check.add_argument("--track-model", nargs="+", action="extend", metavar="ID", help="随实例预演显示指定模型的正式终点天数")
+    check.add_argument("--max-candidate-ranks", metavar="N|wait", help="本次预演采用的未选方候选宽度上限")
     ops.add_parser("stop", help="暂停本批并保留可恢复的检查点")
     ops.add_parser("upgrade-launcher", help="为新认领切换本机启动器，已有 rank 沿用原代次")
     ops.add_parser("optional", help="热调 D128 深测").add_argument("value", choices=("on", "off"))
@@ -263,12 +299,15 @@ def main():
     ops.add_parser("anchor", help="明确选择一条延长计时起点及其前件").add_argument("task")
     ops.add_parser("retry", help="重试一个已修复或可重试的失败项").add_argument("task")
     transport = ops.add_parser("pack", help="冻结当前可移交成果和全部目标输入为一个 tar")
+    transport.add_argument("--foundation-window", type=Path, help="采用经双种子本机验证的基座窗口，并用于后续打包")
     transport.add_argument("--baseline", action="store_true", help="只用开窗前的输入生成可运行的目标包")
     transport.add_argument("--output", type=Path, help="指定输出 .tar，默认按内容标识命名")
     args = parser.parse_args()
     root = args.root.expanduser().resolve()
-    if args.action == "review" and args.formal_choice and not args.instances:
-        parser.error("--formal-choice 需要 --instances 实例组合")
+    if args.action == "review" and (args.formal_choice or args.track_model or args.max_candidate_ranks) and not args.instances:
+        parser.error("预演参数需要 --instances 实例组合")
+    if args.action == "pack" and args.baseline and args.foundation_window:
+        parser.error("--foundation-window 需要本机验证记录")
     with kit_lock(root):
         return operate(root, args)
 
@@ -297,12 +336,32 @@ def operate(root, args):
             devices=[],
             primary_tasks=summary(plan)["tiers"]["primary"]["tasks"],
         )
+    if args.action == "status":
+        from r3_window_run import status
+
+        report = status(run)
+        peer = report.get("peer_window")
+        selected = root / "qualification/selected-foundation.json"
+        validation = Path(peer["root"]) if peer else None
+        if validation is None and selected.is_file():
+            validation = Path(read(selected)["root"]) / "run"
+        if validation is not None:
+            details = dict(run_dir=str(validation), state="unavailable")
+            if (validation / "controller.json").is_file():
+                other = status(validation)
+                details.update(state=other["state"], counts=other["counts"], devices=other["devices"],
+                               tasks={n: {k: t[k] for k in ("state", "generation", "progress", "reason") if k in t}
+                                      for n, t in other["tasks"].items()})
+            report["foundation_validation"] = details
+        return report
     if args.action == "pack":
         return pack(
-            root, baseline=args.baseline, archive=args.output.expanduser().resolve() if args.output else None
+            root, baseline=args.baseline, archive=args.output.expanduser().resolve() if args.output else None,
+            foundation=args.foundation_window.expanduser().resolve() if args.foundation_window else None,
         )
     if args.action == "review":
-        return review(root, args.instances, args.formal_choice or "original", args.details)
+        return review(root, args.instances, args.formal_choice or "original", args.details,
+                      track_models=args.track_model, max_candidate_ranks=args.max_candidate_ranks)
     cmd = [sys.executable, "-B", str(scripts / "r3_window_run.py"), args.action, "--run-dir", str(run)]
     if args.action == "start":
         # Re-read the local 5.4 GiB once per explicit start, before any reservation or timer.

@@ -365,6 +365,8 @@ def test_hot_upgrade_preserves_tickets_and_rolls_back(tmp_path, monkeypatch):
     w.upgrade_launcher(root)
     assert calls.count("started") == 1
     (source / "r3_window_worker.py").write_text("# new science\n")
+    assert w.upgrade_launcher(root)["launcher_revision"] == rev
+    (root / "code/r3_window_worker.py").write_text("# corrupt frozen worker\n")
     with pytest.raises(ValueError, match="training"):
         w.upgrade_launcher(root)
 
@@ -679,3 +681,30 @@ def test_yield_receipt_requires_complete_published_checkpoint(tmp_path):
     body.write_bytes(b"partial write")
     with pytest.raises(ValueError, match="damaged"):
         w.yield_receipt(root, job, attempt, saved)
+
+
+def test_external_window_returns_chips_and_fences_only_feasible_checkpoint_loans(tmp_path, monkeypatch):
+    root, _, _, _ = fixture(tmp_path, monkeypatch)
+    peer = tmp_path / "qualification"
+    item = row("capacity-probe", 4, 0)
+    w.write(peer / "window.json", dict(tasks=[item]))
+    w.write(peer / "window-state.json", dict(window="probe", plan_sha256=w.sha(peer / "window.json"),
+                                             devices=[7, 0, 9, 2]))
+    w.write(peer / "controller.json", dict(state="running", tasks={}))
+    record = w.lend(root, peer)
+    cfg = w.load(root / "window-state.json")
+    lent = w.lent_devices(cfg)
+    assert record["window"] == "probe" and lent == {7, 0, 9, 2}
+    planner = Path.home() / ".local/bin/runq"
+    loc = planner.resolve().parent / "runqlib/checkpoint_backfill.py"
+    if loc.is_file():
+        cfg["backfill_planner"] = str(loc)
+        borrowers = {7: dict(task="long-prefix", generation=2, hbm_mib=15,
+                             started=1, threads=2, ram_mib=128, yielding=False)}
+        free = {0: 64, 9: 64, 2: 64, 11: 64}
+        assert w.peer_victims(cfg, lent, free, borrowers, 8, 1024 * 2**20, 100) == {}
+        borrowers[7]["hbm_mib"] = 64
+        assert w.peer_victims(cfg, lent, free, borrowers, 8, 1024 * 2**20, 100) == {"long-prefix": 2}
+        assert w.peer_victims(cfg, lent, free, borrowers, 0, 0, 100) == {}
+    w.write(peer / "controller.json", dict(state="completed", tasks={}))
+    assert not w.lent_devices(cfg)

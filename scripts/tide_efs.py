@@ -223,6 +223,8 @@ def main():
     p.add_argument("--peer", type=parse_shard, metavar="I/N", help="共享卷测试的本机编号")
     p.add_argument("--timeout", type=int, default=90, help="共享卷测试等待秒数")
     p.add_argument("--tasks-csv", type=Path, help="随 --plan 导出逐项清单到客户机的新文件")
+    p.add_argument("--track-model", nargs="+", action="extend", metavar="ID",
+                   help="在 --plan 里同时显示这些模型抵达正式终点的天数，沿用同一派发次序")
     layout = p.add_mutually_exclusive_group()
     layout.add_argument("--chips", nargs="+", type=int, help="预测不同总卡数，按策略中的实例大小分组")
     layout.add_argument("--instances", nargs="+", type=parse_instance_group, metavar="N[xK]",
@@ -242,6 +244,8 @@ def main():
         help="持续无适配任务时自然退出，0 为等到结案、排空或作业停止",
     )
     args = p.parse_args()
+    if args.track_model and not args.plan:
+        p.error("--track-model 需要 --plan")
     if args.instances:
         if not args.plan:
             p.error("--instances 只用于 --plan")

@@ -128,6 +128,27 @@ def test_mixed_instances_do_not_need_a_dedicated_single_card_job():
     assert result["ready_beyond_instance_width_by_ranks"] == {4: 1}
 
 
+def test_tracking_a_formal_endpoint_preserves_the_schedule_and_handles_missing_width():
+    from r3_efs.simulation import scenarios
+
+    p = policy()
+    rows = [row("pair", "screen", 2), row("formal"), row("held", "confirmation")]
+    owners = {"m": NPU}
+    for width in (1, 2):
+        p.config["forecast"]["instance_chips"] = [width]
+        args = (rows, owners, p, [2])
+        center = scenarios(*args, interval=False, track_models=["m"])["npu+sharing"]["2"]
+        end = center.pop("tracked_formals")["m"]
+        assert center == scenarios(*args, interval=False)["npu+sharing"]["2"]
+        assert end["task"] == "formal" and end["ranks"] == 1
+        if width == 1:
+            assert end["days"] is None
+        else:
+            assert 0 < end["days"] < center["days"]
+    rows[1]["state"] = "accepted"
+    assert scenarios(*args, interval=False, track_models=["m"])["npu"]["2"]["tracked_formals"]["m"]["days"] == 0
+
+
 def test_queue_sharing_measures_same_work_and_counts_each_chip_once():
     p = policy()
     p.config["forecast"]["shared_slowdown"] = 1.5

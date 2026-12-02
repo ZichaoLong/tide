@@ -1,5 +1,7 @@
 """Bind a frozen R3 trajectory to its runq reservation and validate checkpoint handoffs."""
 
+import hashlib
+import json
 import os
 from pathlib import Path
 import socket
@@ -133,6 +135,18 @@ def admit_restore(
     binding=None,
     next_batch=None,
 ):
+    fork = original_task.get("foundation_parent")
+    if fork and next_batch is not None and cp["source_identity"] != original_task["source_identity"]:
+        # Only the content-addressed development parent may cross the source boundary.
+        # The caller has already verified the full file and live state digest. Subsequent
+        # rank resumes retain the normal exact source, batch and trajectory checks.
+        producer = cp["source_identity"]
+        identity = hashlib.sha256(json.dumps(producer, ensure_ascii=False, sort_keys=True,
+                                             separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+        require(identity == fork["source"] and cp["state_sha256"] == fork["state_sha256"]
+                and cp["task_id"] == original_task["id"] and cp["tokens"] == fork["tokens"],
+                "different source or state at the foundation fork")
+        original_task = {**original_task, "source_identity": producer}
     source, backend = compare_contract(cp, original_task, w, legacy_backend)
     old = source["cpu_threads"]
     if cp.get("execution_profile") and backend == profile["backend"]:

@@ -134,12 +134,19 @@ def test_detached_foundation_links_both_producers_and_both_screen_receipts(tmp_p
     producer = "a" * 64
     spec["seed_order"] = [job["seed"], job["seed"] + 1, 2026112011]
     spec["cloud_runtime"] = {"torch": "fixture"}
-    original_spec = dict(model="m", source=fork["old_source"], seed_order=spec["seed_order"])
+    op = "foundation/src/op.py"
+    original_base = dict(identity=fork["old_source"], files={op: {"sha256": "a" * 64}},
+                         schema="tide-base/v1", paths={}, roots={})
+    new_base = dict(original_base, identity=fork["source"], files={op: {"sha256": "c" * 64}})
+    spec["source_manifest"] = digest(new_base)
+    original_spec = dict(model="m", source=fork["old_source"], seed_order=spec["seed_order"],
+                         source_manifest=digest(original_base))
     fork.update(schema="tide-r3-foundation-fork/v1", validation_release=final["release"], producer_release=producer,
-                old_binding=digest(original_spec), changed_files={"foundation/src/op.py": "c" * 64}, restart_proof=restart,
+                old_binding=digest(original_spec), changed_files={op: "c" * 64}, restart_proof=restart,
                 local_screen_results=[])
-    files = {f"payload/bases/{fork['source']}/base.json": wire({"identity": fork["source"], "files": {
-        "foundation/src/op.py": {"sha256": "c" * 64}}}), f"specs/{fork['old_binding']}.json": wire(original_spec)}
+    files = {f"payload/bases/{fork['source']}/base.json": wire(new_base),
+             f"payload/bases/{fork['old_source']}/base.json": wire(original_base),
+             f"specs/{fork['old_binding']}.json": wire(original_spec)}
     for i, seed in enumerate(spec["seed_order"][:2]):
         parent = fork["parents"][str(job["seed"])]["checkpoint"] if i == 0 else "6" * 64
         old_state = digest("state" + str(seed))
@@ -178,6 +185,8 @@ def test_detached_foundation_links_both_producers_and_both_screen_receipts(tmp_p
     evidence.plan = lambda _: final["plan"]
     catalog = {"source_release": producer, "files": dict.fromkeys(files)}
     evidence.foundation(fork, files.__getitem__, catalog)
+    with pytest.raises(ValueError, match="实际差异"):
+        evidence.foundation({**fork, "changed_files": {}}, files.__getitem__, catalog)
     edited = deepcopy(fork)
     edited["parents"][str(spec["seed_order"][1])]["checkpoint"] = "f" * 64
     with pytest.raises(ValueError, match="父权重"):

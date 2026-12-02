@@ -112,7 +112,14 @@ class Evidence:
         check(hashed(original) == fork["old_binding"] and original["source"] == fork["old_source"]
               and original["model"] == model and original["seed_order"][:2] == seeds,
               "迁移的原始基座、模型或配对种子不符")
-        base = json.loads(frozen(f"payload/bases/{fork['source']}/base.json"))
+        base_bytes = frozen(f"payload/bases/{fork['source']}/base.json")
+        origin_bytes = frozen(f"payload/bases/{fork['old_source']}/base.json")
+        base, origin = json.loads(base_bytes), json.loads(origin_bytes)
+        check(sha(origin_bytes) == original["source_manifest"] and sha(base_bytes) == spec["source_manifest"]
+              and origin["identity"] == fork["old_source"] and origin["files"].keys() == base["files"].keys()
+              and all(base[k] == origin[k] for k in ("paths", "roots", "schema"))
+              and {p for p, r in base["files"].items() if r != origin["files"][p]} == set(fork["changed_files"]),
+              "新旧基座的实际差异与所登记的移植文件不符")
         check(base["identity"] == fork["source"] and fork["changed_files"] and
               all(base["files"][p]["sha256"] == h for p, h in fork["changed_files"].items()), "基座变更文件不符")
         for i, seed in enumerate(seeds):

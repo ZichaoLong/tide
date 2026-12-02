@@ -334,12 +334,17 @@ def test_window_stop_and_timing_resume_are_rank_local(tmp_path, monkeypatch):
         "seconds": 14.0,
         "peak_ram_bytes": 50,
         "peak_hbm_bytes": 40,
+        "peak_allocated_bytes": 32,
     }
     owner.begin({}, None, 0, 1, window.MI + 1024, {"window_usage": prev})
     monkey = SimpleNamespace(
         device_memory=lambda _: {"npu_peak_reserved_bytes": 64, "cpu_rss_peak_bytes": 42}
     )
     sample = owner.measured(window.MI + 1024, monkey)["window_usage"]
+    assert sample["peak_allocated_bytes"] == 32
+    separate = window.Window(j, tmp_path, 2, float("inf"))
+    separate.begin({}, None, 0, 1, window.MI + 1024, {"window_usage": {**prev, "task": "parent"}})
+    assert "peak_allocated_bytes" not in separate.measured(window.MI + 1024, monkey)["window_usage"]
     assert (sample["begin"], sample["seconds"], sample["peak_ram_bytes"], sample["peak_hbm_bytes"]) == (
         window.MI,
         14.0,
@@ -372,3 +377,22 @@ def test_preparation_failure_and_pause_release_waiting_peers(tmp_path):
     window.publish(failed, {"error": "no canonical source body"})
     with pytest.raises(RuntimeError, match="no canonical source body"):
         window.wait_for([missing], float("inf"), failed=failed)
+
+
+def test_restart_validation_uses_exposure_across_admission_retries(tmp_path):
+    import r3_window_worker as w
+
+    job = dict(mode="screen", id="validation", start_tokens=w.MI, batch=64,
+               eval_tokens=16384, verify_restart_after_updates=4)
+    quantum = 64 * 128
+    window = w.Window(job, tmp_path, 3, float("inf"))
+    window.begin(dict(sequence_length=128), None, 0, 4, w.MI, None)
+    for count in range(4):
+        assert not window.stopping()
+        window.add_step(0)
+    assert window.stopping()
+    resumed = w.Window(job, tmp_path, 4, float("inf"))
+    resumed.begin(dict(sequence_length=128), None, 0, 4, w.MI + 4 * quantum, None)
+    for count in range(8):
+        resumed.add_step(0)
+    assert not resumed.stopping()
