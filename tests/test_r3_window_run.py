@@ -37,7 +37,7 @@ def row(name, ranks, priority, tier="primary", deps=()):
     )
 
 
-def fixture(tmp, monkeypatch):
+def fixture(tmp, monkeypatch, *, max_hours=None):
     release = tmp / "release"
     objects = tmp / "objects"
     root = tmp / "run"
@@ -58,7 +58,8 @@ def fixture(tmp, monkeypatch):
         plan,
         dict(
             tasks=tasks,
-            duration_seconds=w.DURATION,
+            stop_condition="selected_tasks_terminal",
+            review_after_seconds=86400,
             source_release=w.sha(release / "release.json"),
             image_config=w.IMAGE_ID,
             objects={},
@@ -71,6 +72,7 @@ def fixture(tmp, monkeypatch):
         objects=objects,
         devices="7,0,9,2,12,4,10,5",
         include_optional=False,
+        max_hours=max_hours,
     )
     monkeypatch.setattr(w, "pinned_image", lambda: w.IMAGE_ID)
     monkeypatch.setattr(w, "service", lambda *_: "test.service")
@@ -106,8 +108,110 @@ def test_422_admission_and_selection(tmp_path, monkeypatch):
         w.start(args)
 
 
+@pytest.mark.parametrize("max_hours", [None, 72.0])
+def test_time_policy_reaches_service_and_rank_and_survives_resume(tmp_path, monkeypatch, max_hours):
+    service = w.service
+    root, args, cfg, rows = fixture(tmp_path, monkeypatch, max_hours=max_hours)
+    calls = []
+
+    def command(argv, *, check=True):
+        calls.append(list(map(str, argv)))
+        return SimpleNamespace(returncode=1 if "is-active" in argv else 0, stdout="Slice=background.slice")
+
+    monkeypatch.setattr(w, "command", command)
+    service(root, cfg)
+    timers = [c for c in calls if any(arg.startswith("--on-calendar=") for arg in c)]
+    assert len(timers) == int(max_hours is not None)
+    assert any("background.slice" in " ".join(c) for c in calls)
+    later = cfg["started"] + 61 * 3600
+    monkeypatch.setattr(w.time, "time", lambda: later)
+    args.max_hours = None
+    assert w.start(args)["deadline"] == cfg["deadline"]
+    status = w.status(root)
+    assert status["elapsed_hours"] == 61
+    assert status["remaining_window_hours"] == (None if max_hours is None else 11)
+    attempt = {"task": rows[0]["id"], "generation": 1, "devices": cfg["devices"][:4]}
+    submit = w.submit_args(root, cfg, rows[0], attempt, 0, later)
+    if max_hours is None:
+        assert "--timeout" not in submit and status["remaining_window_chip_hours"] is None
+    else:
+        assert cfg["deadline"] == cfg["started"] + 72 * 3600
+        assert submit[submit.index("--timeout") + 1] == str(11 * 3600 - 1)
+    with pytest.raises(ValueError, match="no explicit deadline"):
+        w.terminate(root, "expired")
+    args.max_hours = 50
+    with pytest.raises(ValueError, match="first start"):
+        w.start(args)
+    args.max_hours = None
+    if cfg["deadline"] is not None:
+        monkeypatch.setattr(w.time, "time", lambda: cfg["deadline"] + 1)
+        with pytest.raises(ValueError, match="elapsed"):
+            w.start(args)
+
+
+@pytest.mark.parametrize("hours", [0, -1, float("inf"), float("nan")])
+def test_invalid_hard_limit_never_creates_a_run(tmp_path, monkeypatch, hours):
+    with pytest.raises(ValueError, match="positive finite"):
+        fixture(tmp_path, monkeypatch, max_hours=hours)
+    assert not (tmp_path / "run").exists()
+
+
+def test_no_limit_dispatches_past_sixty_hours_and_exits_at_completion(tmp_path, monkeypatch):
+    root, _, cfg, rows = fixture(tmp_path, monkeypatch)
+    now = cfg["started"] + 65 * 3600
+    monkeypatch.setattr(w.time, "time", lambda: now)
+    free = {str(d): dict(health="OK", total=64 << 20, used=0, processes=[]) for d in cfg["devices"]}
+    queue = dict(jobs=[], cards={}, available_threads=96, available_ram_bytes=1 << 40, limits={"ram": None})
+
+    def read_queue(op):
+        return queue if op == "status" else {"cards": free}
+
+    assert w.cycle(root, read_queue=read_queue)
+    controller = w.load(root / "controller.json")
+    assert len(controller["tasks"]) == 5
+    assert all(a["gate_deadline"] == now + w.BARRIER_TIMEOUT for a in controller["tasks"].values())
+    controller["tasks"] = {r["id"]: {"state": "accepted"} for r in rows if not r["optional"]}
+    w.write(root / "controller.json", controller)
+    assert not w.cycle(root, read_queue=read_queue)
+    assert w.status(root)["state"] == "completed"
+    controller["tasks"]["D256-K"] = {"state": "failed"}
+    w.write(root / "controller.json", controller)
+    assert not w.cycle(root, read_queue=read_queue)
+    assert w.status(root)["state"] == "blocked"
+
+
+@pytest.mark.parametrize("total,expected", [(8, "blocked"), (64, "running"), (0, "running")])
+def test_wait_for_other_jobs_but_exit_for_an_impossible_group(tmp_path, monkeypatch, total, expected):
+    root, _, cfg, rows = fixture(tmp_path, monkeypatch)
+    hw = {
+        str(d): dict(health="OK", total=total << 20, used=total << 20, processes=[{"pid": 7}])
+        for d in cfg["devices"]
+    }
+    queue = dict(jobs=[], cards={}, available_threads=96, available_ram_bytes=1 << 40, limits={"ram": None})
+    keep = w.cycle(root, read_queue=lambda op: queue if op == "status" else {"cards": hw})
+    assert keep == (expected == "running")
+    status = w.status(root)
+    assert status["state"] == expected
+    if not keep:
+        assert "physical capacity" in status["tasks"][rows[0]["id"]]["admission"]["reason"]
+
+
+def test_default_window_can_pause_and_resume_after_sixty_hours(tmp_path, monkeypatch):
+    root, args, cfg, _ = fixture(tmp_path, monkeypatch)
+    now = cfg["started"] + 62 * 3600
+    monkeypatch.setattr(w.time, "time", lambda: now)
+    real_cycle = w.cycle
+    monkeypatch.setattr(w, "cycle", lambda path: real_cycle(path, read_queue=lambda op: {"jobs": []}))
+    stopped = w.terminate(root, "paused")
+    assert stopped["state"] == "paused" and stopped["deadline"] is None
+    assert w.load(root / "window-state.json")["pause_until"] == now + 45
+    resumed = w.start(args)
+    assert resumed["started"] == cfg["started"] and resumed["deadline"] is None
+    assert not w.load(root / "window-state.json")["paused"]
+
+
 def test_attempt_publication_barrier_deadline_cleanup(tmp_path, monkeypatch):
-    root, args, cfg, rows = fixture(tmp_path, monkeypatch)
+    root, args, cfg, rows = fixture(tmp_path, monkeypatch, max_hours=72)
     hw = {str(i): {"health": "OK", "total": 64 << 20, "used": 0, "processes": []} for i in cfg["devices"]}
     foreign = {"job_key": "some-other-batch", "id": 980, "state": "running"}
     accepted = {}
@@ -201,7 +305,7 @@ def test_progress_forecast_and_backfill(tmp_path, monkeypatch):
     status = w.status(root)
     obs = status["tasks"]["D256-K"]
     assert obs["est_basis"].startswith("live") and 1.8 < obs["train_tokens_per_second"] < 2.1
-    assert status["review_after"] == cfg["started"] + 86400 and status["remaining_window_hours"] <= 48
+    assert status["review_after"] == cfg["started"] + 86400 and status["remaining_window_hours"] is None
     other = [
         row("wide", 4, 1),
         dict(row("short", 1, 2), expected_seconds=2),
@@ -279,7 +383,7 @@ def test_retry_retains_earlier_result_and_accepts_tokenless_pause(tmp_path, monk
 
 
 def test_last_barrier_rechecks_all_grants_and_soft_stop_keeps_a_retry(tmp_path, monkeypatch):
-    root, _, cfg, rows = fixture(tmp_path, monkeypatch)
+    root, _, cfg, rows = fixture(tmp_path, monkeypatch, max_hours=72)
     row = rows[0]
     attempt = dict(
         task=row["id"],

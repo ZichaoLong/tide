@@ -1071,7 +1071,7 @@ def main():
         rank.add_argument("--" + key, type=Path, required=True)
     rank.add_argument("--task", required=True)
     rank.add_argument("--generation", type=int, required=True)
-    rank.add_argument("--deadline-unix", type=float, required=True)
+    rank.add_argument("--deadline-unix", type=float, default=math.inf)
     run_rank(parser.parse_args())
 
 

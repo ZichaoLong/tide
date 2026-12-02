@@ -281,7 +281,8 @@ def freeze(release, catalog_path):
         source_tasks_sha256=TASKS,
         production=read(release / "release.json")["production"],
         image_config=IMAGE,
-        duration_seconds=48 * 3600,
+        stop_condition="selected_tasks_terminal",
+        planning_reference_hours=[48, 60],
         review_after_seconds=24 * 3600,
         devices=8,
         thresholds={
@@ -333,6 +334,8 @@ def summary(plan):
         )
     return dict(
         thresholds=plan["thresholds"],
+        stop_condition=plan["stop_condition"],
+        planning_reference_hours=plan["planning_reference_hours"],
         models=len(plan["models"]),
         tiers=tiers,
         objects=len(plan["objects"]),

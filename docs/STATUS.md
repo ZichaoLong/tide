@@ -2,7 +2,7 @@
 
 Stage A 已于 2026-12-01 通过。344 个 Tide 主体与 122 个去重对照（30 Dense、92 MoE）均有两个 A3 种子终点，共 932 个终点、1,032 条匹配。九份贵阳作业已结束。原配方 B 已有 186 个 12 Mi 结果，其余 280 项在 v6 中退出派发。[逐主体报告](reports/r3-stage-a-subjects.html) · [资源口径](reports/r3-resource-comparison.html)
 
-本机的 48 小时校准与目标单站 v6 已准备。开窗须等用户明确通知并指定八颗物理 Device。`~/r3-window-v6/window status` 读取本机实际状态，`window plan` 给出条件工期。冻结的 25 个主体逐行见准备目录的 `models.csv`，全部 136 项及资源申请、前件见 `tasks.csv`。默认 106 项，D128 深测可追加 18 项，12 个延长计时起点可逐项选择。[开跑和暂停](r3-local-window.md) · [离线验收](evidence/r3-v6-preparation.json)
+本机八卡校准与目标单站 v6 已准备。48～60 小时仅作工期参考，默认运行至所选任务收尾。开窗须等用户明确通知并指定八颗物理 Device。`~/r3-window-v6/window status` 读取本机实际状态，`window plan` 给出条件工期。冻结的 25 个主体逐行见准备目录的 `models.csv`，全部 136 项及资源申请、前件见 `tasks.csv`。默认 106 项，D128 深测可追加 18 项，12 个延长计时起点可逐项选择。[开跑和暂停](r3-local-window.md) · [离线验收](evidence/r3-v6-preparation.json)
 
 v6 在一个目标站拥有全部 466 条正式链。目标从本机移交的合格开发前缀继续，按同站双种子比较选方，接续选定后段到 12 Mi；全批封存后做 466 次独立确认及 1,032 项匹配复核。初始有 951 个前缀、2,796 个初筛、60～2,796 个条件延长、466 个正式后段和 466 个确认待做，后续以现场 `--status` 和 `--plan` 为准。在途权重与重试现场留在 EFS，正常只携回可独立重算的小结果包。[目标站手册](r3-target-window.md)
 

@@ -13,6 +13,17 @@ import r3_window_worker as window
 from tide_segmented_worker import check_engineering_state
 
 
+@pytest.mark.parametrize("extra,expected", [([], float("inf")), (["--deadline-unix", "1234"], 1234)])
+def test_worker_deadline_is_optional(monkeypatch, extra, expected):
+    seen = []
+    argv = ["worker", "rank", "--manifest", "plan", "--release", "release", "--objects", "objects",
+            "--work-dir", "run", "--task", "task", "--generation", "1", *extra]
+    monkeypatch.setattr(sys, "argv", argv)
+    monkeypatch.setattr(window, "run_rank", lambda a: seen.append(a.deadline_unix))
+    window.main()
+    assert seen == [expected]
+
+
 def frozen_study(root, maximum=16):
     release = root / "release"
     objects = root / "objects"

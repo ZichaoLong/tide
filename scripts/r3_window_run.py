@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A 48-hour calibration window on eight explicitly named account runq devices."""
+"""Run a finite calibration matrix on eight explicitly named account runq devices."""
 
 import argparse
 from collections import Counter
@@ -24,7 +24,6 @@ import tempfile
 import time
 import uuid
 
-DURATION = 48 * 3600
 BARRIER_TIMEOUT = 180
 END = {"completed", "cancelled", "failed", "blocked", "unconfirmed"}
 IMAGE = "l00580095-torch2.10-cann9.1-r1-arm64:r1"
@@ -166,13 +165,20 @@ def name_for(cfg, attempt, rank):
     return uid_key(cfg, attempt["task"], attempt["generation"], rank)
 
 
+def end_time(cfg):
+    """Use infinity only for local time comparisons. The durable deadline can be null."""
+    return math.inf if cfg["deadline"] is None else cfg["deadline"]
+
+
 def service(root, cfg):
     base = unit(root)
     logfile = root / "controller.log"
     script = root / "code/r3_window_run.py"
     # A separate one-shot deadline timer still cancels queued ranks if the dispatcher is down.
     timer = base + "-expire"
-    if command(["systemctl", "--user", "is-active", "--quiet", timer + ".timer"], check=False).returncode:
+    if cfg["deadline"] is not None and command(
+        ["systemctl", "--user", "is-active", "--quiet", timer + ".timer"], check=False
+    ).returncode:
         command(
             [
                 "systemd-run",
@@ -244,11 +250,13 @@ def start(args, *, dry=False):
         raise ValueError("object directory missing")
     frozen = load(plan)
     if (
-        frozen.get("duration_seconds") != DURATION
+        frozen.get("stop_condition") != "selected_tasks_terminal"
         or frozen.get("image_config") != IMAGE_ID
         or frozen.get("source_release") != sha(release / "release.json")
     ):
         raise ValueError("matrix release, target image or window binding differs")
+    if args.max_hours is not None and (args.max_hours <= 0 or not math.isfinite(args.max_hours * 3600)):
+        raise ValueError("--max-hours requires a positive finite duration")
     rows = matrix(plan)
     ident = dict(
         plan_sha256=sha(plan),
@@ -278,7 +286,7 @@ def start(args, *, dry=False):
                 if enabled(dict(include_optional=args.include_optional), r)
             ],
             **ident,
-            "duration_seconds": DURATION,
+            "max_hours": args.max_hours,
             "run_dir": str(root),
         }
     pinned_image()
@@ -297,8 +305,10 @@ def start(args, *, dry=False):
             cfg = load(cfgpath)
             if any(cfg[k] != v for k, v in ident.items()):
                 raise ValueError("window identity changed; use its original arguments")
-            if cfg.get("expired") or time.time() >= cfg["deadline"]:
-                raise ValueError("the original 48-hour window has ended")
+            if args.max_hours is not None and args.max_hours != cfg["max_hours"]:
+                raise ValueError("--max-hours is set on first start; resume uses the original limit")
+            if cfg.get("expired") or time.time() >= end_time(cfg):
+                raise ValueError("the explicitly configured time limit has elapsed")
             if sha(root / "window.json") != cfg["plan_sha256"] or any(
                 sha(root / "code" / p) != h for p, h in cfg["source"].items()
             ):
@@ -318,7 +328,9 @@ def start(args, *, dry=False):
                 **ident,
                 window=uuid.uuid4().hex[:16],
                 started=start_time,
-                deadline=start_time + DURATION,
+                max_hours=args.max_hours,
+                deadline=None if args.max_hours is None else start_time + args.max_hours * 3600,
+                review_after=start_time + frozen["review_after_seconds"],
                 storage=disk,
                 source={n: sha(root / "code" / n) for n in SOURCES},
                 paused=False,
@@ -419,6 +431,12 @@ def failed_dependencies(rows, tasks):
     return {name: sorted(hits) for name in rows if (hits := failed(name))}
 
 
+def group_can_fit(row, devices):
+    # Missing capacity samples can recover; only positive driver totals prove a shape cannot fit.
+    totals = (card["total_hbm_mib"] for card in devices.values())
+    return sum(not total or total >= row["hbm_mib_per_rank"] for total in totals) >= row["ranks"]
+
+
 def admission_reason(row, tasks, failed, inventory):
     name = row["id"]
     if name in failed:
@@ -433,11 +451,9 @@ def admission_reason(row, tasks, failed, inventory):
     occupied = {
         str(d) for a in tasks.values() if a["state"] in ("reserving", "running") for d in a["devices"]
     }
-    known = {d for d, v in devices.items() if v["total_hbm_mib"] is not None}
-    possible = {d for d in known if devices[d]["total_hbm_mib"] >= row["hbm_mib_per_rank"]}
     free = {d for d, v in devices.items() if v["state"] == "available" and d not in occupied}
     fits = sorted(int(d) for d in free if (devices[d]["hbm_headroom_mib"] or 0) >= row["hbm_mib_per_rank"])
-    if len(possible) + len(devices) - len(known) < row["ranks"]:
+    if not group_can_fit(row, devices):
         reason = "requested HBM exceeds physical capacity on enough selected devices"
     elif len(free) < row["ranks"]:
         reason = "waiting for a full group of free devices"
@@ -501,6 +517,9 @@ def assignment(rows, state, free, optional, *, threads=math.inf, ram=math.inf):
 
 
 def submit_args(root, cfg, row, a, rank, now):
+    timeout = []
+    if cfg["deadline"] is not None:
+        timeout = ["--timeout", str(max(1, math.floor(cfg["deadline"] - now) - 1))]
     return [
         "submit",
         "--target",
@@ -523,8 +542,7 @@ def submit_args(root, cfg, row, a, rank, now):
         str(row["hbm_mib_per_rank"]),
         "--estimated-seconds",
         str(max(1, math.ceil(row["expected_seconds"]))),
-        "--timeout",
-        str(max(1, math.floor(cfg["deadline"] - now) - 1)),
+        *timeout,
         "--metadata",
         json.dumps({"window": cfg["window"], "task": row["id"], "generation": a["generation"], "rank": rank}),
         "--",
@@ -662,6 +680,7 @@ def create_args(root, cfg, a, rank, row):
 
 def container_rank(root, cfg, a, row, rank):
     dev = a["devices"][rank]
+    deadline = end_time(cfg)
     visible = sorted(int(p.name[7:]) for p in Path("/dev").glob("davinci[0-9]*") if p.name[7:].isdigit())
     if visible != [dev] or not stat.S_ISCHR(Path(f"/dev/davinci{dev}").stat().st_mode):
         raise ValueError("wrong container compute device namespace")
@@ -681,7 +700,7 @@ def container_rank(root, cfg, a, row, rank):
     for mask in dict.fromkeys((None, str(host["logic"]), "0")):
         if mask is not None:
             env["ASCEND_RT_VISIBLE_DEVICES"] = mask
-        if time.time() >= cfg["deadline"] - 3:
+        if time.time() >= deadline - 3:
             return 124
         try:
             response = subprocess.run(
@@ -689,7 +708,7 @@ def container_rank(root, cfg, a, row, rank):
                 env=env,
                 text=True,
                 capture_output=True,
-                timeout=min(60, cfg["deadline"] - time.time() - 1),
+                timeout=min(60, deadline - time.time() - 1),
             )
             attempts.append({"mask": mask, "rc": response.returncode, "error": response.stderr[-700:]})
         except subprocess.TimeoutExpired:
@@ -727,17 +746,17 @@ def container_rank(root, cfg, a, row, rank):
         str(root),
         "--generation",
         str(a["generation"]),
-        "--deadline-unix",
-        str(cfg["deadline"] - 90),
     ]
-    if cfg["deadline"] - 90 <= time.time():
+    if cfg["deadline"] is not None:
+        cmd += ["--deadline-unix", str(deadline - 90)]
+    if deadline - 90 <= time.time():
         return 124
     if (base / "pause.json").is_file():
         return 75
     child = subprocess.Popen(cmd, env=env, start_new_session=True)
     pausing = False
     try:
-        while child.poll() is None and time.time() < cfg["deadline"] - 1:
+        while child.poll() is None and time.time() < deadline - 1:
             if not pausing and (base / "pause.json").is_file():
                 pausing = True
                 child.send_signal(signal.SIGTERM)
@@ -753,6 +772,7 @@ def container_rank(root, cfg, a, row, rank):
 
 def outer_rank(root, cfg, a, row, rank):
     d = folder(root, row["id"], a["generation"])
+    deadline = end_time(cfg)
     name = name_for(cfg, a, rank)
     dev = a["devices"][rank]
     if int(os.environ.get("RUNQ_PHYSICAL_CHIP", "-1")) != dev or os.environ.get("RUNQ_WORLD_SIZE") != "1":
@@ -789,18 +809,18 @@ def outer_rank(root, cfg, a, row, rank):
                 if (
                     stopped
                     or (d / "stop.json").exists()
-                    or time.time() >= min(cfg["deadline"] - 90, a["gate_deadline"])
+                    or time.time() >= a["gate_deadline"]
                 ):
                     return 75
                 time.sleep(0.3)
-            if stopped or (d / "stop.json").exists() or time.time() >= cfg["deadline"] - 90:
+            if stopped or (d / "stop.json").exists() or time.time() >= deadline - 90:
                 return 75
             command(create_args(root, cfg, a, rank, row), timeout=45)
             # Attaching is synchronous, preserving stdout, stderr and the rank exit status.
             stream = subprocess.Popen(docker("start", "--attach", name), stdout=log, stderr=subprocess.STDOUT)
             try:
                 while stream.poll() is None:
-                    if stopped or (d / "stop.json").exists() or time.time() >= cfg["deadline"]:
+                    if stopped or (d / "stop.json").exists() or time.time() >= deadline:
                         remove_container(name, cfg)
                         break
                     time.sleep(0.4)
@@ -996,7 +1016,7 @@ def advance(root, cfg, row, a, jobs, now, fresh_devices):
             if saved.get("generation") == a["generation"] and saved.get("state") == "paused":
                 finish_attempt(root, cfg, a, jobs, "checkpoint saved before pause")
                 a.update(
-                    state="retry", finished=now, after=cfg["deadline"] if now >= cfg["deadline"] - 90 else now
+                    state="retry", finished=now, after=cfg["deadline"] if now >= end_time(cfg) - 90 else now
                 )
                 return
         if result.is_file():
@@ -1032,7 +1052,7 @@ def advance(root, cfg, row, a, jobs, now, fresh_devices):
         return
     for i, r in enumerate(seen):
         if r is None:
-            if now >= min(cfg["deadline"] - 90, a["gate_deadline"]):
+            if now >= a["gate_deadline"]:
                 return
             runq(*submit_args(root, cfg, row, a, i, time.time()))
             # If interrupted before this receipt the next pass discovers the same key.
@@ -1083,6 +1103,7 @@ def enabled(cfg, r):
 
 def cycle(root, *, read_queue=runq):
     cfg = load(root / "window-state.json")
+    deadline = end_time(cfg)
     rows = matrix(root / "window.json")
     rec = load(root / "controller.json")
     tasks = rec["tasks"]
@@ -1094,7 +1115,7 @@ def cycle(root, *, read_queue=runq):
     def fresh_devices():
         return read_queue("devices")["cards"]
 
-    done = cfg.get("paused") or now >= cfg["deadline"]
+    done = cfg.get("paused") or now >= deadline
     active = [(n, a) for n, a in tasks.items() if a["state"] in ("reserving", "running")]
     if done:
         remaining = False
@@ -1105,7 +1126,7 @@ def cycle(root, *, read_queue=runq):
             state = [jobs.get(name_for(cfg, a, i), {}).get("state") for i in range(len(a["devices"]))]
             if (
                 a["state"] == "running"
-                and now < min(cfg["deadline"], cfg.get("pause_until", 0))
+                and now < min(deadline, cfg.get("pause_until", 0))
                 and any(s not in END for s in state)
             ):
                 remaining = True
@@ -1130,7 +1151,7 @@ def cycle(root, *, read_queue=runq):
             rec.update(state="pausing", observed=now)
             write(root / "controller.json", rec)
             return True
-        rec.update(state="expired" if now >= cfg["deadline"] else "paused", observed=now)
+        rec.update(state="expired" if now >= deadline else "paused", observed=now)
         write(root / "controller.json", rec)
         return False
     for n, a in active:
@@ -1140,7 +1161,8 @@ def cycle(root, *, read_queue=runq):
     failed = failed_dependencies(rows, tasks)
     waiting = [n for n in selected if tasks.get(n, {}).get("state", "pending") in ("pending", "retry")]
     pending = [n for n in waiting if n not in failed]
-    if pending and now < cfg["deadline"] - 90 or active:
+    can_submit = bool(pending) and now < deadline - 90
+    if can_submit or active:
         # One host-wide sample covers all current attempts and candidate admissions.
         stamp = rec.get("last_device_sample", 0)
         if now - stamp >= 15:
@@ -1152,7 +1174,7 @@ def cycle(root, *, read_queue=runq):
             for a in active:
                 if a["state"] == "running":
                     observations(root, cfg, a, inv)
-            if pending and now < cfg["deadline"] - 90:
+            if can_submit:
                 occupied = {d for a in active for d in a["devices"]}
                 free_t = queue["available_threads"]
                 free_r = queue["available_ram_bytes"]
@@ -1189,7 +1211,7 @@ def cycle(root, *, read_queue=runq):
                         port=port,
                         created=now,
                         state="reserving",
-                        gate_deadline=min(now + BARRIER_TIMEOUT, cfg["deadline"] - 90),
+                        gate_deadline=min(now + BARRIER_TIMEOUT, deadline - 90),
                     )
                     progress = root / "jobs" / name / "progress.json"
                     a["begin_tokens"] = (
@@ -1204,8 +1226,19 @@ def cycle(root, *, read_queue=runq):
                     active.append(a)
         rec["state"] = "running"
         keep = True
+        if not active and can_submit and rec.get("inventory"):
+            ready = [
+                selected[n] for n in pending
+                if all(tasks.get(parent, {}).get("state") == "accepted" for parent in selected[n]["dependencies"])
+            ]
+            if ready and not any(group_can_fit(row, rec["inventory"]["devices"]) for row in ready):
+                rec["state"] = "blocked"
+                keep = False
     else:
-        rec["state"] = "blocked" if waiting and not pending else "idle"
+        if all(tasks.get(n, {}).get("state") == "accepted" for n in selected):
+            rec["state"] = "completed"
+        else:
+            rec["state"] = "idle" if pending else "blocked"
         keep = False
     rec["observed"] = now
     write(root / "controller.json", rec)
@@ -1231,12 +1264,16 @@ def supervise(root):
 def terminate(root, reason):
     with locked(root):
         cfg = load(root / "window-state.json")
-        if reason == "expired" and time.time() < math.floor(cfg["deadline"]):
-            raise ValueError("the fixed deadline has not arrived")
+        deadline = end_time(cfg)
+        if reason == "expired":
+            if cfg["deadline"] is None or time.time() < math.floor(deadline):
+                raise ValueError("no explicit deadline has elapsed")
+            if load(root / "controller.json")["state"] in ("completed", "blocked"):
+                return status(root)
         cfg.update(
             paused=True,
-            expired=reason == "expired" or time.time() >= cfg["deadline"],
-            pause_until=min(cfg["deadline"], time.time() + 45),
+            expired=reason == "expired" or time.time() >= deadline,
+            pause_until=min(deadline, time.time() + 45),
         )
         write(root / "window-state.json", cfg)
         # No controller or data service need be alive for release of the original account jobs.
@@ -1254,8 +1291,8 @@ def select(root, operation, value):
     with locked(root):
         cfg = load(root / "window-state.json")
         rows = matrix(root / "window.json")
-        if time.time() >= cfg["deadline"]:
-            raise ValueError("the original window has ended")
+        if time.time() >= end_time(cfg):
+            raise ValueError("the explicitly configured time limit has elapsed")
         if operation == "optional":
             cfg["include_optional"] = value == "on"
         elif operation == "anchor":
@@ -1371,18 +1408,22 @@ def status(root):
         )
         tasks[n] = obs
         counts[state] += 1
+    remaining = max(0, cfg["deadline"] - now) / 3600 if cfg["deadline"] is not None else None
     return dict(
         window=cfg["window"],
         state=rec["state"],
         observed=rec["observed"],
+        started=cfg["started"],
+        elapsed_hours=round(max(0, now - cfg["started"]) / 3600, 3),
         deadline=cfg["deadline"],
-        remaining_window_hours=round(max(0, cfg["deadline"] - now) / 3600, 3),
+        max_hours=cfg["max_hours"],
+        remaining_window_hours=round(remaining, 3) if remaining is not None else None,
         devices=cfg["devices"],
         counts=dict(counts),
         remaining_planned_chip_hours=round(remaining_chip_seconds / 3600, 3),
         revised_chip_hours=round(revised_chip_seconds / 3600, 3),
-        remaining_window_chip_hours=round(max(0, cfg["deadline"] - now) * len(cfg["devices"]) / 3600, 3),
-        review_after=cfg["started"] + 24 * 3600,
+        remaining_window_chip_hours=round(remaining * len(cfg["devices"]), 3) if remaining is not None else None,
+        review_after=cfg["review_after"],
         include_optional=cfg["include_optional"],
         enabled_anchors=[n for n in cfg.get("enabled_tasks", []) if rows[n].get("tier") == "anchor"],
         inventory=inventory,
@@ -1413,6 +1454,7 @@ def cli():
             q.add_argument("--release", type=Path, required=True)
             q.add_argument("--objects", type=Path, required=True)
             q.add_argument("--devices", required=True)
+            q.add_argument("--max-hours", type=float, help="optional hard limit measured from the first start")
             q.add_argument(
                 "--include-optional",
                 action="store_true",
@@ -1447,7 +1489,7 @@ def main():
     attempt = load(folder(root, a.task, a.generation) / "attempt.json")
     if (
         cfg["paused"]
-        or time.time() >= cfg["deadline"]
+        or time.time() >= end_time(cfg)
         or (folder(root, a.task, a.generation) / "stop.json").exists()
     ):
         return 124

@@ -110,8 +110,9 @@ def main():
     start = ops.add_parser("start", help="在明确获准的八颗 Device 上开跑或恢复同一窗口")
     start.add_argument("--devices", required=True, metavar="ID,ID,…")
     start.add_argument("--include-optional", action="store_true", help="连同 D128 深测一起补位")
-    ops.add_parser("status", help="查看逐项完成、失败、资源和距原截止的剩余时间")
-    ops.add_parser("stop", help="暂停这一窗口，保留检查点和绝对截止")
+    start.add_argument("--max-hours", type=float, metavar="小时", help="首次启动时可选的硬时限，默认运行至所选任务收尾")
+    ops.add_parser("status", help="查看逐项完成、失败、资源和实测工期")
+    ops.add_parser("stop", help="暂停本批并保留可恢复的检查点")
     ops.add_parser("optional", help="热调 D128 深测").add_argument("value", choices=("on", "off"))
     ops.add_parser("anchor", help="明确选择一条延长计时起点及其前件").add_argument("task")
     ops.add_parser("retry", help="重试一个已修复或可重试的失败项").add_argument("task")
@@ -138,6 +139,7 @@ def main():
             state="prepared",
             started=None,
             deadline=None,
+            stop_condition=plan["stop_condition"],
             accepted=0,
             devices=[],
             primary_tasks=summary(plan)["tiers"]["primary"]["tasks"],
@@ -162,6 +164,8 @@ def main():
         ]
         if args.include_optional:
             cmd.append("--include-optional")
+        if args.max_hours is not None:
+            cmd += ["--max-hours", str(args.max_hours)]
     elif args.action == "optional":
         cmd.append(args.value)
     elif args.action in ("anchor", "retry"):

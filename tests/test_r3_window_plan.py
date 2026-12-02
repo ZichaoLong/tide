@@ -66,6 +66,8 @@ def test_real_frozen_matrix_if_installed():
         pytest.skip("the audited 8,886-row R3 fixture is external")
     data = freeze(root / "releases/r3-efs-v5", root / "tide-r3-efs-v5-tasks.json")
     rows = data["tasks"]
+    assert data["stop_condition"] == "selected_tasks_terminal"
+    assert data["planning_reference_hours"] == [48, 60] and "duration_seconds" not in data
     assert data["thresholds"] == {"120": 25, "144": 17, "168": 11, "240": 2}
     assert len(rows) == len({r["id"] for r in rows}) == 136
     assert {r["seed"] for r in data["models"]} == {2026112001}
