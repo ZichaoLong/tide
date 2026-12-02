@@ -76,8 +76,8 @@ class Run:
         self.root = args.run_dir.resolve(strict=True)
         self.manifest = read(self.root / "manifest.json")
         require(self.manifest.get("schema") in ("tide-r3-efs-run/v1", "tide-r3-efs-run/v2", "tide-r3-efs-run/v3",
-                                                "tide-r3-efs-run/v4"), "未知运行清单")
-        if self.manifest["schema"] == "tide-r3-efs-run/v4":
+                                                "tide-r3-efs-run/v4", "tide-r3-efs-run/v5"), "未知运行清单")
+        if self.manifest["schema"] in ("tide-r3-efs-run/v4","tide-r3-efs-run/v5"):
             require(self.manifest["deadline"] is None, "v4 清单的批次日期截止应为 null")
         self.state = (args.state_dir or self.root / "state").resolve()
         self.cp = (args.checkpoint_dir or self.root / "checkpoints").resolve()
@@ -278,7 +278,7 @@ def compact_reports(args):
     while True:
         run = Run(args)
         deadline = run.manifest.get("deadline")
-        if args.every and run.manifest["schema"] != "tide-r3-efs-run/v4":
+        if args.every and run.manifest["schema"] not in ("tide-r3-efs-run/v4","tide-r3-efs-run/v5"):
             require(isinstance(deadline, (float, int)) and 0 < deadline < float("inf"), "运行清单缺少有效截止时间")
         final = (run.results / "final.json").is_file()
         report = compact(run, args.apply, args.drop_previous)

@@ -1,0 +1,123 @@
+from collections import Counter, defaultdict
+from copy import deepcopy
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from r3_efs.dispatch import offer
+from r3_efs.policy import CPU, NPU, DEFAULT, Policy, validate
+from r3_efs.simulation import jobs_for, replay
+
+
+def policy():
+    p = Policy.__new__(Policy)
+    p.config = deepcopy(DEFAULT)
+    p.config["sites"][CPU]["thread_budget"] = 16
+    p.config["sites"][NPU]["default_threads"] = 1
+    p.revision = "p"
+    p.profiles = {
+        "models": {
+            "m": {
+                "batch": 2,
+                "threads": {
+                    "4": {"train_tps": 1, "eval_tps": 1, "qualified": True},
+                    "16": {"train_tps": 2, "eval_tps": 2, "qualified": True},
+                },
+            }
+        }
+    }
+    p.rates = {"m": {"train_tps": 1, "eval_tps": 1, "backend": "cpu"}}
+    p.critical = Counter(m=1)
+    p.matched = defaultdict(set)
+    p.mode = "finish"
+    return p
+
+
+def row(name, stage="new_b", world=1):
+    return dict(
+        model="m",
+        task=name,
+        stage=stage,
+        state="waiting",
+        scope="required",
+        batch=2,
+        ranks=world,
+        remaining_train_tokens=3600,
+        eval_tokens=0,
+        hours=1,
+        rate_basis="A3_cpu",
+        ram_mib_per_rank=50,
+        hbm_mib_per_rank=100,
+        threads_per_rank=4,
+        dependency="",
+        scenario_selected=1,
+    )
+
+
+def test_width_semantics_priority_and_checkpoint():
+    p = policy()
+    r = row("task")
+    assert p.resolve(r, CPU, 1)["threads"] == 16
+    assert p.resolve(r, CPU, 8)["threads"] == 4
+    local = p.config["sites"][CPU]
+    local.update(threads_by_task={"task": 13}, threads_by_model={"m": 6}, threads_by_stage={"new_b": 8})
+    assert validate(p.config, {"m"}, {"task"})
+    assert p.resolve(r, CPU, 1)["threads"] == 13
+    parent = dict(threads=7, backend="cpu", binding="b", batch=2, runtime={"python": "test"})
+    assert p.resolve(r, CPU, 1, saved=parent)["threads"] == 7
+    local["allow_thread_change"] = True
+    assert "unqualified" in p.resolve(r, CPU, 1, saved=parent)["thread_source"]
+    p.profiles.update(
+        schema="tide-r3-cpu-profiles/v1", runtime=parent["runtime"], comparison={"reference_threads": 4}
+    )
+    p.profiles["models"]["m"]["binding"] = "b"
+    local["threads_by_task"]["task"] = 16
+    parent["threads"] = 4
+    assert p.resolve(r, CPU, 1, saved=parent)["threads"] == 16
+    assert p.resolve({**r, "batch": 8}, CPU, 1, saved=parent)["threads"] == 4
+    assert p.resolve(r, NPU, 1, saved=parent)["threads"] == 4
+    local["threads_by_task"]["task"] = 160
+    assert p.resolve(r, CPU, 1)["threads"] == 160
+    w = {"backend": "cpu", "world": 1, "hbm_mib": 0, **p.resolve(r, CPU)}
+    report = {"capacity": {"threads": 320, "memory_headroom": 2**40}, "cards": {}}
+    assert offer(w, report, {}, local)[1] == "site_thread_capacity"
+    local["thread_budget"] = 160
+    assert offer(w, report, {}, local) == (["cpu"], "ready")
+    local["threads_by_task"]["task"] = 0
+    with pytest.raises(ValueError):
+        validate(p.config, {"m"}, {"task"})
+
+
+def test_shapes_exclusive_seal_and_release_of_capacity():
+    p = policy()
+    rows = [row("screen", "screen", 2), row("formal"), row("confirm", "confirmation")]
+    both = jobs_for(rows, {"m": CPU}, p, True)
+    p.config["forecast"]["instance_chips"] = [1]
+    result = replay(both, p, 2, True, 1.0)
+    assert result["unfinished"] == 5 and result["days"] is None
+    p.config["forecast"]["instance_chips"] = [2]
+    p.config["forecast"]["exchange_hours"] = 2
+    result = replay(both, p, 2, False, 1.0)
+    assert result["unfinished"] == 0 and result["last_dependency_chain"] == [
+        "screen",
+        "formal",
+        "cohort/all-formals",
+        "confirm",
+        "cohort/all-confirmations",
+    ]
+    assert result["days"] * 24 >= 7  # includes the round-trip to seal and return for CPU confirmation
+    p.config["forecast"]["capacity_events"] = [{"hour": 3, "chips": 2}]
+    assert replay(both, p, 0, False, 1.0)["days"] > result["days"]
+
+
+def test_queue_sharing_measures_same_work_and_counts_each_chip_once():
+    p = policy()
+    p.config["forecast"]["shared_slowdown"] = 1.5
+    rows = [row("a", "prefix"), row("b", "prefix")]
+    work = jobs_for(rows, {"m": NPU}, p, False)
+    assert replay(work, p, 1, False, 1.0)["busy_chip_hours"] == 2
+    assert replay(work, p, 1, True, 1.0)["busy_chip_hours"] == 1.5
+    critical = jobs_for([row("a", "screen"), row("b", "screen")], {"m": NPU}, p, False)
+    assert replay(critical, p, 1, True, 1.0)["busy_chip_hours"] == 2

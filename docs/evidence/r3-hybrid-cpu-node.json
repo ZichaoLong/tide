@@ -1,0 +1,73 @@
+{
+  "account_job": 444,
+  "account_runq": "runq 1.4.0 623eda3ab281c00758e20f9cca7d356912487626",
+  "archive_sha256": "7039dcf26f3daa58efee1368055f2e01770c5b5b594722546633a63ccc3f6473",
+  "cli": [
+    "--init",
+    "--verify",
+    "--task",
+    "--exchange-export",
+    "--task"
+  ],
+  "cpu_seconds": 4.82653322,
+  "execution_profile": {
+    "backend": "cpu",
+    "interop": 1,
+    "intraop": 3,
+    "mkl": "3",
+    "omp": "3",
+    "openblas": "1",
+    "requested_threads": 3,
+    "runtime": {
+      "numpy": "2.5.2",
+      "python": "3.12.13",
+      "torch": "2.12.0+cpu",
+      "torch-npu": "2.12.0.post3"
+    },
+    "site": "local-cpu",
+    "threads": 3
+  },
+  "exported_events": 1,
+  "fixture_release": "d95f18c894b4bab5f9a54b76c90444a5c4d9bef98b63cd001f67a9456f356321",
+  "generation": 1,
+  "packaged_programs": {
+    "job.py": "4a1d03494baff10b7affe7bc0541f4ac369394d05f3563427d79088113e75120",
+    "r3_efs/dispatch.py": "0a9d1700e18dff2b7d1a088dc939f53a61ae1604888581df102661c4ed282a34",
+    "r3_efs/node.py": "9aa2a829c0fb6e71b184769649c4614c8269d4324e286de4458962e7b5d54383",
+    "worker/tide_segmented_worker.py": "ed7facecdf0cabff3c6f1227fad7789edf268fa31e571162977b3cb98c76b237",
+    "worker/tide_worker_profile.py": "64770ac229f6aeab59eb4e12bf5b0637a4029e51d3df98afd37c8733a8962093"
+  },
+  "parameters": "e2c08d111aa3ecc237ef7c96c4e3ddc8c567df0cf48014ca47667751436c1044",
+  "peak_ram_mib": 338.02734375,
+  "release": "81b104e1b651d7900c06124b8ad16c987a9239838b2a44d5b376eb36bf02d37f",
+  "schema": "tide-r3-cpu-node-acceptance/v1",
+  "scope": "Original packaged CLI, scheduler and workers, isolated toy Transformer and synthetic articles.",
+  "second_submission": false,
+  "seconds_from_worker_finish_to_decision": 2.5179731845855713,
+  "selection_tokens": 16,
+  "session_exits": [
+    "selected_task_terminal",
+    "selected_task_terminal",
+    "stopped"
+  ],
+  "site": "local-cpu",
+  "source_programs": {
+    "job.py": "4a1d03494baff10b7affe7bc0541f4ac369394d05f3563427d79088113e75120",
+    "r3_efs/dispatch.py": "0a9d1700e18dff2b7d1a088dc939f53a61ae1604888581df102661c4ed282a34",
+    "r3_efs/node.py": "9aa2a829c0fb6e71b184769649c4614c8269d4324e286de4458962e7b5d54383",
+    "worker/tide_segmented_worker.py": "ed7facecdf0cabff3c6f1227fad7789edf268fa31e571162977b3cb98c76b237",
+    "worker/tide_worker_profile.py": "64770ac229f6aeab59eb4e12bf5b0637a4029e51d3df98afd37c8733a8962093"
+  },
+  "state": "completed",
+  "steps": 256,
+  "test_sha256": "c2e37ba4ffc933b931b1d9f0ea44bf3744edbf394e92d9f1b9a04203f20a84c5",
+  "tokens": 1048576,
+  "tokens_when_first_controller_was_stopped": 32768,
+  "wall_seconds": 7.331788834184408,
+  "worker_before_and_after_first_controller_exit": {
+    "generation": 1,
+    "id": 444,
+    "pid": 3363346,
+    "ticks": 2376738517
+  }
+}

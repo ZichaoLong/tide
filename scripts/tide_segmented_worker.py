@@ -12,6 +12,7 @@ import time
 import traceback
 
 from tide_portable import Frozen, module_binding, read, require, sha, write
+from tide_worker_profile import admit_restore, cpu_time, observed_usage, resolve
 
 
 def block_chain(previous, block):
@@ -61,42 +62,28 @@ def run(args, area, plan, case, out, *, deadline=None):
     if deadline is None:
         deadline = plan['deadline']
     rank, world = args.rank, case['ranks']
-    require(os.environ.get('RUNQ_DEVICE') == 'npu:0' and 0 <= rank < world, 'rank lacks an NPU allocation')
+    require(0 <= rank < world, 'rank outside declared world')
     key = case['task']
-    task, _ = args.frozen.request(key, plan['tasks'][key])
+    original_task, _ = args.frozen.request(key, plan['tasks'][key])
+    account = getattr(args, 'account_claim', None)
+    task, dev, profile, allocation, chip = resolve(
+        area, original_task, world=world, frozen=args.frozen, account=account, cloud='cloud_runtime' in plan,
+        cloud_runtime=plan.get('cloud_runtime'))
+    require(dev.type != 'cpu' or case['kind'] in ('prefix','formal'),
+            'paired development timing must execute on target NPU')
+    binding = sha(area/'spec.json') if os.environ.get('TIDE_R3_SITE') else None
     small, large, length, chunks = task['batch_size'], case['batch'], task['sequence_length'], task['stream_chunks']
     require(large % world == 0 and case['target'] <= task['schedule_tokens'], 'unsupported segmented batch or target')
-    dev = w.initialize('npu:0', task)
     model_task = {**task, 'batch_size': large}
     if world > 1:
         # A rank-local backward retry cannot replay an HCCL collective on its peers.
         model_task['backward_range_retry'] = False
-    account = getattr(args, 'account_claim', None)
     if account:
-        from tide_portable import observed_runtime
-        identity = task['source_identity']
-        chip = int(os.environ['ASCEND_RT_VISIBLE_DEVICES'])
         require(account['host']==socket.gethostname() and account['job']=='tide-r3-local-npu'
                 and account['plan']==args.digest and account['case']==args.case
                 and account['until']==args.until and account['generation']==args.generation
                 and account['boards'][rank]==chip and sha(__file__)==account['worker_sha256']
                 and os.environ['RUNQ_JOB_ID'].isdigit(), 'local rank owner differs from submission')
-        runtime = observed_runtime()
-        require(runtime=={'python':identity['python_version'],**identity['runtime_packages']},
-                'local rank runtime differs from the frozen source')
-        w.validate_source_identity(task, args.frozen.directory/'data')
-    elif 'cloud_runtime' in plan:
-        from tide_portable import observed_runtime
-        import runtime_migration3 as migration
-        migration.active_allocation()
-        runtime = observed_runtime()
-        require(runtime == migration.TARGET == plan['cloud_runtime'], 'different cloud training runtime')
-        identity = task['source_identity']
-        declared = {**identity, 'python_version':runtime['python'],
-                    'runtime_packages':{k:runtime[k] for k in identity['runtime_packages']}}
-        w.validate_source_identity({**task, 'source_identity':declared}, args.frozen.directory/'data')
-    else:
-        w.validate_source_identity(task, args.frozen.directory/'data')
     store = data3.DocumentStore3(args.frozen.directory/'data')
     model = build_model(task['model'], store.vocab_size, task.get('init_recipe','default')).to(dev)
     opt = w.optimizer_for(model, task)
@@ -133,11 +120,12 @@ def run(args, area, plan, case, out, *, deadline=None):
         resumed_sha = part['sha256']
         cp = w._read_checkpoint(Path(part['path']), part['sha256'])
         tokens, steps = cp['tokens'], cp['steps']
-        require(cp['contract'] == w.contract(model_task, str(dev)) and cp['source_identity'] == task['source_identity']
-                and cp['task_id'] == key and tokens == rec['tokens'] and steps==segmented_steps(task,case,tokens),
+        admit_restore(cp, {**original_task, 'batch_size':large}, w, profile, binding=binding)
+        require(cp.get('execution_profile') == part.get('execution_profile'), 'resume producer differs from rank record')
+        require(cp['task_id'] == key and tokens == rec['tokens'] and steps==segmented_steps(task,case,tokens),
                 'segmented exposure or recipe differs')
         state, stream = w.restore_owners(cp, model, opt, store, model_task, dev)
-        if account:
+        if account or os.environ.get('TIDE_R3_SITE'):
             require(part['coverage']==rec['coverage'] and part['tokens']==tokens and part['task_id']==key
                     and digest_tree(model.state_dict())==part['parameters'], 'local restored rank differs')
         init, chain, prior_wall = cp['initialization'], rec['coverage'], rec['elapsed_seconds']
@@ -147,16 +135,19 @@ def run(args, area, plan, case, out, *, deadline=None):
             ref = Path(parent['path'])
             if not ref.is_file() and not case.get('prefix_case'):
                 ref=area/'objects'/(parent['sha256']+'.pt')
-            if case.get('parent_backend')=='cpu':
+            cp = w._read_checkpoint(ref, parent['sha256'])
+            source, producing_backend = admit_restore(
+                cp, original_task, w, profile, legacy_backend=case.get('parent_backend', 'npu'),
+                allow_cpu_parent=case.get('parent_backend')=='cpu' and original_task.get('device')=='cpu',
+                binding=binding, next_batch=large)
+            w.validate_checkpoint(cp, {**source, 'target_tokens':task['schedule_tokens']}, producing_backend)
+            if producing_backend == 'cpu' and dev.type == 'npu':
                 from probe_cpu_npu_handoff import restore_cpu_parent
-                cp,_ = w.load_checkpoint(ref,task,'cpu',parent['sha256'])
-                require(task['device']=='cpu' and cp['rng']['npu'] is None and
-                        cp['state_sha256']==parent['state_sha256'], 'different CPU parent')
-                state,stream,_,_ = restore_cpu_parent(cp,model,opt,store,task,dev)
+                require(cp['rng']['npu'] is None and cp['state_sha256']==parent['state_sha256'],
+                        'different CPU parent')
+                state,stream,_,_=restore_cpu_parent(cp,model,opt,store,task,dev)
             else:
-                cp = w._read_checkpoint(ref, parent['sha256'])
-                w.validate_checkpoint(cp, {**task,'target_tokens':task['schedule_tokens']}, dev)
-                state, stream = w.restore_owners(cp, model, opt, store, task, dev)
+                state,stream=w.restore_owners(cp,model,opt,store,task,dev)
             require(cp['task_id'] == parent['task_id'] and cp['tokens'] == case['start'],
                     'wrong small-batch prefix')
             init, steps, tokens = cp['initialization'], cp['steps'], cp['tokens']
@@ -208,13 +199,14 @@ def run(args, area, plan, case, out, *, deadline=None):
         w.synchronize(dev)
         barrier()
     started = time.monotonic()
+    cpu_start = cpu_time()
     efs = bool(os.environ.get('TIDE_EFS_ALLOCATION'))
     timing = None
     clock_start = None
     if efs and case['kind']=='development':
         until = args.until or case['target']
         begin = until - 2**17
-        site = migration.active_allocation()['site']
+        site = profile['site']
         previous = part.get('efs_timing',rec.get('efs_timing')) if resume_file.exists() else None
         elapsed = 0.
         if tokens>begin:
@@ -227,14 +219,14 @@ def run(args, area, plan, case, out, *, deadline=None):
         if timing is None:return {}
         elapsed = timing['seconds'] + (time.monotonic()-clock_start if clock_start is not None else 0)
         return {'efs_timing':{**timing,'seconds':elapsed,'measured_to':max(timing['begin'],tokens)}}
-    torch.npu.reset_peak_memory_stats(dev)
+    if dev.type == 'npu':
+        torch.npu.reset_peak_memory_stats(dev)
     basis = {'plan':args.digest,'case':args.case,'rank':rank,'world':world,'batch':large,'seed':task['seed'],
              'prefix_tokens':prefix,'prefix_steps':prefix_steps,'parent':parent['sha256'] if parent else None,
-             'job':os.environ['RUNQ_JOB_ID'],'physical_device':os.environ['ASCEND_RT_VISIBLE_DEVICES']}
+             'job':os.environ['RUNQ_JOB_ID'], 'physical_device':chip, 'allocation':allocation,
+             'chip':chip, 'runtime':profile['runtime'], 'execution_profile':profile}
     if account:
-        basis.update(allocation=account['job'],chip=chip,runtime=runtime,worker_sha256=account['worker_sha256'])
-    elif 'cloud_runtime' in plan:
-        basis.update(allocation=os.environ['MAFLOW_RUN'],chip=int(os.environ['RUNQ_PHYSICAL_CHIP']))
+        basis.update(worker_sha256=account['worker_sha256'])
     last_saved = tokens
     start_tokens = tokens
     milestones = set(case['milestones'])
@@ -243,9 +235,11 @@ def run(args, area, plan, case, out, *, deadline=None):
     def save():
         nonlocal last_saved
         payload = w.checkpoint_payload(model,opt,state,stream,model_task,dev,tokens,steps,init)
+        payload['execution_profile'] = profile
+        payload['predecessor_sha256'] = resumed_sha or basis['parent']
         dest = checkpoints/f'g{args.generation}-t{tokens}-r{rank}.pt'
         w.atomic_torch_save(dest,payload)
-        part = dict(path=str(dest),sha256=sha(dest),task_id=key)
+        part = dict(path=str(dest),sha256=sha(dest),task_id=key,execution_profile=profile)
         decoded = w._read_checkpoint(dest,part['sha256'])
         require(decoded['state_sha256']==payload['state_sha256'], 'segmented save failed readback')
         del payload, decoded
@@ -275,7 +269,8 @@ def run(args, area, plan, case, out, *, deadline=None):
         last_saved = tokens
     def progress():
         write(out/f'progress-{rank}.json',{**basis,'at':time.time(),'tokens':tokens,'steps':steps,'coverage':chain,
-                                           'elapsed_seconds':prior_wall+time.monotonic()-started})
+                                           'elapsed_seconds':prior_wall+time.monotonic()-started,
+                                           **observed_usage(started,cpu_start)})
     progress()
     try:
         if efs and tokens==limit:
@@ -341,7 +336,8 @@ def run(args, area, plan, case, out, *, deadline=None):
         progress()
         name = f'done-{rank}.json' if limit == case['target'] else f'done-{limit}-{rank}.json'
         write(out/name,{**basis,'tokens':tokens,'steps':steps,'memory':w.device_memory(dev),
-                                      'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time(),**measured()})
+                                      'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time(),
+                                      **observed_usage(started,cpu_start),**measured()})
     finally:
         if dist.is_initialized():
             dist.destroy_process_group()

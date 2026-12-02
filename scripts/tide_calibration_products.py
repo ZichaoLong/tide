@@ -14,6 +14,7 @@ import time
 from tide_calibration_node import area_for, endpoint, install, wire
 from tide_portable import Frozen, ident, module_binding, observed_runtime, read, require, sha
 from tide_segmented_worker import block_chain, segmented_steps
+from tide_worker_profile import compare_contract, cpu_time, observed_usage, resolve
 
 
 def upload(path,checksum,grant):
@@ -69,11 +70,8 @@ def replay_documents(store,task,case,rec,parent):
 
 
 def run_confirmation(area,seal_sha,mid,queue_key,*,account=False,deadline=None):
-    import numpy as np
-    import torch
     if account:
         sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'pilotlab'))
-    import runtime_migration3 as migration
     guard=area.parents[1]/'confirmation'/seal_sha
     seal_file=guard/'list.json';require(sha(seal_file)==seal_sha,'confirmation list changed')
     seal=read(seal_file);entry=seal['models'][mid];out=guard/'results'/(mid+'.json')
@@ -82,49 +80,52 @@ def run_confirmation(area,seal_sha,mid,queue_key,*,account=False,deadline=None):
             entry['tokens']==12*2**20 and sha(area/'spec.json')==entry['binding'],'confirmation cohort differs')
     if out.exists():
         old=read(out);require(old['seal']==seal_sha and old['model']==mid and old['parent']==entry['checkpoint_sha256'][0],'different held-out result');return
+    return confirm_endpoint(area, entry, mid, seal_sha, queue_key, out,
+                            formal_tokens=12*2**20, evaluation_tokens=131072,
+                            account=account, deadline=deadline)
+
+
+def confirm_endpoint(area, entry, mid, seal_sha, queue_key, out, *, formal_tokens, evaluation_tokens,
+                     account, deadline):
+    """Reconstruct and evaluate an endpoint selected by the independently validated cohort."""
+    import torch
+    import numpy as np
     spec=read(area/'spec.json');plan=read(area/'plan.json');case=plan['cases'][entry['case']]
-    rec=endpoint(area,entry['case'],12*2**20)
+    rec=endpoint(area,entry['case'],formal_tokens)
     require(spec['model']==mid and case['kind']=='formal' and rec['seed']==entry['seed'] and rec['plan']==entry['plan'] and
             [r['sha256'] for r in rec['checkpoints']]==entry['checkpoint_sha256'],'formal endpoint changed')
     frozen=Frozen(area/'frozen');sys.path[:0]=[str(frozen.directory/'source'),str(frozen.directory/'foundation/src')]
     from pilotlab import worker3 as w,data3
     from pilotlab.models3 import build_model
     from pilotlab.worker import causality_check, digest_tree
-    task,_=frozen.request(case['task'],plan['tasks'][case['task']]);part=rec['checkpoints'][0]
-    runtime=observed_runtime()
-    require(os.environ['RUNQ_DEVICE']=='npu:0' and os.environ['RUNQ_JOB_ID'].isdigit(),'missing runq assignment')
-    if account:
-        require(runtime==migration.SOURCE==migration.source_runtime(task),'local confirmation runtime changed')
-        allocation=migration.LOCAL_NPU
-        chip=int(os.environ['ASCEND_RT_VISIBLE_DEVICES'])
-        if deadline is None:
-            deadline=plan['deadline']
-    else:
-        allocation=migration.active_allocation()['name']
-        require(runtime==migration.TARGET==plan['cloud_runtime'],'confirmation runtime changed')
-        chip=int(os.environ['RUNQ_PHYSICAL_CHIP'])
-        if deadline is None:
-            deadline=min(plan['deadline'],read(Path(os.environ['MAFLOW_WORK'])/'runq-project.json')['deadline'])
+    original_task,_=frozen.request(case['task'],plan['tasks'][case['task']]);part=rec['checkpoints'][0]
+    if deadline is None:
+        deadline=plan['deadline'] if account else min(plan['deadline'],read(Path(os.environ['MAFLOW_WORK'])/'runq-project.json')['deadline'])
+    started, cpu_started = time.monotonic(), cpu_time()
     with contextlib.ExitStack() as stack:
         for module in (w,data3):stack.enter_context(module_binding(module,'Path',frozen.path))
-        identity=task['source_identity'];declared={**identity,'python_version':runtime['python'],'runtime_packages':{k:runtime[k] for k in identity['runtime_packages']}}
-        w.validate_source_identity({**task,'source_identity':declared},frozen.directory/'data')
-        dev=w.initialize('npu:0',task)
+        task,dev,profile,allocation,chip=resolve(area,original_task,world=1,frozen=frozen,account=account,
+                                                cloud_runtime=plan.get('cloud_runtime'))
+        identity=task['source_identity']
         prefix=read(area/'out'/case['prefix_case']/'prefix.json')['checkpoint'] if case.get('prefix_case') else case['parent']
         path=Path(prefix['path'])
         if not path.is_absolute():path=area/path
         require(prefix['sha256']==rec['parent'],'different formal prefix')
         parent=w._read_checkpoint(path,prefix['sha256'])
-        w.validate_checkpoint(parent,task,dev)
+        origin, parent_backend = compare_contract(parent,original_task,w,case.get('parent_backend','npu'))
+        w.validate_checkpoint(parent,{**origin,'target_tokens':origin['schedule_tokens']},parent_backend)
         store=data3.DocumentStore3(frozen.directory/'data',allow_confirmation=True)
         last=replay_documents(store,task,case,rec,parent)
         initialization=parent['initialization'];del parent
         model=build_model(task['model'],store.vocab_size,task.get('init_recipe','default')).to(dev)
         for i,rank in enumerate(rec['checkpoints']):
             cp=w._read_checkpoint(Path(rank['path']),rank['sha256'])
+            _, producer = compare_contract(cp,{**original_task,'batch_size':case['batch']},w,'npu')
+            require(producer==dev.type and cp.get('execution_profile')==rank.get('execution_profile')
+                    and (not cp.get('execution_profile') or cp['execution_profile']['runtime']==profile['runtime']),
+                    'confirmation requires the formal execution backend and matching rank profile')
             require(cp['tokens']==entry['tokens'] and cp['steps']==rec['steps']==segmented_steps(task,case,rec['tokens'])
                     and cp['task_id']==case['task'] and cp['source_identity']==identity and cp['initialization']==initialization
-                    and cp['contract']==w.contract({**task,'batch_size':case['batch']},'npu')
                     and digest_tree(cp['stream']['rng'])==rec['stream_rng'] and np.array_equal(cp['stream']['block'],last)
                     and cp['stream']['cursor']==task['sequence_length']*task['stream_chunks']
                     and digest_tree(cp['model'])==rank['parameters']==part['parameters'],'invalid rank in selected formal endpoint')
@@ -134,14 +135,16 @@ def run_confirmation(area,seal_sha,mid,queue_key,*,account=False,deadline=None):
             del cp
         require(digest_tree(model.state_dict())==part['parameters'],'held-out model weights differ')
         causality=causality_check(model,store,task,dev)
-        obs=w.evaluate(model,store,task,dev,deadline,split='confirmation',tokens=131072)
-        require(obs['status']=='completed' and obs['split']=='confirmation' and obs['tokens']==131072 and math.isfinite(obs['nll']) and obs['nll']>=0,'incomplete held-out result')
+        obs=w.evaluate(model,store,task,dev,deadline,split='confirmation',tokens=evaluation_tokens)
+        require(obs['status']=='completed' and obs['split']=='confirmation' and obs['tokens']==evaluation_tokens and math.isfinite(obs['nll']) and obs['nll']>=0,'incomplete held-out result')
         result=dict(model=mid,seal=seal_sha,parent=part['sha256'],formal=spec['formal_sha256'],binding=area.name,plan=entry['plan'],
                     seed=entry['seed'],training_tokens=0,confirmation=obs,job=allocation,runq=os.environ['RUNQ_JOB_ID'],
-                    chip=chip,queue_key=queue_key,coverage=rec['coverage'],finite_parameters=True,
+                    chip=chip,execution_profile=profile,queue_key=queue_key,coverage=rec['coverage'],finite_parameters=True,
                     initial_parameter_sha256=initialization['parameter_sha256'],
-                    causality=causality,memory=w.device_memory(dev),at=time.time())
+                    causality=causality,memory=w.device_memory(dev),at=time.time(),**observed_usage(started,cpu_started))
+        require(causality['within_tolerance'],'independent causality check failed')
         install(out,wire(result))
+        return result
 
 
 def withdraw_unstarted(work,area,p):

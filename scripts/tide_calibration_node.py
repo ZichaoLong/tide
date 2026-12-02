@@ -140,10 +140,21 @@ def endpoint(area,case,limit):
             len(parts['ranks'])==world and parts['tokens']==limit and parts['coverage']==ev['coverage'] and
             all(r['coverage']==ev['coverage'] and r['tokens']==limit and r['parameters']==parts['ranks'][0]['parameters']
                 for r in parts['ranks']),'unqualified multi-rank endpoint')
+    profiles = [r.get('execution_profile') for r in ranks]
+    backend = profiles[0]['backend'] if profiles[0] else 'npu'
+    require(backend in ('cpu','npu') and
+            all((p and p['backend']==backend) if profiles[0] else p is None for p in profiles),
+            'rank execution backends differ')
+    if profiles[0]:
+        require(all(p == part.get('execution_profile') for p,part in zip(profiles,parts['ranks']))
+                and ev.get('execution_profile')==profiles[0], 'rank checkpoint configuration differs')
+    require(backend!='cpu' or (world==1 and ranks[0]['chip'] is None), 'CPU endpoint needs one CPU rank')
     wall=max(r['elapsed_seconds'] for r in ranks)
     receipt=dict(model=plan['model'],tokens=limit,selection_tokens=selection['tokens'],nll=selection['nll'],
-                 rate=(limit-c['start'])/max(wall,.001),loop_seconds=wall,chip_hours=world*wall/3600,
-                 peak_mib=max(r['memory']['npu_peak_reserved_bytes']/2**20 for r in ranks),
+                 rate=(limit-c['start'])/max(wall,.001),loop_seconds=wall,chip_hours=world*wall/3600 if backend=='npu' else 0,
+                 backend=backend, execution_profiles=profiles,
+                 peak_mib=max(r['memory']['npu_peak_reserved_bytes']/2**20 for r in ranks) if backend=='npu' else 0,
+                 peak_ram_mib=max(r['memory'].get('cpu_rss_peak_bytes',0)/2**20 for r in ranks),
                  checkpoints=parts['ranks'],runq=[dict(job=r['allocation'],id=r['job'],chip=r['chip']) for r in ranks],
                  **{k:ev[k] for k in ('case','plan','batch','seed','world','steps','parent','coverage','stream_rng')})
     install(marker,wire(receipt));return receipt

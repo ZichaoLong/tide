@@ -1,0 +1,160 @@
+{
+  "atol": 1e-05,
+  "harness_sha256": "678d58c08248d517526a0054f6d8b931b1358092305404e9b1ea5e36c02f108d",
+  "matches": [
+    {
+      "active_relative_error": 0.37220981240058826,
+      "activity_requires_runtime_confirmation": true,
+      "control_id": "control-transformer-268e2080edd7d515",
+      "kind": "dense_total",
+      "qualified": true,
+      "ratio_absolute_error": 0.263302246648167,
+      "subject_id": "low-activity-multiscale_timed-checkerboard-n16-d128-k2-7e9e9f80f5",
+      "total_relative_error": 0.010903885922853627
+    },
+    {
+      "active_relative_error": 0.011031522525305974,
+      "activity_requires_runtime_confirmation": true,
+      "control_id": "control-moe-0e8d51937ed46096",
+      "kind": "moe_joint",
+      "qualified": true,
+      "ratio_absolute_error": 0.016475399204280535,
+      "subject_id": "low-activity-multiscale_timed-checkerboard-n16-d128-k2-7e9e9f80f5",
+      "total_relative_error": 0.034159307779113024
+    }
+  ],
+  "results": [
+    {
+      "absolute_error": 6.705522537231445e-08,
+      "binding": "fe8b6e0488966391f0351df3fecff7aef514f1796f9827b9e2810b4e5207e1d5",
+      "case": "s0-g2r1",
+      "checkpoint": "90abdb6fc42ebf5dd395fdd3e47eae527ff9b678d609dd03f3e1ee32fb7f0e39",
+      "cpu_nll": 5.294818669557571,
+      "cpu_runtime": {
+        "numpy": "2.5.2",
+        "python": "3.12.13",
+        "torch": "2.12.0+cpu",
+        "torch-npu": "2.12.0.post3"
+      },
+      "cpu_seconds": 35.27093605697155,
+      "cpu_threads": 4,
+      "eval_tokens": 16384,
+      "model": "multiscale_settle-d256-k-singleton7-cad34be170",
+      "npu_nll": 5.294818602502346,
+      "original_batch": 2,
+      "parameters": "bc8c0f0f6606f8a9f49ec60612ea3b2eba24779d2f1cf74722f1b2a2b848a531",
+      "schema_source": "7880967ed968ebc295d97100d00bf1e7c4db46e2c892d9d07614547c5aba4969",
+      "seed": 2026112001,
+      "target_runs": [
+        {
+          "chip": 6,
+          "id": "316",
+          "job": "tide-r3-20261129-car-4"
+        }
+      ],
+      "tokens": 1179648,
+      "training_batch": 2,
+      "within_tolerance": true
+    },
+    {
+      "absolute_error": 1.1920928955078125e-07,
+      "binding": "829b9c351d86251598a548b9f2cad4179a594bfbc2a3d3027bd662f16068e357",
+      "case": "s0-prefix",
+      "checkpoint": "e097c3a23244f577140070e9bd07b1bcc038b108444317c4246ddf4548c9d31c",
+      "cpu_nll": 5.6162669360637665,
+      "cpu_runtime": {
+        "numpy": "2.5.2",
+        "python": "3.12.13",
+        "torch": "2.12.0+cpu",
+        "torch-npu": "2.12.0.post3"
+      },
+      "cpu_seconds": 122.32191211357713,
+      "cpu_threads": 4,
+      "eval_tokens": 16384,
+      "model": "low-activity-multiscale_timed-checkerboard-n16-d128-k2-7e9e9f80f5",
+      "npu_nll": 5.616267055273056,
+      "original_batch": 4,
+      "parameters": "427c70b387cbf4879bf214b84473daf917d9fe5039f5cc2e3487b649e4d49305",
+      "schema_source": "7880967ed968ebc295d97100d00bf1e7c4db46e2c892d9d07614547c5aba4969",
+      "seed": 2026112001,
+      "target_runs": [
+        {
+          "chip": 0,
+          "id": "559",
+          "job": "tide-r3-20261128-1"
+        }
+      ],
+      "tokens": 1048576,
+      "training_batch": 4,
+      "within_tolerance": true
+    },
+    {
+      "absolute_error": 5.960464477539063e-08,
+      "binding": "b9e362df6419b52245ef0acb18b812b5504afb2082a5fb40c77b16922dff94ad",
+      "case": "s0-g2r1",
+      "checkpoint": "b1cd3f6681bfa97d7306ca83710296f00b2e88d6b270ef371df3004b6c595aa9",
+      "cpu_nll": 5.613429173827171,
+      "cpu_runtime": {
+        "numpy": "2.5.2",
+        "python": "3.12.13",
+        "torch": "2.12.0+cpu",
+        "torch-npu": "2.12.0.post3"
+      },
+      "cpu_seconds": 3.7559955529868603,
+      "cpu_threads": 4,
+      "eval_tokens": 16384,
+      "model": "control-transformer-268e2080edd7d515",
+      "npu_nll": 5.613429233431816,
+      "original_batch": 2,
+      "parameters": "c7945b956c03316bb533d1fd23c4bed26df9513ab90a16d2ef1b0ae6dca5b9fb",
+      "schema_source": "7880967ed968ebc295d97100d00bf1e7c4db46e2c892d9d07614547c5aba4969",
+      "seed": 2026112001,
+      "target_runs": [
+        {
+          "chip": 15,
+          "id": "197",
+          "job": "tide-r3-20261129-car-3"
+        }
+      ],
+      "tokens": 1179648,
+      "training_batch": 2,
+      "within_tolerance": true
+    },
+    {
+      "absolute_error": 2.2351741790771484e-08,
+      "binding": "a36ddc7e357955715cab4f2a55e14f72e5f961748405b0f0ee5db62ce0a52abf",
+      "case": "s0-prefix",
+      "checkpoint": "dbc4fb33e63658b3f717034ab05ac1969efd2c1e6be820857da0b984a242e454",
+      "cpu_nll": 5.6367030292749405,
+      "cpu_runtime": {
+        "numpy": "2.5.2",
+        "python": "3.12.13",
+        "torch": "2.12.0+cpu",
+        "torch-npu": "2.12.0.post3"
+      },
+      "cpu_seconds": 1.9650295712053776,
+      "cpu_threads": 4,
+      "eval_tokens": 16384,
+      "model": "control-moe-0e8d51937ed46096",
+      "npu_nll": 5.636703051626682,
+      "original_batch": 2,
+      "parameters": "ac34c60996182558342e1c6e887eeb398db434078c5d2112889b9a768882c862",
+      "schema_source": "7880967ed968ebc295d97100d00bf1e7c4db46e2c892d9d07614547c5aba4969",
+      "seed": 2026112001,
+      "target_runs": [
+        {
+          "chip": 3,
+          "id": "449",
+          "job": "tide-r3-20261129-car-2r"
+        }
+      ],
+      "tokens": 1048576,
+      "training_batch": 2,
+      "within_tolerance": true
+    }
+  ],
+  "rtol": 0.0001,
+  "schema": "tide-r3-cpu-npu-selection/v1",
+  "scope": "CPU reevaluation of unchanged final weights on the same development split and windows. The archive supplies the observed target NPU NLL. No optimizer replay or held-out use.",
+  "source_release": "7880967ed968ebc295d97100d00bf1e7c4db46e2c892d9d07614547c5aba4969"
+}

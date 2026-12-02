@@ -333,6 +333,7 @@ def test_efs_rank_and_confirmation_get_open_execution_deadlines(tmp_path, monkey
     import tide_efs
     from r3_efs.execution import run_rank
     bind(tmp_path / "plan.json", {"deadline": 1, "cases":{"s0":{"ranks":1}}})
+    monkeypatch.setenv("RUNQ_DEVICE", "npu:0")
     monkeypatch.setenv("RUNQ_PHYSICAL_CHIP", "0")
     monkeypatch.setenv("MAFLOW_RUN", "cpu-test")
     monkeypatch.setattr(sys, "argv", ["job.py"])

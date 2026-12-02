@@ -1,0 +1,128 @@
+{
+  "account_jobs": [
+    {
+      "backend": "cpu",
+      "group_entry": "_group",
+      "job": 443,
+      "key": "fixture-fb01e0368f6d49509726bcb4a3a3d202",
+      "state": "completed",
+      "threads": 3
+    },
+    {
+      "backend": "cpu",
+      "group_entry": "_group",
+      "job": 445,
+      "key": "fixture-f7e43353b9d94e469f740441cb347bd1",
+      "state": "completed",
+      "threads": 3
+    },
+    {
+      "backend": "cpu",
+      "group_entry": "_group",
+      "job": 446,
+      "key": "fixture-1a3f6e2b9f064052a478a2ef1c79c9bc",
+      "state": "completed",
+      "threads": 3
+    },
+    {
+      "backend": "cpu",
+      "group_entry": "_group",
+      "job": 447,
+      "key": "fixture-f87ef5cdccb44a62a238d0b55a97d55f",
+      "state": "completed",
+      "threads": 3
+    },
+    {
+      "backend": "cpu",
+      "group_entry": "_group",
+      "job": 448,
+      "key": "fixture-627673b564434abba4f4f050851bd727",
+      "state": "completed",
+      "threads": 7
+    }
+  ],
+  "account_runq": "runq 1.4.0 623eda3ab281c00758e20f9cca7d356912487626",
+  "archive_sha256": "7039dcf26f3daa58efee1368055f2e01770c5b5b594722546633a63ccc3f6473",
+  "causality_passed": true,
+  "confirmation": {
+    "nll": 3.309532642364502,
+    "requested_tokens": 16,
+    "seconds": 0.0018288083374500275,
+    "split": "confirmation",
+    "state_policy": "fixed article windows from cold state; training-state activity measured separately",
+    "status": "completed",
+    "tokens": 16
+  },
+  "confirmation_profile": {
+    "backend": "cpu",
+    "interop": 1,
+    "intraop": 7,
+    "mkl": "7",
+    "omp": "7",
+    "openblas": "1",
+    "requested_threads": 7,
+    "runtime": {
+      "numpy": "2.5.2",
+      "python": "3.12.13",
+      "torch": "2.12.0+cpu",
+      "torch-npu": "2.12.0.post3"
+    },
+    "site": "local-cpu",
+    "threads": 7
+  },
+  "confirmation_usage": {
+    "mean_cpu_cores": 0.9676927344339781,
+    "memory": {
+      "cpu_rss_peak_bytes": 325505024
+    },
+    "process_cpu_seconds": 1.05858256,
+    "process_wall_seconds": 1.0939242616295815
+  },
+  "cpu_profile": {
+    "backend": "cpu",
+    "interop": 1,
+    "intraop": 3,
+    "mkl": "3",
+    "omp": "3",
+    "openblas": "1",
+    "requested_threads": 3,
+    "runtime": {
+      "numpy": "2.5.2",
+      "python": "3.12.13",
+      "torch": "2.12.0+cpu",
+      "torch-npu": "2.12.0.post3"
+    },
+    "site": "local-cpu",
+    "threads": 3
+  },
+  "final_state_sha256": "94263dc590581ffbaf3526998ec7dba6972a7de1b688c036d80c42609670ca43",
+  "job_entry_sha256": "4a1d03494baff10b7affe7bc0541f4ac369394d05f3563427d79088113e75120",
+  "missing_seal_rejected": true,
+  "observed_at": 1796181243.798967,
+  "packaged_programs": {
+    "tide_calibration_products": "79326e3691e0ce7289edd95b3ed082004ec546ed0dd8a8458d37e07782c56ee9",
+    "tide_segmented_worker": "ed7facecdf0cabff3c6f1227fad7789edf268fa31e571162977b3cb98c76b237",
+    "tide_worker_profile": "64770ac229f6aeab59eb4e12bf5b0637a4029e51d3df98afd37c8733a8962093"
+  },
+  "rank_usage": {
+    "mean_cpu_cores": 0.14389125151826057,
+    "memory": {
+      "cpu_rss_peak_bytes": 334761984
+    },
+    "process_cpu_seconds": 0.13980631,
+    "process_wall_seconds": 0.9716109111905098
+  },
+  "release": "81b104e1b651d7900c06124b8ad16c987a9239838b2a44d5b376eb36bf02d37f",
+  "schema": "tide-r3-cpu-execution-acceptance/v1",
+  "scope": "Synthetic toy articles; dispatched to real account CPU queue via packaged _group and _rank. Held replay uses the common evaluator with a miniature sealed endpoint; production gate rejects missing seal.",
+  "selection_coverage": "485de7edf1b0e4ba81901de827b8686236fbe3d78aa0bbdc8e150b25627cf089",
+  "source": "ed7facecdf0cabff3c6f1227fad7789edf268fa31e571162977b3cb98c76b237",
+  "source_programs": {
+    "tide_calibration_products": "79326e3691e0ce7289edd95b3ed082004ec546ed0dd8a8458d37e07782c56ee9",
+    "tide_segmented_worker": "ed7facecdf0cabff3c6f1227fad7789edf268fa31e571162977b3cb98c76b237",
+    "tide_worker_profile": "64770ac229f6aeab59eb4e12bf5b0637a4029e51d3df98afd37c8733a8962093"
+  },
+  "test_sha256": "cc4ec0135f7da439268151c6177d30e2ce69c78183f494d37f85785c629e9e32",
+  "unauthorized_width_rejected": true,
+  "uninterrupted_state_sha256": "94263dc590581ffbaf3526998ec7dba6972a7de1b688c036d80c42609670ca43"
+}

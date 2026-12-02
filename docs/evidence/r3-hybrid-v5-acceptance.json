@@ -1,0 +1,260 @@
+{
+  "schema": "tide-r3-hybrid-acceptance/v1",
+  "verified_utc": "2026-12-02T03:16:55.536125+00:00",
+  "scope": "Local CPU, real account CPU queue, simulated device allocations and two independent sites; no production R3 training or cloud jobs.",
+  "build": {
+    "source_v4": "7880967ed968ebc295d97100d00bf1e7c4db46e2c892d9d07614547c5aba4969",
+    "v4_task_table_sha256": "9286473eeff1e7e0021f418a53f1a0ecd7ab582e43bcd4a1377d6ae6d638471f",
+    "production_input": "d1f3c8fc0e2ec9dac307e84de3fb33f79d08a77a09a099823f14d02fd86fc8a7",
+    "image": "l00580095-torch2.10-cann9.1-r1-arm64:r1",
+    "image_digest": "sha256:99442d9e494fd9b7c7dd0c666c2598bcd076cf3084429a5f0967d4b6b1472c7f",
+    "frozen_source_bases": [
+      "add132a5053b177165a3a62574e369a7931375a7df61ac6025fdde02fd35f82e",
+      "fb82cd0676f05e2aed1ae54d38aa2c6d3b1f3a70ac3cc508f56f1108641efebb"
+    ],
+    "runq": {
+      "bytes": 54815,
+      "commit": "623eda3ab281c00758e20f9cca7d356912487626",
+      "file": "runq-623eda3ab281c00758e20f9cca7d356912487626.tar.gz",
+      "sha256": "8aa9744f345bcd4b50f2b0b388c9c34dc79baaf2dc87f9c91f940cdaa3091e53"
+    },
+    "installed_runq": "runq 1.4.0 623eda3ab281c00758e20f9cca7d356912487626",
+    "installed_maflow": [
+      "maflow 215b84b928b3194c291f241cf0844a143866ffb7 (package)",
+      "runq 623eda3ab281c00758e20f9cca7d356912487626",
+      "SHA-256 8aa9744f345bcd4b50f2b0b388c9c34dc79baaf2dc87f9c91f940cdaa3091e53"
+    ]
+  },
+  "delivered": {
+    "r3-efs-v5-checkpoints.sha256": {
+      "bytes": 133590,
+      "sha256": "6f9c9c888873661c453ac50852b21321cf5225918702d175075925a36e58d993"
+    },
+    "r3-efs-v5-data.sha256": {
+      "bytes": 2044,
+      "sha256": "f7a4ad838ca6e6cc2d860b8952112d77aa247464d198fe304deba2ffbd14aacd"
+    },
+    "r3-efs-v5-local-cpu-inputs.sha256": {
+      "bytes": 2044,
+      "sha256": "f7a4ad838ca6e6cc2d860b8952112d77aa247464d198fe304deba2ffbd14aacd"
+    },
+    "r3-efs-v5-target-npu-inputs.sha256": {
+      "bytes": 73000,
+      "sha256": "6c48dc5a056dcac50f2a443840a76cd9d711ac032e88bd4f8a68c1fcc56f4e50"
+    },
+    "tide-r3-efs-v5-forecast.json": {
+      "bytes": 18120,
+      "sha256": "682079deebd5efe2b761ba503db9b503e91d00c032a0b773d9a2a0792dad95b0"
+    },
+    "tide-r3-efs-v5-guide.md": {
+      "bytes": 14364,
+      "sha256": "e53c3961cc478a7e1eb53fb293ef3f8d69565b41217094e327236205fb8da430"
+    },
+    "tide-r3-efs-v5-larger-batch-forecast.json": {
+      "bytes": 12350,
+      "sha256": "e7a1c9bb26ed549e92299062778df81c6104394203b385035dbbf294d1f2b91b"
+    },
+    "tide-r3-efs-v5-no-checkpoints.tar.gz": {
+      "bytes": 249293020,
+      "sha256": "7039dcf26f3daa58efee1368055f2e01770c5b5b594722546633a63ccc3f6473"
+    },
+    "tide-r3-efs-v5-tasks.csv": {
+      "bytes": 3998646,
+      "sha256": "b195187066bd58c9663d5fddc07b806d657bd08ac6a866bdba8c7e6febc7b0e6"
+    },
+    "tide-r3-efs-v5-tasks.json": {
+      "bytes": 8143058,
+      "sha256": "d568dda783be7571a29483aa8ff5c890f86f9e1492991c05c4d52e92fa51019c"
+    },
+    "tide-r3-efs-v5-initial-results.tar.gz": {
+      "bytes": 5402799,
+      "sha256": "9ef8360b7b90b53803136bccd24eca1164619a42fb5c25cdeaee24b7b97b6e30"
+    }
+  },
+  "packaged_cli": {
+    "transport": "tide-r3-efs-v5-no-checkpoints.tar.gz",
+    "release_sha256": "81b104e1b651d7900c06124b8ad16c987a9239838b2a44d5b376eb36bf02d37f",
+    "release_files": 17934,
+    "owners": {
+      "target-npu": 465,
+      "local-cpu": 1
+    },
+    "sites": {
+      "target-npu": {
+        "verification": {
+          "role": "target-npu",
+          "verified": "81b104e1b651d7900c06124b8ad16c987a9239838b2a44d5b376eb36bf02d37f",
+          "objects_verified": 500,
+          "evidence": 17041,
+          "formal_owners": {
+            "local-cpu": 1,
+            "target-npu": 465
+          },
+          "models": 466,
+          "native_done": 186,
+          "native_remaining": 280,
+          "native_resume": 127,
+          "native_scope": {
+            "excluded_cpu": 69,
+            "excluded_long": 69,
+            "filler": 142
+          },
+          "object_bytes": 102986949895,
+          "object_count": 929,
+          "paused": 5,
+          "segment_endpoints": 137
+        },
+        "initial_input_bytes": 42663516602,
+        "ready": 2424,
+        "initial_status": {
+          "native_completed": 186,
+          "imported_endpoints": 137,
+          "new_formals": 0,
+          "confirmations": 0,
+          "decisions": 0
+        }
+      },
+      "local-cpu": {
+        "verification": {
+          "role": "local-cpu",
+          "verified": "81b104e1b651d7900c06124b8ad16c987a9239838b2a44d5b376eb36bf02d37f",
+          "objects_verified": 14,
+          "evidence": 17041,
+          "formal_owners": {
+            "local-cpu": 1,
+            "target-npu": 465
+          },
+          "models": 466,
+          "native_done": 186,
+          "native_remaining": 280,
+          "native_resume": 127,
+          "native_scope": {
+            "excluded_cpu": 69,
+            "excluded_long": 69,
+            "filler": 142
+          },
+          "object_bytes": 102986949895,
+          "object_count": 929,
+          "paused": 5,
+          "segment_endpoints": 137
+        },
+        "initial_input_bytes": 278720072,
+        "ready": 1,
+        "initial_status": {
+          "native_completed": 186,
+          "imported_endpoints": 137,
+          "new_formals": 0,
+          "confirmations": 0,
+          "decisions": 0
+        }
+      }
+    },
+    "logical_tasks": 8886,
+    "ready_required": 2283,
+    "ready_fillers": 142,
+    "formal_alternatives": 1398,
+    "cpu_candidate_models": 134,
+    "initial_screening_ranks": {
+      "1": 1208,
+      "4": 62,
+      "2": 62
+    },
+    "replay_csv_sha256": "b195187066bd58c9663d5fddc07b806d657bd08ac6a866bdba8c7e6febc7b0e6",
+    "replay_json_sha256": "d568dda783be7571a29483aa8ff5c890f86f9e1492991c05c4d52e92fa51019c",
+    "forecast_sha256": "682079deebd5efe2b761ba503db9b503e91d00c032a0b773d9a2a0792dad95b0",
+    "forecast_replayed": true,
+    "detached_partial": {
+      "bytes": 5402799,
+      "sha256": "9ef8360b7b90b53803136bccd24eca1164619a42fb5c25cdeaee24b7b97b6e30",
+      "originals": 186,
+      "new_b": 0,
+      "confirmations": 0,
+      "status": "partial"
+    },
+    "two_process_posix": {
+      "result": "dynamic_claims_supported",
+      "ownership_gate": "verified",
+      "distinct_hosts": 1
+    },
+    "transfer_on_isolated_copy": {
+      "model": "exchange-d128-k-independent-d3d8980f6a",
+      "returned": {
+        "model": "exchange-d128-k-independent-d3d8980f6a",
+        "owner": "local-cpu",
+        "epoch": 1,
+        "local_gate": null
+      },
+      "duplicate_imports": 2
+    }
+  },
+  "live_list_equals_task_table": {
+    "rows_by_site": {
+      "local-cpu": 1,
+      "target-npu": 2424
+    },
+    "compared": [
+      "task",
+      "assigned_site",
+      "request_threads",
+      "request_ram_mib",
+      "request_hbm_mib",
+      "share_width",
+      "expected_seconds"
+    ]
+  },
+  "verification": {
+    "experiment_regressions": "68 passed in 37.20s",
+    "experiment_test_files": [
+      "test_r3_dispatch.py",
+      "test_r3_hybrid_policy.py",
+      "test_r3_efs.py",
+      "test_r3_efs_exchange.py",
+      "test_r3_efs_planning.py",
+      "test_r3_efs_results.py",
+      "test_r3_efs_checkpoints.py",
+      "test_tide_segmented.py",
+      "test_tide_calibration.py"
+    ],
+    "real_packaged_cpu_worker_tests": 3,
+    "real_packaged_cpu_node_tests": 1,
+    "cpu_queue_ids": [
+      443,
+      444,
+      445,
+      446,
+      447,
+      448
+    ],
+    "simulated_two_site_closure": {
+      "formal": 466,
+      "confirmation": 466,
+      "subject_control_matches": 1032
+    },
+    "runq_regressions": 31,
+    "maflow_related_regressions": 26,
+    "cpu_dispatcher_reload_probe_job": 439,
+    "live_account_cpu_worker_limit": 40,
+    "live_account_thread_limit": 320,
+    "live_account_card_limit": 8,
+    "training_measurements": {
+      "models": 4,
+      "initial_windows": 24,
+      "additional_windows": 4,
+      "fixed_work_layouts": 2,
+      "initial_harness": "f219ea27c36473f488007b6aed327bd0e20c85bd7fdcb86db18951132bf12c5e",
+      "wider_driver": "a6d838182a03e0e8c694260b8789ca8d7a5f38000c24ae1c4783c24d1471b7fe"
+    },
+    "evidence_files": {
+      "r3-hybrid-cpu-execution.json": "845a1a63e247584124c4e0ebde664104e1c138c572042f540ed0f612119eeefa",
+      "r3-hybrid-cpu-initial.tar.gz": "2ed29b5400b989679c75a227ae161be68affcb1b20cd472aaaa1b31c9673b747",
+      "r3-hybrid-cpu-node.json": "330aa4748c79b64a96f060252cc81eb11e667afe6c6e573dd86e1d62e76f5c94",
+      "r3-hybrid-cpu-npu-selection.json": "7fe4d8c257dca97ea632b1669339ba560b9936cf8328b0791d320074b39f12b1",
+      "r3-hybrid-cpu-profiles.json": "74b0717f049386daa7e9965b42b119eb2df924a781d8d3ef2ba3fd05fc1c58f7"
+    }
+  },
+  "field_checks": [
+    "Target cross-host filesystem publication and ownership symlinks",
+    "Target driver, HCCL and chip/process telemetry",
+    "Onsite rates, controlled sharing slowdown, capacity arrivals and time to exchange records"
+  ]
+}

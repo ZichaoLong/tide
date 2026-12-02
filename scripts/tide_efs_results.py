@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import tarfile
 import tempfile
+from functools import lru_cache
 
 
 def sha(data):
@@ -30,6 +31,269 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+CPU_SITE = "local-cpu"
+NPU_SITE = "target-npu"
+SITES = {CPU_SITE, NPU_SITE}
+
+
+def hashed(value):
+    return sha(wire(value))
+
+
+def policy_revision(value):
+    """Resource policy ID carried by each execution reservation."""
+    return sha(json.dumps(value, sort_keys=True, allow_nan=False).encode())
+
+
+def fingerprint(value):
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
+class Evidence:
+    """Verify immutable cross-site records from the release, without a mount or tensor library."""
+
+    def __init__(self, release, release_hash, owners, models, native):
+        self.release, self.release_hash, self.owners, self.models = release, release_hash, owners, models
+        check(owners.keys() == models.keys() and set(owners.values()) <= SITES, "跨站初始模型归属不全")
+        self.bindings = {b: m for m, row in models.items() for b in (row["binding"], row.get("development_binding", row["binding"]))}
+        self.native = native
+        files = json.loads((release / "release.json").read_bytes())["files"]
+        default = (release / "execution-policy.json").read_bytes()
+        check(sha(default) == files["execution-policy.json"]["sha256"], "发布的默认资源策略摘要不符")
+        self.default_policy = policy_revision(json.loads(default))
+        self.seal_hashes = {field: files[path]["sha256"] for field, path in (
+            ("model_manifest_sha256", "campaign/campaign/model-manifest.json"),
+            ("stage_a_report_sha256", "campaign/campaign/stage-a-report.json"),
+            ("control_catalog_sha256", "campaign/campaign/control-catalog.json"),
+            ("confirmation_worker_sha256", "worker/tide_calibration_products.py"))}
+        self.spec = lru_cache(maxsize=None)(self._spec)
+        self.plan = lru_cache(maxsize=None)(self._plan)
+
+    def _spec(self, binding):
+        check(binding in self.bindings, "未知冻结模型绑定")
+        data = (self.release / "specs" / (binding + ".json")).read_bytes()
+        check(sha(data) == binding, "冻结模型绑定摘要不符")
+        return json.loads(data)
+
+    def _plan(self, binding):
+        # Reconstruct the exact small manifest emitted by tide_calibration_node.prepare.
+        spec = self.spec(binding)
+        path = self.release / "payload/bases" / spec["source"] / "base.json"
+        body = path.read_bytes()
+        check(sha(body) == spec["source_manifest"], "冻结源码清单摘要不符")
+        base = json.loads(body)
+        files, tasks = dict(base["files"]), {}
+        for task, row in spec["tasks"].items():
+            path = "tasks/" + task + ".json"
+            h = hashed(row)
+            files[path] = dict(sha256=h, size=len(wire(row)))
+            tasks[task] = dict(path=path, fingerprint=h)
+        freeze = {**base, "schema": "tide-portable/v1", "files": files, "tasks": tasks}
+        return hashed({**spec, "tasks": {k: t["fingerprint"] for k, t in tasks.items()}, "freeze_sha256": hashed(freeze)})
+
+    def transfers(self, history):
+        """Validate all ancestry from genesis; no heartbeat or wall clock grants ownership."""
+        current = {mid: (site, 0) for mid, site in self.owners.items()}
+        for row in sorted(history, key=lambda x: (x["model"], x["epoch"])):
+            mid = row["model"]
+            check(mid in current, "改派模型不在本批")
+            site, epoch = current[mid]
+            check(row == dict(model=mid, source=site, target=next(iter(SITES - {site})), epoch=epoch + 1,
+                              release=self.release_hash), "跨站改派来源、代次或发布不符 " + mid)
+            current[mid] = row["target"], row["epoch"]
+        return current
+
+    def recipe_ready(self, recipe, endpoints):
+        """A recipe can arrive before its development receipts in an incremental transfer."""
+        spec = self.spec(recipe["development_binding"])
+        baseline = (spec["original_batch"], 1)
+        choice = recipe["batch"], recipe["ranks"]
+        rows = recipe["pairs"]
+        basis = recipe["basis"]
+        limit = recipe["calibration_endpoint"]
+        if basis == "audited_original_no_feasible_paired_alternative":
+            check(choice == baseline and limit is None and not spec["candidates"], "不可用候选回退缺少冻结范围证明")
+        else:
+            check(limit in (1179648, 2097152) and rows, "选方缺少两枚种子的校准证据")
+        keys, timing_sites, complete = set(), set(), True
+        for pair in rows:
+            b, r = pair["batch"], pair["ranks"]
+            token = pair["tokens"]
+            seed = spec["seed_order"].index(pair["seed"])
+            check(seed in (0, 1) and (b, r) in map(tuple, spec["candidates"]) and (not limit or token == limit)
+                  and (seed, b, r) not in keys, "选方配对种子或候选无效")
+            check(all(math.isfinite(pair[k]) for k in ("baseline_nll", "candidate_nll", "delta_nll",
+                  "baseline_rate", "candidate_rate", "chip_hours", "hbm_mib"))
+                  and pair["delta_nll"] == pair["candidate_nll"] - pair["baseline_nll"], "选方配对数值无效")
+            keys.add((seed, b, r))
+            a = endpoints.get(f"s{seed}-g{baseline[0]}r1@{token}")
+            c = endpoints.get(f"s{seed}-g{b}r{r}@{token}")
+            if a is None or c is None:
+                complete = False
+                continue
+            timing_sites.update((a["efs_timing"][0]["site"], c["efs_timing"][0]["site"]))
+            check(len(timing_sites) == 1, "选方的基线和候选必须来自同一个计时站点")
+            check(all(a[k] == c[k] for k in ("seed", "model", "parent", "coverage", "stream_rng", "tokens", "selection_tokens", "plan"))
+                  and pair["baseline_nll"] == a["nll"] and pair["candidate_nll"] == c["nll"]
+                  and pair["delta_nll"] == c["nll"] - a["nll"] and pair["baseline_rate"] == a["rate"]
+                  and pair["candidate_rate"] == c["rate"] and pair["chip_hours"] == c["chip_hours"]
+                  and pair["hbm_mib"] == c["peak_mib"], "选方配对与开发原始端点不符")
+        if basis == "paired_seed_spread_and_faster_on_both":
+            check(keys == {(s, *choice) for s in (0, 1)} and all(p["candidate_rate"] > p["baseline_rate"] for p in rows)
+                  and max(p["delta_nll"] for p in rows) <= abs(rows[0]["baseline_nll"] - rows[1]["baseline_nll"]),
+                  "选中的加速配方不满足双种子质量和速度门禁")
+        elif basis == "native_batch_after_paired_review":
+            check(choice == baseline and {p[0] for p in keys} == {0, 1}, "双种子回退未选原配方")
+        else:
+            check(basis == "audited_original_no_feasible_paired_alternative", "未知选方依据")
+        return complete
+
+    def seal(self, value):
+        check(value["models"].keys() == self.models.keys() and value["schema"] == "tide-segmented-confirmation-list/v1"
+              and value["stage_a_status"] == "passed" and value["relation_count"] == 1032 and value["repeat_status"] == "cancelled"
+              and value["matched_controls"] == 122 and all(value[k] == h for k,h in self.seal_hashes.items()),
+              "封存名单的版本或范围不符")
+        for mid, entry in value["models"].items():
+            b = self.models[mid]["binding"]
+            spec = self.spec(b)
+            c = spec["cases"][entry["case"]]
+            check(entry["binding"] == b and entry["plan"] == self.plan(b) and c["kind"] == "formal" and entry["seed"] == 2026112011
+                  and entry["tokens"] == c["target"] == 12 * 2**20 and entry["old_formal_sha256"] == spec["formal_sha256"]
+                  and fingerprint(entry["decision_sha256"]) and len(entry["checkpoint_sha256"]) == c["ranks"]
+                  and all(fingerprint(h) for h in entry["checkpoint_sha256"])
+                  and math.isfinite(entry["selection_nll"]) and entry["selection_nll"] >= 0, "正式封存条目与发布不符 " + mid)
+
+    def parent_ready(self, binding, endpoint, endpoints):
+        case = self.spec(binding)["cases"][endpoint["case"]]
+        if case.get("prefix_case"):
+            p = endpoints.get(case["prefix_case"] + "@1048576")
+            if not p:
+                return False
+            parent = p["checkpoints"][0]["sha256"]
+        else:
+            parent = (case.get("parent") or {}).get("sha256")
+        check(endpoint["parent"] == parent, "正式端点不来自冻结的前缀权重")
+        return True
+
+    def event(self, event, source, assignments):
+        kind, mid, name, value = (event[k] for k in ("kind", "model", "id", "value"))
+        check(event["source"] == source and source in SITES, "记录来源与站点不符")
+        if kind == "seal":
+            check(name == "cohort" and mid is None and source == NPU_SITE and event["epoch"] == 0
+                  and value["models"].keys() == self.models.keys(),
+                  "封存名单的发布站或模型不符")
+            self.seal(value)
+            return
+        check(mid in self.models, "记录模型不在冻结清单")
+        row = self.models[mid]
+        if kind == "recipe":
+            binding = row["binding"]
+            spec = self.spec(binding)
+            choice = f"s2-g{value['batch']}r{value['ranks']}"
+            check(name == "recipe/" + binding and source == NPU_SITE and event["epoch"] == 0 and value["model"] == mid
+                  and value["model_binding"] == binding and value["old_formal_sha256"] == spec["formal_sha256"]
+                  and value["development_binding"] == row.get("development_binding", binding)
+                  and choice in spec["cases"] and spec["cases"][choice]["kind"] == "formal", "选方来源或候选配方不符 " + mid)
+            self.recipe_ready(value, {})
+            return
+        check(kind == "accepted", "未知跨站回执类型")
+        owner, decision = value["owner"], value["decision"]
+        check(owner["task"] == name and type(owner["generation"]) is int and owner["generation"] > 0
+              and isinstance(owner["owner"], str) and owner["owner"] and Path(owner["owner"]).name == owner["owner"]
+              and all(owner[k] == decision[k] for k in ("owner", "generation", "task")) and decision["status"] == "completed",
+              "回执与获胜裁决不符 " + name)
+        product = decision["product"]
+        launch = product["execution"]
+        check(value["assignment"] == {**owner, "release": self.release_hash, "site": source, "epoch": event["epoch"],
+                                      "policy_revision": launch["policy_revision"]},
+              "回执来源、策略或代次与开工认领不符 " + name)
+        check(launch["site"] == source and launch["ownership_epoch"] == event["epoch"]
+              and type(launch["threads"]) is int and launch["threads"] > 0 and fingerprint(launch["policy_revision"]),
+              "结果资源配置与认领站点或策略不符")
+        attempt = f"{sha(name.encode())}-g{owner['generation']}-{owner['owner']}"
+        old = self.native.get(mid, {})
+        if name == old.get("task"):
+            result = json.loads(value["native_result"])
+            verdict = json.loads(value["native_verdict"])
+            check(source == NPU_SITE and event["epoch"] == 0 and product["attempt"] == attempt
+                  and product["fingerprint"] == old["fingerprint"] == result["task_sha256"] == verdict["fingerprint"]
+                  and product["result"] == sha(value["native_result"].encode()) and result["id"] == verdict["task"] == name
+                  and result["model_id"] == mid and result["status"] == verdict["status"] == "completed"
+                  and result["training"]["tokens"] == 12 * 2**20 and result["validation_final"]["tokens"] == 16384
+                  and result["validation_final"]["nll"] == product["nll"] and result["checkpoint"]["sha256"] == product["checkpoint"],
+                  "原配方回执与源结果不符 " + mid)
+            return
+        if name == "held/" + mid:
+            ev = product["confirmation"]
+            check((source, event["epoch"]) == assignments[mid] and product["queue_key"] == attempt
+                  and product["model"] == mid and product["binding"] == row["binding"]
+                  and product["execution_profile"]["backend"] == ("cpu" if source == CPU_SITE else "npu")
+                  and product["execution_profile"]["threads"] == launch["threads"]
+                  and product["plan"] == self.plan(row["binding"]) and product["seed"] == 2026112011
+                  and fingerprint(product["seal"]) and fingerprint(product["parent"]) and fingerprint(product["coverage"])
+                  and product["training_tokens"] == 0 and product["finite_parameters"] and product["causality"]["within_tolerance"]
+                  and ev["tokens"] == 131072 and ev["status"] == "completed" and ev["split"] == "confirmation"
+                  and math.isfinite(ev["nll"]) and ev["nll"] >= 0, "独立确认的站点或科学证据不符 " + mid)
+            return
+        ep = product["endpoint"]
+        case, limit = ep["case"], ep["tokens"]
+        formal = case.startswith("s2-")
+        site, epoch = assignments[mid] if formal else (NPU_SITE, 0)
+        binding = row["binding"] if formal else row.get("development_binding", row["binding"])
+        spec = self.spec(binding)
+        c = spec["cases"][case]
+        world = c["ranks"]
+        records = product["records"]
+        done_names = [f"done-{i}.json" if limit == c["target"] else f"done-{limit}-{i}.json" for i in range(world)]
+        expected = {"resume.json", f"selection-{limit}.json", *done_names}
+        if c["kind"] == "prefix":
+            expected.add("prefix.json")
+        check(records.keys() == expected, "分段回执的证据文件与任务类型不符 " + name)
+        resume, selection = records["resume.json"], records[f"selection-{limit}.json"]
+        ranks = ep["checkpoints"]
+        check(name == f"seg/{binding}/{case}@{limit}" and ep["model"] == mid and (source, event["epoch"]) == (site, epoch)
+              and (site != CPU_SITE or world == 1) and product["attempt"] == attempt and limit in c["milestones"]
+              and ep["plan"] == self.plan(binding) and ep["world"] == world and ep["batch"] == c["batch"]
+              and ep["seed"] == spec["tasks"][c["task"]]["seed"] and ep["selection_tokens"] == c["eval_tokens"]
+              and selection["selection"]["nll"] == ep["nll"] and math.isfinite(ep["nll"]) and ep["nll"] >= 0
+              and selection["selection"]["tokens"] == ep["selection_tokens"] and selection["selection"]["split"] == "selection"
+              and selection["selection"]["status"] == "completed" and selection["rank"] == 0
+              and fingerprint(ep["stream_rng"]) and fingerprint(ep["coverage"])
+              and len(ep["execution_profiles"]) == world and selection["execution_profile"] == ep["execution_profiles"][0]
+              and all(selection[k] == ep[k] for k in ("case", "plan", "batch", "world", "seed", "tokens", "steps", "parent", "coverage", "stream_rng"))
+              and all(resume[k] == ep[k] for k in ("case", "plan", "tokens", "coverage"))
+              and len(ranks) == world and resume["ranks"] == ranks, "分段回执的站点、代次或科学合同不符 " + name)
+        for i, part in enumerate(ranks):
+            done = records[done_names[i]]
+            profile = done["execution_profile"]
+            backend = "cpu" if source == CPU_SITE else "npu"
+            check(part["generation"] == owner["generation"] and part["task_id"] == c["task"] and fingerprint(part["sha256"])
+                  and part["tokens"] == limit and part["coverage"] == ep["coverage"] and fingerprint(part["parameters"])
+                  and part["parameters"] == ranks[0]["parameters"] and done["rank"] == i
+                  and ep["backend"] == profile["backend"] == backend and ep["execution_profiles"][i] == profile == part["execution_profile"]
+                  and profile["threads"] == launch["threads"]
+                  and profile["threads"] == profile["requested_threads"] == profile["intraop"]
+                  and all(done[k] == selection[k] for k in ("plan", "case", "world", "batch", "seed", "steps", "tokens", "parent", "allocation")),
+                  "各 rank 端点与获胜代次不符 " + name)
+        if c["kind"] == "development":
+            samples = launch["runq"]["rank_observations"]
+            check(launch["chip_mode"] == "exclusive" and len(samples) == world and {v["rank"] for v in samples} == set(range(world))
+                  and len({v["physical_chip"] for v in samples}) == world
+                  and all(type(v["physical_chip"]) is int and v["physical_chip"] == records[done_names[v["rank"]]]["chip"]
+                          and not v["external_seen"] and v["max_queue_peers"] == 0 and v["samples"] > v["missing_process_samples"]
+                          for v in samples), "配方比较缺少同芯片独占的有效采样")
+            timing = ep["efs_timing"]
+            check(timing == [records[n]["efs_timing"] for n in done_names]
+                  and len(timing) == world and all(v["end"] == v["measured_to"] == limit and v["begin"] == limit - 131072
+                  and v["site"] == timing[0]["site"] == profile["site"] and math.isfinite(v["seconds"]) and v["seconds"] > 0
+                  for v, profile in zip(timing, ep["execution_profiles"]))
+                  and ep["rate"] == 131072 / max(v["seconds"] for v in timing), "开发计时窗不符 " + name)
+        if c["kind"] == "prefix":
+            prefix = records["prefix.json"]
+            check(prefix["plan"] == ep["plan"] and prefix["tokens"] == limit and prefix["checkpoint"]["sha256"] == ranks[0]["sha256"],
+                  "前缀权重与端点不符 " + name)
+
+
 def archive_bytes(archive, name, data):
     if archive is None:
         return
@@ -46,13 +310,16 @@ def archive_json(archive, path, name):
     return value
 
 
-def accepted_attempts(archive, state, results, states, blocked):
+def accepted_attempts(archive, state, results, states, blocked, snapshot_policy=None):
     for folder in sorted((state / "tasks").glob("*")):
         generation = 1
         while (folder / str(generation) / "owner.json").is_file():
             src = folder / str(generation)
             dest = f"state/tasks/{folder.name}/{generation}/"
             owner = archive_json(archive, src / "owner.json", dest + "owner.json")
+            assignment = archive_json(archive, src / "site.json", dest + "site.json") if (src / "site.json").is_file() else None
+            if assignment and snapshot_policy:
+                snapshot_policy(assignment["policy_revision"])
             task = owner["task"]
             check(owner["generation"] == generation and sha(task.encode()) == folder.name
                   and Path(owner["owner"]).name == owner["owner"], "认领身份不符 " + dest)
@@ -85,7 +352,7 @@ def accepted_attempts(archive, state, results, states, blocked):
             if cached.is_file():
                 check(json.loads(cached.read_bytes()) == receipt, "接受回执与裁决不符 " + task)
             archive_bytes(archive, "results/accepted/" + folder.name + ".json", wire(receipt))
-            yield task, product, f"{folder.name}-g{generation}-{owner['owner']}"
+            yield task, product, f"{folder.name}-g{generation}-{owner['owner']}", owner, rec, assignment
             break
 
 
@@ -94,7 +361,7 @@ def verify_final(final, cohort, models, recipes, originals, formals, held):
           and held.keys() == models and formals.keys() == models and recipes.keys() == models,
           "终态与扫描到的必做证据不全，请核对挂载目录后重新导出")
     is_v1 = final["schema"] == "tide-r3-efs-final/v1"
-    check(is_v1 or final["schema"] in ("tide-r3-efs-final/v2", "tide-r3-efs-final/v3", "tide-r3-efs-final/v4"), "未知终态格式")
+    check(is_v1 or final["schema"] in ("tide-r3-efs-final/v2", "tide-r3-efs-final/v3", "tide-r3-efs-final/v4", "tide-r3-efs-final/v5"), "未知终态格式")
     final_rows = final["comparisons"] if is_v1 else final["models"]
     check(final_rows.keys() == models, "终态模型名单不一致")
     if is_v1:
@@ -116,7 +383,7 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
     manifest = json.loads(run_bytes)
     release_bytes = (release / "release.json").read_bytes()
     catalog = json.loads(release_bytes)
-    versions = {"tide-r3-efs-run/" + v: "tide-r3-efs/" + v for v in ("v1", "v2", "v3", "v4")}
+    versions = {"tide-r3-efs-run/" + v: "tide-r3-efs/" + v for v in ("v1", "v2", "v3", "v4", "v5")}
     check(manifest["schema"] in versions and versions[manifest["schema"]] == catalog["schema"]
           and manifest["release"] == sha(release_bytes) and manifest["production"] == catalog["production"],
           "运行目录与发布版本不匹配")
@@ -143,13 +410,17 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
 
     study_bytes = frozen("study.json")
     study = json.loads(study_bytes)
+    hybrid = catalog["schema"] == "tide-r3-efs/v5"
     check(study["deadline"] == manifest["deadline"] and
-          (catalog["schema"] != "tide-r3-efs/v4" or manifest["deadline"] is None), "运行截止与发布不一致")
+          (catalog["schema"] not in ("tide-r3-efs/v4", "tide-r3-efs/v5") or manifest["deadline"] is None), "运行截止与发布不一致")
     archive_bytes(archive, "release/study.json", study_bytes)
     static = ["campaign/campaign/" + n + ".json" for n in ("model-manifest", "control-catalog", "stage-a-report")]
     static.extend(n for n in sorted(catalog["files"]) if n.startswith("specs/") and n.endswith(".json"))
     if "policy.json" in catalog["files"]:
         static.append("policy.json")
+    if hybrid:
+        static.extend(("owners.json", "execution-policy.json"))
+        static.extend(n for n in catalog["files"] if n.startswith("payload/bases/") and n.endswith("/base.json"))
     for name in static:
         archive_bytes(archive, "release/" + name, frozen(name))
 
@@ -157,6 +428,57 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
     final = archive_json(archive, results / "final.json", "results/final.json") if (results / "final.json").is_file() else None
     cohort = archive_json(archive, results / "cohort.json", "results/cohort.json") if (results / "cohort.json").is_file() else None
     cohort_digest = sha(wire(cohort)) if cohort else None
+    remote = {}
+    source = None
+    proof = None
+    known_policies = set()
+
+    def snapshot_policy(revision):
+        check(fingerprint(revision), "认领中的资源策略摘要无效")
+        if revision in known_policies:
+            return
+        location = Path("execution-policies") / (revision + ".json")
+        path = state / location
+        check(path.is_file(), "缺少本次认领使用的资源策略快照 " + revision)
+        value = archive_json(archive, path, "state/" + str(location))
+        check(policy_revision(value) == revision, "资源策略快照摘要不符 " + revision)
+        known_policies.add(revision)
+
+    if hybrid:
+        proof = Evidence(release, manifest["release"], json.loads(frozen("owners.json")), study["models"], study["native"])
+        known_policies.add(proof.default_policy)
+        current_policy = proof.default_policy
+        if (state / "execution-policy.json").is_file():
+            active_policy = archive_json(archive, state / "execution-policy.json", "state/execution-policy.json")
+            current_policy = policy_revision(active_policy)
+            snapshot_policy(current_policy)
+        for path in sorted((state / "execution-policies").glob("*.json")):
+            snapshot_policy(path.stem)
+        root = state / "exchange"
+        marker = root / "site.json"
+        if marker.is_file():
+            identity = archive_json(archive, marker, "state/exchange/site.json")
+            source = identity["site"]
+            check(source in SITES and identity == dict(site=source, owners=hashed(proof.owners), release=manifest["release"]),
+                  "跨站站点身份不符")
+        else:
+            check(not (state / "tasks").exists() and not root.exists(), "跨站账本缺少站点身份")
+        transfers = []
+        for path in sorted((root / "transfers").glob("*/*.json")):
+            row = archive_json(archive, path, "state/exchange/" + str(path.relative_to(root)))
+            check(path.parent.name == sha(row["model"].encode()) and path.stem == str(row["epoch"]), "改派回执名称不符")
+            transfers.append(row)
+        assignments = proof.transfers(transfers)
+        for path in sorted((root / "events").glob("*.json")):
+            row = archive_json(archive, path, "state/exchange/events/" + path.name)
+            check(source and path.stem == sha(row["id"].encode()) and row["source"] in SITES - {source},
+                  "回传的跨站来源不符")
+            proof.event(row, row["source"], assignments)
+            if row["kind"] == "accepted":
+                snapshot_policy(row["value"]["assignment"]["policy_revision"])
+            remote[row["id"]] = row
+        if source == CPU_SITE and cohort:
+            check(remote.get("cohort", {}).get("value") == cohort, "本机封存与目标站原件不符")
     for path, dest in ((run / "shards.json", "run/shards.json"), (state / "site.json", "state/site.json")):
         if path.is_file():
             archive_json(archive, path, dest)
@@ -181,6 +503,13 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
         check(mid not in recipes and path.stem == recipe["model_binding"] == study["models"][mid]["binding"],
               "选方绑定错误 " + path.name)
         recipes[mid] = recipe
+        if proof:
+            proof.event(dict(kind="recipe", model=mid, value=recipe, id="recipe/" + path.stem,
+                             source=source, epoch=0), source, assignments)
+    for row in remote.values():
+        if row["kind"] == "recipe":
+            check(row["model"] not in recipes, "另一站重复签发选方")
+            recipes[row["model"]] = row["value"]
 
     # Collect original B from the audited source and the *accepted* onsite attempt only.
     originals = {}
@@ -218,15 +547,58 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
 
     native_ids = {row["task"]: mid for mid, row in study["native"].items()}
     stages, states = Counter(), Counter()
-    formals, held, blocked, formal_endpoints = {}, {}, {}, {}
-    for task, product, attempt in accepted_attempts(archive, state, results, states, blocked):
+    formals, held, blocked, formal_endpoints, held_coverage = {}, {}, {}, {}, {}
+    dev_endpoints = {b: {point: p["endpoint"] for point, p in group.items() if p["endpoint"]["case"].endswith("-prefix")}
+                     for b, group in study["endpoints"].items()}
+    execution_sites = {}
+
+    def evidence_rows():
+        seen = set()
+        for task, p, attempt, owner, dec, assignment in accepted_attempts(
+                archive, state, results, states, blocked, snapshot_policy if proof else None):
+            seen.add(task)
+            if proof:
+                mid = native_ids[task] if task in native_ids else (p["model"] if task.startswith("held/") else p["endpoint"]["model"])
+                value = dict(owner=owner, decision=dec, assignment=assignment)
+                if task in native_ids:
+                    folder = (checkpoints / "attempts" / attempt / "output" if detached is None
+                              else detached / "native" / p["fingerprint"])
+                    value.update(native_result=(folder / "result.json").read_bytes().decode(),
+                                 native_verdict=(folder / "project-verdict.json").read_bytes().decode())
+                epoch = assignments[mid][1] if task.startswith("held/") or "/s2-" in task else 0
+                proof.event(dict(kind="accepted", model=mid, source=source, id=task, value=value,
+                                 epoch=epoch), source, assignments)
+            yield task, p, attempt, None, source
+        for task, row in remote.items():
+            if row["kind"] != "accepted" or (task.startswith("held/") and not cohort):
+                continue
+            check(task not in seen, "两站同时接受同一任务 " + task)
+            evidence = row["value"]
+            owner, decision = evidence["owner"], evidence["decision"]
+            p = decision["product"]
+            receipt = dict(task=task, generation=owner["generation"], product=p)
+            name = sha(task.encode()) + ".json"
+            if detached is not None:
+                check(json.loads((results / "accepted" / name).read_bytes()) == receipt, "返回包的跨站接受回执不符 " + task)
+            archive_bytes(archive, "results/accepted/" + name, wire(receipt))
+            yield task, p, f"{sha(task.encode())}-g{owner['generation']}-{owner['owner']}", evidence, row["source"]
+
+    for task, product, attempt, imported, role in evidence_rows():
         if task in native_ids:
             mid = native_ids[task]
             check(product["attempt"] == attempt and product["fingerprint"] == study["native"][mid]["fingerprint"],
                   "原配方尝试与裁决不符 " + task)
-            out = (checkpoints / "attempts" / attempt / "output" if detached is None
-                   else detached / "native" / product["fingerprint"])
-            native(mid, product, (out / "result.json").read_bytes(), (out / "project-verdict.json").read_bytes(), task)
+            if imported:
+                original, verdict = imported["native_result"].encode(), imported["native_verdict"].encode()
+                if detached is not None:
+                    out = detached / "native" / product["fingerprint"]
+                    check((out / "result.json").read_bytes() == original and (out / "project-verdict.json").read_bytes() == verdict,
+                          "跨站原配方原件与归档证据不符")
+            else:
+                out = (checkpoints / "attempts" / attempt / "output" if detached is None
+                       else detached / "native" / product["fingerprint"])
+                original, verdict = (out / "result.json").read_bytes(), (out / "project-verdict.json").read_bytes()
+            native(mid, product, original, verdict, task)
             stages["original_b"] += 1
         elif task.startswith("held/"):
             mid = product["model"]
@@ -244,6 +616,8 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                   and ev["split"] == "confirmation" and ev["status"] == "completed" and ev["tokens"] == 131072
                   and math.isfinite(ev["nll"]) and ev["nll"] >= 0, "确认与封存名单不符 " + task)
             held[mid] = ev["nll"]
+            if hybrid:
+                held_coverage[mid] = product["coverage"]
             stages["confirmation"] += 1
         else:
             ep = product["endpoint"]
@@ -256,9 +630,15 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                 check(binding == model["binding"] and ep["model"] not in formals, "正式绑定不符 " + task)
                 formals[ep["model"]] = ep["nll"]
                 formal_endpoints[ep["model"]] = ep
+                execution_sites[ep["model"]] = role
                 stages["new_b"] += 1
             else:
                 stages["calibration_or_prefix"] += 1
+                dev_endpoints.setdefault(binding, {})[point] = ep
+    if proof:
+        pending = {mid for mid, d in recipes.items() if not proof.recipe_ready(d, dev_endpoints.get(d["development_binding"], {}))}
+        check(not pending or not cohort, "封存所依据的开发证据尚不完整")
+        recipes = {m: d for m, d in recipes.items() if m not in pending}
     if cohort:
         for mid, ep in formal_endpoints.items():
             entry = cohort["models"][mid]
@@ -279,6 +659,8 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                                 original_result=orig["result"] if orig else None, selected_nll=selection,
                                 delta=selection - orig["nll"] if selection is not None and orig else None,
                                 confirmation_nll=held.get(mid))
+        if hybrid:
+            comparisons[mid]["formal_site"] = execution_sites.get(mid)
     archive_bytes(archive, "comparisons.json", wire(comparisons))
     summary = dict(schema="tide-r3-results/v1", status="final" if final is not None else "partial",
                    started_utc=started, ended_utc=now(), release=manifest["release"], models=len(comparisons),
@@ -286,6 +668,40 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                    onsite_accepted=dict(stages), originals=len(originals), recipes=len(recipes), new_b=len(formals),
                    confirmations=len(held), paired=sum(r["delta"] is not None for r in comparisons.values()),
                    generations=dict(states), blocked=blocked)
+    if hybrid:
+        summary.update(detached_site=source, cross_site_events=len(remote), active_execution_policy=current_policy,
+                       execution_policy_revisions=sorted(known_policies))
+        model_manifest = json.loads(frozen("campaign/campaign/model-manifest.json"))
+        controls = json.loads(frozen("campaign/campaign/control-catalog.json"))
+        subjects = {m["id"] for m in model_manifest["subjects"]}
+        control_ids = {m["id"] for m in controls["models"]}
+        relations = controls["matches"]
+        keys = {(r["subject_id"], r["kind"]) for r in relations}
+        check(len(subjects) == 344 and not subjects & control_ids and subjects | control_ids == study["models"].keys()
+              and len(study["models"]) == 466 and len(relations) == 1032 and keys == {
+                  (mid, kind) for mid in subjects for kind in ("dense_total", "dense_active", "moe_joint")}
+              and {r["control_id"] for r in relations} == control_ids, "跨站匹配清单不完整")
+        if cohort:
+            proof.seal(cohort)
+            check(json.loads(frozen("campaign/campaign/stage-a-report.json"))["status"] == "passed"
+                  and cohort["relation_count"] == len(relations) and cohort["matched_controls"] == len(control_ids),
+                  "封存没有绑定阶段 A 或完整匹配名单")
+            check(all(mid in formal_endpoints and formal_endpoints[mid]["coverage"] == coverage
+                      for mid, coverage in held_coverage.items()), "独立确认与正式权重的训练覆盖摘要不符")
+            check(all(proof.parent_ready(study["models"][mid]["binding"], ep,
+                                         dev_endpoints.get(study["models"][mid]["binding"], {}))
+                      for mid, ep in formal_endpoints.items()), "封存缺少正式前缀回执")
+        matched = []
+        for row in relations:
+            a, b = row["subject_id"], row["control_id"]
+            matched.append(dict(subject=a, control=b, kind=row["kind"],
+                                selection_delta=formals[a] - formals[b] if a in formals and b in formals else None,
+                                confirmation_delta=held[a] - held[b] if a in held and b in held else None))
+        summary["matching_relations"] = len(matched)
+        summary["confirmed_relations"] = sum(r["confirmation_delta"] is not None for r in matched)
+        archive_bytes(archive, "matches.json", wire(matched))
+        if detached is not None:
+            check(json.loads((detached / "matches.json").read_bytes()) == matched, "匹配关系与重算结果不符")
     archive_bytes(archive, "summary.json", wire(summary))
     if detached is not None:
         stored = json.loads((detached / "summary.json").read_bytes())

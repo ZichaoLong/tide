@@ -8,13 +8,23 @@ import signal
 import socket
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 
 from .assets import read, sha
+from .dispatch import (
+    AccountQueue,
+    cpu_backfill,
+    cpu_opening,
+    missing_inputs,
+    offer,
+    retire_workspace,
+    session_directory,
+    submission,
+)
+from .policy import CPU, NPU
 from .execution import Execution
-from .ledger import bind, key, preserve, publish
+from .ledger import Claim, bind, key, preserve, publish
 from tide_portable import require, observed_runtime
 import runtime_migration3 as migration
 
@@ -83,6 +93,7 @@ def next_work(ready, report, active, ledger, recover):
 
 class Queue:
     def __init__(self, release, local, env, log):
+        self.release = release
         self.shared = local / "cluster" / "private"
         self.root = local / "wal"
         self.env = {
@@ -94,6 +105,7 @@ class Queue:
         }
         self.next_sample = 0.0
         self.observed_cards = {}
+        self.runq_status = {}
         self.cmd = [sys.executable, "-B", "-I", str(release / "tools/runq/launcher.py"),
                     "--root", str(self.root), "--json", "cluster"]
         self.env["RUNQ_PYTHON"] = sys.executable
@@ -146,73 +158,30 @@ class Queue:
             if result.returncode:
                 raise RuntimeError("allocated NPU discovery failed: " + (result.stdout + result.stderr)[-1000:])
             self.observed_cards = json.loads(result.stdout)["cards"]
-            self.next_sample = time.monotonic() + 8
-        return {**r, "cards": self.observed_cards}
+            status = subprocess.run(
+                [*self.cmd[:-1], "status"], env=self.env, capture_output=True, text=True, timeout=25
+            )
+            if status.returncode:
+                raise RuntimeError("private queue status failed: " + (status.stdout + status.stderr)[-1000:])
+            self.runq_status = json.loads(status.stdout)
+            self.next_sample = time.monotonic() + 3
+        return {**r, "cards": self.observed_cards, "runq_status": self.runq_status}
 
     def submit(self, w, claim, commands, boards, active, folder):
-        occupied = {x["port"] for x in active}
-        port = next(i for i in range(4000, 64000, 64) if i not in occupied)
-        keys = []
+        args, port = submission(self.release, w, claim, commands, active, folder, self.env)
         try:
-            for i, (cmd, b) in enumerate(zip(commands, boards)):
-                tag = claim.token + "-r" + str(i)
-                args = [
-                    "--key",
-                    tag,
-                    "--worker",
-                    "0",
-                    "--target",
-                    "cpu" if b == "cpu" else "npu:" + b,
-                    "--backend",
-                    w["backend"],
-                    "--threads",
-                    str(w["threads"]),
-                    "--ram-mib",
-                    str(w["ram_mib"]),
-                    "--priority",
-                    str(-int(w["order"])),
-                ]
-                if b != "cpu":
-                    args += ["--hbm-mib", str(w["hbm_mib"]), "--reserve-chip"]
-                for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
-                    args += ["--env", f"{var}={w['threads']}"]
-                if len(commands) > 1:
-                    args += [
-                        "--env",
-                        f"HCCL_NPU_SOCKET_PORT_RANGE={port}-{port + 23}",
-                        "--env",
-                        f"HCCL_HOST_SOCKET_PORT_RANGE={port + 24}-{port + 47}",
-                    ]
-                args += ["--cwd", str(folder)]
-                for name in ("TIDE_EFS_ALLOCATION", "MAFLOW_RUN", "MAFLOW_WORK", "TIDE_EFS_STATIC"):
-                    args += ["--env", name + "=" + self.env[name]]
-                keys.append(tag)  # A timed-out submit may already have reached the private queue.
-                self.call(
-                    "submit",
-                    *args,
-                    "--",
-                    "/bin/bash",
-                    "-c",
-                    'log=$1; shift; exec "$@" >>"$log" 2>&1',
-                    "tide-worker",
-                    str(folder / f"rank-{i}.log"),
-                    *cmd,
-                )
+            self.call("submit", "--worker", "0", "--cwd", str(folder), *args)
         except Exception:
-            for k in keys:
-                try:
-                    self.call("cancel", k)
-                except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-                    print(f"cancel {k}: {error}", file=sys.stderr, flush=True)
+            self.call("cancel", claim.token)
             raise
-        return dict(keys=keys, port=port, boards=boards, work=w, claim=claim)
+        return dict(keys=[claim.token], port=port, boards=boards, work=w, claim=claim)
+
+    def receipt(self, x):
+        p = self.shared / ".runq-cluster/receipts" / (key(x["keys"][0]) + ".json")
+        return read(p) if p.is_file() else {}
 
     def states(self, x):
-        states = []
-        for k in x["keys"]:
-            p = self.shared / ".runq-cluster/receipts" / (key(k) + ".json")
-            states.append(read(p)["state"] if p.is_file() else "queued")
-        return states
+        return [self.receipt(x).get("state", "queued")]
 
     def close(self):
         if self.server.poll() is None:
@@ -266,11 +235,57 @@ def fail_attempt(engine, ledger, claim, previous, failures, error):
     print(f"{claim.task} generation {claim.generation}: {reason}", file=sys.stderr, flush=True)
 
 
+def adopt_account_generation(study, engine, queue, work, checkpoints):
+    _, prev, owner = study.ledger.inspect(work["name"])
+    if not owner or owner["owner"] == study.ledger.owner:
+        return False
+    old = Claim(**owner)
+    rec = queue.record(old.token)
+    if not rec:
+        return False
+    # The per-site controller lock excludes the preceding client. The exact
+    # generation key and an independent terminal queue receipt fence its worker.
+    if rec["state"] not in END:
+        return True
+    folder = engine.folder(old)
+    try:
+        require(rec["state"] == "completed", "account job ended " + rec["state"])
+        spec = read(folder / "task.json")
+        require(spec["name"] == old.task and spec.get("site") == CPU, "different account attempt")
+        product = engine.product(spec, old)
+        details = queue.call("show", old.token)
+        product["execution"] = {
+            k: spec.get(k)
+            for k in (
+                "site",
+                "threads",
+                "thread_source",
+                "chip_mode",
+                "share_width",
+                "policy_revision",
+                "ownership_epoch",
+            )
+        }
+        product["execution"]["runq"] = {
+            k: details.get(k) for k in ("id", "state", "usage", "started", "finished")
+        }
+        publish(folder / "runq-receipt.json", details, replace=True)
+        study.ledger.decide(old, "completed", product=product)
+    except (ValueError, TypeError, KeyError, OSError) as exc:
+        previous = prev or {}
+        fail_attempt(engine, study.ledger, old, previous.get("recovery"), previous.get("failures", 0), exc)
+    retire_workspace(checkpoints, old.owner, study)
+    return True
+
+
 def serve(args, study, objects, checkpoints, manifest, assigned):
     ledger = study.ledger
+    role = getattr(args, "role", NPU)
+    policy = getattr(study, "execution_policy", None)
+    runtime = observed_runtime()
     require(
-        observed_runtime() == migration.TARGET,
-        "start with the frozen ARM64 training image: " + str(observed_runtime()),
+        runtime == (migration.SOURCE if role == CPU else migration.TARGET),
+        "站点运行栈与冻结版本不符 " + str(runtime),
     )
     os.environ["TIDE_EFS_STATIC"] = str(int(ledger.static))
     stopping = threading.Event()
@@ -296,18 +311,29 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
     last_sample = {}
     exit_reason = "stopped"
     try:
-        with tempfile.TemporaryDirectory(prefix="tide-efs-") as tmp, (logdir / "runq.log").open("ab") as log:
-            local = Path(tmp)
+        if policy:
+            for h, v in read(study.release / "objects.json").items():
+                if "data" in v["roles"] and (
+                    not (objects / h).is_file() or (objects / h).stat().st_size != v["size"]
+                ):
+                    raise ValueError(f"{role} is missing frozen input {h}, see --inputs")
+        with (
+            session_directory(role, checkpoints, ledger.owner) as local,
+            (logdir / "runq.log").open("ab") as log,
+        ):
+            tmp = str(local)
             platform = os.environ.get("MA_JOB_ID") or os.environ.get("BATCH_JOB_ID") or socket.gethostname()
-            site = args.site
+            site = role if role == CPU else args.site
             alloc = dict(
                 kind="efs",
                 name=f"{platform}-{ledger.owner}",
                 host=socket.gethostname(),
                 site=site,
                 image_digest_source="frozen_release",
-                image=migration.EFS_IMAGE,
-                image_digest=migration.IMAGE_DIGEST,
+                image=migration.EFS_IMAGE if role == NPU else None,
+                image_digest=migration.IMAGE_DIGEST if role == NPU else None,
+                backend=role,
+                runtime=runtime,
                 release=manifest["release"],
             )
             bind(local / "allocation.json", alloc)
@@ -319,7 +345,9 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
             }
             bind(logdir / "allocation.json", alloc, not ledger.static)
             engine = Execution(study, objects, checkpoints, local / "cache")
-            q = Queue(study.release, local, env, log)
+            queue_class = AccountQueue if role == CPU else Queue
+            q = queue_class(study.release, local, env, log)
+            waits = {}
             last_work = time.monotonic()
             next_frontier = 0.0
             next_status = 0.0
@@ -342,6 +370,12 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                     for name, x in active.items():
                         w, c = x["work"], x["claim"]
                         states = q.states(x)
+                        x["queue_state"] = states[0]
+                        if hasattr(q, "receipt"):
+                            receipt = q.receipt(x)
+                            if receipt and receipt != x.get("receipt"):
+                                x["receipt"] = receipt
+                                publish(engine.folder(c)/"runq-receipt.json",receipt,replace=True)
                         if (ledger.files(name, c.generation) / "decision.json").is_file():
                             for k, st in zip(x["keys"], states):
                                 if st not in END:
@@ -357,6 +391,45 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                         try:
                             require(all(s == "completed" for s in states), "runq rank state " + str(states))
                             product = engine.product(w, c)
+                            if policy:
+                                receipt = x.get("receipt", {})
+                                product["execution"] = {
+                                    k: w.get(k)
+                                    for k in (
+                                        "site",
+                                        "threads",
+                                        "thread_source",
+                                        "chip_mode",
+                                        "share_width",
+                                        "policy_revision",
+                                        "ownership_epoch",
+                                    )
+                                }
+                                product["execution"]["runq"] = {
+                                    k: v
+                                    for k, v in receipt.items()
+                                    if k
+                                    in (
+                                        "key",
+                                        "id",
+                                        "state",
+                                        "chip",
+                                        "placements",
+                                        "rank_observations",
+                                        "usage",
+                                        "started",
+                                        "finished",
+                                    )
+                                }
+                                if w.get("case", "").startswith(("s0-g", "s1-g")):
+                                    samples = receipt.get("rank_observations", [])
+                                    if {r["rank"] for r in samples} != set(range(w["world"])) or any(
+                                        r["external_seen"]
+                                        or r["max_queue_peers"]
+                                        or r["samples"] <= r["missing_process_samples"]
+                                        for r in samples
+                                    ):
+                                        raise ValueError("calibration timing has interference or missing placement samples")
                             if ledger.decide(c, "completed", product=product):
                                 bind(
                                     study.results / "accepted" / (key(name) + ".json"),
@@ -373,6 +446,20 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                         selected = assigned & selected
                     if completed or time.monotonic() >= next_frontier:
                         candidates = study.ready(selected)
+                        if policy:
+                            policy.refresh_evidence(study)
+                            candidates = policy.work(candidates, role, study.strategy(), study)
+                            for rank, w in enumerate(candidates):
+                                w["dispatch_priority"] = 100000 - rank
+                            waits = {}
+                            candidates_present = []
+                            for w in candidates:
+                                missing = missing_inputs(study, w, objects, checkpoints)
+                                if missing:
+                                    waits[w["name"]] = {"reason": "missing_input", "sha256": missing}
+                                else:
+                                    candidates_present.append(w)
+                            candidates=candidates_present
                         next_frontier = time.monotonic() + 10
                     ready = list(candidates)
                     if args.task:
@@ -389,7 +476,52 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                         exit_reason = "final" if finished else "session_drained" if session_drain else "drained"
                         break
                     if not draining:
-                        chosen = next_work(ready, report, active, ledger, engine.recovery)
+                        if policy:
+                            chosen = None
+                            protected = None
+                            for w in ready:
+                                if w["name"] in active:
+                                    continue
+                                if role == CPU and adopt_account_generation(study, engine, q, w, checkpoints):
+                                    waits[w["name"]] = {"reason": "existing_account_generation"}
+                                    continue
+                                limits = policy.config["sites"][role]
+                                if protected:
+                                    large, opening = protected
+                                    if not cpu_backfill(w, large, opening, report, active, limits):
+                                        waits[w["name"]] = {
+                                            "reason": "protected_cpu_start",
+                                            "task": large["name"],
+                                        }
+                                        continue
+                                boards, why = offer(w, report, active, limits)
+                                if not boards:
+                                    waits[w["name"]] = {"reason": why}
+                                    protect_host = (
+                                        why == "waiting_for_cpu_or_ram"
+                                        and w["threads"] > 1
+                                        or why == "waiting_for_site_host_budget"
+                                        and (w["world"] > 1 or w["chip_mode"] == "exclusive")
+                                    )
+                                    if protect_host and not protected:
+                                        protected = (w, cpu_opening(w, report, active, limits))
+                                    continue
+                                got = study.exchange.acquire(w, engine.recovery)
+                                if got:
+                                    waits.pop(w["name"], None)
+                                    chosen = (
+                                        {**w, "pending_start_window": why == "waiting_group"},
+                                        boards,
+                                        *got,
+                                    )
+                                    break
+                            if time.monotonic() >= getattr(q, "next_wait_report", 0):
+                                publish(
+                                    logdir / "waiting.json", dict(at=time.time(), items=waits), replace=True
+                                )
+                                q.next_wait_report = time.monotonic() + 15
+                        else:
+                            chosen = next_work(ready, report, active, ledger, engine.recovery)
                         if chosen:
                             w, boards, c, prev = chosen
                             name = w["name"]
@@ -402,9 +534,30 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                                     ledger.decide(c, "released", reason=str(exc), recovery=recovery, failures=failures)
                                     raise
                             try:
+                                if policy and prev and recovery:
+                                    # An expired owner may have written a newer checkpoint between
+                                    # the frontier snapshot and this generation's exclusive claim.
+                                    new = policy.work_settings(w, role, len(ready), study, recovery)
+                                    if new["threads"] != w["threads"]:
+                                        places, why = offer(
+                                            {**w, **new}, report, active, policy.config["sites"][role]
+                                        )
+                                        if not places:
+                                            ledger.decide(
+                                                c,
+                                                "released",
+                                                reason=why,
+                                                recovery=recovery,
+                                                failures=failures,
+                                            )
+                                            waits[name] = {"reason": why, "threads": new["threads"]}
+                                            candidates = [item for item in candidates if item["name"] != name]
+                                            continue
+                                        boards = places
+                                    w = {**w, **new}
                                 commands = engine.commands(w, c, recovery, args.resume_from)
                                 x = q.submit(w, c, commands, boards, active.values(), engine.folder(c))
-                                active[name] = {**x, "recovery": recovery, "failures": failures}
+                                active[name] = {**x, "recovery": recovery, "failures": failures, "submitted_at":time.time()}
                             except Exception as exc:
                                 fail_attempt(engine, ledger, c, recovery, failures, exc)
                                 next_frontier = 0.0
@@ -413,7 +566,7 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                                 json.dumps(dict(claim=name, generation=c.generation, boards=boards)), flush=True
                             )
                             last_work = time.monotonic()
-                    if active:
+                    if active or (role==CPU and any(reason.get("reason")=="existing_account_generation" for reason in waits.values())):
                         last_work = time.monotonic()
                     if not active and args.idle_exit and time.monotonic() - last_work >= args.idle_exit:
                         exit_reason = "idle_no_admissible_task"
@@ -422,9 +575,13 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
             finally:
                 q.close()
                 for x in active.values():
+                    if role == CPU:
+                        continue
                     c = x["claim"]
                     if not (ledger.files(c.task, c.generation) / "decision.json").exists():
                         ledger.close_with_snapshot(c, "released", engine.recovery, x, "allocation stopped")
+            if role == CPU and not active:
+                retire_workspace(checkpoints,ledger.owner,study)
             if args.task and args.task in study.blocked:
                 raise RuntimeError(study.blocked[args.task])
     except Exception as error:

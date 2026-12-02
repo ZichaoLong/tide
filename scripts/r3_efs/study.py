@@ -35,6 +35,7 @@ class Study:
         self.state = dict(endpoints=self.endpoints, decisions=self.decisions, model_review=self.review)
         self.seal = None
         self.finished = False
+        self.exchange = None
         self.names = {r["task"]: m for m, r in self.data["native"].items()}
         for b, points in self.data["endpoints"].items():
             for n, p in points.items():
@@ -69,6 +70,12 @@ class Study:
         for m in read(release / "campaign/campaign/control-catalog.json")["matches"]:
             if m["subject_id"] in (M388, M475):
                 self.representatives.add(m["control_id"])
+
+    def attach_sites(self, role, owners, *, initialize=False):
+        from .exchange import Exchange
+
+        self.exchange = Exchange(self, role, owners, initialize=initialize)
+        return self.exchange
 
     def spec(self, b):
         if b not in self.specs:
@@ -160,11 +167,32 @@ class Study:
         for file in (self.directory / "decisions").glob("*.json"):
             if file.stem not in self.decisions:
                 self.decisions[file.stem] = read(file)
-        if self.seal is None and (self.results / "cohort.json").is_file():
+        if not self.exchange and self.seal is None and (self.results / "cohort.json").is_file():
             self.seal = read(self.results / "cohort.json")
+        if self.exchange:
+            self.exchange.refresh()
 
-    def ready(self, assigned=None, *, readonly=False, strategy=None):
+    def build_seal(self):
+        if len(self.decisions) != len(self.models):
+            return None
+        root = self.release / "campaign/campaign"
+        seal = seal_cohort(root, self.models, self.decisions, self.endpoints,
+                           sha(root / "model-manifest.json"), sha(root / "stage-a-report.json"))
+        if seal:
+            if self.exchange:
+                for entry in seal["models"].values():
+                    b = entry["binding"]
+                    group = self.endpoints[b]
+                    if not self.exchange.proof.parent_ready(b, group[entry["case"] + "@" + str(FORMAL)], group):
+                        return None
+            seal["confirmation_worker_sha256"] = sha(self.release / "worker/tide_calibration_products.py")
+        return seal
+
+    def ready(self, assigned=None, *, readonly=False, strategy=None, all_sites=False):
         self.refresh()
+        authority = not self.exchange or self.exchange.site == "target-npu"
+        if self.seal and self.exchange and not authority and not readonly:
+            bind(self.results / "cohort.json", self.seal, not self.ledger.static)
         if strategy is None:
             strategy = self.strategy()
         if not readonly:
@@ -201,7 +229,7 @@ class Study:
             needed = frontier(self, m, row, self.endpoints, choices, m in self.representatives, ranking=ranking)
             if f in choices and f not in self.decisions:
                 path = self.directory / "decisions" / (f + ".json")
-                if readonly and not path.is_file():
+                if not authority or (readonly and not path.is_file()):
                     needed = {entry for entry in needed if entry[2] != FORMAL}
                 else:
                     if not readonly:
@@ -229,18 +257,9 @@ class Study:
                         **{k: c[k] for k in ("ram_mib", "hbm_mib", "threads")},
                     )
                 )
-        if not readonly and len(self.decisions) == len(self.models) and not self.seal:
-            root = self.release / "campaign/campaign"
-            seal = seal_cohort(
-                root,
-                self.models,
-                self.decisions,
-                self.endpoints,
-                sha(root / "model-manifest.json"),
-                sha(root / "stage-a-report.json"),
-            )
+        if not readonly and authority and not self.seal:
+            seal = self.build_seal()
             if seal:
-                seal["confirmation_worker_sha256"] = sha(self.release / "worker/tide_calibration_products.py")
                 self.seal = bind(self.results / "cohort.json", seal, not self.ledger.static)
         if self.seal:
             for m in assigned - self.confirmed.keys():
@@ -279,6 +298,13 @@ class Study:
             revision = digest(strategy)
             for w in work:
                 w["strategy_sha256"] = revision
+        if self.exchange:
+            for w in work:
+                w["site_role"] = self.exchange.assignments[w["model"]][0] if self.exchange.formal(w) else "target-npu"
+                w["ownership_epoch"] = self.exchange.assignments[w["model"]][1] if self.exchange.formal(w) else 0
+                w["backend"] = "cpu" if w["site_role"] == "local-cpu" else "npu"
+            if not all_sites:
+                work = [w for w in work if self.exchange.permits(w)]
         return sorted(work, key=priority)
 
     def status(self, checkpoints=None):
@@ -310,7 +336,12 @@ class Study:
                     owners[name]["attempt_prepared"] = (path / "task.json").is_file()
         classified = Counter(v.get("native_role", "imported") for v in self.policy.values())
         milestones = {MI: "prefix_1mi", SCREEN: "screen", FOLLOW: "follow", FORMAL: "formal_12mi"}
-        onsite = Counter(milestones[p["endpoint"]["tokens"]] for p in self.products.values() if "attempt" in p)
+        remote = Counter()
+        onsite = Counter()
+        for (binding, point), product in self.products.items():
+            if "attempt" in product:
+                imported = self.exchange and key("seg/" + binding + "/" + point) in self.exchange.events
+                (remote if imported else onsite)[milestones[product["endpoint"]["tokens"]]] += 1
         sessions = {}
         for path in sorted((self.results / "sessions").glob("*/allocation.json")):
             owner = path.parent.name
@@ -321,6 +352,7 @@ class Study:
                                    **(read(sample) if sample.is_file() else {}))
         return dict(
             claimed=owners,
+            **({"exchange": self.exchange.status()} if self.exchange else {}),
             sessions=sessions,
             models=len(self.models),
             native_completed=len(self.native),
@@ -328,6 +360,7 @@ class Study:
             native_filler_remaining=len(self.fillers - self.native.keys()),
             imported_endpoints=sum(map(len, self.data["endpoints"].values())),
             onsite_endpoints={stage: onsite[stage] for stage in milestones.values()},
+            **({"peer_endpoints": {stage: remote[stage] for stage in milestones.values()}} if self.exchange else {}),
             decisions=len(self.decisions),
             new_formals=sum(p["endpoint"]["tokens"] == FORMAL for p in self.products.values()),
             confirmations=len(self.confirmed),
@@ -343,12 +376,14 @@ class Study:
         if self.finished:
             return True
         if not self.seal or self.confirmed.keys() != self.models.keys():
+            if getattr(self, "exchange", None):
+                return False
             path = self.results / "final.json"
             if not path.is_file():
                 return False
             final = read(path)
             seal = self.seal or read(self.results / "cohort.json")
-            require(final["schema"] == "tide-r3-efs-final/v4" and final["cohort"] == digest(seal)
+            require(final["schema"] in ("tide-r3-efs-final/v4", "tide-r3-efs-final/v5") and final["cohort"] == digest(seal)
                     and final["models"].keys() == self.models.keys(), "shared final belongs to another cohort")
             self.finished = True
             return True
@@ -363,7 +398,7 @@ class Study:
         bind(
             self.results / "final.json",
             dict(
-                schema="tide-r3-efs-final/v4",
+                schema="tide-r3-efs-final/v5" if getattr(self, "exchange", None) else "tide-r3-efs-final/v4",
                 cohort=digest(self.seal),
                 seed=2026112011,
                 formal_tokens=FORMAL,

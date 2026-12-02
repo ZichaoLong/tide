@@ -1,6 +1,6 @@
 # R3 的检查点占用与故障回传
 
-v4 自带 `releases/r3-efs-v4/checkpoints.py`，可读 v1 至 v4。v3 和 v4 支持人工重试后的新代次。也可在开发仓库使用 [tide_efs_checkpoints.py](../scripts/tide_efs_checkpoints.py)。下文使用 v4 的 `runs/r3-ab-v4`。旧版分别使用各自原运行目录。
+v5 随包提供 `releases/r3-efs-v5/checkpoints.py`，可读 v1 至 v5。下文使用 v5 的运行目录。排查已有故障时，选择该代对应的发布和运行目录。[开发仓库入口](../scripts/tide_efs_checkpoints.py)
 
 ## 运行时保留什么
 
@@ -19,8 +19,8 @@ v4 自带 `releases/r3-efs-v4/checkpoints.py`，可读 v1 至 v4。v3 和 v4 支
 ## 查看和回收成功尝试的工作副本
 
 ```bash
-tool=/mnt/efs/tide/releases/r3-efs-v4/checkpoints.py
-run=/mnt/efs/tide/runs/r3-ab-v4
+tool=/mnt/efs/tide/releases/r3-efs-v5/checkpoints.py
+run=/mnt/efs/tide/runs/r3-ab-v5
 python3 "$tool" --run-dir "$run" usage
 python3 "$tool" --run-dir "$run" compact --drop-previous
 python3 "$tool" --run-dir "$run" compact --drop-previous --apply
@@ -30,7 +30,7 @@ python3 "$tool" --run-dir "$run" compact --drop-previous --apply
 
 `compact` 默认预览。`duplicate_bytes` 与 `retired_bytes` 分别统计拟合并及淘汰的文件逻辑字节，卷上的实际变化可用 `usage` 复查。加 `--apply` 会先核对该次完整终点组的固定对象与拟处理工作文件的 SHA-256，再把成功尝试的重复终点文件原子替换为相对链接，原路径仍可读。`--drop-previous` 还会删除这个成功尝试已淘汰的上一滚动点和切换边界正文。需要保留这些中间状态时省略该选项。核验出错的尝试会列入 `errors`，其他任务继续整理，该轮完成后可重扫。单次执行或定期复查的末轮仍有错误时，命令以非零状态退出。
 
-需要持续控制重复占用时，可在任意一台持续挂卷的客户机执行下列命令。每次扫描后等 1,800 秒再次整理，已合并的终点跳过大文件重读。v4 在已有 `final.json` 且本轮扫描未见在途认领时结束。提前结束现场作业后，可用 Ctrl-C 停止周期整理。读取 v1～v3 时，周期整理仍遵从该版运行清单。关掉该命令只会停止后续整理，可随时再运行。
+需要持续控制重复占用时，可在任意一台持续挂卷的客户机执行下列命令。每次扫描后等 1,800 秒再次整理，已合并的终点跳过大文件重读。v4 和 v5 在已有 `final.json` 且本轮扫描未见在途认领时结束。提前结束现场作业后，可用 Ctrl-C 停止周期整理。读取 v1～v3 时，周期整理仍遵从该版运行清单。关掉该命令只会停止后续整理，可随时再运行。
 
 ```bash
 python3 "$tool" --run-dir "$run" compact --drop-previous --apply --every 1800
@@ -64,15 +64,15 @@ python3 "$tool" --run-dir "$run" export --task "$task" --generation "$gen" --out
 
 ## 本机 CPU 排查
 
-接收端先校验并解包。下面用 v4 更新包准备冻结源码，已有对应发布目录时直接使用。v3 故障包配 `releases/r3-efs-v3/`，v2 故障包对应 v2 更新包中的 `releases/r3-efs-v2/`，v1 故障包对应基础包中的 `releases/r3-efs-v1/`。此检查只需发布目录和选出的张量。
+接收端先校验并解包。下面用 v5 运行包准备冻结源码，已有对应发布目录时直接使用。v3 故障包配 `releases/r3-efs-v3/`，v2 故障包对应 v2 更新包中的 `releases/r3-efs-v2/`，v1 故障包对应基础包中的 `releases/r3-efs-v1/`。此检查只需发布目录和选出的张量。
 
 ```bash
 sha256sum -c fault.tar.sha256
 mkdir -p fault release
 tar --keep-old-files -xf fault.tar -C fault
-tar --keep-old-files -xzf ~/Downloads/tide-r3-efs-v4-update.tar.gz -C release releases/r3-efs-v4
-"$HOME/llm/tide-learning-lab/.venv-pilot-r3/bin/python" -B "$PWD/release/releases/r3-efs-v4/checkpoints.py" \
-  inspect --bundle-dir "$PWD/fault" --release-dir "$PWD/release/releases/r3-efs-v4"
+tar --keep-old-files -xzf ~/Downloads/tide-r3-efs-v5-no-checkpoints.tar.gz -C release releases/r3-efs-v5
+"$HOME/llm/tide-learning-lab/.venv-pilot-r3/bin/python" -B "$PWD/release/releases/r3-efs-v5/checkpoints.py" \
+  inspect --bundle-dir "$PWD/fault" --release-dir "$PWD/release/releases/r3-efs-v5"
 ```
 
 `inspect` 按运行发布及模型身份选择冻结的实验源码和基座，在 CPU 上检查文件 SHA-256、完整状态摘要、步数、token 数，以及模型、优化器和私有状态张量的非有限值。对显式带回的 `suspect/` 文件，会校验导出时读到的摘要并报告解码结果或错误。故障发生在两个保存点之间时，保存的是此前完整更新后的状态。重放后续步骤还需要匹配的数据和配方。NPU 内核、HCCL 通信、设备分配或显存竞争问题需要相应的硬件、运行栈和并发条件才能复现。

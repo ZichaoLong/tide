@@ -20,11 +20,23 @@ def verify(release, objects, manifest, full):
     if (
         manifest["release"] != sha(release / "release.json")
         or manifest["production"] != catalog["production"]
-        or catalog["schema"] != "tide-r3-efs/v4"
+        or catalog["schema"] != "tide-r3-efs/v5"
     ):
         raise ValueError("the mounted run and release have different identities")
-    need = {"job.py", "results.py", "checkpoints.py", "study.json", "policy.json", "objects.json",
-            "planning-rates.json", "FIELD-GUIDE.md"}
+    need = {
+        "job.py",
+        "results.py",
+        "checkpoints.py",
+        "study.json",
+        "policy.json",
+        "objects.json",
+        "planning-rates.json",
+        "FIELD-GUIDE.md",
+        "cpu-profiles.json",
+        "execution-policy.json",
+        "owners.json",
+        "baseline-tasks.csv",
+    }
 
     def check(row):
         p, v = row
@@ -37,16 +49,8 @@ def verify(release, objects, manifest, full):
     for n, v in files.items():
         if full or n in need or n.startswith(("r3_efs/", "worker/", "tools/", "campaign/campaign/")):
             check((release / n, v))
-    if full:
-        with concurrent.futures.ThreadPoolExecutor(4) as pool:
-            list(
-                pool.map(
-                    check,
-                    ((objects / h, {**v, "sha256": h}) for h, v in read(release / "objects.json").items()),
-                )
-            )
     if read(release / "study.json")["deadline"] is not None or manifest["deadline"] is not None:
-        raise ValueError("v4 runs to the frozen task endpoints without a calendar deadline")
+        raise ValueError("v5 runs to the frozen task endpoints without a calendar deadline")
     return catalog
 
 
@@ -115,6 +119,10 @@ def configure(run, paths, manifest, models, shard, init=False, readonly=False):
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "_group":
+        from r3_efs.dispatch import rank_command
+
+        return rank_command(sys.argv[2])
     if len(sys.argv) > 1 and sys.argv[1] == "_rank":
         from r3_efs.execution import run_rank
 
@@ -126,12 +134,29 @@ def main():
         _, _, area, h, mid, k = sys.argv
         return run_confirmation(Path(area), h, mid, k, deadline=math.inf)
     p = argparse.ArgumentParser(description="在每份作业中启动同一入口，按已分配资源认领并接续 R3。")
-    p.add_argument("--run-dir", type=Path, required=True, help="解包得到的 runs/r3-ab-v4")
+    p.add_argument("--run-dir", type=Path, required=True, help="解包得到的 runs/r3-ab-v5")
     p.add_argument("--state-dir", type=Path, help="共享认领和代次目录")
     p.add_argument("--checkpoint-dir", type=Path, help="共享检查点及各代工作目录")
     p.add_argument("--results-dir", type=Path, help="共享结果目录")
     p.add_argument("--object-dir", type=Path, help="导入对象目录，默认从 run-dir 找 objects/sha256")
     op = p.add_mutually_exclusive_group()
+    from r3_efs import exchange
+
+    exchange.arguments(op, p)
+    p.add_argument(
+        "--role",
+        choices=("target-npu", "local-cpu"),
+        help="站点职责，首次默认为 target-npu，此后从运行目录读取",
+    )
+    op.add_argument("--set-policy", type=Path, help="读取完整 JSON 策略，对后续认领生效")
+    op.add_argument("--show-policy", action="store_true", help="显示各站预算、线程规则及预测假设")
+    op.add_argument("--verify-all", action="store_true", help="离线核验全部 929 个源站对象及发布代码")
+    op.add_argument("--cpu-candidates", action="store_true", help="列出可审阅并移交的单 rank、CPU 来源模型")
+    op.add_argument("--inputs", action="store_true", help="列出本站所需初始对象、大小及缺件")
+    p.add_argument(
+        "--compare-candidates", action="store_true", help="在 --plan 附加全部可移交 CPU 候选的条件工期"
+    )
+    p.add_argument("--tasks-json",type=Path,help="配合 --plan 导出 JSON 任务表")
     for flag, help_ in (
         ("verify", "离线逐件回读发布文件、检查点与数据"),
         ("status", "读取完成量、阻塞、实例及当前策略"),
@@ -153,7 +178,7 @@ def main():
     p.add_argument("--peer", type=parse_shard, metavar="I/N", help="共享卷测试的本机编号")
     p.add_argument("--timeout", type=int, default=90, help="共享卷测试等待秒数")
     p.add_argument("--tasks-csv", type=Path, help="随 --plan 导出逐项清单到客户机的新文件")
-    p.add_argument("--chips", nargs="+", type=int, default=[8, 16, 32, 64, 128], help="工期情景的可用芯片总数")
+    p.add_argument("--chips", nargs="+", type=int, default=[16, 32, 64], help="工期情景的可用芯片总数")
     p.add_argument("--candidate-speedup", type=float, default=1.0, help="未测大 batch 相对原 batch 的假设速度倍率")
     p.add_argument("--formal-choice", choices=("original", "largest"), default="original", help="未选方模型的正式配方情景")
     p.add_argument("--follow", choices=("necessary", "all"), default="necessary", help="预测已确定或全部模型进行延长校准")
@@ -175,7 +200,7 @@ def main():
         p.error("--resume-from 需要配套 --task")
     if args.retry_blocked is not None and (not args.task or args.retry_blocked < 1 or args.resume_from):
         p.error("--retry-blocked 需要正代次和 --task")
-    if args.tasks_csv and not args.plan:
+    if (args.tasks_csv or args.tasks_json or args.compare_candidates) and not args.plan:
         p.error("--tasks-csv 需要 --plan")
     if (args.prefer_model or args.fillers) and args.strategy not in ("finish", "first-results"):
         p.error("--prefer-model 和 --fillers 需要 --strategy finish 或 first-results")
@@ -183,16 +208,33 @@ def main():
         p.error("--idle-exit 必须非负")
     run = args.run_dir.resolve(strict=True)
     manifest = read(run / "manifest.json")
-    if manifest.get("schema") != "tide-r3-efs-run/v4":
+    if manifest.get("schema") != "tide-r3-efs-run/v5":
         p.error("指定目录没有本批的共享清单")
-    change = (args.drain or args.refill or args.drain_session or args.refill_session
-              or args.retry_blocked is not None or args.strategy in ("finish", "first-results"))
-    client = change or args.status or args.list or args.plan or args.probe_share or args.strategy == "show"
-    objects = (args.object_dir or run.parents[1] / "objects/sha256").resolve(strict=not client)
-    catalog = verify(HERE, objects, manifest, args.verify)
-    if args.verify:
-        print(json.dumps({"verified": manifest["release"], **catalog["summary"]}))
-        return
+    change = (
+        args.set_policy
+        or args.drain
+        or args.refill
+        or args.drain_session
+        or args.refill_session
+        or args.retry_blocked is not None
+        or args.strategy in ("finish", "first-results")
+    )
+    client = (
+        args.cpu_candidates
+        or args.verify
+        or args.verify_all
+        or exchange.requested(args)
+        or args.show_policy
+        or args.inputs
+        or change
+        or args.status
+        or args.list
+        or args.plan
+        or args.probe_share
+        or args.strategy == "show"
+    )
+    objects = (args.object_dir or run.parents[1] / "objects/sha256").resolve(strict=not (client or args.init))
+    catalog = verify(HERE, objects, manifest, args.verify or args.verify_all)
     from r3_efs.study import Study
 
     paths = dict(
@@ -215,18 +257,180 @@ def main():
         args.init,
         readonly=client,
     )
+    from r3_efs.policy import Policy
+
+    if (run / "locations.json").exists():
+        ledger.static = bool(read(run / "locations.json")["shards"])
+    role_file = paths["state"] / "role.json"
+    role = (read(role_file)["role"] if role_file.is_file() else "target-npu") if not args.role else args.role
+    if role_file.is_file() and role != read(role_file)["role"]:
+        p.error("该运行目录已绑定另一站点职责，请使用该站独立运行目录")
+    if not client:
+        bind(role_file, {"role": role}, not ledger.static)
+    args.role = role
+    study.attach_sites(role, read(HERE / "owners.json"), initialize=not client)
+    study.execution_policy = Policy(HERE, paths["state"])
+    if args.cpu_candidates:
+        from r3_efs.policy import cpu_candidates
+
+        print(json.dumps(cpu_candidates(study, study.execution_policy.rates), ensure_ascii=False, indent=2))
+        return
+    if exchange.requested(args):
+        if not role_file.is_file() and not args.ownership:
+            p.error("请先按正确站点职责 --init 初始化本批运行布局")
+        print(json.dumps(exchange.operation(args, study, paths["checkpoints"]), ensure_ascii=False, indent=2))
+        return
+    if args.show_policy or args.set_policy:
+        if args.set_policy and not role_file.is_file():
+            p.error("请先 --init")
+        value = (
+            study.execution_policy.replace(args.set_policy)
+            if args.set_policy
+            else study.execution_policy.config
+        )
+        print(json.dumps(value, ensure_ascii=False, indent=2))
+        return
+    if args.verify or args.verify_all or args.inputs:
+        subset = (
+            read(HERE / "objects.json")
+            if args.verify_all
+            else study.execution_policy.inputs(study, study.exchange.current_owners(), role)
+        )
+        if args.verify or args.verify_all:
+
+            def check_object(item):
+                h, rec = item
+                if (
+                    not (objects / h).is_file()
+                    or (objects / h).stat().st_size != rec["size"]
+                    or sha(objects / h) != h
+                ):
+                    raise ValueError("missing or changed object " + str(objects / h))
+
+            with concurrent.futures.ThreadPoolExecutor(4) as pool:
+                for _ in pool.map(check_object, subset.items()):
+                    pass
+            print(
+                json.dumps(
+                    dict(
+                        role=role,
+                        verified=manifest["release"],
+                        objects_verified=len(subset),
+                        **catalog["summary"],
+                    )
+                )
+            )
+            return
+        print(
+            json.dumps(
+                dict(
+                    role=role,
+                    bytes=sum(v["size"] for v in subset.values()),
+                    objects={
+                        k: dict(
+                            **v, present=(objects / k).is_file() and (objects / k).stat().st_size == v["size"]
+                        )
+                        for k, v in subset.items()
+                    },
+                ),
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return
     if args.plan:
-        from r3_efs.planning import forecast
-        print(json.dumps(forecast(study, paths["checkpoints"], args.chips, args.candidate_speedup,
-                                  args.formal_choice, args.follow, args.tasks_csv), ensure_ascii=False, indent=2))
+        from r3_efs.planning import hybrid_plan
+
+        print(json.dumps(hybrid_plan(study, paths["checkpoints"], args), ensure_ascii=False, indent=2))
         return
     if args.status:
-        print(json.dumps(study.status(paths["checkpoints"]), ensure_ascii=False, indent=2))
+        status = study.status(paths["checkpoints"])
+        reasons = {}
+        for owner, session in status["sessions"].items():
+            report = paths["results"] / "sessions" / owner / "waiting.json"
+            if report.is_file() and session.get("state") == "running":
+                observed = read(report)
+                for name, row in observed["items"].items():
+                    if name not in status["claimed"] and (
+                        name not in reasons or reasons[name]["at"] < observed["at"]
+                    ):
+                        reasons[name] = dict(**row, at=observed["at"])
+        from collections import Counter
+
+        status["placement_waits"] = dict(Counter(v["reason"] for v in reasons.values()))
+        if args.task:
+            from r3_efs.ledger import Claim
+
+            row = study.execution_policy.rows.get(args.task)
+            if row is None:
+                p.error("未知任务 ID")
+            mid = row["model"]
+            gen, decision, claim = ledger.inspect(args.task)
+            info = dict(
+                task=args.task,
+                model=mid,
+                generation=gen,
+                claim=claim,
+                decision=(decision or {}).get("status"),
+                observed=status["claimed"].get(args.task),
+                waiting=reasons.get(args.task),
+                formal_owner=study.exchange.current_owners()[mid],
+                dependency=row["dependency"],
+                scope=row["scope"],
+                ranks=int(row["ranks"]),
+            )
+            identity = claim or decision
+            if identity:
+                c = Claim(identity["task"], identity["generation"], identity["owner"])
+                a = paths["checkpoints"] / "attempts" / c.token
+                for field, file in (("execution", "task.json"), ("runq", "runq-receipt.json")):
+                    if (a / file).is_file():
+                        info[field] = read(a / file)
+            imported = row["stage"] == "original_b" and mid in study.native
+            archived = args.task.startswith("seg/") and tuple(args.task.split("/")[1:]) in study.products
+            if (
+                not claim
+                and not decision
+                and (imported or archived or args.task.startswith("held/") and mid in study.confirmed)
+            ):
+                info["decision"] = "imported"
+            if (not info["decision"] or claim) and (row["stage"] != "original_b" or row["scope"] == "filler"):
+                formal = (
+                    row["stage"] in ("new_b", "confirmation")
+                    or row["stage"] == "prefix"
+                    and "/s2-" in args.task
+                )
+                site = info["formal_owner"] if formal else "target-npu"
+                study.execution_policy.refresh_evidence(study)
+                frontier = study.ready({mid}, readonly=True, all_sites=True)
+                available = next((w for w in frontier if w["name"] == args.task), None)
+                settings = (
+                    study.execution_policy.work_settings(
+                        available, site, len(frontier), study, (decision or {}).get("recovery")
+                    )
+                    if available
+                    else study.execution_policy.resolve(row, site)
+                )
+                info["prospective_request"] = settings
+                if not claim and not info["waiting"] and not decision:
+                    info["waiting"] = {
+                        "reason": (
+                            "assigned_to_peer"
+                            if role != site
+                            else "ready"
+                            if available
+                            else "awaiting_dependencies_or_selection"
+                        )
+                    }
+            status["task"] = info
+        print(json.dumps(status, ensure_ascii=False, indent=2))
         return
     if args.list:
         if (paths["results"] / "final.json").is_file() or (paths["state"] / "drain").is_file():
             return
-        for row in study.ready(assigned, readonly=True):
+        ready = study.ready(assigned, readonly=True)
+        study.execution_policy.refresh_evidence(study)
+        for row in study.execution_policy.work(ready,role,study.strategy(),study):
             if not ledger.inspect(row["name"])[2]:
                 print(json.dumps(row, ensure_ascii=False))
         return
@@ -266,6 +470,7 @@ def main():
     if args.task in study.names and study.names[args.task] not in study.fillers:
         p.error("原配方任务在本次执行范围之外，见 policy.json")
     # Bind the measurement population once; all cooperating jobs use the same site.
+    if role=="local-cpu":args.site=role
     bind(paths["state"] / "site.json", {"site": args.site}, not ledger.static)
     from r3_efs.node import serve
 

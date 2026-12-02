@@ -38,14 +38,16 @@ def reference_rates(release, study):
     return rates
 
 
-def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destination=None):
-    require(chips and all(c > 0 for c in chips) and math.isfinite(speedup) and speedup > 0, "芯片数和倍率须为正")
+def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destination=None, *, rows_out=None):
+    require(
+        chips and all(c > 0 for c in chips) and math.isfinite(speedup) and speedup > 0, "芯片数和倍率须为正"
+    )
     rate_file = study.release / "planning-rates.json"
     require(sha(rate_file) == study.manifest["files"][rate_file.name]["sha256"], "工期参考速率摘要不符")
     rates = read(rate_file)
     status = study.status(checkpoints)
     admitting = not status["final_published"] and not status["draining"]
-    frontier = study.ready(readonly=True, strategy=status["strategy"])
+    frontier = study.ready(readonly=True, strategy=status["strategy"], **({"all_sites": True} if hasattr(study,"exchange") and study.exchange else {}))
     ready = {w["name"] for w in frontier} if admitting else set()
     current_extensions = {w["model"] for w in frontier if w.get("limit") == FOLLOW}
     seen_names = set(study.seen.values())
@@ -193,6 +195,8 @@ def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destinat
     required_hours = sum(v for k, v in chip_hours.items() if k != "original_b_filler")
     longest = max(critical, key=lambda m: critical[m][0])
     path_hours = critical[longest][0] + max(v[1] for v in critical.values())
+    if rows_out is not None:
+        rows_out.extend(rows)
     if destination:
         with destination.open("x", encoding="utf-8", newline="") as stream:
             out = csv.DictWriter(stream, fieldnames=rows[0].keys())
@@ -207,3 +211,83 @@ def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destinat
                 optimistic_days={n:round(max(required_hours/n, path_hours)/24, 2) for n in chips},
                 strategy=status["strategy"], draining=status["draining"], final_published=status["final_published"],
                 deadline=None)
+
+
+def hybrid_plan(study, checkpoints, args):
+    import json
+    from .policy import CPU, NPU
+    from .simulation import scenarios
+
+    rows = []
+    report = forecast(
+        study, checkpoints, args.chips, args.candidate_speedup, args.formal_choice, args.follow, rows_out=rows
+    )
+    policy = study.execution_policy
+    owners = study.exchange.current_owners()
+    backlog = Counter(owners.values())
+    config = policy.config
+    policy.mode = study.strategy()["mode"]
+    policy.refresh_evidence(study)
+    saved = {}
+    for w in study.ready(readonly=True, all_sites=True):
+        previous = study.ledger.head.get(w["name"], (None, None))[1]
+        _, parent = policy.work_context(w, study, (previous or {}).get("recovery"))
+        if parent:
+            saved[w["name"]] = parent
+    for row in rows:
+        stage = row["stage"]
+        formal = stage in ("new_b", "confirmation") or (stage == "prefix" and "/s2-" in row["task"])
+        owner = owners[row["model"]] if formal else NPU
+        placement = policy.resolve(row, owner, backlog[owner], saved.get(row["task"]))
+        dispatchable = not (stage == "original_b" and row["scope"] != "filler")
+        row.update(
+            assigned_site=owner if dispatchable else "",
+            request_threads=placement["threads"] if dispatchable else 0,
+            thread_source=placement["thread_source"] if dispatchable else "",
+            request_ram_mib=placement["ram_mib"] if dispatchable else 0,
+            request_hbm_mib=placement["hbm_mib"] if dispatchable else 0,
+            chip_mode=placement["chip_mode"] if owner == NPU and dispatchable else "",
+            share_width=placement["share_width"] if dispatchable else 0,
+            site_rate_basis=placement["timing_source"],
+            expected_seconds=placement["estimated_seconds"]
+            if dispatchable and row["state"] not in ("imported", "accepted")
+            else 0,
+            policy_revision=policy.revision,
+        )
+    if args.tasks_csv:
+        with args.tasks_csv.open("x", encoding="utf-8-sig", newline="") as stream:
+            out = csv.DictWriter(stream, fieldnames=rows[0])
+            out.writeheader()
+            out.writerows(rows)
+    if args.tasks_json:
+        with args.tasks_json.open("x", encoding="utf-8") as f:
+            json.dump(rows, f, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    report["formal_owners"] = dict(backlog)
+    report["execution_policy"] = config
+    report["scenarios"] = scenarios(
+        rows, owners, policy, args.chips, study.strategy()["prefer_models"], saved=saved
+    )
+    if args.compare_candidates:
+        from .policy import cpu_candidates
+
+        proposed = dict(owners)
+        for mid in cpu_candidates(study, policy.rates):
+            proposed[mid] = CPU
+        report["candidate_scenario"] = {
+            "hypothetical": True,
+            "formal_owners": dict(Counter(proposed.values())),
+            "assumption": "all eligible CPU-origin single-rank models approved and transferred before start",
+            "results": scenarios(
+                rows,
+                proposed,
+                policy,
+                args.chips,
+                study.strategy()["prefer_models"],
+                only_cpu=True,
+                saved=saved,
+            ),
+        }
+    report["estimates"] = (
+        "A3 and available site rates; range varies rates, group placement, co-load and transfers per execution policy"
+    )
+    return report

@@ -402,7 +402,7 @@ def run_rank(area, plan, case, rank, generation, limit):
     peers = area / "arrivals"
     entry = dict(
         rank=rank,
-        chip=int(os.environ["RUNQ_PHYSICAL_CHIP"]),
+        chip=int(os.environ["RUNQ_PHYSICAL_CHIP"]) if os.environ.get("RUNQ_DEVICE") == "npu:0" else None,
         job=os.environ["MAFLOW_RUN"],
         host=socket.gethostname(),
     )
@@ -415,6 +415,7 @@ def run_rank(area, plan, case, rank, generation, limit):
     arrivals = [read(peers / f"{i}.json") for i in range(world)]
     require(
         len({r["chip"] for r in arrivals}) == world
+        and (entry["chip"] is not None or (world == 1 and os.environ.get("RUNQ_DEVICE") == "cpu"))
         and all(
             r["job"] == entry["job"] and r["host"] == entry["host"] and r["rank"] == i
             for i, r in enumerate(arrivals)
