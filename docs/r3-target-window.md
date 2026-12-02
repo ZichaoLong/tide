@@ -77,12 +77,12 @@ python3 -B "$rel/job.py" --run-dir "$run" --strategy finish --max-candidate-rank
 python3 -B "$rel/job.py" --run-dir "$run" --strategy finish --max-candidate-ranks wait
 ```
 
-可在同一份账本上比较一个四卡实例的两种安排。以下假设对尚未选方的模型采用可选的最大 batch；候选宽度的临时上限影响所有尚未选方的模型。已锁定的配方沿用原决定。读 `scenarios["npu+sharing"]["4"].tracked_formals` 中关注模型到达 12 Mi 正式终点的天数，同一情景中的 `days` 给出全批完成独立确认的天数。从本次预演起算，已到达的终点为 0，现有条件无法到达为 `null`。现场新增配对端点后可重新预演。
+可在同一份账本、同一个四卡实例上，仅改变一个模型的正式配方假设，比较这个长任务独用四卡和分给它两卡、其余两卡调度其他任务的工期。以下两次预演使用相同的双种子校准、优先次序及其他模型配方。已锁定的配方沿用原决定。读 `scenarios["npu+sharing"]["4"].tracked_formals` 中关注模型到达 12 Mi 正式终点的天数，同一情景中的 `days` 给出全批完成独立确认的天数。从本次预演起算，已到达的终点为 0，无法到达为 `null`。若想比较全批统一限制候选宽度的效果，预演时可另加 `--max-candidate-ranks 2`。现场新增配对端点后可重新预演。
 
 ```bash
 model=multiscale_timed-d256-x_reverse-mixed9-e7d7132220
-python3 -B "$rel/job.py" --run-dir "$run" --plan --instances 4 --formal-choice largest --max-candidate-ranks 4 --track-model "$model"
-python3 -B "$rel/job.py" --run-dir "$run" --plan --instances 4 --formal-choice largest --max-candidate-ranks 2 --track-model "$model"
+python3 -B "$rel/job.py" --run-dir "$run" --plan --instances 4 --assume-recipe "$model=64/4"
+python3 -B "$rel/job.py" --run-dir "$run" --plan --instances 4 --assume-recipe "$model=16/2"
 ```
 
 下表用空窗口基线、同样八张卡和同一份任务清单预演。假设资源持续可用、预约能满足、按 A3 参考速率、使用原 batch 做正式后段，只执行已知必要的延长，短项最多两路共享。表中天数为条件估计。

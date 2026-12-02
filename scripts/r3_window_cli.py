@@ -234,7 +234,8 @@ def review_catalog(release, details):
     return result
 
 
-def review(root, layouts=None, formal_choice="original", details=False, *, track_models=None, max_candidate_ranks=None):
+def review(root, layouts=None, formal_choice="original", details=False, *, track_models=None, max_candidate_ranks=None,
+           assumed_recipes=()):
     from r3_window_target import RELEASE, RUN
 
     args = build_args(root, baseline=False)
@@ -253,6 +254,8 @@ def review(root, layouts=None, formal_choice="original", details=False, *, track
                 cmd.extend(["--track-model", *track_models])
             if max_candidate_ranks is not None:
                 cmd.extend(["--max-candidate-ranks", max_candidate_ranks])
+            for recipe in assumed_recipes:
+                cmd.extend(["--assume-recipe", recipe])
             replay = json.loads(subprocess.check_output(cmd, text=True))
             layout = replay["instance_layout"]
             scenario = replay["scenarios"]["npu+sharing"][str(layout["total"])]
@@ -267,7 +270,7 @@ def review(root, layouts=None, formal_choice="original", details=False, *, track
                     "days", "last_completion_days", "completed_tasks_by_stage", "remaining_tasks_by_stage",
                     "ready_beyond_instance_width_by_ranks", "scenario_days_range",
                 )}))
-            if track_models:
+            if track_models or assumed_recipes:
                 forecasts[-1]["tracked_formals"] = scenario["tracked_formals"]
         if forecasts:
             result["target_forecasts"] = forecasts
@@ -292,6 +295,8 @@ def main():
     check.add_argument("--formal-choice", choices=("original", "largest"), help="预演未选方模型的正式 batch，默认 original")
     check.add_argument("--track-model", nargs="+", action="extend", metavar="ID", help="随实例预演显示指定模型的正式终点天数")
     check.add_argument("--max-candidate-ranks", metavar="N|wait", help="本次预演采用的未选方候选宽度上限")
+    check.add_argument("--assume-recipe", action="append", default=[], metavar="ID=B/R",
+                       help="单独改变指定模型在预演里的正式 batch/rank，保留其余任务及校准")
     ops.add_parser("stop", help="暂停本批并保留可恢复的检查点")
     ops.add_parser("upgrade-launcher", help="为新认领切换本机启动器，已有 rank 沿用原代次")
     ops.add_parser("optional", help="热调 D128 深测").add_argument("value", choices=("on", "off"))
@@ -307,7 +312,7 @@ def main():
     transport.add_argument("--output", type=Path, help="指定输出 .tar，默认按内容标识命名")
     args = parser.parse_args()
     root = args.root.expanduser().resolve()
-    if args.action == "review" and (args.formal_choice or args.track_model or args.max_candidate_ranks) and not args.instances:
+    if args.action == "review" and (args.formal_choice or args.track_model or args.max_candidate_ranks or args.assume_recipe) and not args.instances:
         parser.error("预演参数需要 --instances 实例组合")
     if args.action == "pack" and args.baseline and args.foundation_window:
         parser.error("--foundation-window 需要本机验证记录")
@@ -364,7 +369,8 @@ def operate(root, args):
         )
     if args.action == "review":
         return review(root, args.instances, args.formal_choice or "original", args.details,
-                      track_models=args.track_model, max_candidate_ranks=args.max_candidate_ranks)
+                      track_models=args.track_model, max_candidate_ranks=args.max_candidate_ranks,
+                      assumed_recipes=args.assume_recipe)
     cmd = [sys.executable, "-B", str(scripts / "r3_window_run.py"), args.action, "--run-dir", str(run)]
     if args.action == "start":
         # Re-read the local 5.4 GiB once per explicit start, before any reservation or timer.

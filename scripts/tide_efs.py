@@ -76,6 +76,13 @@ def parse_instance_group(value):
     return int(match[1]), int(match[2] or 1)
 
 
+def parse_assumed_recipe(value):
+    match = re.fullmatch(r"([^=/\s]+)=([1-9][0-9]*)/([1-9][0-9]*)", value)
+    if not match:
+        raise argparse.ArgumentTypeError("正式配方假设格式为 模型ID=全局batch/rank数")
+    return match[1], (int(match[2]), int(match[3]))
+
+
 def reporting(session, now, lease):
     return session.get("state") == "running" and not session.get("drain_requested") and all(
         isinstance(stamp, (int, float)) and abs(now - stamp) <= lease
@@ -231,6 +238,8 @@ def main():
                         help="仅用于 --plan，按给定的各实例卡数预测，如 4 2 1 1，或 1x8")
     p.add_argument("--candidate-speedup", type=float, default=1.0, help="未测大 batch 相对原 batch 的假设速度倍率")
     p.add_argument("--formal-choice", choices=("original", "largest"), default="original", help="未选方模型的正式配方情景")
+    p.add_argument("--assume-recipe", type=parse_assumed_recipe, action="append", default=[], metavar="ID=B/R",
+                   help="在 --plan 仅给指定模型假定正式 batch/rank，报告其完成日。保留校准、排队和已冻结的选方")
     p.add_argument("--follow", choices=("necessary", "all"), default="necessary", help="预测已确定或全部模型进行延长校准")
     p.add_argument("--shard", type=parse_shard, metavar="I/N", help="固定分片，同一片只启动一个实例")
     p.add_argument("--task", help="仅接续这项任务，ID 见 --list")
@@ -246,6 +255,8 @@ def main():
     args = p.parse_args()
     if args.track_model and not args.plan:
         p.error("--track-model 需要 --plan")
+    if args.assume_recipe and (not args.plan or len(dict(args.assume_recipe)) != len(args.assume_recipe)):
+        p.error("--assume-recipe 仅用于 --plan，每个模型指定一次")
     if args.instances:
         if not args.plan:
             p.error("--instances 只用于 --plan")

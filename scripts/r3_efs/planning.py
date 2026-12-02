@@ -38,13 +38,17 @@ def reference_rates(release, study):
     return rates
 
 
-def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destination=None, *, rows_out=None, strategy=None):
+def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destination=None, *, rows_out=None, strategy=None,
+             assumed_recipes=None):
     require(
         chips and all(c > 0 for c in chips) and math.isfinite(speedup) and speedup > 0, "芯片数和倍率须为正"
     )
     rate_file = study.release / "planning-rates.json"
     require(sha(rate_file) == study.manifest["files"][rate_file.name]["sha256"], "工期参考速率摘要不符")
     rates = read(rate_file)
+    assumed = assumed_recipes or {}
+    require(assumed.keys() <= study.models.keys(), "预演里没有这些模型 " + ", ".join(sorted(assumed.keys() - study.models.keys())))
+    recipe_scenario = {}
     status = study.status(checkpoints)
     if strategy is not None:
         status["strategy"] = strategy
@@ -75,6 +79,14 @@ def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destinat
                    and (tuple(p) not in omitted or omitted[tuple(p)]["limit"] > stage_limit))]
         planned = (decision["batch"], decision["ranks"]) if decision else (
             (rule["original_batch"], 1) if formal_choice == "original" else max(choices))
+        if mid in assumed:
+            pair = assumed[mid]
+            require(pair == (rule["original_batch"], 1) or list(pair) in rule["candidates"],
+                    "模型没有登记该 batch/rank " + mid)
+            if not decision:
+                require(pair in choices, "容量裁决或当前候选宽度已排除该配方 " + mid)
+                planned = pair
+            recipe_scenario[mid] = dict(requested=pair, effective=planned, frozen=bool(decision))
         times = {}
         ref = rates[mid]
         for b in sorted({dev, formal}):
@@ -230,7 +242,8 @@ def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destinat
     return dict(models=len(study.models), task_rows=len(rows), initial_or_current_counts=dict(counts),
                 still_to_run=dict(reservations), scenario=dict(formal_choice=formal_choice,
                 alternative_speedup=speedup, follow=follow, frozen_choices=len(study.decisions),
-                onsite_suffix_rates=len(timing_models)), a3_reference_backends=Counter(r["backend"] for r in rates.values()),
+                onsite_suffix_rates=len(timing_models), assumed_recipes=recipe_scenario),
+                a3_reference_backends=Counter(r["backend"] for r in rates.values()),
                 chip_hours={k:round(v, 2) for k,v in chip_hours.items()}, required_chip_hours=round(required_hours, 2),
                 longest_model=longest, critical_path_hours=round(path_hours, 2),
                 optimistic_days={n:round(max(required_hours/n, path_hours)/24, 2) for n in chips},
@@ -246,7 +259,8 @@ def hybrid_plan(study, checkpoints, args):
 
     rows = []
     strategy = dict(study.strategy())
-    tracked = set(getattr(args, "track_model", None) or ())
+    assumed = dict(getattr(args, "assume_recipe", []))
+    tracked = set(getattr(args, "track_model", None) or ()) | assumed.keys()
     require(tracked <= study.models.keys(), "预演里没有这些模型 " + ", ".join(sorted(tracked - study.models.keys())))
     rank_override = getattr(args, "max_candidate_ranks", None)
     if rank_override == "wait":
@@ -255,7 +269,7 @@ def hybrid_plan(study, checkpoints, args):
         strategy["max_candidate_ranks"] = int(rank_override)
     report = forecast(
         study, checkpoints, args.chips, args.candidate_speedup, args.formal_choice, args.follow, rows_out=rows,
-        strategy=strategy
+        strategy=strategy, assumed_recipes=assumed
     )
     if rank_override is not None:
         report["scenario"]["max_candidate_ranks_override"] = rank_override

@@ -2,6 +2,7 @@ import csv
 from pathlib import Path
 import sys
 from types import SimpleNamespace
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from r3_efs.assets import put, sha
@@ -45,6 +46,17 @@ def test_live_forecast_uses_paired_site_rates_and_frozen_choice(tmp_path):
                  strategy={**live["strategy"], "max_candidate_ranks": limit})
         assert [r["ranks"] for r in trial if r["stage"] == "new_b" and r["scenario_selected"]] == [limit]
     assert "max_candidate_ranks" not in study.status(None)["strategy"]
+    two, four = [], []
+    for pair, table in [((4, 2), two), ((8, 4), four)]:
+        what_if = forecast(study, None, [4], 1, "original", "necessary", rows_out=table, assumed_recipes={"m": pair})
+        assert what_if["scenario"]["assumed_recipes"]["m"] == dict(requested=pair, effective=pair, frozen=False)
+        assert [r["ranks"] for r in table if r["stage"] == "new_b" and r["scenario_selected"]] == [pair[1]]
+    assert [r for r in two if r["stage"] in ("screen", "follow")] == [r for r in four if r["stage"] in ("screen", "follow")]
+    with pytest.raises(ValueError, match="没有登记"):
+        forecast(study, None, [4], 1, "original", "necessary", assumed_recipes={"m": (4, 1)})
+    with pytest.raises(ValueError, match="已排除"):
+        forecast(study, None, [4], 1, "original", "necessary", assumed_recipes={"m": (8, 4)},
+                 strategy={**live["strategy"], "max_candidate_ranks": 2})
     study.decisions["b"] = dict(batch=2, ranks=1, calibration_endpoint=SCREEN)
     study.ready = lambda **_: []
     target = tmp_path / "tasks.csv"
@@ -58,17 +70,21 @@ def test_live_forecast_uses_paired_site_rates_and_frozen_choice(tmp_path):
     assert formals[4]["state"] == formals[8]["state"] == "not_selected"
     assert all(r["state"] == "not_selected" for r in rows if r["stage"] == "follow")
     study.decisions["b"] = dict(batch=8, ranks=4, calibration_endpoint=SCREEN)
+    frozen = forecast(study, None, [4], 1, "original", "necessary", assumed_recipes={"m": (4, 2)})
+    assert frozen["scenario"]["assumed_recipes"]["m"] == dict(requested=(4, 2), effective=(8, 4), frozen=True)
     locked = []
     forecast(study, None, [4], 1, "largest", "necessary", rows_out=locked, strategy={**live["strategy"], "max_candidate_ranks": 2})
     assert [r["ranks"] for r in locked if r["stage"] == "new_b" and r["scenario_selected"]] == [4]
 
 
 def test_status_counts_fresh_instances_individually_and_allows_missing_observations():
-    from tide_efs import parse_instance_group, target_capacity
+    from tide_efs import parse_assumed_recipe, parse_instance_group, target_capacity
     import argparse
-    import pytest
 
     assert parse_instance_group("1x100") == (1, 100) and parse_instance_group("4") == (4, 1)
+    assert parse_assumed_recipe("m-a=64/4") == ("m-a", (64, 4))
+    with pytest.raises(argparse.ArgumentTypeError):
+        parse_assumed_recipe("m-a=0/4")
     for bad in ("0", "2x0", "-1", "2,4"):
         with pytest.raises(argparse.ArgumentTypeError):
             parse_instance_group(bad)
