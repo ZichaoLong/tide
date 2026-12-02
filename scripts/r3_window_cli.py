@@ -214,6 +214,8 @@ def review_catalog(release, details):
         result["measurements"] = measurements
     fork = release / "foundation-fork.json"
     if fork.is_file():
+        from r3_window_target import driver_hbm_mib
+
         validation = read(fork)
         screens = []
         for digest in validation["local_screen_results"]:
@@ -223,6 +225,7 @@ def review_catalog(release, details):
             screen = dict(seed=receipt["seed"], generation=receipt["run_generation"], result_sha256=digest,
                           selection_nll=receipt["endpoint"]["nll"], train_tps=measured["train_tps"],
                           peak_reserved_mib_per_rank=measured["peak_hbm_mib_per_rank"],
+                          peak_sampled_driver_mib_per_rank=driver_hbm_mib(observation["placement"]) or None,
                           placement=observation["placement"]["status"])
             if details:
                 screen["rank_usage"] = measured["rank_usage"]

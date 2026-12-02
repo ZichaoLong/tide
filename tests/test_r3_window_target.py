@@ -242,6 +242,9 @@ def test_stage_admits_complete_window_only_and_cleans_failed_rank(tmp_path, monk
     assert profiles["model/2/1/4/prefix"]["train_tps"] is None
     assert profiles["model/4/2/4/arm"]["rate_results"] == [sha(run / "jobs/screen/result.json")]
     assert profiles["model/4/2/4/arm"]["hbm_mib"] == 93
+    screen_obs = next(entry for entry in obs if entry["mode"] == "screen")
+    screen_obs["placement"]["earlier_generations"] = {"1": {"ranks": {"0": {"peak_hbm_bytes": 110 * 2**20}}}}
+    assert target.profiles(obs)["profiles"]["model/4/2/4/arm"]["hbm_mib"] == 110
     (run / originals["anchor"]["checkpoints"][1]["path"]).unlink()
     acks["prefix"].update(state="failed", reason="out of memory", rank_failures=[dict(rank=0, device=0)])
     put(run / "controller.json", {"tasks": acks})

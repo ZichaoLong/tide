@@ -209,12 +209,23 @@ def install_validated(stage, data, catalog, directory):
         result.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(receipt, result)
         results.append(h)
+        placement = timing_placement(run, job, accepted[job["id"]])
         if job.get("verify_restart_after_updates"):
             restart = verify_restart(root, job, v)
+            earlier = {}
+            for group in restart["generations"][:-1]:
+                g = group["generation"]
+                path = run / "attempts" / job["id"] / f"g{g}" / "attempt.json"
+                if path.is_file():
+                    attempt = read(path)
+                    require(attempt["task"] == job["id"] and attempt["generation"] == g,
+                            "different generation in the earlier device samples")
+                    earlier[str(g)] = timing_placement(run, job, attempt)
+            placement["earlier_generations"] = earlier
         observations.append(dict(task=job["id"], model=MODEL, case=job["case"], mode=job["mode"],
                                  batch=job["batch"], ranks=job["ranks"], threads=job["threads_per_rank"],
                                  binding=fork["binding"], result_sha256=h, measurement=v["measurements"],
-                                 placement=timing_placement(run, job, accepted[job["id"]])))
+                                 placement=placement))
     require(len(results) == 2 and len({j["seed"] for j in manifest["tasks"]}) == 2 and restart,
             "missing paired seeds or four-rank restart")
     old, new = fork["old_binding"], fork["binding"]

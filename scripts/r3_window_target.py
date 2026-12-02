@@ -335,6 +335,12 @@ def stage_evidence(stage, source, data, catalog, run, manifest_path):
     )
 
 
+def driver_hbm_mib(placement):
+    generations = [placement, *placement.get("earlier_generations", {}).values()]
+    return max((rank.get("peak_hbm_bytes", 0) / 2**20
+                for sample in generations for rank in sample.get("ranks", {}).values()), default=0)
+
+
 def profiles(observations):
     grouped = defaultdict(list)
     for entry in observations:
@@ -345,14 +351,7 @@ def profiles(observations):
     for k, entries in grouped.items():
         rows = [e["measurement"] for e in entries]
         timed = [e for e in entries if e["placement"]["status"] == "sampled_exclusive"]
-        driver_hbm = max(
-            (
-                r.get("peak_hbm_bytes", 0) / 2**20
-                for e in entries
-                for r in e["placement"].get("ranks", {}).values()
-            ),
-            default=0,
-        )
+        driver_hbm = max(driver_hbm_mib(e["placement"]) for e in entries)
         table[k] = dict(
             train_tps=median(e["measurement"]["train_tps"] for e in timed) if timed else None,
             rate_results=sorted(e["result_sha256"] for e in timed),
