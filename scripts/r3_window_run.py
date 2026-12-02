@@ -170,10 +170,108 @@ def end_time(cfg):
     return math.inf if cfg["deadline"] is None else cfg["deadline"]
 
 
+def code_dir(root, record):
+    revision = record.get("launcher_revision")
+    if revision is None:
+        return root / "code"
+    if not re.fullmatch(r"[a-f0-9]{64}", revision):
+        raise ValueError("invalid pinned launcher revision")
+    return root / "code" / revision
+
+
+def timing_placement(root, job, attempt):
+    """Classify the samples for the full training interval recorded in the worker receipt."""
+    generation, devices = attempt["generation"], attempt["devices"]
+    path = folder(root, job["id"], generation) / "coverage.json"
+    if not path.is_file():
+        return dict(status="unobserved")
+    try:
+        ranks = load(path)["ranks"]
+        if set(ranks) != {str(i) for i in range(len(devices))}:
+            raise ValueError("partial rank sampling")
+        for i, device in enumerate(devices):
+            s = ranks[str(i)]
+            counts = [s[k] for k in ("clean", "interference", "unknown")]
+            peak = s.get("peak_hbm_bytes", 0)
+            if (s["physical_chip"] != device or any(type(n) is not int or n < 0 for n in [*counts, s["samples"]])
+                    or sum(counts) != s["samples"] or type(peak) is not int or peak < 0):
+                raise ValueError("inconsistent rank sampling")
+        if any(s["interference"] for s in ranks.values()):
+            return dict(status="interference", ranks=ranks)
+        if not all(s["clean"] for s in ranks.values()):
+            return dict(status="unobserved", ranks=ranks)
+        if generation > 1:
+            # Window.begin carries seconds across same-task checkpoints. An IPC failure before
+            # any training checkpoint carries nothing. A continuation needs evidence for its prior time.
+            if attempt.get("begin_tokens", math.inf) > job["start_tokens"]:
+                return dict(status="unverified", ranks=ranks, reason="training continued across generations")
+            directory = root / "jobs" / job["id"] / "generations"
+            for prior in directory.iterdir():
+                if not prior.name.isdigit() or int(prior.name) >= generation:
+                    continue
+                area = prior / "models" / job["binding"] / "out" / job["case"]
+                for checkpoint in area.glob("resume*.json"):
+                    for part in load(checkpoint)["ranks"]:
+                        usage = part.get("window_usage", {})
+                        if usage.get("task") == job["id"] and usage["seconds"] > 0:
+                            return dict(status="unverified", ranks=ranks, reason="earlier timed checkpoint")
+        return dict(status="sampled_exclusive", ranks=ranks)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return dict(status="unverified", reason=str(error))
+
+
+def upgrade_launcher(root):
+    """Keep live generations on their pinned code. Change only the dispatcher and future tickets."""
+    controller = unit(root) + ".service"
+    with locked(root):
+        cfg = load(root / "window-state.json")
+        previous = cfg.get("launcher_revision")
+        if sha(root / "window.json") != cfg["plan_sha256"]:
+            raise ValueError("active scientific plan differs from its manifest")
+        source = {name: sha(HERE / name) for name in SOURCES}
+        if any(source[n] != cfg["source"][n] for n in SOURCES if n != "r3_window_run.py"):
+            raise ValueError("a launcher upgrade must use the active training and segmented worker versions")
+        revision = source["r3_window_run.py"]
+        updated = {**cfg, "launcher_revision": revision}
+        dst = code_dir(root, updated)
+        if not dst.exists():
+            tmp = Path(tempfile.mkdtemp(dir=root / "code"))
+            try:
+                for name in SOURCES:
+                    shutil.copyfile(HERE / name, tmp / name)
+                tmp.rename(dst)
+            finally:
+                if tmp.exists():
+                    shutil.rmtree(tmp)
+        if any(sha(dst / n) != h for n, h in source.items()):
+            raise ValueError("changed launcher revision")
+        active = command(
+            ["systemctl", "--user", "is-active", "--quiet", controller], check=False
+        ).returncode == 0
+        state = load(root / "controller.json")["state"]
+        dispatch = not cfg["paused"] and state in ("ready", "running") and time.time() < end_time(cfg)
+        if active and previous != revision and dispatch:
+            # runq reservations and container processes have their own units. The lock fences cycle().
+            command(["systemctl", "--user", "stop", controller])
+        if previous != revision:
+            write(root / "window-state.json", updated)
+        if dispatch and (not active or previous != revision):
+            try:
+                service(root, updated)
+            except Exception:
+                write(root / "window-state.json", cfg)
+                if active and previous != revision:
+                    command(["systemctl", "--user", "stop", controller], check=False)
+                    service(root, cfg)
+                raise
+    return dict(window=cfg["window"], previous_revision=previous or cfg["source"]["r3_window_run.py"],
+                launcher_revision=revision, frozen_worker_sha256=source["r3_window_worker.py"])
+
+
 def service(root, cfg):
     base = unit(root)
     logfile = root / "controller.log"
-    script = root / "code/r3_window_run.py"
+    script = code_dir(root, cfg) / "r3_window_run.py"
     # A separate one-shot deadline timer still cancels queued ranks if the dispatcher is down.
     timer = base + "-expire"
     if cfg["deadline"] is not None and command(
@@ -313,6 +411,10 @@ def start(args, *, dry=False):
                 sha(root / "code" / p) != h for p, h in cfg["source"].items()
             ):
                 raise ValueError("the frozen window code or plan changed")
+            if cfg.get("launcher_revision"):
+                expected = {**cfg["source"], "r3_window_run.py": cfg["launcher_revision"]}
+                if any(sha(code_dir(root, cfg) / p) != h for p, h in expected.items()):
+                    raise ValueError("the pinned launcher revision changed")
             cfg["paused"] = False
             if args.include_optional:
                 cfg["include_optional"] = True
@@ -468,7 +570,29 @@ def admission_reason(row, tasks, failed, inventory):
     return dict(reason=reason, sample_at=inventory["at"], fitting_devices=fits, **request)
 
 
-def assignment(rows, state, free, optional, *, threads=math.inf, ram=math.inf):
+def running_finishes(root, rows, active, now):
+    finishes = {}
+    for a in active:
+        if a["state"] != "running":
+            continue
+        name = a["task"]
+        row = rows[name]
+        path = root / "jobs" / name / "progress.json"
+        if not path.is_file():
+            continue
+        p = load(path)
+        if p.get("generation") != a["generation"] or not p.get("tokens") or not row.get("eval_tps"):
+            continue
+        delta = p["tokens"] - a["begin_tokens"]
+        elapsed = p.get("at", now) - a["started"]
+        if delta > 0 and elapsed > 0:
+            remaining = max(0, row["target_tokens"] - p["tokens"])
+            finishes[name] = max(now, p.get("at", now) + remaining * elapsed / delta
+                                 + row["eval_tokens"] / row["eval_tps"])
+    return finishes
+
+
+def assignment(rows, state, free, optional, *, threads=math.inf, ram=math.inf, inventory=None, finishes=None):
     done = {k for k, v in state.items() if v["state"] == "accepted"}
     choices = []
     openings = {}
@@ -488,15 +612,18 @@ def assignment(rows, state, free, optional, *, threads=math.inf, ram=math.inf):
             if hbm >= r["hbm_mib_per_rank"] and now + r["expected_seconds"] <= openings.get(d, math.inf)
         ]
         if len(allowed) < r["ranks"]:
-            releases = sorted(
-                end
-                for k, v in state.items()
-                if v["state"] == "running"
-                and k in rows
-                and rows[k]["hbm_mib_per_rank"] >= r["hbm_mib_per_rank"]
-                for end in [v.get("started", now) + rows[k]["expected_seconds"]]
-                for _ in v["devices"]
-            )
+            releases = []
+            for key, attempt in state.items():
+                if attempt["state"] != "running" or key not in rows:
+                    continue
+                prior = rows[key]
+                projected_finish = (finishes or {}).get(key, attempt.get("started", now) + prior["expected_seconds"])
+                for device in attempt["devices"]:
+                    sample = (inventory or {}).get(str(device), {})
+                    future_hbm = prior["hbm_mib_per_rank"] + (sample.get("hbm_headroom_mib") or 0)
+                    if min(future_hbm, sample.get("total_hbm_mib") or future_hbm) >= r["hbm_mib_per_rank"]:
+                        releases.append(projected_finish)
+            releases.sort()
             need = r["ranks"] - len(allowed)
             if len(releases) >= need:
                 # Permit a shorter job to leave before the complete group can start.
@@ -548,7 +675,7 @@ def submit_args(root, cfg, row, a, rank, now):
         "--",
         sys.executable,
         "-B",
-        str(root / "code/r3_window_run.py"),
+        str(code_dir(root, a) / "r3_window_run.py"),
         "_rank",
         "--run-dir",
         str(root),
@@ -581,11 +708,11 @@ def remove_container(name, cfg):
             raise RuntimeError(result.stderr.strip())
 
 
-def env_for(root, cfg, a, rank, row):
+def env_for(root, cfg, a, rank, row, job_id=None):
     start = a["port"]
     dev = a["devices"][rank]
     return dict(
-        RUNQ_JOB_ID=os.environ["RUNQ_JOB_ID"],
+        RUNQ_JOB_ID=job_id if job_id is not None else os.environ["RUNQ_JOB_ID"],
         RUNQ_THREADS=str(row["threads_per_rank"]),
         RUNQ_RANK=str(rank),
         RUNQ_WORLD_SIZE=str(row["ranks"]),
@@ -644,7 +771,9 @@ def create_args(root, cfg, a, rank, row):
         "--workdir",
         str(root),
     )
-    for device in [f"/dev/davinci{dev}", "/dev/davinci_manager", "/dev/devmm_svm", "/dev/hisi_hdc"]:
+    devices = a["devices"] if a.get("group_container") else [dev]
+    compute = [f"/dev/davinci{d}" for d in devices]
+    for device in [*compute, "/dev/davinci_manager", "/dev/devmm_svm", "/dev/hisi_hdc"]:
         # Bind the actual char inode. Rootless cgroup-v1 cannot mknod a new accelerator node.
         argv += mount(device, writable=True)
     for path in [
@@ -658,15 +787,17 @@ def create_args(root, cfg, a, rank, row):
     for path in {cfg["objects"], cfg["release"]}:
         argv += mount(path)
     argv += mount(root, writable=True)
-    for k, v in env_for(root, cfg, a, rank, row).items():
+    env = env_for(root, cfg, a, rank, row)
+    env["ASCEND_VISIBLE_DEVICES"] = ",".join(map(str, devices))
+    for k, v in env.items():
         argv += ["--env", k + "=" + v]
     return argv + [
         "--entrypoint",
         PYTHON,
         IMAGE_ID,
         "-B",
-        str(root / "code/r3_window_run.py"),
-        "_inside",
+        str(code_dir(root, a) / "r3_window_run.py"),
+        "_group" if a.get("group_container") else "_inside",
         "--run-dir",
         str(root),
         "--task",
@@ -678,26 +809,67 @@ def create_args(root, cfg, a, rank, row):
     ]
 
 
+def container_group(root, cfg, a, row):
+    """Run all HCCL peers in one PID and device namespace, holding each account grant until exit."""
+    base = folder(root, row["id"], a["generation"])
+    procs = []
+    first_failed = []
+    try:
+        for rank, dev in enumerate(a["devices"]):
+            ticket = load(base / f"ready-{rank}.json")
+            if ticket["physical"] != dev or ticket["key"] != name_for(cfg, a, rank):
+                raise ValueError("group grant differs from its rank ticket")
+            env = {**os.environ, **env_for(root, cfg, a, rank, row, str(ticket["runq_id"]))}
+            env["ASCEND_VISIBLE_DEVICES"] = ",".join(map(str, a["devices"]))
+            cmd = [PYTHON, "-B", str(code_dir(root, a) / "r3_window_run.py"), "_inside",
+                   "--run-dir", str(root), "--task", row["id"], "--generation", str(a["generation"]),
+                   "--rank", str(rank)]
+            with (base / f"rank-{rank}.log").open("ab", buffering=0) as log:
+                procs.append(subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT))
+        while True:
+            codes = [p.poll() for p in procs]
+            first_failed = [rank for rank, rc in enumerate(codes) if rc not in (0, None)]
+            if first_failed:
+                return max(1, codes[first_failed[0]])
+            if all(rc is not None for rc in codes):
+                return 0
+            time.sleep(.25)
+    finally:
+        for proc in procs:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+        write(base / "group-rank-exits.json", dict(
+            returncodes=[p.returncode for p in procs], first_failed_ranks=first_failed,
+        ))
+
+
 def container_rank(root, cfg, a, row, rank):
     dev = a["devices"][rank]
     deadline = end_time(cfg)
     visible = sorted(int(p.name[7:]) for p in Path("/dev").glob("davinci[0-9]*") if p.name[7:].isdigit())
-    if visible != [dev] or not stat.S_ISCHR(Path(f"/dev/davinci{dev}").stat().st_mode):
+    expected = sorted(a["devices"]) if a.get("group_container") else [dev]
+    if visible != expected or not all(stat.S_ISCHR(Path(f"/dev/davinci{i}").stat().st_mode) for i in visible):
         raise ValueError("wrong container compute device namespace")
     port = a["port"]
     base = folder(root, row["id"], a["generation"])
     host = load(base / f"host-map-{rank}.json")
     if host["physical"] != dev:
         raise ValueError("wrong host device proof")
-    # Rootless containers can run CANN even when their DCMI query service is
-    # unavailable. Fresh child interpreters independently check each mask. Only
-    # the granted physical character device is mounted. A tiny real operator
-    # tests logical zero before joining a timed or collective worker.
+    # Each fresh interpreter must map logical zero to the granted physical device.
     env = dict(os.environ)
     env.pop("ASCEND_RT_VISIBLE_DEVICES", None)
     probe = 'import torch,torch_npu; assert torch.npu.device_count()==1; torch.ones(1,device="npu:0").add_(1); torch.npu.synchronize()'
+    masks = (None, str(host["logic"]), "0")
+    if a.get("group_container"):
+        masks = (str(visible.index(dev)), str(host["logic"]), str(dev))
+        probe += (
+            '; import ctypes; p=ctypes.c_int(-1); acl=ctypes.CDLL("libascendcl.so"); '
+            'rc=acl.aclrtGetPhyDevIdByUserDevId(0,ctypes.byref(p)); '
+            f'assert (rc,p.value)==(0,{dev}),(rc,p.value,{dev})'
+        )
     attempts = []
-    for mask in dict.fromkeys((None, str(host["logic"]), "0")):
+    for mask in dict.fromkeys(masks):
         if mask is not None:
             env["ASCEND_RT_VISIBLE_DEVICES"] = mask
         if time.time() >= deadline - 3:
@@ -732,7 +904,7 @@ def container_rank(root, cfg, a, row, rank):
     cmd = [
         PYTHON,
         "-B",
-        str(root / "code/r3_window_worker.py"),
+        str(code_dir(root, a) / "r3_window_worker.py"),
         "rank",
         "--manifest",
         str(root / "window.json"),
@@ -815,6 +987,13 @@ def outer_rank(root, cfg, a, row, rank):
                 time.sleep(0.3)
             if stopped or (d / "stop.json").exists() or time.time() >= deadline - 90:
                 return 75
+            if a.get("group_container") and rank:
+                returned = d / "group-return.json"
+                while not returned.is_file():
+                    if stopped or (d / "stop.json").exists() or time.time() >= deadline:
+                        return 75
+                    time.sleep(.3)
+                return load(returned)["returncode"]
             command(create_args(root, cfg, a, rank, row), timeout=45)
             # Attaching is synchronous, preserving stdout, stderr and the rank exit status.
             stream = subprocess.Popen(docker("start", "--attach", name), stdout=log, stderr=subprocess.STDOUT)
@@ -838,45 +1017,84 @@ def outer_rank(root, cfg, a, row, rank):
                             finished=state.get("FinishedAt"),
                         ),
                     )
-                return int(meta["State"]["ExitCode"]) if meta else 124
+                rc = int(meta["State"]["ExitCode"]) if meta else 124
+                if a.get("group_container"):
+                    write(d / "group-return.json", dict(returncode=rc))
+                return rc
             finally:
                 if stream.poll() is None:
                     stream.kill()
                     stream.wait()
         finally:
-            remove_container(name, cfg)
+            if not a.get("group_container") or rank == 0:
+                remove_container(name, cfg)
+
+
+def process_cgroups(pid):
+    try:
+        rows = (Path("/proc") / str(pid) / "cgroup").read_text().splitlines()
+    except (FileNotFoundError, PermissionError, ProcessLookupError):
+        return None
+    return {part for row in rows for part in row.split(":", 2)[-1].split("/") if part}
+
+
+def container_membership(name, cfg):
+    fmt = '{{.Id}} {{.State.Pid}} {{index .Config.Labels "tide.window"}} {{index .Config.Labels "tide.rank"}}'
+    try:
+        result = command(docker("inspect", "--format", fmt, name), check=False, timeout=8)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    parts = result.stdout.split()
+    if result.returncode or len(parts) != 4 or parts[2:] != [cfg["window"], name]:
+        return None
+    cid, pid = parts[:2]
+    if not re.fullmatch(r"[a-f0-9]{64}", cid) or not pid.isdigit() or int(pid) <= 0:
+        return None
+    return {cid, f"docker-{cid}.scope"} & (process_cgroups(pid) or set()) or None
 
 
 def observations(root, cfg, a, inv):
-    """Driver PIDs belong to the rootless daemon; attribute them via this container's host PID list."""
+    """Attribute host driver PIDs by the container's verified cgroup; rootless docker top may be unavailable."""
     samples = []
+    containers = {}
     for i, dev in enumerate(a["devices"]):
-        name = name_for(cfg, a, i)
+        name = name_for(cfg, a, 0 if a.get("group_container") else i)
         hw = inv.get(str(dev), {})
         observed = bool(hw) and hw.get("process_table_observed", True)
-        top = command(docker("top", name, "-eo", "pid,rss,pcpu"), check=False, timeout=8)
-        processes = {}
-        if top.returncode == 0:
-            for line in top.stdout.splitlines()[1:]:
-                f = line.split()
-                if len(f) == 3 and f[0].isdigit() and f[1].isdigit():
-                    processes[int(f[0])] = (int(f[1]) * 1024, float(f[2]))
-        own = [p for p in hw.get("processes", []) if p.get("pid") in processes]
-        other = [p for p in hw.get("processes", []) if p.get("pid") not in processes]
+        if name not in containers:
+            containers[name] = container_membership(name, cfg)
+        member = containers[name]
+        own, other = [], []
+        complete = member is not None
+        rss = []
+        for p in hw.get("processes", []):
+            pid = p.get("pid")
+            groups = process_cgroups(pid) if type(pid) is int else None
+            if member is None or groups is None:
+                complete = False
+            elif member & groups:
+                own.append(p)
+                try:
+                    pages = (Path("/proc") / str(pid) / "statm").read_text().split()[1]
+                    rss.append(int(pages) * os.sysconf("SC_PAGE_SIZE"))
+                except (FileNotFoundError, PermissionError, ProcessLookupError, ValueError, IndexError):
+                    pass
+            else:
+                other.append(p)
         samples.append(
             dict(
                 rank=i,
                 physical_chip=dev,
                 process_table_observed=observed,
-                container_pids_observed=bool(processes),
+                container_pids_observed=complete,
                 owned_hbm_bytes=sum(p["bytes"] for p in own)
                 if own and all(p.get("bytes") is not None for p in own)
                 else None,
                 used_hbm_bytes=hw.get("used"),
-                observed_other_processes=len(other) if observed and processes else None,
+                observed_other_processes=len(other) if observed and (other or complete) else None,
                 aicore_percent_chip=hw.get("core"),
                 aicpu_percent_chip=hw.get("aicpu_percent_chip"),
-                process_rss_bytes=sum(p[0] for p in processes.values()) if processes else None,
+                npu_process_rss_bytes=sum(rss) if rss and len(rss) == len(own) else None,
             )
         )
     path = folder(root, a["task"], a["generation"]) / "samples.jsonl"
@@ -956,12 +1174,15 @@ def finish_attempt(root, cfg, a, queue, why):
 def rank_failure(root, row, a, seen):
     base = folder(root, row["id"], a["generation"])
     samples = []
+    group_path = base / "group-rank-exits.json"
+    group = load(group_path) if group_path.is_file() else {}
+    codes = group.get("returncodes", [])
     oom = re.compile(
         r"out of memory|outofmemoryerror|device memory(?: allocation)? exhausted|oom[-_ ]?kill(?:ed)?|memoryerror:",
         re.I,
     )
     for rank, record in enumerate(seen):
-        if not record or record["state"] not in END - {"completed"}:
+        if not record or (record["state"] not in END - {"completed"} and rank not in group.get("first_failed_ranks", [])):
             continue
         log = base / f"rank-{rank}.log"
         sample = dict(
@@ -972,6 +1193,10 @@ def rank_failure(root, row, a, seen):
             reason=record.get("reason"),
             log=str(log),
         )
+        if rank < len(codes):
+            sample["group_rank_exit"] = codes[rank]
+        if rank in group.get("first_failed_ranks", []):
+            sample["first_failed_in_group"] = True
         meta = base / f"container-{rank}.json"
         if meta.is_file() and load(meta).get("oom_killed"):
             sample["oom_evidence"] = "Docker OOMKilled"
@@ -982,6 +1207,9 @@ def rank_failure(root, row, a, seen):
             match = next((line for line in reversed(lines) if oom.search(line)), None)
             if match:
                 sample["oom_evidence"] = match.strip()[-450:]
+            ipc = next((line for line in lines if "ipc open notify failed" in line.lower()), None)
+            if ipc:
+                sample["hccl_ipc_evidence"] = ipc.strip()[-450:]
         samples.append(sample)
     return samples
 
@@ -1044,6 +1272,9 @@ def advance(root, cfg, row, a, jobs, now, fresh_devices):
             a["rank_failures"] = rank_failure(root, row, a, seen)
             if any("oom_evidence" in v for v in a["rank_failures"]):
                 why = "out of memory"
+            elif any("hccl_ipc_evidence" in v for v in a["rank_failures"]):
+                why = "HCCL IPC notification failed"
+            write(d / "failure.json", dict(reason=why, ranks=a["rank_failures"], at=now))
         finish_attempt(root, cfg, a, jobs, why)
         a.update(state="failed" if gate else "retry", reason=why, finished=now, after=now + 20)
         return
@@ -1192,7 +1423,10 @@ def cycle(root, *, read_queue=runq):
                             free_t -= prior["threads_per_rank"]
                             free_r -= prior["ram_mib_per_rank"] * 2**20
                 free, rec["inventory"] = inventory_snapshot(cfg, inv, queue, occupied, free_t, free_r, now)
-                for name, devs in assignment(selected, tasks, free, True, threads=free_t, ram=free_r):
+                choices = assignment(selected, tasks, free, True, threads=free_t, ram=free_r,
+                                     inventory=rec["inventory"]["devices"],
+                                     finishes=running_finishes(root, rows, active, now))
+                for name, devs in choices:
                     row = rows[name]
                     g = tasks.get(name, {}).get("generation", 0) + 1
                     if g > 1:
@@ -1213,6 +1447,10 @@ def cycle(root, *, read_queue=runq):
                         state="reserving",
                         gate_deadline=min(now + BARRIER_TIMEOUT, deadline - 90),
                     )
+                    if cfg.get("launcher_revision"):
+                        a["launcher_revision"] = cfg["launcher_revision"]
+                    if row["ranks"] > 1:
+                        a["group_container"] = True
                     progress = root / "jobs" / name / "progress.json"
                     a["begin_tokens"] = (
                         load(progress).get("tokens", row["start_tokens"])
@@ -1340,9 +1578,7 @@ def status(root):
         measure = result["measurements"]
         r = rows[n]
         shape = (r["model"], r["batch"], r["ranks"])
-        coverage = folder(root, n, a["generation"]) / "coverage.json"
-        samples = load(coverage)["ranks"] if coverage.is_file() else {}
-        if len(samples) == r["ranks"] and all(s["clean"] and not s["interference"] for s in samples.values()):
+        if timing_placement(root, r, a)["status"] == "sampled_exclusive":
             rates.setdefault(shape, []).append(measure["train_tps"])
     for n, r in rows.items():
         a = rec["tasks"].get(n, {})
@@ -1396,6 +1632,18 @@ def status(root):
             estimate = (r["target_tokens"] - tokens) / speed + (
                 r["eval_tokens"] / r["eval_tps"] if r.get("eval_tps") else 0
             )
+        if state == "running":
+            progress = obs.get("progress", {})
+            if progress.get("generation") != a["generation"]:
+                obs["phase"] = "starting"
+            elif progress.get("state") == "completed":
+                obs["phase"] = "awaiting_account_receipts"
+                estimate = 0
+            elif tokens < r["target_tokens"]:
+                obs["phase"] = "training"
+            else:
+                obs["phase"] = "evaluation_or_finalization"
+                estimate = max(0, estimate - max(0, now - progress.get("at", now)))
         if state in ("pending", "retry", "reserving", "running"):
             remaining_chip_seconds += r["expected_seconds"] * r["ranks"]
             revised_chip_seconds += estimate * r["ranks"]
@@ -1442,10 +1690,12 @@ def cli():
         "optional",
         "anchor",
         "retry",
+        "upgrade-launcher",
         "_serve",
         "_expire",
         "_rank",
         "_inside",
+        "_group",
     ):
         q = sub.add_parser(name)
         q.add_argument("--run-dir", type=Path, required=True)
@@ -1460,7 +1710,7 @@ def cli():
                 action="store_true",
                 help="include upgrade rows; anchors opt in individually",
             )
-        if name in ("_rank", "_inside"):
+        if name in ("_rank", "_inside", "_group"):
             q.add_argument("--task", required=True)
             q.add_argument("--generation", type=int, required=True)
             q.add_argument("--rank", type=int, required=True)
@@ -1478,6 +1728,8 @@ def main():
         return start(a, dry=a.op == "plan")
     if a.op == "status":
         return status(root)
+    if a.op == "upgrade-launcher":
+        return upgrade_launcher(root)
     if a.op in ("stop", "_expire"):
         return terminate(root, "expired" if a.op == "_expire" else "paused")
     if a.op in ("optional", "anchor", "retry"):
@@ -1497,6 +1749,10 @@ def main():
         attempt["devices"]
     ):
         raise ValueError("invalid rank ticket")
+    if a.op == "_group":
+        if not attempt.get("group_container") or a.rank != 0:
+            raise ValueError("invalid group leader ticket")
+        return container_group(root, cfg, attempt, rows[a.task])
     return (outer_rank if a.op == "_rank" else container_rank)(root, cfg, attempt, rows[a.task], a.rank)
 
 

@@ -9,7 +9,7 @@
 
 | 用户任务 | 从哪里接手 |
 |---|---|
-| 查状态 | 本机校准用 `~/r3-window-v6/window status`。目标站在挂卷客户机用 v6 的 `job.py --run-dir … --status`。源站既有 A/B 账本可只读运行 `python scripts/status.py --json`。[本机窗口](docs/r3-local-window.md) · [目标站](docs/r3-target-window.md) · [源站状态](docs/README.md#查状态) |
+| 查状态 | 本机校准用 `~/r3-window-v6/window status`，核验实测并按目标实例组合预演用 `window review --instances 4 2 1 1`。目标站在挂卷客户机用 v6 的 `job.py --run-dir … --status`。源站既有 A/B 账本可只读运行 `python scripts/status.py --json`。[本机窗口](docs/r3-local-window.md) · [目标站](docs/r3-target-window.md) · [源站状态](docs/README.md#查状态) |
 | 手动派发或调整自动并发 | 本机校准在用户指定的八颗 Device 上按所选任务收尾，硬时限由首次开跑时显式选用，使用 `window start/optional/anchor/stop`。目标作业用 `--strategy`、`--set-policy` 或 `--drain-session` 热调下一批认领。[本机派发](docs/r3-local-window.md) · [目标调度](docs/r3-target-window.md) |
 | 在目标环境的共享 EFS 接续或取回 R3 结果 | 本机 `window pack` 将可移交开发成果和全部目标输入封成一个 v6 包。目标各实例在同一可写 EFS 用相同的 `job.py --run-dir …` 启动。用 `--status` 查每个实例能接几张卡，`--plan --instances 4 2 1 1 --tasks-csv …` 按实有组合预测。全部 466 条正式链归目标 NPU。权重留站，部分小包可随时取回，全批包用 `results.py --check-dir … --require-final` 验收。[迁出、反馈与回传](docs/r3-target-window.md) · [故障取证](docs/r3-efs-checkpoints.md) |
 | 接续同一批 | 对照交接和待办，核对冻结计划、数据、已消费预算、当批停止条件、检查点和阶段门禁。在新目录冻结通过验收的改动。[当前交接](docs/STATUS.md) · [当前待办](docs/ROADMAP.md) |

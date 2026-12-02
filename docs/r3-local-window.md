@@ -18,6 +18,8 @@
 
 每个 rank 向本机账户 runq 申请指定 Device、线程、主存、HBM，同一臂全部 rank 获配后启动。一个测量独占所分配的芯片。开局依次尝试 D256-K 四 rank、低活动 K8 的两枚单 rank 前缀、D256-X_reverse 的两枚单 rank 前缀。更大局部 batch 的 HBM 仍需实测，例如 D256-X_reverse 的 64/4 申请每颗 60 GiB；一次 OOM 记录在对应任务与代次。其他有条件的任务继续派发。可在 `tasks.csv` 查看每种形状的申请和依据。
 
+多 rank 测量在同一只本机容器中执行。容器只挂入该组已获配的计算设备。各进程分别验证逻辑 `npu:0` 对应的物理 Device，独立记录 rank、runq 作业号、日志和峰值。调度器根据在途 token 进度和显存预约预测整组何时可以开工，期间可放入预计能及时结束的短项。等待四卡凑齐时可能暂时有一到三张空卡。
+
 控制器由用户 systemd 管理，rank 通过账户队列运行。退出终端后仍运行。所选项全部验收后状态变为 `completed`，控制器退出。剩余项全被失败前件阻断，或就绪项在这些卡的物理显存容量下均无法启动时，控制器以 `blocked` 收尾。其他作业暂时占用显存时会等待空位。下列命令可查看进度、手动暂停并从完整同代检查点恢复。
 
 ```bash
@@ -29,6 +31,37 @@
 如设备有明确归还时刻，可在首次 `start` 加 `--max-hours 小时数`。这会登记一次绝对截止并给入队 rank 设置剩余时限。暂停和恢复沿用首次指定的截止。普通启动没有定时收尾服务，`status` 的 `deadline` 为 `null`。
 
 `status` 可在不接触作业容器的情况下读取。约第 24 小时可按已收回端点、实测速率、每 rank HBM 和剩余工作量判断是否扩测。默认队列有 106 项。开启 D128-X_reverse 双种子标准初筛及对应对照可用 `window optional on`，撤回后续补位用 `window optional off`。若还需要在本机推进某条延长，在 `tasks.csv` 查该臂的 `tier=anchor` 后用 `window anchor 任务ID`。一项会启用该臂所需前件。失败项可查 `run/attempts/` 的 rank 日志、队列记录与采样，再用 `window retry 任务ID`。
+
+## 按校准结果调整目标站安排
+
+`window status` 适合看此刻正在运行哪一项。`window review` 从同一份控制器回执核验当前可移交的前缀、可用于资源估算的工程端点、各宽度有独占采样的端点数、已失败代次和本机双种子初筛进度。每次复核只临时生成目标发布目录和证据清单。训练权重留在原处。
+
+```bash
+~/r3-window-v6/window review
+~/r3-window-v6/window review --details
+~/r3-window-v6/window review --instances 4 2 1 1
+~/r3-window-v6/window review --instances 1x8 --instances 4 2 1 1 --instances 4x25
+```
+
+`--details` 给出种子、batch、rank 数、训练 token/s、selection NLL、训练进程的峰值和驱动采样。驱动按计算 PID 的 cgroup 与容器身份核对归属。每个 rank 都采到自有进程、且未采到其他进程时，该端点的速度可作目标工期先验。可以从 `driver_samples` 查每个 rank 有几次干净、干扰或未知的采样。跨代累积了先前训练的用时、又无法核实整个计时区间时，保留峰值和质量读数，速度留待复测。只在初始化阶段失败的旧代可以从原起点重试并重新取得合格计时。
+
+可在下列时机复核，无须按分钟盯队列。
+
+| 现场变化 | 可以作出的调整 |
+|---|---|
+| 首次遇到 HCCL、OOM 或数值报错 | 从 `run/attempts/任务/g代次` 查各 rank 日志、设备映射、驱动采样与退出码。核对故障层次后重试该任务。成功代次和以前的失败可同时在 `review` 中查到。 |
+| 出现新的双卡或四卡速度、每 rank 峰值超过冻结预约 | 重新按现场实有组合预演。`resource_requests_above_window_floor` 列出工程测量推高的目标默认申请。目标现场可用 `--set-policy` 调整后续认领的 HBM、主存或并发。 |
+| 两种子的标准初筛到齐、模型间优先次序变化 | 按相同训练量、评估样本与对照复核局部 NLL。本机可选择是否扩测。目标站可用 `--strategy finish --prefer-model 模型 …` 调整后续优先级，正式选方仍由目标双种子实测决定。 |
+| 下批只拿到单卡或双卡，或者新到了四卡以上实例 | 用 `--instances` 输入每个实例各自的卡数。多次传入时，各组合共用这次核验的回执。看 `days` 能否全批结案。值为空时，看 `last_completion_days`、可完成的阶段数及超出实例宽度的就绪项。候选需要的多个 rank 在同一实例认领。 |
+
+预演默认假定尚未选方的模型采用原 batch，已确定需要延长的模型进入延长。加 `--formal-choice largest` 可看另一种正式配方情景。在目标站开工前可多次复核，准备迁出时再打一次包。开工后从目标 EFS 的 `job.py --plan --instances …` 读该站的认领与进度。调整策略和预约会保留在途任务。若要改变科学实现、候选形状或输入，则冻结新发布并使用新的目标运行根，分别保存两个发布的证据。
+
+维护本机工具时，在实验仓库运行以下两条命令。第一条发布客户端、核验器及文档，第二条为未来认领固定启动器版本。正在运行的 rank 继续读各自代次冻结的源码，原窗口和检查点保留。
+
+```bash
+.venv-pilot-r3/bin/python -B scripts/prepare_r3_window.py --update-tools --root "$HOME/r3-window-v6"
+~/r3-window-v6/window upgrade-launcher
+```
 
 ## 实验清单和工期
 

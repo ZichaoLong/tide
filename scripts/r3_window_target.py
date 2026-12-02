@@ -65,34 +65,37 @@ def source_child(base, name):
     return p
 
 
-def placement_sample(run, name, generation, devices):
-    path = run / "attempts" / name / f"g{generation}" / "coverage.json"
-    if not path.is_file():
-        return dict(status="unobserved")
-    try:
-        ranks = read(path)["ranks"]
-        require(set(ranks) == {str(i) for i in range(len(devices))}, "partial rank sampling")
-        for i, device in enumerate(devices):
-            s = ranks[str(i)]
-            require(
-                s["physical_chip"] == device
-                and all(
-                    type(s[k]) is int and s[k] >= 0 for k in ("clean", "interference", "unknown", "samples")
-                )
-                and s["clean"] + s["interference"] + s["unknown"] == s["samples"]
-                and type(s.get("peak_hbm_bytes", 0)) is int
-                and s.get("peak_hbm_bytes", 0) >= 0,
-                "inconsistent rank sampling",
-            )
-        if any(s["interference"] for s in ranks.values()):
-            status = "interference"
-        elif all(s["clean"] for s in ranks.values()):
-            status = "sampled_exclusive"
+def relative_logs(name, generation, ranks):
+    base = Path("attempts") / name / f"g{generation}"
+    return [{**r, "log": str(base / f"rank-{r['rank']}.log")} if "log" in r else r for r in ranks]
+
+
+def failure_history(run, job, accepted):
+    from r3_window_run import folder, rank_failure
+
+    history = []
+    final = accepted.get("generation", 0)
+    if accepted.get("state") not in ("failed", "retry"):
+        final -= 1
+    for generation in range(1, final + 1):
+        area = folder(run, job["id"], generation)
+        if (area / "failure.json").is_file():
+            failure = read(area / "failure.json")
+        elif (area / "stop.json").is_file() and (area / "attempt.json").is_file():
+            stop = read(area / "stop.json")
+            if stop["reason"] not in ("rank failure", "out of memory", "HCCL IPC notification failed"):
+                continue
+            attempt = read(area / "attempt.json")
+            paths = [area / f"runq-{i}.json" for i in range(len(attempt["devices"]))]
+            details = rank_failure(run, job, attempt, [read(p) if p.is_file() else None for p in paths])
+            why = stop["reason"]
+            if any("hccl_ipc_evidence" in v for v in details):
+                why = "HCCL IPC notification failed"
+            failure = dict(reason=why, ranks=details, at=stop["at"])
         else:
-            status = "unobserved"
-        return dict(status=status, ranks=ranks)
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        return dict(status="unverified", reason=str(error))
+            continue
+        history.append({**failure, "generation": generation, "ranks": relative_logs(job["id"], generation, failure["ranks"])})
+    return history
 
 
 def stage_evidence(stage, source, data, catalog, run, manifest_path):
@@ -103,6 +106,7 @@ def stage_evidence(stage, source, data, catalog, run, manifest_path):
             dict(schema="tide-r3-window-transfer/v1", source_release=V5, tasks=outcomes),
             observations,
         )
+    from r3_window_run import timing_placement
     from r3_window_worker import validate_result
 
     manifest_path = manifest_path or run / "window.json"
@@ -135,9 +139,20 @@ def stage_evidence(stage, source, data, catalog, run, manifest_path):
         result_file = run / "jobs" / name / "result.json"
         accepted = controller.get(name, {})
         row["controller_state"] = accepted.get("state", "unstarted")
-        for field in ("generation", "reason", "rank_failures"):
+        if cfg:
+            row["selected"] = enabled(cfg, job)
+        try:
+            history = failure_history(run, job, accepted)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            row["failure_history_error"] = str(error)
+        else:
+            if history:
+                row["failed_attempts"] = history
+        for field in ("generation", "reason"):
             if field in accepted:
                 row[field] = accepted[field]
+        if "rank_failures" in accepted:
+            row["rank_failures"] = relative_logs(name, accepted["generation"], accepted["rank_failures"])
         if "devices" in accepted:
             row["physical_chips"] = accepted["devices"]
         if row["controller_state"] != "accepted":
@@ -145,7 +160,7 @@ def stage_evidence(stage, source, data, catalog, run, manifest_path):
             if cfg and row["controller_state"] in ("unstarted", "pending", "retry"):
                 row["admission"] = (
                     admission_reason(job, controller, blocked, controls.get("inventory"))
-                    if enabled(cfg, job)
+                    if row["selected"]
                     else {"reason": "optional work order disabled"}
                 )
             continue
@@ -267,7 +282,7 @@ def stage_evidence(stage, source, data, catalog, run, manifest_path):
             )
             threads = job["threads_per_rank"]
             require(type(threads) is int and threads > 0, "invalid thread width")
-            sampling = placement_sample(run, name, accepted["generation"], accepted["devices"])
+            sampling = timing_placement(run, job, accepted)
             location = Path("window/results") / (digest + ".json")
             dest = stage / location
             dest.parent.mkdir(parents=True, exist_ok=True)

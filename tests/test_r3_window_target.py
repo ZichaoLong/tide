@@ -262,3 +262,72 @@ def test_stage_admits_complete_window_only_and_cleans_failed_rank(tmp_path, monk
     rows = {r["task"]: r for r in report["tasks"]}
     assert not obs and "no result" in rows["screen"]["reason"] and rows["screen"]["status"] == "fallback"
     assert rows["prefix"]["status"] == "unfinished" and rows["prefix"]["controller_state"] == "unstarted"
+
+
+def test_review_retains_failed_generation_and_counts_only_selected_work(tmp_path):
+    import r3_window_cli as cli
+
+    job = dict(id="screen", model="model", ranks=2, seed=10)
+    area = tmp_path / "attempts/screen/g1"
+    put(area / "attempt.json", dict(generation=1, devices=[2, 6]))
+    put(area / "stop.json", dict(at=9, reason="rank failure"))
+    for rank in (0, 1):
+        put(area / f"runq-{rank}.json", dict(state="failed", rc=1))
+        (area / f"rank-{rank}.log").write_text("Ipc open notify failed, retCode=0x7020004\n")
+    history = target.failure_history(tmp_path, job, dict(generation=2))
+    assert len(history) == 1 and history[0]["reason"] == "HCCL IPC notification failed"
+    assert history[0]["ranks"][0]["log"] == "attempts/screen/g1/rank-0.log"
+    raw = dict(selection_seconds=1, selection_tokens=64, train_tokens=32, train_tps=5, rank_usage=[])
+    obs = dict(task="screen", model="model", batch=4, ranks=2, threads=4, mode="screen",
+               measurement=raw, placement=dict(status="unverified", reason="continued"))
+    put(tmp_path / "window-measurements.json", dict(
+        observations=[obs], profiles={"model/4/2/4/arm": dict(hbm_mib=80, ram_mib=20)},
+        reservation_floors={"model/4/2": dict(hbm_mib=64, ram_mib=30)}))
+    put(tmp_path / "result.json", dict(endpoint=dict(nll=3)))
+    put(tmp_path / "window-plan.json", dict(tasks=[job, dict(job, id="other"), dict(job, id="extra")]))
+    done = dict(task="screen", controller_state="accepted", mode="screen", ranks=2, status="engineering_only",
+                selected=True, source_result="result.json", sha256="x", failed_attempts=history)
+    put(tmp_path / "window-handoff.json", dict(tasks=[
+        done, dict(task="other", mode="screen", ranks=2, selected=True, controller_state="unstarted", status="unfinished"),
+        dict(task="extra", mode="anchor", ranks=4, selected=False, controller_state="unstarted", status="unfinished",
+             admission=dict(reason="optional work order disabled"))]))
+    review = cli.review_catalog(tmp_path, details=True)
+    assert review["selected"] == 2 and review["selected_states"] == dict(accepted=1, pending=1)
+    assert review["by_ranks"]["2"] == dict(selected=2, measured=1, sampled_exclusive=0)
+    assert review["failed_attempts"][0]["current"] == "accepted"
+    assert review["local_screen_arms_by_model_seed"]["model"]["10"] == dict(accepted=1, planned=2)
+    measurement = review["measurements"][0]
+    assert measurement["request_mib_per_rank"] == dict(hbm_mib=80, ram_mib=30)
+    assert measurement["local_selection_nll"] == 3 and not measurement["timing_eligible"]
+    assert len(review["resource_requests_above_window_floor"]) == 1
+    assert "measurements" not in cli.review_catalog(tmp_path, details=False)
+
+
+def test_tool_refresh_preserves_frozen_inputs_and_recovers_partial_publication(tmp_path, monkeypatch):
+    import prepare_r3_window as prepare
+
+    repo = tmp_path / "repo"
+    root = tmp_path / "kit"
+    source = repo / "scripts/r3_window_cli.py"
+    guide = repo / "docs/r3-local-window.md"
+    source.parent.mkdir(parents=True)
+    guide.parent.mkdir(parents=True)
+    source.write_text("new toolkit")
+    guide.write_text("see (r3-target-window.md)")
+    monkeypatch.setattr(prepare, "REPO", repo)
+    files = {}
+    for name in ("software/scripts/r3_window_cli.py", "README.md", "window.json", "tasks.csv"):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("original")
+        files[name] = sha(path)
+    put(root / "kit.json", dict(schema="tide-window-kit/v1", files=files))
+    (root / "software/scripts/r3_window_cli.py").write_text("new toolkit")
+    updated = prepare.update_tools(root)
+    assert set(updated["updated"]) == {"README.md", "software/scripts/r3_window_cli.py"}
+    assert (root / "README.md").read_text() == "see (software/docs/r3-target-window.md)"
+    assert prepare.update_tools(root)["updated"] == []
+    assert sha(root / "window.json") == files["window.json"]
+    (root / "tasks.csv").write_text("edited")
+    with pytest.raises(ValueError, match="frozen input"):
+        prepare.update_tools(root)

@@ -1,7 +1,11 @@
 """Operate the prepared local calibration window and build a single EFS handoff."""
 
 import argparse
+from collections import Counter
+from contextlib import contextmanager
+import fcntl
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -18,6 +22,16 @@ def paths(root):
         root / "objects/sha256",
         root / "run",
     )
+
+
+@contextmanager
+def kit_lock(root, *, exclusive=False):
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+        yield
+    finally:
+        os.close(fd)
 
 
 def verify(root, *, check_weights=False):
@@ -50,7 +64,7 @@ def verify(root, *, check_weights=False):
     }
 
 
-def pack(root, *, baseline, archive):
+def build_args(root, *, baseline):
     scripts, release, objects, run = paths(root)
     verify(root)
     args = [
@@ -69,6 +83,12 @@ def pack(root, *, baseline, archive):
         if not (run / "window-state.json").is_file() or sha(run / "window.json") != sha(root / "window.json"):
             raise ValueError("尚无本机窗口账本。可用 pack --baseline 取初始目标包")
         args += ["--evidence", str(run)]
+    return args
+
+
+def pack(root, *, baseline, archive):
+    scripts = paths(root)[0]
+    args = build_args(root, baseline=baseline)
     # Only add immutable release inputs to the transport. A second export of an
     # evolving window gets a new identity, leaving any in-use target release intact.
     location = root / "exports"
@@ -101,6 +121,122 @@ def pack(root, *, baseline, archive):
     return {**record, "root": str(destination), **json.loads(receipt)}
 
 
+def review_catalog(release, details):
+    orders = {r["id"]: r for r in read(release / "window-plan.json")["tasks"]}
+    handoff = read(release / "window-handoff.json")["tasks"]
+    evidence = read(release / "window-measurements.json")
+    observations = {v["task"]: v for v in evidence["observations"]}
+    states, selected_states, widths, handoffs = Counter(), Counter(), {}, Counter()
+    transferable = {"prefix": 0, "anchor": 0}
+    screen_seeds = {}
+    attempts, resource_changes, measurements = [], [], []
+    rejected, history_errors = {}, {}
+    for r in handoff:
+        name, width = r["task"], r["ranks"]
+        order = orders[name]
+        state = r["controller_state"]
+        reason = r.get("admission", {}).get("reason")
+        if reason == "optional work order disabled":
+            state = "disabled"
+        elif reason == "failed prerequisites":
+            state = "blocked"
+        elif state == "unstarted":
+            state = "pending"
+        states[state] += 1
+        selected = r.get("selected", state != "disabled")
+        if selected:
+            selected_states[state] += 1
+        group = widths.setdefault(str(width), dict(selected=0, measured=0, sampled_exclusive=0))
+        group["selected"] += int(selected)
+        handoffs[r["status"]] += 1
+        if r["status"] == "admitted":
+            transferable[r["mode"]] += 1
+        if r["mode"] == "screen" and (selected or name in observations):
+            seeds = screen_seeds.setdefault(order["model"], {})
+            tally = seeds.setdefault(str(order["seed"]), dict(accepted=0, planned=0))
+            tally["planned"] += 1
+            tally["accepted"] += int(name in observations)
+        for failure in r.get("failed_attempts", []):
+            attempts.append(dict(task=name, generation=failure["generation"], reason=failure["reason"],
+                                 current=state, devices=[v["device"] for v in failure["ranks"]]))
+        if r["status"] == "fallback":
+            rejected[name] = r["reason"]
+        if r.get("failure_history_error"):
+            history_errors[name] = r["failure_history_error"]
+        if r["status"] == "failed" and not r.get("failed_attempts"):
+            attempts.append(dict(task=name, generation=r.get("generation"), current=state, reason=r.get("reason")))
+        if name not in observations:
+            continue
+        v = observations[name]
+        m = v["measurement"]
+        placement = v["placement"]["status"]
+        group["measured"] += 1
+        group["sampled_exclusive"] += int(placement == "sampled_exclusive")
+        profile_key = f"{v['model']}/{v['batch']}/{width}/{v['threads']}/" + ("prefix" if v["mode"] == "prefix" else "arm")
+        profile = evidence["profiles"][profile_key]
+        floor = evidence["reservation_floors"][f"{v['model']}/{v['batch']}/{width}"]
+        request = {k: max(floor[k], profile[k]) for k in ("hbm_mib", "ram_mib")}
+        if any(request[k] > floor[k] for k in request):
+            change = dict(model=v["model"], batch=v["batch"], ranks=width, floor=floor,
+                          measured_request_mib_per_rank=request)
+            if change not in resource_changes:
+                resource_changes.append(change)
+        if details:
+            receipt = read(release / r["source_result"])
+            endpoint = receipt.get("endpoint") or {}
+            measurements.append(dict(
+                task=name, mode=v["mode"], seed=order["seed"], model=v["model"], batch=v["batch"], ranks=width,
+                train_tokens=m["train_tokens"], measured_train_tps=m["train_tps"], placement=placement,
+                timing_eligible=placement == "sampled_exclusive", rank_usage=m["rank_usage"],
+                driver_samples=v["placement"].get("ranks"), selection_seconds=m["selection_seconds"],
+                placement_reason=v["placement"].get("reason"), selection_tokens=m["selection_tokens"],
+                local_selection_nll=endpoint.get("nll"), request_mib_per_rank=request, result_sha256=r["sha256"],
+            ))
+    result = dict(selected=sum(selected_states.values()), selected_states=dict(selected_states), states=dict(states),
+                  handoff=dict(handoffs), transferable=transferable, by_ranks=widths,
+                  local_screen_arms_by_model_seed=screen_seeds, failed_attempts=attempts,
+                  rejected_receipts=rejected, resource_requests_above_window_floor=resource_changes)
+    if history_errors:
+        result["failure_history_errors"] = history_errors
+    if details:
+        result["measurements"] = measurements
+    return result
+
+
+def review(root, layouts=None, formal_choice="original", details=False):
+    from r3_window_target import RELEASE, RUN
+
+    args = build_args(root, baseline=False)
+    with tempfile.TemporaryDirectory(prefix="tide-r3-review-") as work:
+        stage = Path(work)
+        build = json.loads(subprocess.check_output(
+            [*args, "--output", str(stage), "--catalog-only"], text=True
+        ))
+        release = stage / RELEASE
+        result = dict(release=build["release"], local=review_catalog(release, details))
+        forecasts = []
+        for instances in layouts or []:
+            cmd = [sys.executable, "-B", str(release / "job.py"), "--run-dir", str(stage / RUN),
+                   "--plan", "--formal-choice", formal_choice, "--instances", *instances]
+            replay = json.loads(subprocess.check_output(cmd, text=True))
+            layout = replay["instance_layout"]
+            scenario = replay["scenarios"]["npu+sharing"][str(layout["total"])]
+            if not forecasts:
+                policy = replay["execution_policy"]
+                result["target_assumptions"] = dict(
+                    **replay["scenario"], workers_per_chip=policy["workers_per_chip"],
+                    **{k: policy["forecast"][k] for k in ("hbm_mib_per_chip", "ram_mib_per_instance",
+                                                          "threads_per_instance", "shared_slowdown", "rate_range")})
+            forecasts.append(dict(
+                layout=layout, formal_choice=formal_choice, **{k: scenario[k] for k in (
+                    "days", "last_completion_days", "completed_tasks_by_stage", "remaining_tasks_by_stage",
+                    "ready_beyond_instance_width_by_ranks", "scenario_days_range",
+                )}))
+        if forecasts:
+            result["target_forecasts"] = forecasts
+        return result
+
+
 def main():
     parser = argparse.ArgumentParser(description="R3 本机有限校准与目标 EFS 交接")
     parser.add_argument("--root", type=Path, required=True, help=argparse.SUPPRESS)
@@ -112,7 +248,13 @@ def main():
     start.add_argument("--include-optional", action="store_true", help="连同 D128 深测一起补位")
     start.add_argument("--max-hours", type=float, metavar="小时", help="首次启动时可选的硬时限，默认运行至所选任务收尾")
     ops.add_parser("status", help="查看逐项完成、失败、资源和实测工期")
+    check = ops.add_parser("review", help="核验现有回执，查看可移交结果，可按目标实例组合预演")
+    check.add_argument("--details", action="store_true", help="逐项列出种子、各 rank 实测、局部 NLL 和计时资格")
+    check.add_argument("--instances", nargs="+", action="append", metavar="N[xK]",
+                       help="每实例卡数，例如 4 2 1 1 或 1x8。重复使用可在同一份回执上比较组合")
+    check.add_argument("--formal-choice", choices=("original", "largest"), help="预演未选方模型的正式 batch，默认 original")
     ops.add_parser("stop", help="暂停本批并保留可恢复的检查点")
+    ops.add_parser("upgrade-launcher", help="为新认领切换本机启动器，已有 rank 沿用原代次")
     ops.add_parser("optional", help="热调 D128 深测").add_argument("value", choices=("on", "off"))
     ops.add_parser("anchor", help="明确选择一条延长计时起点及其前件").add_argument("task")
     ops.add_parser("retry", help="重试一个已修复或可重试的失败项").add_argument("task")
@@ -121,6 +263,13 @@ def main():
     transport.add_argument("--output", type=Path, help="指定输出 .tar，默认按内容标识命名")
     args = parser.parse_args()
     root = args.root.expanduser().resolve()
+    if args.action == "review" and args.formal_choice and not args.instances:
+        parser.error("--formal-choice 需要 --instances 实例组合")
+    with kit_lock(root):
+        return operate(root, args)
+
+
+def operate(root, args):
     scripts, release, objects, run = paths(root)
     plan = read(root / "window.json")
     if args.action == "plan":
@@ -148,6 +297,8 @@ def main():
         return pack(
             root, baseline=args.baseline, archive=args.output.expanduser().resolve() if args.output else None
         )
+    if args.action == "review":
+        return review(root, args.instances, args.formal_choice or "original", args.details)
     cmd = [sys.executable, "-B", str(scripts / "r3_window_run.py"), args.action, "--run-dir", str(run)]
     if args.action == "start":
         # Re-read the local 5.4 GiB once per explicit start, before any reservation or timer.

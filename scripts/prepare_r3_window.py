@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import hashlib
 import io
 import json
 import os
@@ -54,6 +55,71 @@ def csv_bytes(rows):
     return out.getvalue().encode()
 
 
+def local_guide():
+    return (REPO / "docs/r3-local-window.md").read_bytes().replace(
+        b"(r3-target-window.md)", b"(software/docs/r3-target-window.md)"
+    )
+
+
+def update_tools(root):
+    """Republish client tools. Live runq processes execute their own immutable files under run/code."""
+    from r3_window_cli import kit_lock
+    from r3_window_run import SOURCES
+
+    with kit_lock(root, exclusive=True):
+        manifest = root / "kit.json"
+        kit = read(manifest)
+        if kit["schema"] != "tide-window-kit/v1":
+            raise ValueError("unexpected host kit schema")
+        cfg_path = root / "run/window-state.json"
+        if cfg_path.is_file():
+            cfg = read(cfg_path)
+            if any(sha(HERE / n) != cfg["source"][n] for n in SOURCES if n != "r3_window_run.py"):
+                raise ValueError("changed training worker requires a new calibration window")
+        previous = sha(manifest)
+        changes = {}
+        for name, old in list(kit["files"].items()):
+            target = root / name
+            if not target.resolve(strict=True).is_relative_to(root):
+                raise ValueError("host kit file outside its root")
+            current = sha(target)
+            if name == "README.md":
+                body = local_guide()
+            elif name.startswith(("software/scripts/", "software/docs/")):
+                body = (REPO / Path(name).relative_to("software")).read_bytes()
+            else:
+                if current != old:
+                    raise ValueError("changed frozen input or entry point: " + name)
+                continue
+            new = hashlib.sha256(body).hexdigest()
+            if current not in (old, new):
+                raise ValueError("unexpected edits in installed host kit: " + name)
+            if old != new:
+                changes[target] = body
+                kit["files"][name] = new
+        files = [str(p.relative_to(root)) for p in changes]
+        if changes:
+            # The manifest is the commit marker. Interrupted updates can repeat with the same source.
+            changes[manifest] = wire(kit)
+        for dest, data in changes.items():
+            with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as temp:
+                path = Path(temp.name)
+                try:
+                    temp.write(data)
+                    temp.flush()
+                    os.fchmod(temp.fileno(), dest.stat().st_mode & 0o777)
+                    os.fsync(temp.fileno())
+                    os.replace(path, dest)
+                    parent = os.open(dest.parent, os.O_DIRECTORY)
+                    try:
+                        os.fsync(parent)
+                    finally:
+                        os.close(parent)
+                finally:
+                    path.unlink(missing_ok=True)
+        return dict(previous=previous, kit=sha(manifest), updated=files)
+
+
 def prepare(source, table, root, source_tar=None, input_list=None):
     if not sys.version_info >= (3, 10):
         raise ValueError("用本仓运行环境的 Python 3.10+ 固定本机入口")
@@ -98,12 +164,7 @@ def prepare(source, table, root, source_tar=None, input_list=None):
         dest = Path("software") / path.relative_to(REPO)
         kit[str(dest)] = sha(path)
         freeze_copy(path, root / dest, kit[str(dest)])
-    immutable(
-        root / "README.md",
-        (REPO / "docs/r3-local-window.md")
-        .read_bytes()
-        .replace(b"(r3-target-window.md)", b"(software/docs/r3-target-window.md)"),
-    )
+    immutable(root / "README.md", local_guide())
     # Host path is local to this kit; the EFS release always starts via python3 job.py.
     launcher = (
         f'#!/bin/sh\nset -eu\nroot=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)\n'
@@ -130,10 +191,19 @@ def prepare(source, table, root, source_tar=None, input_list=None):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--from-v5", type=Path, required=True)
-    p.add_argument("--tasks", type=Path, required=True)
+    p.add_argument("--from-v5", type=Path)
+    p.add_argument("--tasks", type=Path)
     p.add_argument("--root", type=Path, required=True)
+    p.add_argument("--update-tools", action="store_true", help="更新已安装的操作工具，保留活动账本、训练代码和输入")
     p.add_argument("--source-tar", type=Path, help="提取并逐个验证本机数据与权重")
     p.add_argument("--target-inputs", type=Path, help="同次提取目标输入清单")
     a = p.parse_args()
-    print(json.dumps(prepare(a.from_v5.resolve(), a.tasks, a.root.resolve(), a.source_tar, a.target_inputs)))
+    if a.update_tools:
+        if any((a.from_v5, a.tasks, a.source_tar, a.target_inputs)):
+            p.error("--update-tools 只需要现有 --root")
+        result = update_tools(a.root.resolve(strict=True))
+    else:
+        if not a.from_v5 or not a.tasks:
+            p.error("首次安装需要 --from-v5 和 --tasks")
+        result = prepare(a.from_v5.resolve(), a.tasks, a.root.resolve(), a.source_tar, a.target_inputs)
+    print(json.dumps(result, ensure_ascii=False))

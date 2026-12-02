@@ -288,6 +288,131 @@ def test_mask_mounts_and_container_cleanup_are_scoped(tmp_path, monkeypatch):
         w.remove_container("fake", cfg)
 
 
+def test_group_namespace_tickets_and_peer_failure(tmp_path, monkeypatch):
+    root, _, cfg, rows = fixture(tmp_path, monkeypatch)
+    monkeypatch.setenv("RUNQ_JOB_ID", "100")
+    task = rows[0]
+    a = dict(task=task["id"], generation=2, port=12000, devices=[7, 0, 9, 2],
+             group_container=True, launcher_revision="f" * 64)
+    d = w.folder(root, a["task"], 2)
+    for rank, dev in enumerate(a["devices"]):
+        w.write(d / f"ready-{rank}.json", dict(key=w.name_for(cfg, a, rank), physical=dev, runq_id=str(100 + rank)))
+    cmd = w.create_args(root, cfg, a, 0, task)
+    assert "_group" in cmd and str(root / "code" / a["launcher_revision"] / "r3_window_run.py") in cmd
+    nodes = [field.split(",")[1] for field in cmd if field.startswith("type=bind,src=/dev/davinci")]
+    assert set(nodes) == {*(f"src=/dev/davinci{i}" for i in a["devices"]), "src=/dev/davinci_manager"}
+    calls = []
+
+    class Process:
+        def __init__(self, argv, *, env, **kw):
+            rank = len(calls)
+            calls.append(env)
+            assert argv[-1] == str(rank) and "_inside" in argv and a["launcher_revision"] in argv[2]
+            self.returncode = 17 if rank == 2 else None
+
+        def poll(self):
+            return self.returncode
+
+        def kill(self):
+            self.returncode = -9
+
+        def wait(self):
+            return self.returncode
+
+    monkeypatch.setattr(w.subprocess, "Popen", Process)
+    assert w.container_group(root, cfg, a, task) == 17
+    assert [(v["RUNQ_JOB_ID"], v["RUNQ_PHYSICAL_CHIP"], v["RUNQ_RANK"]) for v in calls] == [
+        (str(100 + i), str(dev), str(i)) for i, dev in enumerate(a["devices"])
+    ]
+    assert all(v["RUNQ_DEVICE"] == "npu:0" and v["RUNQ_WORLD_SIZE"] == "4" for v in calls)
+    assert w.load(d / "group-rank-exits.json") == dict(returncodes=[-9, -9, 17, -9], first_failed_ranks=[2])
+    (d / "rank-2.log").write_text("HcclAllgather: Ipc open notify failed, retCode=0x7020004\n")
+    evidence = w.rank_failure(root, task, a, [dict(state="running")] * 4)
+    assert len(evidence) == 1 and evidence[0]["first_failed_in_group"] and "0x7020004" in evidence[0]["hccl_ipc_evidence"]
+
+
+def test_hot_upgrade_preserves_tickets_and_rolls_back(tmp_path, monkeypatch):
+    root, _, cfg, rows = fixture(tmp_path, monkeypatch)
+    task = rows[0]
+    ticket = dict(task=task["id"], generation=1, devices=cfg["devices"][:4], state="running")
+    path = w.folder(root, task["id"], 1) / "attempt.json"
+    w.write(path, ticket)
+    w.write(root / "controller.json", dict(state="running", tasks={task["id"]: ticket}))
+    source = tmp_path / "source"
+    w.shutil.copytree(root / "code", source)
+    with (source / "r3_window_run.py").open("a") as out:
+        out.write("\n# launcher revision\n")
+    monkeypatch.setattr(w, "HERE", source)
+    calls = []
+    monkeypatch.setattr(w, "command", lambda argv, **_: (calls.append(tuple(argv)) or SimpleNamespace(returncode=0)))
+    def service(_, rec):
+        if rec.get("launcher_revision"):
+            raise RuntimeError("unavailable")
+        calls.append("restored")
+    monkeypatch.setattr(w, "service", service)
+    with pytest.raises(RuntimeError, match="unavailable"):
+        w.upgrade_launcher(root)
+    assert calls[-1] == "restored" and w.load(root / "window-state.json") == cfg
+    monkeypatch.setattr(w, "service", lambda *args: calls.append("started"))
+    rev = w.upgrade_launcher(root)["launcher_revision"]
+    assert calls[-1] == "started" and w.code_dir(root, w.load(path)) == root / "code"
+    assert w.sha(root / "code/r3_window_run.py") == cfg["source"]["r3_window_run.py"]
+    assert w.sha(root / "code" / rev / "r3_window_run.py") == rev
+    assert w.load(path) == ticket
+    assert w.upgrade_launcher(root)["previous_revision"] == rev and calls.count("started") == 1
+    w.write(root / "window-state.json", dict(cfg, paused=True))
+    w.upgrade_launcher(root)
+    assert calls.count("started") == 1
+    (source / "r3_window_worker.py").write_text("# new science\n")
+    with pytest.raises(ValueError, match="training"):
+        w.upgrade_launcher(root)
+
+
+def test_rootless_sampling_and_cross_generation_time(tmp_path, monkeypatch):
+    root, _, cfg, rows = fixture(tmp_path, monkeypatch)
+    job = dict(rows[0], ranks=2)
+    a = dict(task=job["id"], generation=2, devices=[7, 2], group_container=True, begin_tokens=job["start_tokens"])
+    name = w.name_for(cfg, a, 0)
+    cid = "e" * 64
+    calls = []
+    def inspect(argv, **kwargs):
+        calls.append(argv)
+        return SimpleNamespace(returncode=0, stdout=f"{cid} 101 {cfg['window']} {name}")
+    monkeypatch.setattr(w, "command", inspect)
+    monkeypatch.setattr(w, "process_cgroups", lambda pid: {cid} if int(pid) in (101, 555, 556) else {"foreign"})
+    inv = {str(d): dict(processes=[dict(pid=555 + i, bytes=(100 + i) << 20)]) for i, d in enumerate(a["devices"])}
+    d = w.folder(root, job["id"], 2)
+    w.write(d / "attempt.json", a)
+    prior = root / "jobs" / job["id"] / "generations/1/models" / job["binding"] / "out" / job["case"]
+    prior.mkdir(parents=True)
+    w.observations(root, cfg, a, inv)
+    assert len(calls) == 1 and w.timing_placement(root, job, a)["status"] == "sampled_exclusive"
+    assert w.timing_placement(root, job, dict(a, begin_tokens=job["start_tokens"] + 1))["status"] == "unverified"
+    w.write(prior / "resume.json", dict(ranks=[dict(window_usage=dict(task=job["id"], seconds=1))]))
+    assert w.timing_placement(root, job, a)["status"] == "unverified"
+    inv["2"]["processes"].append(dict(pid=99999, bytes=20))
+    w.observations(root, cfg, a, inv)
+    assert w.timing_placement(root, job, a)["status"] == "interference"
+    monkeypatch.setattr(w, "process_cgroups", lambda pid: None)
+    w.observations(root, cfg, a, inv)
+    assert w.load(d / "coverage.json")["ranks"]["1"]["unknown"] == 1
+
+
+def test_future_group_uses_live_completion_and_released_hbm(tmp_path):
+    now = time.time()
+    rows = {r["id"]: r for r in [row("pair", 2, 1), row("short", 1, 2), row("active", 1, 3)]}
+    rows["pair"]["hbm_mib_per_rank"] = 48
+    rows["active"]["expected_seconds"] = 1000
+    a = dict(task="active", state="running", devices=[2], started=now-24, generation=2, begin_tokens=4)
+    w.write(tmp_path / "jobs/active/progress.json", dict(generation=2, tokens=16, at=now))
+    finish = w.running_finishes(tmp_path, rows, [a], now)
+    assert finish["active"] == now + 2
+    inv = {"2": dict(hbm_headroom_mib=40, total_hbm_mib=64)}
+    assert not w.assignment(rows, {"active": a}, {7: 55}, False, inventory=inv, finishes=finish)
+    inv["2"]["total_hbm_mib"] = 32
+    assert w.assignment(rows, {"active": a}, {7: 55}, False, inventory=inv, finishes=finish) == [("short", [7])]
+
+
 def test_progress_forecast_and_backfill(tmp_path, monkeypatch):
     root, args, cfg, rows = fixture(tmp_path, monkeypatch)
     now = time.time()
@@ -305,6 +430,13 @@ def test_progress_forecast_and_backfill(tmp_path, monkeypatch):
     status = w.status(root)
     obs = status["tasks"]["D256-K"]
     assert obs["est_basis"].startswith("live") and 1.8 < obs["train_tokens_per_second"] < 2.1
+    assert obs["phase"] == "training"
+    w.write(root / "jobs/D256-K/progress.json", dict(tokens=16, generation=1, at=now - 3))
+    finalizing = w.status(root)["tasks"]["D256-K"]
+    assert finalizing["phase"] == "evaluation_or_finalization" and finalizing["est_remaining_seconds"] == 0
+    w.write(root / "jobs/D256-K/progress.json", dict(tokens=16, state="completed", generation=1, at=now))
+    closing = w.status(root)["tasks"]["D256-K"]
+    assert closing["phase"] == "awaiting_account_receipts" and closing["est_remaining_seconds"] == 0
     assert status["review_after"] == cfg["started"] + 86400 and status["remaining_window_hours"] is None
     other = [
         row("wide", 4, 1),
