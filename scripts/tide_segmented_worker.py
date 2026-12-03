@@ -239,7 +239,8 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
         if timing is None:return {}
         elapsed = timing['seconds'] + (time.monotonic()-clock_start if clock_start is not None else 0)
         return {'efs_timing':{**timing,'seconds':elapsed,'measured_to':max(timing['begin'],tokens)}}
-    if dev.type == 'npu' and not window:
+    target_hbm = os.environ.get('TIDE_R3_TARGET_HBM') == '1'
+    if dev.type == 'npu' and not window and not target_hbm:
         torch.npu.reset_peak_memory_stats(dev)
     basis = {'plan':args.digest,'case':args.case,'rank':rank,'world':world,'batch':large,'seed':task['seed'],
              'prefix_tokens':prefix,'prefix_steps':prefix_steps,'parent':parent['sha256'] if parent else None,
@@ -404,6 +405,7 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
         progress()
         name = f'done-{rank}.json' if limit == case['target'] else f'done-{limit}-{rank}.json'
         write(out/name,{**basis,'tokens':tokens,'steps':steps,'memory':w.device_memory(dev),
+                                      **({'executed_train_tokens': tokens - start_tokens} if target_hbm else {}),
                                       'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time(),
                                       **observed_usage(started,cpu_start),**measured()})
     finally:

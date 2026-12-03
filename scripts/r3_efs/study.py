@@ -245,7 +245,10 @@ class Study:
                 if proofs and getattr(self, "execution_policy", None):
                     remaining = (f"seg/{binding}/{n}" for n in points if n not in end)
                     policy = self.execution_policy
-                    requests = [policy.resolve(policy.rows[task], "target-npu")["hbm_mib"]
+                    # The target can probe another hardware class independently of a foreign reservation.
+                    site = policy.site_config("target-npu") if getattr(self.ledger, "target_memory", None) else None
+                    requests = [(site.get("hbm_mib_by_task", {}).get(task, site.get("hbm_mib_by_model", {}).get(mid, 1))
+                                 if site is not None else policy.resolve(policy.rows[task], "target-npu")["hbm_mib"])
                                 for task in remaining if task in policy.rows]
                     if requests:
                         hbm = min(requests)
@@ -361,6 +364,9 @@ class Study:
                 self.review[rec["model"]] = str(exc)
 
     def refresh(self):
+        memory = getattr(self.ledger, "target_memory", None)
+        if memory:
+            memory.refresh_live(self.directory)
         directory = self.directory / "tasks"
         for folder in directory.iterdir() if directory.is_dir() else ():
             if folder.name in self.terminal:
@@ -573,6 +579,11 @@ class Study:
                         if obs.is_file():
                             owners[name]["checkpoint_tokens"] = read(obs)["checkpoint"]["tokens"]
                     owners[name]["attempt_prepared"] = (path / "task.json").is_file()
+                    if owners[name]["attempt_prepared"] and getattr(self.ledger, "target_memory", None):
+                        work = read(path / "task.json")
+                        if work.get("target_memory"):
+                            owners[name]["hbm"] = dict(request_mib=work["hbm_mib"], chip_mode=work["chip_mode"],
+                                                       source=work["target_memory"]["source"])
         classified = Counter(v.get("native_role", "imported") for v in self.policy.values())
         milestones = {MI: "prefix_1mi", SCREEN: "screen", FOLLOW: "follow", FORMAL: "formal_12mi"}
         remote = Counter()

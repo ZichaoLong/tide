@@ -5,6 +5,7 @@ from collections import Counter
 import concurrent.futures
 import json
 import math
+import os
 from pathlib import Path
 import re
 import sys
@@ -185,12 +186,22 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         from r3_efs.execution import run_rank
 
         _, _, area, h, case, rank, g, limit = sys.argv
-        return run_rank(Path(area), h, case, int(rank), int(g), int(limit))
+        try:
+            return run_rank(Path(area), h, case, int(rank), int(g), int(limit))
+        finally:
+            if os.environ.get("TIDE_R3_TARGET_HBM") == "1":
+                from r3_efs.hbm import save_allocator_peak
+                save_allocator_peak(Path(area), int(rank))
     if len(sys.argv) > 1 and sys.argv[1] == "_held":
         _, _, area, h, mid, k = sys.argv
         if runtime_receipt and runtime_receipt.get("protocol") == INDEPENDENT:
             from r3_efs.offline import site_confirmation
-            return site_confirmation(release, Path(area), h, mid, k)
+            try:
+                return site_confirmation(release, Path(area), h, mid, k)
+            finally:
+                if os.environ.get("TIDE_R3_TARGET_HBM") == "1":
+                    from r3_efs.hbm import save_allocator_peak
+                    save_allocator_peak(Path(area), 0)
         from tide_calibration_products import run_confirmation
         return run_confirmation(Path(area), h, mid, k, deadline=math.inf)
     image_help = None
@@ -374,6 +385,9 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
     if not client:
         bind(role_file, {"role": role}, not ledger.static)
     args.role = role
+    if role == "target-npu" and runtime_receipt and runtime_receipt.get("target_hbm"):
+        from r3_efs.hbm import TargetMemory
+        ledger.target_memory = TargetMemory()
     study.attach_sites(role, read(release / "owners.json"), initialize=not client)
     if split:
         study.exchange.activate_field_split(write=not client)
@@ -458,6 +472,9 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         return
     if args.status:
         status = study.status(paths["checkpoints"])
+        if ledger.target_memory:
+            row = study.execution_policy.rows.get(args.task, {})
+            status["target_hbm"] = ledger.target_memory.status(row.get("model"))
         if runtime_receipt and runtime_receipt.get("protocol") == INDEPENDENT and not study.exchange.scope:
             status["pending_protocol"] = dict(protocol=INDEPENDENT, action="--init", current_ledger="prior_protocol")
             if runtime_receipt.get("runtime_index_sha256"):

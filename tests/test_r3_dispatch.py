@@ -188,7 +188,7 @@ def test_busy_host_can_start_single_while_peer_owns_the_group(tmp_path, monkeypa
 
     queue = SimpleNamespace(report=lambda: report, submit=submit, states=lambda _: ["completed"], close=lambda: None)
     monkeypatch.setattr(node, "observed_runtime", lambda: node.migration.TARGET)
-    monkeypatch.setattr(node, "Execution", lambda *_: engine)
+    monkeypatch.setattr(node, "Execution", lambda *_, allocation: engine)
     monkeypatch.setattr(node, "Queue", lambda *_: queue)
     monkeypatch.setattr(node, "missing_inputs", lambda *_: [])
     args = SimpleNamespace(site="test", task=None, idle_exit=1, resume_from=None)

@@ -10,7 +10,7 @@ import sys
 import tempfile
 import zipfile
 
-DIRECTORY = "r3-job-05"
+DIRECTORY = "r3-job-06"
 INDEX_SHA256 = "@RUNTIME_INDEX_SHA256@"
 
 
@@ -129,7 +129,7 @@ def main():
     from controller import main as controller_main
     receipt = dict(release=spec["release"], base_runq=spec["base_runq"], adapter=spec["adapter"],
                    protocol=spec["protocol"], local_npu_model=spec["local_npu_model"], runtime_index_sha256=INDEX_SHA256,
-                   target_910b_ops=spec["target_910b_ops"])
+                   target_910b_ops=spec["target_910b_ops"], target_hbm=spec["target_hbm"])
     return controller_main(release=release, programs=programs, runtime_receipt=receipt)
 
 

@@ -192,6 +192,8 @@ def submission(release, w, claim, commands, active, folder, env):
             TORCH_DEVICE_BACKEND_AUTOLOAD="0", ASCEND_RT_VISIBLE_DEVICES="-1", ASCEND_VISIBLE_DEVICES=""
         )
     else:
+        if w.get("target_memory"):
+            variables["TIDE_R3_TARGET_HBM"] = "1"
         args.extend(
             [
                 "--chips",

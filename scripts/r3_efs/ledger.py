@@ -95,6 +95,7 @@ class Ledger:
         self.committed = {}
         self.capacity_failures = {}
         self.capacity_reviews = {}
+        self.target_memory = None
         self.beats = 0
 
     def files(self, name, g):
@@ -133,6 +134,11 @@ class Ledger:
             if decision is not None:
                 if decision["task"] != name or decision["generation"] != g:
                     raise ValueError("generation identity differs")
+                if self.target_memory:
+                    accepted = (decision.get("product") or {}).get("execution", {})
+                    self.target_memory.add(decision.get("target_hbm") or accepted.get("target_hbm"))
+                    if decision.get("hbm_retry_exclusive"):
+                        self.target_memory.exclusive_retries.add(name)
                 if "capacity_oom" in decision:
                     from .capacity import validate_target_oom
                     validate_target_oom(decision["capacity_oom"])
@@ -173,7 +179,7 @@ class Ledger:
         return None
 
     def decide(self, c, status, *, recovery=None, product=None, reason=None, failures=0, capacity_oom=None,
-               capacity_review_count=None):
+               capacity_review_count=None, target_hbm=None, hbm_retry_exclusive=False):
         folder = self.files(c.task, c.generation)
         if read(folder / "owner.json") != vars(c):
             raise ValueError("decision belongs to another owner")
@@ -191,6 +197,10 @@ class Ledger:
             rec["capacity_oom"] = capacity_oom
         if capacity_review_count is not None:
             rec["capacity_review_count"] = capacity_review_count
+        if target_hbm is not None:
+            rec["target_hbm"] = target_hbm
+        if hbm_retry_exclusive:
+            rec["hbm_retry_exclusive"] = True
         return publish(folder / "decision.json", rec, exclusive=not self.static)
 
     def close_with_snapshot(self, claim, status, snapshot, previous, reason):

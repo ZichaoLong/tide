@@ -455,6 +455,12 @@ class Policy:
     def work_settings(self, w, role, backlog, study, recovery=None):
         row, checkpoint = self.work_context(w, study, recovery)
         settings = self.resolve(row, role, backlog, checkpoint)
+        if role == NPU and w["kind"] in ("held", "segment") and getattr(study.ledger, "target_memory", None):
+            site = self.site_config(role)
+            settings.update(hbm_batch=study.spec(w["binding"])["cases"][w["case"]]["batch"],
+                            hbm_stage=row["stage"],
+                            manual_hbm_mib=site.get("hbm_mib_by_task", {}).get(w["name"],
+                                           site.get("hbm_mib_by_model", {}).get(w["model"], 0)))
         return {
             **settings,
             "remaining_train_tokens": row["remaining_train_tokens"],

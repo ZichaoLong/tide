@@ -51,13 +51,14 @@ def build_device_update(release, output):
         raise ValueError("the original job.py differs from the frozen release")
     files["base-job.py"] = original.read_bytes()
     files["public-job.py"] = (HERE / "r3_window_public_job.py").read_bytes()
-    for name in ("node", "execution", "dispatch", "exchange", "planning", "policy", "simulation", "sites", "study", "capacity", "offline", "operators"):
+    for name in ("node", "execution", "dispatch", "exchange", "planning", "policy", "simulation", "sites", "study", "ledger", "hbm", "capacity", "offline", "operators"):
         key = f"r3_efs/{name}.py"
         files[key] = (HERE / key).read_bytes()
     files["FIELD-GUIDE.md"] = (HERE.parent / "docs/r3-split-site.md").read_bytes()
     files["results.py"] = (HERE / "tide_efs_results.py").read_bytes()
     files["checkpoints.py"] = (HERE / "tide_efs_checkpoints.py").read_bytes()
     files["tide_calibration_rules.py"] = (HERE / "tide_calibration_rules.py").read_bytes()
+    files["tide_segmented_worker.py"] = (HERE / "tide_segmented_worker.py").read_bytes()
     files["runtime_migration3.py"] = (HERE.parent / "pilotlab/runtime_migration3.py").read_bytes()
     for name in ("tide_calibration_plan.py", "tide_portable.py"):
         source = release / "worker" / name
@@ -77,7 +78,7 @@ def build_device_update(release, output):
     files["__main__.py"] = (HERE / "r3_window_device_entry.py").read_bytes()
     receipt = dict(schema="tide-r3-device-runtime/v1", release=BASE,
                    base_runq=catalog["runq"]["commit"], adapter=PIN, local_npu_model=MODEL, protocol=INDEPENDENT,
-                   target_910b_ops=True,
+                   target_910b_ops=True, target_hbm=True,
                    files={k: hashlib.sha256(v).hexdigest() for k, v in files.items()})
     files["runtime.json"] = json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode()
     output.mkdir(parents=True, exist_ok=True)
@@ -103,7 +104,7 @@ def direct_package(release, bundle, destination):
     """Ship a plain Python runtime and the complete c945 release, leaving the ledger and objects in place."""
     destination = destination.resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
-    prefix = "r3-job-05/"
+    prefix = "r3-job-06/"
     catalog_body = (release / "release.json").read_bytes()
     catalog = json.loads(catalog_body)
 
@@ -149,3 +150,34 @@ def direct_package(release, bundle, destination):
                 if sha(src) != sha(dst):
                     raise ValueError(f"已有不同的交付文件 {dst}")
     return dict(file=str(destination), bytes=destination.stat().st_size, sha256=digest)
+
+
+def full_package(root, bundle, destination):
+    """Include just the frozen inputs, fresh run manifest and executable field release."""
+    from r3_window_target import RELEASE, archive_members, package
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+        staging = Path(tmp)
+        patch = staging / "programs.tar.gz"
+        direct_package(root / RELEASE, bundle, patch)
+        programs = staging / "programs"
+        with tarfile.open(patch) as archive:
+            archive.extractall(programs, filter="data")
+        installed = programs / "r3-job-06"
+        # Use the full versioned base once. The conventional entry and CLI helpers
+        # are also available at the paths used on the mounted client.
+        entries = {h.name: (h, src, digest) for h, src, digest in archive_members(root)
+                   if not h.name.startswith(RELEASE.as_posix() + "/")}
+        aliases = {"TARGET-GUIDE.md": installed / "FIELD-GUIDE.md",
+                   str(RELEASE / "checkpoints.py"): installed / "checkpoints.py",
+                   str(RELEASE / "CHECKPOINTS.md"): installed / "base/CHECKPOINTS.md"}
+        aliases.update({p.relative_to(programs).as_posix(): p for p in programs.rglob("*") if p.is_file()})
+        for name, src in aliases.items():
+            head = tarfile.TarInfo(name)
+            head.mode = 0o755 if os.access(src, os.X_OK) else 0o644
+            head.size = src.stat().st_size
+            entries[name] = (head, src, sha(src))
+        for head, _, _ in entries.values():
+            head.mode |= 0o444
+        return package(root, destination, members=[entries[k] for k in sorted(entries)])

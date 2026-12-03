@@ -115,17 +115,17 @@ def test_field_update_is_repeatable_and_keeps_old_run(tmp_path, monkeypatch):
     created = update.build_device_update(release, field)
     assert update.build_device_update(release, field) == created
     archive = Path(created["file"])
-    direct = field / "update-05.tar.gz"
+    direct = field / "update-06.tar.gz"
     assert update.direct_package(release, archive, direct) == update.direct_package(release, archive, direct)
     with tarfile.open(direct) as delivery:
         names = delivery.getnames()
         assert names[-1] == "releases/r3-efs-v6/job.py"
-        assert all(n.startswith("r3-job-05/") for n in names[:-1])
+        assert all(n.startswith("r3-job-06/") for n in names[:-1])
         assert not any(n.endswith((".pyz", "/install.py")) for n in names)
-        assert delivery.extractfile("r3-job-05/base/job.py").read() == before[old_entry]
+        assert delivery.extractfile("r3-job-06/base/job.py").read() == before[old_entry]
         delivery.extractall(tmp_path, filter="data")
     assert all(p.read_bytes() == value for p, value in before.items() if p != old_entry)
-    assert old_entry.read_bytes() == (tmp_path / "r3-job-05/job.py").read_bytes()
+    assert old_entry.read_bytes() == (tmp_path / "r3-job-06/job.py").read_bytes()
     args = [sys.executable, "-B", str(archive), "--run-dir", str(run), "--devices"]
     report = ["container", "devices", update.PIN["sha256"]]
     assert json.loads(subprocess.check_output(args)) == report
@@ -145,7 +145,7 @@ def test_field_update_is_repeatable_and_keeps_old_run(tmp_path, monkeypatch):
             assert f"uid={os.geteuid()} gid={os.getegid()}" in denied.stderr
     finally:
         manifest.chmod(mode)
-    damaged_module = tmp_path / "r3-job-05/controller.py"
+    damaged_module = tmp_path / "r3-job-06/controller.py"
     damaged_module.write_bytes(b"# interrupted update\n")
     failure = subprocess.run([sys.executable, str(old_entry), "--devices"], capture_output=True, text=True)
     assert failure.returncode and str(damaged_module) in failure.stderr and "CalledProcessError" not in failure.stderr

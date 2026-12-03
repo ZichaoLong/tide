@@ -516,13 +516,14 @@ def verify_archive(path, members):
         return archive.digest.hexdigest()
 
 
-def package(root, dest):
+def package(root, dest, *, members=None):
     """Publish a deterministic tar; a rerun verifies the previously published bytes."""
     require(dest.suffix == ".tar", "use a .tar destination for the target package")
     dest = dest.resolve()
     dest.parent.mkdir(parents=True, exist_ok=True)
     side = dest.with_name(dest.name + ".sha256")
-    members = archive_members(root)
+    if members is None:
+        members = archive_members(root)
     with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".target-package-") as tmp:
         if dest.exists():
             digest = verify_archive(dest, members)
@@ -578,7 +579,7 @@ def build(args):
     overlays = {
         f"r3_efs/{name}.py": HERE / "r3_efs" / f"{name}.py"
         for name in ("study", "execution", "dispatch", "node", "policy", "planning", "simulation",
-                     "ledger", "exchange", "capacity", "assets", "sites")
+                     "ledger", "exchange", "capacity", "hbm", "assets", "sites")
     }
     overlays.update(
         {
@@ -738,13 +739,16 @@ def main():
     u.add_argument("--root", type=Path, required=True)
     u.add_argument("--output", type=Path, required=True, help="小包输出目录")
     u.add_argument("--archive", type=Path, help="供已解包站点直接下载的 .tar.gz 更新包")
+    u.add_argument("--full-archive", type=Path, help="生成可在新 EFS 根一次解开的完整 .tar，包含全部冻结输入")
     args = p.parse_args()
     if args.op == "device-update":
-        from r3_window_device_update import build_device_update, direct_package
+        from r3_window_device_update import build_device_update, direct_package, full_package
         release = args.root / RELEASE
         result = build_device_update(release, args.output)
         if args.archive:
             result["archive"] = direct_package(release, Path(result["file"]), args.archive)
+        if args.full_archive:
+            result["full_archive"] = full_package(args.root, Path(result["file"]), args.full_archive)
         print(json.dumps(result, indent=2))
         return
     if args.op == "build" and args.catalog_only and args.archive:

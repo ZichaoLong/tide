@@ -2,27 +2,25 @@
 
 本批 466 个正式模型各跑一条 12 Mi 的新 B。本机 0–3 从双种子校准到独立确认完整负责 D256-X_reverse mixed9，目标 EFS 独立完成其余 465 个模型。每站在本站全部正式权重封存后，对每个模型评估 131,072 个保留 token。已有的 186 个原配方 B 用于对照，其余旧 B 已退出派发。本机 A3 使用 r1，目标站 910B1 使用 `l00580095-torch2.10-cann9.1-910b-r2-arm64:r2`。[两站断联的现场操作与科研协议](r3-split-site.md)
 
-## 免安装更新包
+## 完整运行包
 
-在目标平台导入完整的 `l00580095-torch2.10-cann9.1-910b-r2-arm64.tar`。镜像名称填写 `l00580095-torch2.10-cann9.1-910b-r2-arm64`，标签填 `r2`。从源机下载 `~/Downloads/tide-r3-v6-target-update-05.tar.gz`，解到原 EFS 根。该包给控制器和各 rank 登记 r2 的实际发布身份，保留原账本和检查点。多个 r1 作业持续报 561103 时先排空旧实例，再使用 r2 接续。下载、排空和定向重试见现场手册。[目标站现场手册](r3-split-site.md#在目标站开始)
-
-```bash
-tar --no-same-owner -xzf tide-r3-v6-target-update-05.tar.gz -C /mnt/efs/tide-v6
-```
-
-每个动态认领实例填写同一条启动命令，按实际挂载位置替换路径。前台进程自动初始化或接续，成功接入输出 `target-npu`、`465`。
+目标镜像选 `l00580095-torch2.10-cann9.1-910b-r2-arm64:r2`。在挂卷机下载华东二 OBS 的 `tide-r3-efs-v6-target-06.tar` 和同名 `.sha256`。包内有全部 476 个输入、训练代码、空白运行清单和使用手册。将下列路径换成目标环境的可写 EFS。每个实例使用同一个目录。[下载和启动](r3-split-site.md#在目标站开始)
 
 ```bash
-exec python3 -u /mnt/efs/tide-v6/releases/r3-efs-v6/job.py
+sha256sum -c tide-r3-efs-v6-target-06.tar.sha256
+mkdir -p /mnt/efs/tide-v6-06
+tar --no-same-owner -xf tide-r3-efs-v6-target-06.tar -C /mnt/efs/tide-v6-06
 ```
 
-## 首次解包基础发布
+使用全新目录时，原来的失败代次留在旧目录。若另行查询或排空旧作业，将查询入口的 `--run-dir` 指向旧账本的实际路径。
 
-若在空卷重新部署，先在挂卷客户机核对原发布 `.tar.sha256` 并解包，再按上节解压 `05`。可用 `job.py --verify-all` 在挂卷客户机回读 476 个输入。所有实例共用同一份可写账本、结果与检查点。
+每个动态认领实例填写同一条前台启动命令。
 
-### 已解包 c9456142f2f5 的 910B1 作业
+```bash
+exec python3 -u /mnt/efs/tide-v6-06/releases/r3-efs-v6/job.py
+```
 
-现场的 910B1 映射省略物理 ID 列。双站更新包同时包含设备适配、控制器、站内封存与双终包验收器、离线指南。`--devices` 检查设备分配。`--check-image` 从当前容器的 `ASCEND_OPP_PATH` 核对 910B 的 GatherV2 动态索引和内核。`--check-embedding` 另在一张获配卡上检验 Embedding 前向和反向。制作入口为 `python scripts/r3_window_target.py device-update --root 已解包根 --output 输出目录 --archive 更新包.tar.gz`。[目标站启动及原账本接续](r3-split-site.md)
+入口支持挂卷机 `--verify-all`、容器内 `--devices`、`--check-image` 和 `--check-embedding`。镜像检查核对 GatherV2 动态索引和内核，算子检查用一张获配卡验证前向和反向。完整包制作入口为 `python scripts/r3_window_target.py device-update --root 原始c945发布根 --output 工具输出目录 --full-archive 完整包.tar`。
 
 r2 从 r1 的 ARM64 镜像构建，新增官方 `Ascend-cann-910b-ops_9.1.0_linux-aarch64.run`。重建时将安装包放入 Docker 构建上下文，使用登记的 r1 和安装包摘要。镜像默认用户为 `ma-user`。[镜像配方](../images/cann-910b/Dockerfile) · [华为 CANN 9.1.0 安装包](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/910/softwareinst/instg/instg_0003.html)
 
@@ -33,7 +31,7 @@ r2 从 r1 的 ARM64 镜像构建，新增官方 `Ascend-cann-910b-ops_9.1.0_linu
 在挂卷客户机上按实际路径定义 `job`，进程运行时以及退出后均可使用。
 
 ```bash
-root=/mnt/efs/tide-v6
+root=/mnt/efs/tide-v6-06
 run="$root/runs/r3-ab-v6"
 rel="$root/releases/r3-efs-v6"
 job() { python3 -B "$rel/job.py" "$@"; }
@@ -58,10 +56,13 @@ python3 -B "$rel/checkpoints.py" --run-dir "$run" usage
 
 `window-handoff.json` 列出本机窗口已验收、未完成及退回项，`window-measurements.json` 给出每项峰值和纯训练速度的来源。只接纳能按冻结输入回验的两个开发种子的完整 1 Mi 前缀。本机 1.125 Mi 及工程短窗只用于资源和速度估算。目标站重新执行两个种子的独占筛查。其后若冻结规则要求延长，每个候选先核对目标自身 1.125 Mi 端点的各 rank 状态、曝光量及数据覆盖；与本机锚点的前件完全相符时，可以从 1.875 Mi 的同代完整 rank 组接续，并在目标站测量最后 131,072 个 token。缺件、状态不符或首次恢复失败时，从目标站自身的筛查点继续。目标站新产生的配对计时和验收进度以其 EFS 回执为准。
 
-在本机准备目录运行下列命令，自动从窗口账本筛选可移交的完整项，并带齐目标端用到的数据和权重。两份输入不同的目标发布应在各自的新运行根部署。
+本批已冻结本机移交的输入。按下列命令可从保存的 c945 发布重新生成含当前目标控制器的完整包。`window pack` 用于重新冻结本机窗口成果。重新冻结的科学输入具有独立的发布身份。
 
 ```bash
-~/r3-window-v6/window pack --output "$HOME/Downloads/tide-r3-efs-v6.tar"
+base="$HOME/r3-window-v6/exports/c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db"
+.venv-pilot-r3/bin/python scripts/r3_window_target.py device-update \
+  --root "$base" --output "$HOME/r3-window-v6/exports" \
+  --full-archive "$HOME/Downloads/tide-r3-efs-v6-target-06.tar"
 ```
 
 ## 任务与资源波动
@@ -80,7 +81,7 @@ python3 -B "$rel/checkpoints.py" --run-dir "$run" usage
 
 挂卷运行 `job --status`，查看 `capacity_reviews` 内各候选的种子状态、等待条件、排除证据及正式选择。其他进程挤占、准入资源不足、算子数值异常分别登记。同一模型和配方在目标站有可归属到独占 rank 的分配器 OOM 后，相同卡型、运行栈、驱动及分配器配置的实例共享容量回执。单卡可用 HBM 向下按整 GiB 分档，卡组取最低档。相同或更小档位复用结果，更大档位或不同硬件环境可在正式选方前重试。已冻结的正式轨迹继续原配方。普通回传包的 `capacity.json` 汇集目标故障、排除和两地来源。
 
-本机校准的逐卡最大峰值会抬高整个 rank 组的每卡预约。四张标称 64 GiB 的卡在空载时也可能有不同的实际余量。遇到 HBM 准入等待，用 `--status --task "$task"` 核对本站分配器、空载余量与本地预约。可以等待余量更大的卡组，也可根据现场实测，在 `--show-policy` 导出的策略中只改对应任务的 `sites.target-npu.hbm_mib_by_task`（MiB），用 `--set-policy` 应用于后续认领。
+目标站首次对每种配方独占测量，之后按本站各 rank 峰值加余量预约。其他作业和新启动的实例从同一份 EFS 账本读取测量。共享 OOM 后在相同环境和配方上改为独占。可从 `--status --task "$task"` 的 `target_hbm.profiles` 查看用于派发的峰值和依据。显式的 `sites.target-npu.hbm_mib_by_task` 可设置额外预约下限。[首次测量及后续共享](r3-split-site.md#目标站怎样测显存)
 
 若 12 Mi 正式后段才出现 OOM，控制器保留该任务的检查点、代次和已选配方。普通失败累计两次会阻塞这一条任务，其他模型继续推进。可用 `--status --task "$task"` 定位失败代次，按需用 `checkpoints.py export` 取回现场，找到有足够余量的实例或修复运行条件后用 `--retry-blocked 代次 --task "$task"` 接续。若要改变已选配方，需要登记新的实验轨迹。
 

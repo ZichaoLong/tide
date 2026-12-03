@@ -251,7 +251,7 @@ def selected_resume(engine, w, restored, path):
 
 
 def fail_attempt(engine, ledger, claim, previous, failures, error, *, disposition="failure", capacity=None,
-                 remeasure_after=None):
+                 remeasure_after=None, target_hbm=None):
     reason = str(error)
     try:
         recovery = engine.recovery(claim) or previous
@@ -289,7 +289,7 @@ def fail_attempt(engine, ledger, claim, previous, failures, error, *, dispositio
         if failures >= 2:
             status = "blocked"
     ledger.decide(claim, status, reason=reason, recovery=recovery, failures=failures, capacity_oom=capacity,
-                  capacity_review_count=reviews)
+                  capacity_review_count=reviews, target_hbm=target_hbm, hbm_retry_exclusive=disposition == "shared_oom")
     print(f"{claim.task} generation {claim.generation}: {reason}", file=sys.stderr, flush=True)
 
 
@@ -298,7 +298,8 @@ def classify_failure(engine, work, claim, receipt, release, error):
     from .capacity import has_target_oom, target_oom
 
     case = work.get("case", "")
-    if work.get("backend") != "npu" or not case.startswith(("s0-g", "s1-g")):
+    shared = work.get("target_memory") and work["chip_mode"] == "shared"
+    if work.get("backend") != "npu" or not (shared or case.startswith(("s0-g", "s1-g"))):
         return "failure", error, None
     samples = receipt.get("rank_observations") or []
     external = any(r.get("external_seen") or r.get("max_queue_peers") for r in samples)
@@ -307,6 +308,10 @@ def classify_failure(engine, work, claim, receipt, release, error):
         oom = has_target_oom(folder, work["world"])
     except OSError as log_error:
         return "failure", f"{error} (rank log unavailable: {log_error})", None
+    if shared:
+        if oom:
+            return "shared_oom", "shared NPU allocation OOM; repeat on an exclusive chip", None
+        return "failure", error, None
     if not oom:
         if "calibration timing has interference or missing placement samples" in str(error):
             return "contention" if external else "timing_review", error, None
@@ -376,6 +381,9 @@ def adopt_account_generation(study, engine, queue, work, checkpoints):
 def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=None, runtime_receipt=None):
     programs = programs or study.release
     ledger = study.ledger
+    memory = getattr(ledger, "target_memory", None)
+    if memory:
+        from .hbm import instance_memory, sample
     role = getattr(args, "role", NPU)
     policy = getattr(study, "execution_policy", None)
     runtime = observed_runtime()
@@ -412,6 +420,15 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
     logdir.mkdir(parents=True, exist_ok=True)
     last_sample = {}
     observed_chips = {}
+    instance = (None, [])
+
+    def site_placement(work, *, after_claim=False):
+        if role != NPU:
+            return work, None
+        if memory:
+            work = memory.plan(work, instance)
+        return study.capacity_placement(work, observed_chips, after_claim=after_claim)
+
     exit_reason = "stopped"
     try:
         if policy:
@@ -465,6 +482,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                                   driver_version=report.get("driver_version")) if policy and role != CPU else {}
                     if time.monotonic() >= next_status or updated_chips != observed_chips:
                         observed_chips = updated_chips
+                        if memory:
+                            instance = instance_memory(observed_chips)
                         chips = [chip for board in report["cards"].values() if board.get("health", "OK") == "OK"
                                  for chip in board["chips"].values() if chip["health"] == "OK"]
                         last_sample = dict(healthy_chips=len(chips), threads=report["capacity"]["threads"],
@@ -483,6 +502,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                             if receipt and receipt != x.get("receipt"):
                                 x["receipt"] = receipt
                                 publish(engine.folder(c)/"runq-receipt.json",receipt,replace=True)
+                                if memory and receipt.get("state") == "running":
+                                    memory.publish_overrun(ledger, w, sample(w, c, receipt, observed_chips))
                         if (ledger.files(name, c.generation) / "decision.json").is_file():
                             for k, st in zip(x["keys"], states):
                                 if st not in END:
@@ -528,6 +549,10 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                         "finished",
                                     )
                                 }
+                                if memory:
+                                    measurement = sample(w, c, receipt, observed_chips, folder=engine.folder(c), product=product)
+                                    if measurement:
+                                        product["execution"]["target_hbm"] = measurement
                                 if w.get("case", "").startswith(("s0-g", "s1-g")):
                                     samples = receipt.get("rank_observations", [])
                                     if {r["rank"] for r in samples} != set(range(w["world"])) or any(
@@ -550,8 +575,11 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                 manifest["release"], exc) if policy else ("failure", exc, None))
                             remeasure = w["limit"] - 131072 if disposition in (
                                 "capacity_oom", "capacity_review", "contention", "timing_review") else None
+                            measurement = (sample(w, c, x.get("receipt", {}), observed_chips, folder=engine.folder(c),
+                                                  shared_oom=disposition == "shared_oom") if memory else None)
                             fail_attempt(engine, ledger, c, x["recovery"], x["failures"], reason,
-                                         disposition=disposition, capacity=cap, remeasure_after=remeasure)
+                                         disposition=disposition, capacity=cap, remeasure_after=remeasure,
+                                         target_hbm=measurement)
                         completed.append(name)
                     for n in completed:
                         del active[n]
@@ -599,7 +627,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                 if role == CPU and adopt_account_generation(study, engine, q, w, checkpoints):
                                     waits[w["name"]] = {"reason": "existing_account_generation"}
                                     continue
-                                w, wait_reason = study.capacity_placement(w, observed_chips) if role == NPU else (w, None)
+                                original_work = w
+                                w, wait_reason = site_placement(original_work)
                                 if wait_reason:
                                     waits[w["name"]] = {"reason": wait_reason}
                                     continue
@@ -615,6 +644,9 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                 boards, why = offer(w, report, active, limits)
                                 if not boards:
                                     waits[w["name"]] = {"reason": why}
+                                    if memory and w.get("target_memory"):
+                                        waits[w["name"]].update(request_hbm_mib=w["hbm_mib"], chip_mode=w["chip_mode"],
+                                                                 hbm_source=w["target_memory"]["source"])
                                     if w.get("capacity_hbm_floor_mib"):
                                         waits[w["name"]]["capacity_hbm_floor_mib"] = w["capacity_hbm_floor_mib"]
                                     protect_host = (
@@ -626,15 +658,30 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                     if protect_host and not protected and can_wait_for_claim(ledger, w["name"]):
                                         protected = (w, cpu_opening(w, report, active, limits))
                                     continue
+                                if memory and not memory.probe(w, ledger):
+                                    waits[w["name"]] = {"reason": "waiting_for_target_hbm_probe"}
+                                    continue
                                 got = study.exchange.acquire(w, engine.recovery)
                                 if got:
-                                    # A previous owner may have published a capacity decision since ready() was read.
-                                    checked, wait_reason = (study.capacity_placement(w, observed_chips, after_claim=True)
-                                                            if role == NPU else (w, None))
-                                    if not wait_reason and checked["hbm_mib"] != w["hbm_mib"]:
-                                        boards, why = offer(checked, report, active, limits)
-                                        if not boards:
-                                            wait_reason = why
+                                    c, prev = got
+                                    try:
+                                        if prev and prev.get("recovery"):
+                                            settings = policy.work_settings(original_work, role, len(ready), study, prev["recovery"])
+                                            original_work = {**original_work, **settings}
+                                        checked, wait_reason = site_placement(original_work, after_claim=True)
+                                        if not wait_reason and any(checked.get(k) != w.get(k) for k in
+                                                                  ("hbm_mib", "chip_mode", "share_width", "threads", "ram_mib", "reservation_seconds")):
+                                            boards, why = offer(checked, report, active, limits)
+                                            if not boards:
+                                                wait_reason = why
+                                        if not wait_reason and memory and not memory.probe(checked, ledger, c):
+                                            wait_reason = "waiting_for_target_hbm_probe"
+                                    except (OSError, KeyError, TypeError, ValueError) as error:
+                                        previous = prev or {}
+                                        fail_attempt(engine, ledger, c, previous.get("recovery"),
+                                                     previous.get("failures", 0), error)
+                                        next_frontier = 0.0
+                                        continue
                                     if wait_reason:
                                         c, prev = got
                                         ledger.decide(c, "released", reason=wait_reason,
@@ -667,28 +714,6 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                     ledger.decide(c, "released", reason=str(exc), recovery=recovery, failures=failures)
                                     raise
                             try:
-                                if policy and prev and recovery:
-                                    # An expired owner may have written a newer checkpoint between
-                                    # the frontier snapshot and this generation's exclusive claim.
-                                    new = policy.work_settings(w, role, len(ready), study, recovery)
-                                    new["hbm_mib"] = max(new["hbm_mib"], w.get("capacity_hbm_floor_mib", 0))
-                                    if any(new[k] != w[k] for k in ("threads", "hbm_mib", "ram_mib")):
-                                        places, why = offer(
-                                            {**w, **new}, report, active, policy.config["sites"][NPU if role == LOCAL else role]
-                                        )
-                                        if not places:
-                                            ledger.decide(
-                                                c,
-                                                "released",
-                                                reason=why,
-                                                recovery=recovery,
-                                                failures=failures,
-                                            )
-                                            waits[name] = {"reason": why, "threads": new["threads"]}
-                                            candidates = [item for item in candidates if item["name"] != name]
-                                            continue
-                                        boards = places
-                                    w = {**w, **new}
                                 commands = engine.commands(w, c, recovery, args.resume_from)
                                 x = q.submit(w, c, commands, boards, active.values(), engine.folder(c))
                                 active[name] = {**x, "recovery": recovery, "failures": failures, "submitted_at":time.time()}
