@@ -106,7 +106,7 @@ py=.venv-pilot-r3/bin/python
 ~/r3-window-v6/window pack --output "$HOME/Downloads/tide-r3-efs-v6.tar"
 ```
 
-将 tar 及旁边的 `.sha256` 带到新环境。可省略 `--output`，让程序按发布摘要自动命名。运行中也可取包，程序会选取已经完成并通过核验的部分。之后再次取包时用新的输出文件名和目标根。镜像另行登记，文件为 `~/Downloads/l00580095-torch2.10-cann9.1-r1-arm64.tar`。已经登记同一镜像时只携带运行包。准备阶段另有 `~/Downloads/tide-r3-efs-v6-baseline.tar` 与校验文件，可直接从未做本机校准的起点开工。目标的所有作业只使用选定的一份发布。
+将 tar 及旁边的 `.sha256` 带到新环境。可省略 `--output`，让程序按发布摘要自动命名。运行中也可取包，程序会选取已经完成并通过核验的部分。之后再次取包时用新的输出文件名和目标根。本机 A3 使用 `~/Downloads/l00580095-torch2.10-cann9.1-r1-arm64.tar`。目标站 910B1 使用 [现场手册](r3-split-site.md) 中的完整 910B r2 镜像。准备阶段另有 `~/Downloads/tide-r3-efs-v6-baseline.tar` 与校验文件，可直接从未做本机校准的起点开工。目标的所有作业只使用选定的一份发布。
 
 现场启动、跨机共享卷检查、调整策略、故障取证和最终小包回传见目标包中的 `FIELD-GUIDE.md`。[目标站手册](r3-target-window.md)
 

@@ -85,6 +85,7 @@ def main():
             return 0
         receipt = dict(release=spec["release"], base_runq=spec["base_runq"], adapter=spec["adapter"], protocol=spec.get("protocol"),
                        bundle_sha256=digest(entry.read_bytes()), local_npu_model=spec.get("local_npu_model"),
+                       target_910b_ops=spec.get("target_910b_ops", False),
                        original_job_entry="public-job.py" in spec["files"])
         (programs / "session.json").write_text(json.dumps(dict(base=str(release), receipt=receipt)))
         if args.results:

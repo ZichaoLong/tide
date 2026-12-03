@@ -21,9 +21,10 @@ from tide_portable import require
 
 
 class Execution:
-    def __init__(self, study, objects, checkpoints, cache, programs=None):
+    def __init__(self, study, objects, checkpoints, cache, programs=None, *, allocation=None):
         self.study, self.release, self.objects = study, study.release, objects
         self.entrypoint = (programs or self.release) / "job.py"
+        self.allocation = allocation
         self.checkpoints, self.cache = checkpoints, cache
         self.static = study.ledger.static
         self.data_inputs = {
@@ -152,6 +153,10 @@ class Execution:
                 old["reserved_evaluation_tokens"] + old["evaluation"]["additional_reservation"]
             )
             resume = recovery["resume"]
+        if self.allocation and self.allocation.get("image") == migration.EFS_910B_IMAGE and plan.get("placement") == "efs":
+            # Bind this attempt to its worker image; predecessor receipts keep their own images.
+            plan = {**plan, "image": self.allocation["image"], "image_digest": self.allocation["image_digest"]}
+        if recovery:
             history = migration.history_for(plan, task, fp)
             plan["evaluation"] = migration.evaluation_plan(task, history, plan["reserved_evaluation_tokens"])
         bind(a / "runtime-plan.json", plan, not self.static)
@@ -163,11 +168,14 @@ class Execution:
             and (not history or resume["sha256"] == history[-1]["checkpoint"]["sha256"]),
             "native continuation or booking differs",
         )
+        worker = self.release / "worker/tide_portable.py"
+        if (self.entrypoint.parent / "runtime_migration3.py").is_file():
+            worker = self.entrypoint.parent / "tide_portable.py"
         cmd = [
             sys.executable,
             "-B",
             "-u",
-            str(self.release / "worker/tide_portable.py"),
+            str(worker),
             "worker",
             "--frozen",
             str(base),

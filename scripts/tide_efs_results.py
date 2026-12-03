@@ -695,6 +695,13 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
         if name not in allocations:
             path = results / "sessions" / name / "allocation.json"
             allocations[name] = archive_json(archive, path, "results/sessions/" + name + "/allocation.json")
+            allocation = allocations[name]
+            if "cann_ops" in allocation or (allocation.get("backend") == NPU_SITE
+                                            and allocation.get("device_runtime", {}).get("target_910b_ops")):
+                import runtime_migration3 as migration
+                check(allocation.get("image") == migration.EFS_910B_IMAGE and allocation["name"].endswith("-" + name)
+                      and allocation["release"] == manifest["release"], "目标会话的 910B 镜像回执不符")
+                migration.valid_allocation(allocation, allocation["name"])
         return allocations[name]
 
     for path in sorted((state / "strategies").glob("*.json")):

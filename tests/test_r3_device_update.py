@@ -22,6 +22,64 @@ def test_smi_version_is_read_per_instance():
     assert smi_driver("0 910B1 ok 92.8 46 0 /0") is None
 
 
+def test_910b_image_requires_installed_dynamic_kernel_and_binary(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "pilotlab"))
+    from r3_efs.operators import target_image
+    import runtime_migration3 as migration
+
+    marker = tmp_path / "ops.sha256"
+    with pytest.raises(ValueError, match="910B"):
+        target_image(tmp_path, marker)
+    marker.write_text(migration.EFS_910B_INSTALLER + "\n")
+    root = tmp_path / "built-in/op_impl/ai_core/tbe/kernel"
+    cfg = root / "config/ascend910b/ops_legacy/gather_v2.json"
+    entry = dict(opMode="dynamic", binInfo={"jsonFilePath": "ascend910b/gather_v2/GatherV2_A.json"})
+    # A complete A3 index cannot satisfy a 910B installation.
+    put(root / "config/ascend910_93/ops_legacy/gather_v2.json", {"binList": [entry]})
+    with pytest.raises(FileNotFoundError):
+        target_image(tmp_path, marker)
+    put(cfg, {"binList": [entry]})
+    monkeypatch.setattr(migration, "EFS_910B_GATHER", sha(cfg))
+    monkeypatch.setattr(migration, "EFS_910B_KERNELS", 1)
+    registry = cfg.with_name("binary_info_config.json")
+    put(registry, {"GatherV2": {"binaryList": []}})
+    with pytest.raises(ValueError, match="binary_info_config"):
+        target_image(tmp_path, marker)
+    put(registry, {"GatherV2": {"binaryList": [dict(binPath="ascend910b/gather_v2/GatherV2_A.o")]}})
+    payload = root / "ascend910b/ops_legacy/gather_v2/GatherV2_A.o"
+    put(payload.with_suffix(".json"), dict(binFileName="GatherV2_A", binFileSuffix=".o",
+                                          sha256=hashlib.sha256(b"kernel").hexdigest()))
+    with pytest.raises(FileNotFoundError):
+        target_image(tmp_path, marker)
+    payload.write_bytes(b"kernel")
+    rec = dict(kind="efs", name="job", host="host", site="target", release="a"*64, **target_image(tmp_path, marker))
+    assert migration.valid_allocation(rec, "job")["cann_ops"]["verified_binaries"] == 1
+    with pytest.raises(ValueError, match="image"):
+        migration.valid_allocation({**rec, "image_digest": migration.IMAGE_DIGEST}, "job")
+    with pytest.raises(ValueError, match="evidence"):
+        migration.valid_allocation({**rec, "cann_ops": {}}, "job")
+    payload.write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="SHA-256"):
+        target_image(tmp_path, marker)
+
+
+def test_target_refuses_wrong_image_before_any_task_claim(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "pilotlab"))
+    from r3_efs import node, operators
+    from r3_efs.ledger import Ledger
+
+    marker = tmp_path / "missing"
+    check = operators.target_image
+    monkeypatch.setattr(operators, "target_image", lambda: check(tmp_path, marker))
+    monkeypatch.setattr(node, "observed_runtime", lambda: node.migration.TARGET)
+    study = SimpleNamespace(ledger=Ledger(tmp_path / "state", "test"), release=tmp_path, results=tmp_path / "results")
+    with pytest.raises(ValueError, match="910B"):
+        node.serve(SimpleNamespace(role="target-npu"), study, tmp_path, tmp_path, {}, None,
+                   runtime_receipt={"target_910b_ops": True})
+    assert not (study.ledger.state / "tasks").exists() and not study.results.exists()
+
+
 def test_field_update_is_repeatable_and_keeps_old_run(tmp_path, monkeypatch):
     release = tmp_path / "releases/r3-efs-v6"
     run = tmp_path / "runs/r3-ab-v6"
@@ -57,17 +115,17 @@ def test_field_update_is_repeatable_and_keeps_old_run(tmp_path, monkeypatch):
     created = update.build_device_update(release, field)
     assert update.build_device_update(release, field) == created
     archive = Path(created["file"])
-    direct = field / "update-04.tar.gz"
+    direct = field / "update-05.tar.gz"
     assert update.direct_package(release, archive, direct) == update.direct_package(release, archive, direct)
     with tarfile.open(direct) as delivery:
         names = delivery.getnames()
         assert names[-1] == "releases/r3-efs-v6/job.py"
-        assert all(n.startswith("r3-job-04/") for n in names[:-1])
+        assert all(n.startswith("r3-job-05/") for n in names[:-1])
         assert not any(n.endswith((".pyz", "/install.py")) for n in names)
-        assert delivery.extractfile("r3-job-04/base/job.py").read() == before[old_entry]
+        assert delivery.extractfile("r3-job-05/base/job.py").read() == before[old_entry]
         delivery.extractall(tmp_path, filter="data")
     assert all(p.read_bytes() == value for p, value in before.items() if p != old_entry)
-    assert old_entry.read_bytes() == (tmp_path / "r3-job-04/job.py").read_bytes()
+    assert old_entry.read_bytes() == (tmp_path / "r3-job-05/job.py").read_bytes()
     args = [sys.executable, "-B", str(archive), "--run-dir", str(run), "--devices"]
     report = ["container", "devices", update.PIN["sha256"]]
     assert json.loads(subprocess.check_output(args)) == report
@@ -87,7 +145,7 @@ def test_field_update_is_repeatable_and_keeps_old_run(tmp_path, monkeypatch):
             assert f"uid={os.geteuid()} gid={os.getegid()}" in denied.stderr
     finally:
         manifest.chmod(mode)
-    damaged_module = tmp_path / "r3-job-04/controller.py"
+    damaged_module = tmp_path / "r3-job-05/controller.py"
     damaged_module.write_bytes(b"# interrupted update\n")
     failure = subprocess.run([sys.executable, str(old_entry), "--devices"], capture_output=True, text=True)
     assert failure.returncode and str(damaged_module) in failure.stderr and "CalledProcessError" not in failure.stderr

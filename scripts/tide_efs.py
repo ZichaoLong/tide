@@ -193,7 +193,11 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
             return site_confirmation(release, Path(area), h, mid, k)
         from tide_calibration_products import run_confirmation
         return run_confirmation(Path(area), h, mid, k, deadline=math.inf)
-    p = argparse.ArgumentParser(description="在每份作业中启动同一入口，按已分配资源认领并接续 R3。")
+    image_help = None
+    if runtime_receipt and runtime_receipt.get("target_910b_ops") and runtime_receipt.get("runtime_index_sha256"):
+        image_help = ("目标容器内可用 --check-image 核对 910B 镜像，--check-embedding 在一张授权卡上验证"
+                      "前向与梯度，--devices 列出获配卡。上述检查均可在排空期间运行。")
+    p = argparse.ArgumentParser(description="在每份作业中启动同一入口，按已分配资源认领并接续 R3。", epilog=image_help)
     p.add_argument("--run-dir", type=Path, required=True, help="解包得到的 runs/r3-ab-v6 或对应版本的运行目录")
     p.add_argument("--state-dir", type=Path, help="共享认领和代次目录")
     p.add_argument("--checkpoint-dir", type=Path, help="共享检查点及各代工作目录")
@@ -229,6 +233,9 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
     ):
         op.add_argument("--" + flag, action="store_true", help=help_)
     op.add_argument("--retry-blocked", type=int, metavar="GEN", help="为 --task 指定的阻塞代次登记一次人工重试")
+    p.set_defaults(retry_embedding_blocked=False)
+    if runtime_receipt and runtime_receipt.get("target_910b_ops"):
+        op.add_argument("--retry-embedding-blocked", action="store_true", help="为目标站退出 rank 已证实缺少 GatherV2 的当前阻塞代次登记重试")
     op.add_argument("--probe-share", metavar="TOKEN", help="多客户机用相同的新名称检查共享卷的可见性和排他发布")
     op.add_argument("--strategy", nargs="?", const="show", choices=("show", "finish", "first-results"),
                     help="查看或热切换整套派发偏好。finish 优先较长模型，first-results 优先较短模型")
@@ -281,6 +288,8 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         p.error("--resume-from 需要配套 --task")
     if args.retry_blocked is not None and (not args.task or args.retry_blocked < 1 or args.resume_from):
         p.error("--retry-blocked 需要正代次和 --task")
+    if args.retry_embedding_blocked and args.task:
+        p.error("选定一条代次请用 --retry-blocked GEN --task ID")
     if (args.tasks_csv or args.tasks_json or args.compare_candidates) and not args.plan:
         p.error("--tasks-csv 需要 --plan")
     if (args.prefer_model or args.fillers) and args.strategy not in ("finish", "first-results"):
@@ -310,6 +319,7 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         or args.drain_session
         or args.refill_session
         or args.retry_blocked is not None
+        or args.retry_embedding_blocked
         or args.strategy in ("finish", "first-results")
     )
     client = (
@@ -604,6 +614,17 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
     if args.retry_blocked is not None:
         study.task_model(args.task)
         print(json.dumps(ledger.retry_blocked(args.task, args.retry_blocked)))
+        return
+    if args.retry_embedding_blocked:
+        from checkpoints import Run, embedding_blocked
+        if role != "target-npu" or not study.exchange.scope:
+            p.error("请使用已启动独立运行的目标站账本")
+        report = embedding_blocked(Run(args))
+        for row in report["matched"]:
+            if study.task_model(row["task"]) not in study.exchange.scope["models"]:
+                raise ValueError("目标批次不拥有任务 " + row["task"])
+            ledger.retry_blocked(row["task"], row["generation"])
+        print(json.dumps(dict(**report, authorized=len(report["matched"])), ensure_ascii=False))
         return
     if args.drain:
         publish(paths["state"] / "drain", {"drain": True}, replace=True)

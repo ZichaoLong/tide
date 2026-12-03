@@ -10,7 +10,7 @@ import sys
 import tempfile
 import zipfile
 
-DIRECTORY = "r3-job-04"
+DIRECTORY = "r3-job-05"
 INDEX_SHA256 = "@RUNTIME_INDEX_SHA256@"
 
 
@@ -26,6 +26,9 @@ def main():
     parser.add_argument("--check-dir", type=Path)
     parser.add_argument("--merge-results", type=Path, nargs=2)
     parser.add_argument("--devices", action="store_true")
+    image_check = parser.add_mutually_exclusive_group()
+    image_check.add_argument("--check-image", action="store_true")
+    image_check.add_argument("--check-embedding", action="store_true")
     parser.add_argument("--guide", action="store_true")
     args, other = parser.parse_known_args()
     entry = Path(__file__).resolve()
@@ -62,6 +65,16 @@ def main():
             raise ValueError("平台代码目录与 EFS 中的 job.py 版本不同")
     if not internal and digest((release / "release.json").read_bytes()) != spec["release"]:
         raise ValueError(f"冻结发布校验失败 {release}/release.json")
+    if args.check_image or args.check_embedding:
+        if other or args.merge_results or args.results or args.devices or args.check_dir or args.guide:
+            parser.error("镜像或算子检查只接收可选的 --run-dir")
+        sys.path.insert(0, str(programs))
+        from r3_efs.operators import check_embedding, target_image
+        image = target_image()
+        if args.check_embedding:
+            image["embedding"] = check_embedding(programs)
+        print(json.dumps(image, ensure_ascii=False))
+        return
     if args.guide:
         if other or args.merge_results or args.results or args.devices or args.check_dir:
             parser.error("--guide 只接收可选的 --run-dir")
@@ -115,7 +128,8 @@ def main():
             return results_main(field_entry=checker)
     from controller import main as controller_main
     receipt = dict(release=spec["release"], base_runq=spec["base_runq"], adapter=spec["adapter"],
-                   protocol=spec["protocol"], local_npu_model=spec["local_npu_model"], runtime_index_sha256=INDEX_SHA256)
+                   protocol=spec["protocol"], local_npu_model=spec["local_npu_model"], runtime_index_sha256=INDEX_SHA256,
+                   target_910b_ops=spec["target_910b_ops"])
     return controller_main(release=release, programs=programs, runtime_receipt=receipt)
 
 

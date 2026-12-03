@@ -256,7 +256,8 @@ def test_single_preparation_error_does_not_stop_healthy_worker(tmp_path, monkeyp
     study = SimpleNamespace(ledger=ledger, release=tmp_path, results=tmp_path / "results", names={}, blocked={},
                             data={"deadline":None, "source_deadline_unix":1}, ready=lambda _:tasks, finish=done)
     class Engine:
-        def __init__(self, *_): pass
+        def __init__(self, *_, allocation):
+            assert allocation["image"] == node.migration.EFS_IMAGE
         def recovery(self, c): return None
         def commands(self, w, *_):
             if w["name"] == "broken":
@@ -296,7 +297,8 @@ def test_one_session_drains_after_its_own_work(tmp_path, monkeypatch):
             for n in ("running", "later")]
     study = SimpleNamespace(ledger=ledger, release=tmp_path, results=results, ready=lambda _:work, finish=lambda:False)
     class Engine:
-        def __init__(self, *_): pass
+        def __init__(self, *_, allocation):
+            assert allocation["image"] == node.migration.EFS_IMAGE
         def recovery(self, *_): return None
         def commands(self, *_): return [["true"]]
         def product(self, *_): return {"accepted":True}

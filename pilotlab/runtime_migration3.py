@@ -39,6 +39,16 @@ def source_runtime(task):
 
 
 EFS_IMAGE = "l00580095-torch2.10-cann9.1-r1-arm64:r1"
+EFS_910B_IMAGE = "l00580095-torch2.10-cann9.1-910b-r2-arm64:r2"
+EFS_910B_MANIFEST = "sha256:10c9ecfc7d35eaefc474c26d3239c6e7e931813d219066b8f3065e5b04ea99d4"
+EFS_910B_CONFIG = "sha256:354a19b4bad2f90c46c9580fd7b0145afbe7ad2f701539a7ee23d4158c0410a3"
+EFS_910B_INSTALLER = "f57d48539e4b33033b81396478ffb757a373e9aa0addc4b99f150d477c14e6aa"
+EFS_910B_GATHER = "ab92bbc18059bfba004b608f9eabe946ae96ae1630fdff19a1e146547de58a38"
+EFS_910B_KERNELS = 96
+
+
+def approved_efs_image(image, image_digest):
+    return (image, image_digest) in ((EFS_IMAGE, IMAGE_DIGEST), (EFS_910B_IMAGE, EFS_910B_MANIFEST))
 
 
 def active_allocation():
@@ -53,8 +63,16 @@ def active_allocation():
 def valid_allocation(manifest, name):
     if manifest.get("kind") == "efs":
         require(name and manifest["name"] == name and manifest["host"] and manifest["site"]
-                and manifest["image"] == EFS_IMAGE and manifest["image_digest"] == IMAGE_DIGEST
+                and approved_efs_image(manifest["image"], manifest["image_digest"])
                 and len(manifest["release"]) == 64 and all(c in "0123456789abcdef" for c in manifest["release"]), "different EFS allocation or image")
+        if manifest["image"] == EFS_910B_IMAGE:
+            ops = manifest.get("cann_ops") or {}
+            require(manifest.get("image_config_digest") == EFS_910B_CONFIG
+                    and manifest.get("image_digest_source") == "release_manifest_and_installed_910b_ops"
+                    and ops.get("installer_sha256") == EFS_910B_INSTALLER
+                    and ops.get("gather_v2_catalog_sha256") == EFS_910B_GATHER
+                    and ops.get("verified_binaries") == EFS_910B_KERNELS,
+                    "910B allocation lacks its registered image and installed operator evidence")
         return dict(manifest)
     allocation = {k: manifest.get(k) for k in ("name", "region", "image", "image_digest")}
     require(name and allocation == dict(name=name, region=REGION, image=IMAGE, image_digest=IMAGE_DIGEST),
@@ -147,10 +165,16 @@ def history_for(plan, task, fingerprint):
     local = site in LOCAL_BACKENDS
     require(site is None or (local and plan["backend"] == LOCAL_BACKENDS[site]),
             "unapproved execution site or local backend")
+    if local:
+        image_ok = (plan["image"], plan["image_digest"]) == (None, None)
+    elif plan.get("placement") == "efs":
+        image_ok = approved_efs_image(plan["image"], plan["image_digest"])
+    else:
+        image_ok = (plan["image"], plan["image_digest"]) == (IMAGE, IMAGE_DIGEST)
     require(plan["schema"] == "tide-runtime-migration/v1" and (plan["task"], plan["fingerprint"]) == (task["id"], fingerprint)
             and plan["backend"] == task["device"].split(":")[0] and plan["backend"] in ("cpu", "npu")
             and plan["source_runtime"] == source_runtime(task) == SOURCE and plan["target_runtime"] == (SOURCE if local else TARGET)
-            and (plan["image"], plan["image_digest"]) == ((None, None) if local else (EFS_IMAGE if plan.get("placement") == "efs" else IMAGE, IMAGE_DIGEST)), "unapproved runtime plan or task identity")
+            and image_ok, "unapproved runtime plan or task identity")
     require(type(plan["reserved_evaluation_tokens"]) is int and plan["reserved_evaluation_tokens"] >= 0,
             "invalid original evaluation reservation")
     history, seen = [], set()
@@ -269,6 +293,8 @@ def verify_execution(result, plan, prior_hashes, *, predecessor=False):
         allocation = valid_allocation(runtime["allocation"], runtime["run"])
         if not predecessor:
             require((allocation.get("kind") == "efs") == (plan.get("placement") == "efs"), "different runtime placement")
+            require((allocation["image"], allocation["image_digest"]) == (plan["image"], plan["image_digest"]),
+                    "attempt ran in a different image from the bound plan")
 
 
 def verify_result(task, result, plan, history, plan_sha):

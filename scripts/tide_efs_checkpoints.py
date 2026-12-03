@@ -206,6 +206,34 @@ def rank_failures(run):
                 recent_examples=[rank_failure_details(a) for a in newest[:3]], ledger_read_errors=errors)
 
 
+def embedding_blocked(run):
+    """Find current blocked generations whose exiting rank reports this specific kernel error."""
+    latest, errors = {}, []
+    for attempt in run.attempts(errors=errors):
+        latest[attempt.owner["task"]] = attempt
+    matched, other = [], 0
+    for task, attempt in sorted(latest.items()):
+        if attempt.status != "blocked" or (attempt.record_dir / "retry.json").exists():
+            continue
+        other += 1
+        if "runq rank state ['failed']" not in (attempt.decision.get("reason") or ""):
+            continue
+        evidence = rank_failure_details(attempt)
+        receipt = evidence.get("runq", {})
+        failed = re.search(r"\brank\s+(\d+)\s+exited\s+1\b", receipt.get("reason") or "", re.I)
+        if not failed or receipt.get("rc") != 1:
+            continue
+        for row in evidence["ranks"]:
+            if row["rank"] != int(failed[1]):
+                continue
+            trace = (row.get("trace", "") + "\n" + row.get("log_tail", "")).lower()
+            if "561103" in trace and re.search(r"""aclnnembedding_\d+_gatherv2aicore[\]"']*\s+can\s?not be found""", trace):
+                matched.append(dict(task=task, generation=attempt.owner["generation"], rank=row["rank"],
+                                    attempt_dir=evidence["attempt_dir"]))
+                other -= 1
+    return dict(matched=matched, other_blocked=other, ledger_read_errors=errors)
+
+
 def usage(run):
     counts = {k: Counter(files=0, unique_file_bytes=0, allocated_bytes=0) for k in
               ("frozen_inputs", "run_objects", "attempt_tensors", "attempt_other")}
@@ -648,6 +676,7 @@ def main():
     sub.add_parser("usage", help="统计冻结输入、运行对象、工作张量和其他工作文件的字节数")
     sub.add_parser("failures", help="列出重试、阻塞和失联接管的任务、代次及原因")
     sub.add_parser("rank-failures", help="统计各会话的 runq rank state ['failed']，读取最近三个不同任务的原始异常与队列回执")
+    sub.add_parser("embedding-blocked", help="只读列出退出 rank 确认缺少 GatherV2 动态内核的当前阻塞代次")
     compact_cmd = sub.add_parser("compact", help="合并成功尝试的终点工作副本，默认预览")
     compact_cmd.add_argument("--drop-previous", action="store_true", help="同时回收成功尝试的上一滚动点与切换边界")
     compact_cmd.add_argument("--apply", action="store_true", help="复核完整终点摘要并执行")
@@ -681,6 +710,8 @@ def main():
                       for a in run.attempts() if a.status in ("retry", "blocked", "fenced")]
         elif args.action == "rank-failures":
             report = rank_failures(run)
+        elif args.action == "embedding-blocked":
+            report = embedding_blocked(run)
         else:
             report = export_attempt(run, args.task, args.generation, args.point, args.rank, args.output, args.suspect_file)
     except (OSError, KeyError, ValueError, ImportError, tarfile.TarError) as error:

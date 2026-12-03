@@ -1,13 +1,13 @@
 # R3 v6 目标站操作
 
-本批 466 个正式模型各跑一条 12 Mi 的新 B。本机 0–3 从双种子校准到独立确认完整负责 D256-X_reverse mixed9，目标 EFS 独立完成其余 465 个模型。每站在本站全部正式权重封存后，对每个模型评估 131,072 个保留 token。已有的 186 个原配方 B 用于对照，其余旧 B 已退出派发。镜像为 `l00580095-torch2.10-cann9.1-r1-arm64:r1`。[两站断联的现场操作与科研协议](r3-split-site.md)
+本批 466 个正式模型各跑一条 12 Mi 的新 B。本机 0–3 从双种子校准到独立确认完整负责 D256-X_reverse mixed9，目标 EFS 独立完成其余 465 个模型。每站在本站全部正式权重封存后，对每个模型评估 131,072 个保留 token。已有的 186 个原配方 B 用于对照，其余旧 B 已退出派发。本机 A3 使用 r1，目标站 910B1 使用 `l00580095-torch2.10-cann9.1-910b-r2-arm64:r2`。[两站断联的现场操作与科研协议](r3-split-site.md)
 
 ## 免安装更新包
 
-下载源机 `~/Downloads/tide-r3-v6-target-update-04.tar.gz`，在目标挂卷客户机解到原 EFS 根。原镜像和卷上的检查点可以接续。原始单站或 `01` 的活动会话需先自然排空，`02`、`03` 的独立会话可以继续运行。
+在目标平台导入完整的 `l00580095-torch2.10-cann9.1-910b-r2-arm64.tar`。镜像名称填写 `l00580095-torch2.10-cann9.1-910b-r2-arm64`，标签填 `r2`。从源机下载 `~/Downloads/tide-r3-v6-target-update-05.tar.gz`，解到原 EFS 根。该包给控制器和各 rank 登记 r2 的实际发布身份，保留原账本和检查点。多个 r1 作业持续报 561103 时先排空旧实例，再使用 r2 接续。下载、排空和定向重试见现场手册。[目标站现场手册](r3-split-site.md#在目标站开始)
 
 ```bash
-tar --no-same-owner -xzf tide-r3-v6-target-update-04.tar.gz -C /mnt/efs/tide-v6
+tar --no-same-owner -xzf tide-r3-v6-target-update-05.tar.gz -C /mnt/efs/tide-v6
 ```
 
 每个动态认领实例填写同一条启动命令，按实际挂载位置替换路径。前台进程自动初始化或接续，成功接入输出 `target-npu`、`465`。
@@ -18,11 +18,15 @@ exec python3 -u /mnt/efs/tide-v6/releases/r3-efs-v6/job.py
 
 ## 首次解包基础发布
 
-若在空卷重新部署，先在挂卷客户机核对原发布 `.tar.sha256` 并解包，再按上节解压 `04`。可用 `job.py --verify-all` 在挂卷客户机回读 476 个输入。所有实例共用同一份可写账本、结果与检查点。
+若在空卷重新部署，先在挂卷客户机核对原发布 `.tar.sha256` 并解包，再按上节解压 `05`。可用 `job.py --verify-all` 在挂卷客户机回读 476 个输入。所有实例共用同一份可写账本、结果与检查点。
 
 ### 已解包 c9456142f2f5 的 910B1 作业
 
-现场的 910B1 映射省略物理 ID 列。双站更新包同时包含设备适配、控制器、站内封存与双终包验收器、离线指南。设备检查用更新入口的 `--devices`。制作入口为 `python scripts/r3_window_target.py device-update --root 已解包根 --output 输出目录 --archive 更新包.tar.gz`。[目标站启动及原账本接续](r3-split-site.md)
+现场的 910B1 映射省略物理 ID 列。双站更新包同时包含设备适配、控制器、站内封存与双终包验收器、离线指南。`--devices` 检查设备分配。`--check-image` 从当前容器的 `ASCEND_OPP_PATH` 核对 910B 的 GatherV2 动态索引和内核。`--check-embedding` 另在一张获配卡上检验 Embedding 前向和反向。制作入口为 `python scripts/r3_window_target.py device-update --root 已解包根 --output 输出目录 --archive 更新包.tar.gz`。[目标站启动及原账本接续](r3-split-site.md)
+
+r2 从 r1 的 ARM64 镜像构建，新增官方 `Ascend-cann-910b-ops_9.1.0_linux-aarch64.run`。重建时将安装包放入 Docker 构建上下文，使用登记的 r1 和安装包摘要。镜像默认用户为 `ma-user`。[镜像配方](../images/cann-910b/Dockerfile) · [华为 CANN 9.1.0 安装包](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/910/softwareinst/instg/instg_0003.html)
+
+本机在未挂载任何 NPU 的 r2 容器内以 UID 1000 核对了 910B 的 GatherV2 动态索引、注册表、96 份内核元数据及对应 `.o` 的 SHA-256。安装记录为 `Ascend-cann-910b-ops 9.1.0 / V100R001C11SPC001B243`，Python 3.12.3、PyTorch 2.10.0、torch-npu 2.10.0.post4，独立 LibTorch 的 CMake 配置可读。目标机上同一算子的前后向和实际训练，在该机执行后另记。
 
 ## 挂卷查询、诊断和收尾
 

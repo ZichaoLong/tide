@@ -65,6 +65,32 @@ def test_migrated_attempt_reopens_with_its_original_stage_parent(tmp_path):
         read_evidence({k: v for k, v in entry.items() if k != "runtime_plan"})
 
 
+def test_efs_restart_binds_current_image_and_keeps_predecessor_image(tmp_path):
+    from pilotlab import runtime_migration3 as m
+
+    task, _, result = zero_step_inputs(tmp_path)
+    fp = result["task_sha256"]
+    old = build_runtime_plan(tmp_path / "task", efs=True)
+    owner = dict(kind="efs", name="old", host="host", site="target", release="c"*64,
+                 image=m.EFS_IMAGE, image_digest=m.IMAGE_DIGEST)
+    runtime = result["execution_runtime"]
+    result["execution_runtime"] = {**runtime, "allocation": owner, "run": "old",
+                                   "runtime_plan_sha256": write(tmp_path / "old-plan", old)}
+    before = write(tmp_path / "observation", result)
+    plan = build_runtime_plan(tmp_path / "task", efs=True, prior_results=[tmp_path / "observation"])
+    plan.update(image=m.EFS_910B_IMAGE, image_digest=m.EFS_910B_MANIFEST)
+    plan, history = m.read_plan(tmp_path / "new-plan", write(tmp_path / "new-plan", plan), task, fp)
+    assert history[0]["execution_runtime"]["allocation"] == owner
+    with pytest.raises(ValueError, match="different image"):
+        m.verify_execution(result, plan, [])
+    updated = {**owner, "name": "new", "image": plan["image"], "image_digest": plan["image_digest"],
+               "image_config_digest": m.EFS_910B_CONFIG, "image_digest_source": "release_manifest_and_installed_910b_ops",
+               "cann_ops": dict(installer_sha256=m.EFS_910B_INSTALLER, gather_v2_catalog_sha256=m.EFS_910B_GATHER,
+                               verified_binaries=m.EFS_910B_KERNELS)}
+    replay = {**result, "execution_runtime": {**runtime, "run": "new", "allocation": updated, "prior_result_hashes": [before]}}
+    m.verify_execution(replay, plan, [before])
+
+
 def zero_step_inputs(tmp_path):
     task, _, _, before, current = inputs(tmp_path)
     task.update(id="one-a1", phase="a1", seed=7, evaluation_start_tokens=0)

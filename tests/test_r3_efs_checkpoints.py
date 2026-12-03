@@ -11,7 +11,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from r3_efs.ledger import Ledger, bind
 from tide_efs import configure
-from tide_efs_checkpoints import Run, compact, compact_reports, digest, export_attempt, rank_failures, usage
+from tide_efs_checkpoints import Run, compact, compact_reports, digest, embedding_blocked, export_attempt, rank_failures, usage
 
 
 @pytest.fixture
@@ -182,6 +182,14 @@ def test_rank_failures_counts_attempts_and_reports_underlying_evidence(shared):
     assert row["generation"] == 2 and row["runq"]["rc"] == 1
     assert len(row["ranks"][0]["log_tail"]) == 4096 and "peer stopped" in row["ranks"][0]["log_tail"]
     assert "trace" not in row["ranks"][0] and "ImportError: missing library" in row["ranks"][1]["trace"]
+    signature = "561103: json configuration file of operator [aclnnEmbedding_1_GatherV2AiCore] cannot be found"
+    (folder / "rank-0.log").write_text(signature)
+    assert embedding_blocked(shared)["matched"] == []  # Only rank 1 exited with this error.
+    (folder / "rank-1.log").write_text(signature)
+    assert embedding_blocked(shared) == dict(
+        matched=[dict(task=task, generation=2, rank=1, attempt_dir=str(folder))], other_blocked=1, ledger_read_errors=[])
+    ledger.retry_blocked(task, 2)
+    assert embedding_blocked(shared)["matched"] == []
 
 
 def test_corrupt_or_unsaved_fault_can_be_collected_separately(shared, tmp_path):

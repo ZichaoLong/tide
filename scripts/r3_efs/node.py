@@ -383,6 +383,12 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
         runtime == (migration.SOURCE if role == CPU else migration.TARGET),
         "站点运行栈与冻结版本不符 " + str(runtime),
     )
+    if role == NPU and runtime_receipt and runtime_receipt.get("target_910b_ops"):
+        from .operators import target_image
+        image = target_image()
+    else:
+        image = dict(image_digest_source="frozen_release", image=migration.EFS_IMAGE if role != CPU else None,
+                     image_digest=migration.IMAGE_DIGEST if role != CPU else None)
     os.environ["TIDE_EFS_STATIC"] = str(int(ledger.static))
     stopping = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -426,9 +432,7 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                 name=f"{platform}-{ledger.owner}",
                 host=socket.gethostname(),
                 site=site,
-                image_digest_source="frozen_release",
-                image=migration.EFS_IMAGE if role != CPU else None,
-                image_digest=migration.IMAGE_DIGEST if role != CPU else None,
+                **image,
                 backend=role,
                 runtime=runtime,
                 release=manifest["release"],
@@ -443,7 +447,7 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                 "TIDE_EFS_STATIC": str(int(ledger.static)),
             }
             bind(logdir / "allocation.json", alloc, not ledger.static)
-            engine = Execution(study, objects, checkpoints, local / "cache", programs)
+            engine = Execution(study, objects, checkpoints, local / "cache", programs, allocation=alloc)
             queue_class = AccountQueue if role == CPU else Queue
             q = queue_class(programs, local, env, log)
             waits = {}

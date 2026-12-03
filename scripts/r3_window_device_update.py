@@ -1,4 +1,4 @@
-"""Package the c945 two-site controller, result verifier and reviewed 910B1 device adapter."""
+"""Package the c945 controller, result verifier and target 910B device and image checks."""
 import hashlib
 import gzip
 import io
@@ -51,12 +51,14 @@ def build_device_update(release, output):
         raise ValueError("the original job.py differs from the frozen release")
     files["base-job.py"] = original.read_bytes()
     files["public-job.py"] = (HERE / "r3_window_public_job.py").read_bytes()
-    for name in ("node", "execution", "dispatch", "exchange", "planning", "policy", "simulation", "sites", "study", "capacity", "offline"):
+    for name in ("node", "execution", "dispatch", "exchange", "planning", "policy", "simulation", "sites", "study", "capacity", "offline", "operators"):
         key = f"r3_efs/{name}.py"
         files[key] = (HERE / key).read_bytes()
     files["FIELD-GUIDE.md"] = (HERE.parent / "docs/r3-split-site.md").read_bytes()
     files["results.py"] = (HERE / "tide_efs_results.py").read_bytes()
+    files["checkpoints.py"] = (HERE / "tide_efs_checkpoints.py").read_bytes()
     files["tide_calibration_rules.py"] = (HERE / "tide_calibration_rules.py").read_bytes()
+    files["runtime_migration3.py"] = (HERE.parent / "pilotlab/runtime_migration3.py").read_bytes()
     for name in ("tide_calibration_plan.py", "tide_portable.py"):
         source = release / "worker" / name
         if sha(source) != catalog["files"]["worker/" + name]["sha256"]:
@@ -75,6 +77,7 @@ def build_device_update(release, output):
     files["__main__.py"] = (HERE / "r3_window_device_entry.py").read_bytes()
     receipt = dict(schema="tide-r3-device-runtime/v1", release=BASE,
                    base_runq=catalog["runq"]["commit"], adapter=PIN, local_npu_model=MODEL, protocol=INDEPENDENT,
+                   target_910b_ops=True,
                    files={k: hashlib.sha256(v).hexdigest() for k, v in files.items()})
     files["runtime.json"] = json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode()
     output.mkdir(parents=True, exist_ok=True)
@@ -100,7 +103,7 @@ def direct_package(release, bundle, destination):
     """Ship a plain Python runtime and the complete c945 release, leaving the ledger and objects in place."""
     destination = destination.resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
-    prefix = "r3-job-04/"
+    prefix = "r3-job-05/"
     catalog_body = (release / "release.json").read_bytes()
     catalog = json.loads(catalog_body)
 
