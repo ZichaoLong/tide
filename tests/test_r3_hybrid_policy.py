@@ -158,3 +158,23 @@ def test_queue_sharing_measures_same_work_and_counts_each_chip_once():
     assert replay(work, p, 1, True, 1.0)["busy_chip_hours"] == 1.5
     critical = jobs_for([row("a", "screen"), row("b", "screen")], {"m": NPU}, p, False)
     assert replay(critical, p, 1, True, 1.0)["busy_chip_hours"] == 2
+
+
+def test_exclusive_trials_and_watched_seed_cost_only_when_idle():
+    p = policy()
+    rows = [row("seed0", "screen"), row("seed1", "screen"), row("formal")]
+    key = ("m", "binding", 2, 1, "training")
+    probe = dict(key=key, guarded=False, predecessor=None, qualified=False, peak=0, shared_oom=False, manual=0)
+    p.forecast_probes = dict.fromkeys(("seed0", "seed1"), probe)
+    def run(chips, serial=False):
+        work = jobs_for(rows, {"m": NPU}, p, False)
+        return replay(work, p, chips, True, 1, tracked_formals=[rows[-1]], serialize_probes=serial)
+    single = run(1, True)
+    assert single["probe_idle_chip_hours_lower_bound"] == 0
+    before, after = run(2, True), run(2)
+    assert before["probe_idle_chip_hours_lower_bound"] == 1
+    assert after["probe_idle_chip_hours_lower_bound"] == 0
+    assert before["tracked_formals"]["m"]["days"] > after["tracked_formals"]["m"]["days"]
+    p.forecast_probes["seed1"] = {**probe, "guarded": True, "predecessor": "seed0"}
+    p.forecast_probes["seed0"] = {**probe, "guarded": True}
+    assert run(2)["days"] == before["days"]

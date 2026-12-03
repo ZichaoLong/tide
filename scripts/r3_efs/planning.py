@@ -335,6 +335,16 @@ def hybrid_plan(study, checkpoints, args):
                                          or [sim["chips_per_instance"]], capacity_events=sim["capacity_events"])
     local_models = {m for m, role in owners.items() if role == LOCAL}
     target_rows = [r for r in rows if r["model"] not in local_models] if local_models else rows
+    if getattr(study.ledger, "target_memory", None):
+        from .hbm import forecast_probes
+        forecast_policy = copy(forecast_policy)
+        forecast_policy.forecast_probes = forecast_probes(study, target_rows)
+        tracked.update(strategy["prefer_models"])
+        tracked.update(m for m, _ in policy.critical.most_common(5) if m not in local_models)
+        report["target_hbm_forecast"] = dict(
+            comparison="Same remaining work and instance layout; 06 serialized vs 07 independent exclusive trials.",
+            assumptions="One homogeneous target hardware class. Unambiguous site peaks are used. Missing peaks use the frozen HBM reservation as a proxy; a successful full sample is assumed at the end of real training or evaluation. No new OOM or external contention is predicted.",
+            attribution="Probe idle chip-hours are lower bounds from immediately placeable waiting groups; model day deltas include the effects of reordered work.")
     report["scenarios"] = scenarios(
         target_rows, owners, forecast_policy, args.chips, strategy["prefer_models"], saved=saved, track_models=tracked
     )

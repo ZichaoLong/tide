@@ -6,6 +6,22 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from r3_efs.hbm import MIB, TargetMemory, instance_memory, padded, sample, save_allocator_peak
 from r3_efs.ledger import Ledger, bind
+from r3_efs.probe_wait import ProbeIntervals, observed_idle
+
+
+def test_idle_time_excludes_gaps_and_duplicate_cross_job_offers(tmp_path):
+    row = dict(model="m", task="waiting", host="host", boards=[dict(card=0, physical=0)])
+    for session_id in ("a", "b"):
+        path = tmp_path / "sessions" / session_id
+        path.mkdir(parents=True)
+        meter = ProbeIntervals(path)
+        for now in (1, 21, 41, 101, 111):
+            meter.observe(row, now=now)
+        meter.observe(None, now=115)
+    report = observed_idle(tmp_path)
+    assert report["observed_idle_chip_hours_lower_bound"] == round(50 / 3600, 5)
+    assert report["by_model_chip_hours"] == {"m": round(50 / 3600, 5)}
+    assert observed_idle(tmp_path, "other")["by_model_chip_hours"] == {}
 
 
 def session(root, owner):
@@ -58,6 +74,11 @@ def test_two_jobs_first_probe_and_reuse_after_controller_exit(tmp_path):
     assert (plan["chip_mode"], plan["hbm_mib"]) == ("exclusive", 60 * 1024)
     other = b.target_memory.plan(work("seed1"), instance_memory(chips))
     assert not b.target_memory.probe(other, b)
+    assert b.target_memory.probe(other, b, independent=True)
+    assert not b.target_memory.probe({**other, "capacity_watch": True}, b, independent=True)
+    second = b.claim("seed1", 1)
+    assert b.target_memory.probe(other, b, second, independent=True)
+    assert not b.target_memory.probe({**other, "chip_mode": "shared"}, b, second, independent=True)
     assert b.target_memory.probe(b.target_memory.plan({**item, "hbm_batch": 16}, instance_memory(chips)), b)
     assert obs["qualified"] and obs["peak_mib"] == 22000
     a.decide(claim, "completed", product={"execution": {"target_hbm": obs}})
@@ -181,11 +202,20 @@ def test_controller_reopens_shared_ledger_and_dispatches_with_measured_request(t
     monkeypatch.setattr(node, "Execution", lambda *_, **kw: engine)
     monkeypatch.setattr(node, "Queue", lambda *_: queue)
     monkeypatch.setattr(node, "missing_inputs", lambda *_: [])
+    # A peer on a separate instance already owns this recipe's primary trial.
+    # The first local seed still fills an immediately free chip, exclusively.
+    chips = inventory()
+    monkeypatch.setattr(node, "chip_profiles", lambda *a, **kw: chips)
+    remote = session(tmp_path / "state", "remote")
+    primary = remote.claim("remote-seed", 1)
+    peer_work = remote.target_memory.plan(work("remote-seed"), instance_memory(chips))
+    assert remote.target_memory.probe(peer_work, remote, primary)
     for name in ("seed0", "seed1"):
         ledger = session(tmp_path / "state", name)
         item = {**work(name), "backend": "npu", "site": "target-npu", "ram_mib": 1000, "threads": 4, "order": 0}
         # A newly started controller scans authoritative task generations before deriving ready work.
-        def ready(_):
+        def ready(_, *, include_capacity_waits):
+            assert include_capacity_waits
             for prior in ("seed0", "seed1"):
                 ledger.inspect(prior)
             return [item]
@@ -199,6 +229,7 @@ def test_controller_reopens_shared_ledger_and_dispatches_with_measured_request(t
                    study, tmp_path, tmp_path / "checkpoints", {"release": "e"*64}, None)
         assert ledger.inspect(name)[1]["status"] == "completed"
     assert launched == [("exclusive", 60*1024), ("shared", padded(22500))]
+    assert remote.inspect("remote-seed")[1] is None
 
 
 def test_unattributed_shared_oom_retries_just_that_task_exclusively(tmp_path, monkeypatch):

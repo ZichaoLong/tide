@@ -34,7 +34,11 @@ def main():
     entry = Path(__file__).resolve()
     here = entry.parent
     original_path = here.name == "r3-efs-v6" and here.parent.name == "releases"
-    if original_path:
+    snapshot = here / "field-root.json"
+    if snapshot.is_file():
+        location = json.loads(snapshot.read_bytes())
+        root = Path(location["root"])
+    elif original_path:
         root = here.parents[1]
     elif here.name == DIRECTORY:
         root = here.parent
@@ -44,8 +48,8 @@ def main():
         root = args.run_dir.absolute().parents[1]
     else:
         parser.error("从平台代码目录运行时，请用 --run-dir 指定 EFS 上的 runs/r3-ab-v6")
-    programs = root / DIRECTORY
-    release = programs / "base"
+    programs = here if snapshot.is_file() else root / DIRECTORY
+    release = Path(location["base"]) if snapshot.is_file() else programs / "base"
     index = (programs / "runtime.json").read_bytes()
     if digest(index) != INDEX_SHA256:
         raise ValueError(f"入口与 {programs}/runtime.json 版本不一致，请核对解包根目录")
@@ -63,7 +67,7 @@ def main():
                 raise ValueError(f"程序文件校验失败 {programs / name}")
         if (programs / "job.py").read_bytes() != entry.read_bytes():
             raise ValueError("平台代码目录与 EFS 中的 job.py 版本不同")
-    if not internal and digest((release / "release.json").read_bytes()) != spec["release"]:
+    if not (internal or args.merge_results or args.check_dir or args.guide) and digest((release / "release.json").read_bytes()) != spec["release"]:
         raise ValueError(f"冻结发布校验失败 {release}/release.json")
     if args.check_image or args.check_embedding:
         if other or args.merge_results or args.results or args.devices or args.check_dir or args.guide:
@@ -81,6 +85,12 @@ def main():
         print((programs / "FIELD-GUIDE.md").read_text(), end="")
         return
     sys.path[:0] = [str(programs), str(release / "worker"), str(release)]
+    if "--checkpoints" in other:
+        sys.argv.remove("--checkpoints")
+        if not args.run_dir:
+            sys.argv[1:1] = ["--run-dir", str(root / "runs/r3-ab-v6")]
+        runpy.run_path(str(programs / "checkpoints.py"), run_name="__main__")
+        return
     if args.merge_results:
         if args.run_dir or args.check_dir or args.results or args.devices:
             parser.error("--merge-results 只接受两份终包和 --output")

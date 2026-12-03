@@ -51,7 +51,7 @@ def build_device_update(release, output):
         raise ValueError("the original job.py differs from the frozen release")
     files["base-job.py"] = original.read_bytes()
     files["public-job.py"] = (HERE / "r3_window_public_job.py").read_bytes()
-    for name in ("node", "execution", "dispatch", "exchange", "planning", "policy", "simulation", "sites", "study", "ledger", "hbm", "capacity", "offline", "operators"):
+    for name in ("node", "execution", "dispatch", "exchange", "planning", "policy", "simulation", "sites", "study", "ledger", "hbm", "probe_wait", "capacity", "offline", "operators"):
         key = f"r3_efs/{name}.py"
         files[key] = (HERE / key).read_bytes()
     files["FIELD-GUIDE.md"] = (HERE.parent / "docs/r3-split-site.md").read_bytes()

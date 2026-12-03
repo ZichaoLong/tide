@@ -1,7 +1,7 @@
 """Finite discrete-event replay of recipe dependencies, CPU jobs and instance-local chip groups."""
 
 from collections import Counter, defaultdict
-from heapq import heappop, heappush
+from heapq import heapify, heappop, heappush
 from itertools import count, cycle
 import math
 
@@ -40,7 +40,10 @@ def jobs_for(rows, owners, policy, with_cpu, saved=None):
             deps.update(cal[r["model"]])
         if phase == "confirmation":
             deps = {SEAL}
-        work[name] = dict(row=r, role=role, shape=resolved, deps=deps, checkpoint=checkpoint)
+        probe = getattr(policy, "forecast_probes", {}).get(name) if measured_site == NPU else None
+        if probe:
+            deps.discard(probe["predecessor"])
+        work[name] = dict(row=r, role=role, shape=resolved, deps=deps, checkpoint=checkpoint, probe=probe)
     work[SEAL] = dict(row=None, role=NPU, deps=set(formal))
     work[FINISH] = dict(
         row=None, role=NPU, deps={SEAL} | {n for n, r in chosen.items() if r["stage"] == "confirmation"}
@@ -48,7 +51,7 @@ def jobs_for(rows, owners, policy, with_cpu, saved=None):
     return work
 
 
-def replay(work, policy, chips, sharing, speed, preferred=(), tracked_formals=()):
+def replay(work, policy, chips, sharing, speed, preferred=(), tracked_formals=(), *, serialize_probes=False):
     cfg = policy.config["forecast"]
     events = cfg["capacity_events"]
     maxchips = max([chips, *[e["chips"] for e in events]])
@@ -94,6 +97,18 @@ def replay(work, policy, chips, sharing, speed, preferred=(), tracked_formals=()
     chip_busy = available_hours = cpu_thread_hours = 0.0
     idle_reasons = Counter()
     count_running = 0
+    siblings = defaultdict(set)
+    qualified = set()
+    measuring = Counter()
+    parked_shape = {}
+    for name, job in work.items():
+        probe = job.get("probe")
+        if probe:
+            siblings[probe["key"]].add(name)
+            if probe["qualified"]:
+                qualified.add(probe["key"])
+    probe_idle = Counter()
+    idle_probe = None
 
     def push(t, kind, name, version=0):
         heappush(q, (t, next(serial), kind, name, version))
@@ -133,9 +148,22 @@ def replay(work, policy, chips, sharing, speed, preferred=(), tracked_formals=()
             shapes[name] = s
         n = int(r["ranks"])
         width = s["share_width"] if sharing and j["role"] == NPU else 1
-        shape = (j["role"], n, s["threads"], s["ram_mib"], s["hbm_mib"], width)
+        hbm = s["hbm_mib"]
+        p = j.get("probe")
+        if p:
+            from .hbm import padded
+            known = p["key"] in qualified
+            cap = cfg["hbm_mib_per_chip"]
+            hbm = padded(p["peak"]) if p["qualified"] else max(p["peak"], min(hbm, cap))
+            if not known or p["shared_oom"] or hbm > cap:
+                width = 1
+                hbm = max(p["peak"], min(hbm, cap))
+            hbm = max(hbm, p["manual"])
+        shape = (j["role"], n, s["threads"], s["ram_mib"], hbm, width)
         order = (*policy.priority(r, priority, policy.mode), -s["estimated_seconds"], name)
         heappush(slots[shape], (order, name))
+        if p:
+            parked_shape[name] = shape
 
     def finish(name):
         done[name] = stamp
@@ -221,19 +249,37 @@ def replay(work, policy, chips, sharing, speed, preferred=(), tracked_formals=()
         return None
 
     def schedule():
-        nonlocal cpu_used, cpu_count, cpu_memory, count_running
+        nonlocal cpu_used, cpu_count, cpu_memory, count_running, idle_probe
         holds = {}
         heads = [(items[0][0], shape) for shape, items in slots.items() if items]
-        import heapq
-
-        heapq.heapify(heads)
+        heapify(heads)
         cpu_backlog = cpu_count + sum(len(bucket) for sh, bucket in slots.items() if sh[0] == CPU)
-        while heads:
+        duplicates, blocked = [], []
+        second_pass = False
+        while heads or duplicates:
+            if not heads:
+                second_pass = True
+                for shape, item in duplicates:
+                    heappush(slots[shape], item)
+                heads = [(slots[sh][0][0], sh) for sh in {sh for sh, _ in duplicates}]
+                heapify(heads)
+                duplicates.clear()
             first, shape = heappop(heads)
             if not slots[shape] or slots[shape][0][0] != first:
                 continue
             role, n, th, ram, hbm, width = shape
             name = slots[shape][0][1]
+            p = work[name].get("probe")
+            if p:
+                needs_parent = p["predecessor"] in work and p["predecessor"] not in done
+                busy_probe = p["key"] not in qualified and measuring[p["key"]] > 0
+                must_wait = needs_parent or busy_probe and (serialize_probes or p["guarded"])
+                if must_wait or busy_probe and not second_pass and first[1] >= len(priority):
+                    bucket = blocked if must_wait else duplicates
+                    bucket.append((shape, heappop(slots[shape])))
+                    if slots[shape]:
+                        heappush(heads, (slots[shape][0][0], shape))
+                    continue
             if role == CPU:
                 chosen = policy.resolve(work[name]["row"], CPU, cpu_backlog, saved_cpu_parent(name))
                 shapes[name] = chosen
@@ -250,6 +296,9 @@ def replay(work, policy, chips, sharing, speed, preferred=(), tracked_formals=()
             if ids is None:
                 continue
             heappop(slots[shape])
+            if p:
+                parked_shape.pop(name)
+                measuring[p["key"]] += 1
             if slots[shape]:
                 heappush(heads, (slots[shape][0][0], shape))
             if role == CPU:
@@ -272,6 +321,14 @@ def replay(work, policy, chips, sharing, speed, preferred=(), tracked_formals=()
             for old in touched:
                 reschedule(old)
             reschedule(name)
+        idle_probe = None
+        for shape, item in blocked:
+            heappush(slots[shape], item)
+            name = item[1]
+            if idle_probe is None:
+                ids = place((*shape[:-1], 1), shapes[name]["estimated_seconds"], dict(holds))
+                if ids:
+                    idle_probe = (work[name]["row"]["model"], len(ids))
 
     schedule()
     while q and len(done) < len(work):
@@ -284,6 +341,12 @@ def replay(work, policy, chips, sharing, speed, preferred=(), tracked_formals=()
         idle = max(0, capacity - count_running) * dt
         if idle:
             waiting_chip = any(bucket for shape, bucket in slots.items() if shape[0] == NPU)
+            if idle_probe:
+                model, count_idle = idle_probe
+                attributable = min(idle, count_idle * dt)
+                probe_idle[model] += attributable
+                idle_reasons["waiting_for_target_hbm_probe"] += attributable
+                idle -= attributable
             idle_reasons[
                 "instance_shape_or_host_budget" if waiting_chip else "waiting_for_dependencies_or_tail"
             ] += idle
@@ -317,6 +380,18 @@ def replay(work, policy, chips, sharing, speed, preferred=(), tracked_formals=()
                 for old in touched:
                     advance(old)
                     reschedule(old)
+                p = work[name].get("probe")
+                if p:
+                    measuring[p["key"]] -= 1
+                    row = work[name]["row"]
+                    if p["key"] not in qualified and (row["stage"] == "confirmation" or int(row["remaining_train_tokens"]) > 0):
+                        qualified.add(p["key"])
+                        for sibling in siblings[p["key"]]:
+                            old = parked_shape.get(sibling)
+                            if old is not None:
+                                slots[old] = [item for item in slots[old] if item[1] != sibling]
+                                heapify(slots[old])
+                                ready(sibling)
                 finish(name)
             elif kind == "ready":
                 ready(name)
@@ -369,6 +444,9 @@ def replay(work, policy, chips, sharing, speed, preferred=(), tracked_formals=()
             milestones[row["model"]] = dict(task=name, batch=int(row["batch"]), ranks=int(row["ranks"]),
                                             days=round(formal_hours / 24, 3) if formal_hours is not None else None)
         result["tracked_formals"] = milestones
+    if siblings:
+        result["probe_idle_chip_hours_lower_bound"] = round(sum(probe_idle.values()), 4)
+        result["probe_idle_by_model_chip_hours"] = {m: round(v, 4) for m, v in probe_idle.most_common() if v}
     return result
 
 
@@ -385,6 +463,18 @@ def scenarios(rows, owners, policy, chips, preferred=(), interval=True, only_cpu
             results = {}
             for count in chips:
                 center = replay(work, policy, count, share, 1.0, preferred, tracked)
+                if share and not use_cpu and getattr(policy, "forecast_probes", None):
+                    strict = replay(work, policy, count, share, 1.0, preferred, tracked, serialize_probes=True)
+                    def difference(before, after):
+                        return round(before - after, 3) if None not in (before, after) else None
+                    prior = strict.get("tracked_formals", {})
+                    center["first_probe_comparison"] = dict(
+                        serialized_06_days=strict["days"], independent_07_days=center["days"],
+                        days_saved=difference(strict["days"], center["days"]),
+                        serialized_idle_chip_hours_lower_bound=strict.get("probe_idle_chip_hours_lower_bound", 0),
+                        independent_idle_chip_hours_lower_bound=center.get("probe_idle_chip_hours_lower_bound", 0),
+                        formal_days_saved={m: difference(v["days"], center["tracked_formals"][m]["days"])
+                                           for m, v in prior.items()})
                 if interval:
                     rates = reversed(policy.config["forecast"]["rate_range"])
                     if (

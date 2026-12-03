@@ -480,6 +480,9 @@ class Policy:
             result.append({**w, **resolved, "backend": "cpu" if role == CPU else "npu"})
         preferred = {m: i for i, m in enumerate(strategy["prefer_models"])}
         self.mode = strategy["mode"]
+        for w in result:
+            if "hbm_batch" in w:
+                w["hbm_preferred"] = self.priority(self.rows[w["name"]], preferred, self.mode)[1] < len(preferred)
 
         def order(w):
             r = self.rows[w["name"]]

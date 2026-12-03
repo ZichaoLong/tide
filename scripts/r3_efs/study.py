@@ -423,7 +423,7 @@ class Study:
             seal["confirmation_worker_sha256"] = sha(self.release / "worker/tide_calibration_products.py")
         return seal
 
-    def ready(self, assigned=None, *, readonly=False, strategy=None, all_sites=False):
+    def ready(self, assigned=None, *, readonly=False, strategy=None, all_sites=False, include_capacity_waits=False):
         self.refresh()
         scope = getattr(self.exchange, "scope", None)
         authority = bool(scope) or not self.exchange or self.exchange.site == "target-npu"
@@ -483,8 +483,13 @@ class Study:
             for order, case, limit in needed:
                 b = f if case.startswith("s2-") else row.get("development_binding", f)
                 c = self.spec(b)["cases"][case]
-                if (m, c["batch"], c["ranks"]) in self.capacity_watch and case.startswith("s1-g"):
-                    if (b, "s0" + case[2:] + "@" + str(limit)) not in self.products:
+                watched = (m, c["batch"], c["ranks"]) in self.capacity_watch
+                first_seed = None
+                if watched and case.startswith("s1-g"):
+                    prior = "s0" + case[2:] + "@" + str(limit)
+                    if (b, prior) not in self.products:
+                        first_seed = f"seg/{b}/{prior}"
+                    if first_seed and not include_capacity_waits:
                         continue
                 n = f"seg/{b}/{case}@{limit}"
                 if n in self.blocked:
@@ -500,6 +505,8 @@ class Study:
                         world=c["ranks"],
                         order=order,
                         backend="npu",
+                        capacity_watch=watched,
+                        capacity_predecessor=first_seed,
                         **{k: c[k] for k in ("ram_mib", "hbm_mib", "threads")},
                     )
                 )

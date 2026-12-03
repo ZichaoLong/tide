@@ -31,6 +31,34 @@ def padded(peak):
     return peak + max(1024, (peak + 9) // 10)
 
 
+def forecast_probes(study, rows):
+    """Map the proposed target recipes to site evidence; a mixed hardware class stays cold."""
+    profiles = {}
+    def key(recipe):
+        return (recipe["model"], recipe["binding"], recipe["batch"], recipe["ranks"], recipe["path"])
+    for profile in study.ledger.target_memory.profiles.values():
+        profiles.setdefault(key(profile["recipe"]), []).append(profile)
+    site = study.execution_policy.site_config("target-npu")
+    result = {}
+    for row in rows:
+        if row["stage"] == "original_b":
+            continue
+        model, name = row["model"], row["task"]
+        ev = row["stage"] == "confirmation"
+        binding = study.models[model]["binding"] if ev else name.split("/")[1]
+        batch, ranks = int(row["batch"]), int(row["ranks"])
+        recipe = (model, binding, batch, ranks, "evaluation" if ev else "training")
+        observed = profiles.get(recipe, [])
+        single = observed[0] if len(observed) == 1 else {}
+        guarded = (model, batch, ranks) in study.capacity_watch
+        parent = name.replace("/s1-g", "/s0-g") if guarded and "/s1-g" in name else None
+        result[name] = dict(key=recipe, guarded=guarded, predecessor=parent,
+                            qualified=single.get("qualified", False), peak=single.get("peak_mib", 0),
+                            shared_oom=any(x["shared_oom"] for x in observed),
+                            manual=site.get("hbm_mib_by_task", {}).get(name, site.get("hbm_mib_by_model", {}).get(model, 0)))
+    return result
+
+
 class TargetMemory:
     def __init__(self):
         self.profiles = {}
@@ -83,8 +111,8 @@ class TargetMemory:
                 "target_memory": dict(key=key, recipe=recipe, hardware=hardware, source=basis,
                                       observed_mib=peak, reference_mib=work["hbm_mib"])}
 
-    def probe(self, work, ledger, claim=None):
-        """Serialize first measurements across jobs, and fence a lost or already finished probe."""
+    def probe(self, work, ledger, claim=None, *, independent=False):
+        """Prefer a new recipe; ordinary siblings may use disjoint, immediately free chips."""
         from .assets import read
         from .ledger import publish
         info = work.get("target_memory", {})
@@ -111,7 +139,7 @@ class TargetMemory:
                 number += 1
                 self.probe_rounds[key] = number
                 continue
-            return False
+            return bool(independent and not work.get("capacity_watch") and work["chip_mode"] == "exclusive")
 
     def refresh_live(self, state):
         from .assets import read

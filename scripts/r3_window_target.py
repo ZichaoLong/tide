@@ -733,6 +733,9 @@ def main():
     a = ops.add_parser("pack", help="从已备齐对象的发布根生成独立单包")
     a.add_argument("--root", type=Path, required=True)
     a.add_argument("--archive", type=Path, required=True)
+    base = ops.add_parser("pack-base", help="仅打包 c945 冻结材料、输入和首次初始化模板")
+    base.add_argument("--root", type=Path, required=True)
+    base.add_argument("--archive", type=Path, required=True)
     v = ops.add_parser("verify", help="从解包根回读程序与全部目标对象")
     v.add_argument("--root", type=Path, required=True)
     u = ops.add_parser("device-update", help="为已移交的 c9456142f2f5 制作 910B1 和本机四卡分工入口")
@@ -740,7 +743,12 @@ def main():
     u.add_argument("--output", type=Path, required=True, help="小包输出目录")
     u.add_argument("--archive", type=Path, help="供已解包站点直接下载的 .tar.gz 更新包")
     u.add_argument("--full-archive", type=Path, help="生成可在新 EFS 根一次解开的完整 .tar，包含全部冻结输入")
+    u.add_argument("--program-archive", type=Path, help="生成只需替换 r3-program 的程序小包")
     args = p.parse_args()
+    if args.op == "pack-base":
+        from r3_window_split import base_package
+        print(json.dumps(base_package(args.root, args.archive), indent=2))
+        return
     if args.op == "device-update":
         from r3_window_device_update import build_device_update, direct_package, full_package
         release = args.root / RELEASE
@@ -749,6 +757,9 @@ def main():
             result["archive"] = direct_package(release, Path(result["file"]), args.archive)
         if args.full_archive:
             result["full_archive"] = full_package(args.root, Path(result["file"]), args.full_archive)
+        if args.program_archive:
+            from r3_window_split import program_package
+            result["program_archive"] = program_package(Path(result["file"]), args.program_archive)
         print(json.dumps(result, indent=2))
         return
     if args.op == "build" and args.catalog_only and args.archive:

@@ -59,6 +59,9 @@ def test_fenced_probe_is_shared_and_reopened_only_for_capable_hardware_before_se
     first, peer, release = clients(tmp_path)
     work = targets(first)
     assert "s0-g64r4" in work and "s1-g64r4" not in work
+    observed = {w["case"]: w for w in first.ready({"tide-0"}, include_capacity_waits=True)}
+    assert observed["s1-g64r4"]["capacity_predecessor"] == work["s0-g64r4"]["name"]
+    assert observed["s1-g64r4"]["capacity_watch"]
     w = dict(work["s0-g64r4"], chip_mode="exclusive")
     old, _ = first.exchange.acquire(w, lambda _: None)
     assert not peer.exchange.acquire(w, lambda _: None)

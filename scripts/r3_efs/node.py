@@ -384,6 +384,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
     memory = getattr(ledger, "target_memory", None)
     if memory:
         from .hbm import instance_memory, sample
+        from .probe_wait import ProbeIntervals
+        from itertools import chain
     role = getattr(args, "role", NPU)
     policy = getattr(study, "execution_policy", None)
     runtime = observed_runtime()
@@ -418,6 +420,7 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
     active = {}
     logdir = study.results / "sessions" / ledger.owner
     logdir.mkdir(parents=True, exist_ok=True)
+    probe_intervals = ProbeIntervals(logdir) if memory else None
     last_sample = {}
     observed_chips = {}
     instance = (None, [])
@@ -476,6 +479,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                 while not stopping.is_set():
                     report = q.report()
                     if not report:
+                        if probe_intervals:
+                            probe_intervals.observe(None)
                         stopping.wait(0.5)
                         continue
                     updated_chips = chip_profiles(report["cards"], report.get("chip_models", {}), alloc, observed_chips,
@@ -490,6 +495,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                            memory_headroom=report["capacity"].get("memory_headroom"),
                                            free_hbm_bytes_per_chip=sorted(v["total"] - v["used"] for v in chips),
                                            chip_profiles=list(observed_chips.values()))
+                        if memory:
+                            last_sample["probe_wait_sampling"] = True
                         publish(logdir / "status.json", dict(state="running", at=time.time(), **last_sample), replace=True)
                         next_status = time.monotonic() + 60
                     completed = []
@@ -587,7 +594,7 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                     if assigned is not None and selected is not None:
                         selected = assigned & selected
                     if completed or time.monotonic() >= next_frontier:
-                        candidates = study.ready(selected)
+                        candidates = study.ready(selected, include_capacity_waits=True) if memory else study.ready(selected)
                         if policy:
                             policy.refresh_evidence(study)
                             candidates = policy.work(candidates, role, study.strategy(), study)
@@ -617,11 +624,17 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                     if draining and not active:
                         exit_reason = "final" if finished else "session_drained" if session_drain else "drained"
                         break
+                    if draining and probe_intervals:
+                        probe_intervals.observe(None)
                     if not draining:
                         if policy:
                             chosen = None
                             protected = None
-                            for w in ready:
+                            deferred = []
+                            possible = None
+                            passes = (chain(((False, w) for w in ready), ((True, w) for w in deferred))
+                                      if memory else ((False, w) for w in ready))
+                            for fallback, w in passes:
                                 if w["name"] in active:
                                     continue
                                 if role == CPU and adopt_account_generation(study, engine, q, w, checkpoints):
@@ -658,8 +671,21 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                     if protect_host and not protected and can_wait_for_claim(ledger, w["name"]):
                                         protected = (w, cpu_opening(w, report, active, limits))
                                     continue
-                                if memory and not memory.probe(w, ledger):
-                                    waits[w["name"]] = {"reason": "waiting_for_target_hbm_probe"}
+                                independent = why == "ready" and (fallback or w.get("hbm_preferred", False))
+                                predecessor = w.get("capacity_predecessor")
+                                if predecessor or memory and not memory.probe(w, ledger, independent=independent):
+                                    guarded = bool(predecessor or w.get("capacity_watch"))
+                                    reason = "waiting_for_target_hbm_probe" if guarded else "preferring_unmeasured_recipe"
+                                    waits[w["name"]] = dict(reason="waiting_for_capacity_first_seed" if predecessor else reason,
+                                                            model=w["model"],
+                                                            preferred=w.get("hbm_preferred", False))
+                                    if predecessor:
+                                        waits[w["name"]]["predecessor"] = predecessor
+                                    if guarded and why == "ready" and possible is None and can_wait_for_claim(ledger, w["name"]):
+                                        possible = dict(task=w["name"], model=w["model"], boards=boards, host=socket.gethostname(),
+                                                        reason=waits[w["name"]]["reason"])
+                                    if not guarded and not fallback and why == "ready":
+                                        deferred.append(original_work)
                                     continue
                                 got = study.exchange.acquire(w, engine.recovery)
                                 if got:
@@ -674,7 +700,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                             boards, why = offer(checked, report, active, limits)
                                             if not boards:
                                                 wait_reason = why
-                                        if not wait_reason and memory and not memory.probe(checked, ledger, c):
+                                        independent = why == "ready" and (fallback or checked.get("hbm_preferred", False))
+                                        if not wait_reason and memory and not memory.probe(checked, ledger, c, independent=independent):
                                             wait_reason = "waiting_for_target_hbm_probe"
                                     except (OSError, KeyError, TypeError, ValueError) as error:
                                         previous = prev or {}
@@ -695,6 +722,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                         *got,
                                     )
                                     break
+                            if probe_intervals:
+                                probe_intervals.observe(None if chosen else possible)
                             if time.monotonic() >= getattr(q, "next_wait_report", 0):
                                 publish(
                                     logdir / "waiting.json", dict(at=time.time(), items=waits), replace=True
@@ -732,6 +761,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                         break
                     stopping.wait(1 if active or ready else 5)
             finally:
+                if probe_intervals:
+                    probe_intervals.observe(None)
                 q.close()
                 for x in active.values():
                     if role == CPU:

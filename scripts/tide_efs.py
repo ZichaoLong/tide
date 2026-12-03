@@ -473,8 +473,10 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
     if args.status:
         status = study.status(paths["checkpoints"])
         if ledger.target_memory:
+            from r3_efs.probe_wait import observed_idle
             row = study.execution_policy.rows.get(args.task, {})
             status["target_hbm"] = ledger.target_memory.status(row.get("model"))
+            status["target_hbm"]["probe_wait"] = observed_idle(paths["results"], row.get("model"))
         if runtime_receipt and runtime_receipt.get("protocol") == INDEPENDENT and not study.exchange.scope:
             status["pending_protocol"] = dict(protocol=INDEPENDENT, action="--init", current_ledger="prior_protocol")
             if runtime_receipt.get("runtime_index_sha256"):
@@ -505,6 +507,17 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
                         reasons[name] = dict(**row, at=observed["at"], session=owner)
 
         status["placement_waits"] = dict(Counter(v["reason"] for v in reasons.values()))
+        if ledger.target_memory:
+            sampling = status["target_hbm"]["probe_wait"]
+            waiting = {name: item for name, item in reasons.items()
+                if item["reason"] in ("waiting_for_target_hbm_probe", "waiting_for_capacity_first_seed")
+                and (not args.task or name == args.task)}
+            sampling["currently_waiting_models"] = sorted({study.task_model(name) for name in waiting})
+            sampling["preferred_models_waiting"] = sorted({study.task_model(name) for name, item in waiting.items()
+                                                         if item.get("preferred")})
+            sampling["instrumented_sessions"] = sum(bool(v.get("probe_wait_sampling")) for v in status["sessions"].values())
+            if not sampling["instrumented_sessions"] and not sampling["by_model_chip_hours"]:
+                sampling["observed_idle_chip_hours_lower_bound"] = None
         if args.task:
             from r3_efs.ledger import Claim
 
