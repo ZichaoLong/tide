@@ -28,6 +28,7 @@ from .dispatch import (
     submission,
 )
 from .policy import CPU, NPU
+from .sites import LOCAL
 from .execution import Execution
 from .ledger import Claim, bind, key, preserve, publish
 from tide_portable import require, observed_runtime
@@ -314,6 +315,8 @@ def classify_failure(engine, work, claim, receipt, release, error):
         return "failure", error, None
     if external:
         return "contention", "NPU OOM with observed external or co-resident use", None
+    if work.get("site") == LOCAL:
+        return "capacity_review", "local NPU OOM; inspect this placement before retrying", None
     try:
         spec = engine.study.spec(work["binding"])
         row = spec["cases"][case]
@@ -424,8 +427,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                 host=socket.gethostname(),
                 site=site,
                 image_digest_source="frozen_release",
-                image=migration.EFS_IMAGE if role == NPU else None,
-                image_digest=migration.IMAGE_DIGEST if role == NPU else None,
+                image=migration.EFS_IMAGE if role != CPU else None,
+                image_digest=migration.IMAGE_DIGEST if role != CPU else None,
                 backend=role,
                 runtime=runtime,
                 release=manifest["release"],
@@ -455,7 +458,7 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                         stopping.wait(0.5)
                         continue
                     updated_chips = chip_profiles(report["cards"], report.get("chip_models", {}), alloc, observed_chips,
-                                                  driver_version=report.get("driver_version")) if policy and role == NPU else {}
+                                                  driver_version=report.get("driver_version")) if policy and role != CPU else {}
                     if time.monotonic() >= next_status or updated_chips != observed_chips:
                         observed_chips = updated_chips
                         chips = [chip for board in report["cards"].values() if board.get("health", "OK") == "OK"
@@ -596,7 +599,7 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                 if wait_reason:
                                     waits[w["name"]] = {"reason": wait_reason}
                                     continue
-                                limits = policy.config["sites"][role]
+                                limits = policy.config["sites"][NPU if role == LOCAL else role]
                                 if protected:
                                     large, opening = protected
                                     if not cpu_backfill(w, large, opening, report, active, limits):
@@ -667,7 +670,7 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                     new["hbm_mib"] = max(new["hbm_mib"], w.get("capacity_hbm_floor_mib", 0))
                                     if any(new[k] != w[k] for k in ("threads", "hbm_mib", "ram_mib")):
                                         places, why = offer(
-                                            {**w, **new}, report, active, policy.config["sites"][role]
+                                            {**w, **new}, report, active, policy.config["sites"][NPU if role == LOCAL else role]
                                         )
                                         if not places:
                                             ledger.decide(

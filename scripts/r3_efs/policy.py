@@ -11,8 +11,7 @@ from .assets import read
 from .ledger import bind, key, publish
 from tide_worker_profile import qualified_thread_change
 
-CPU = "local-cpu"
-NPU = "target-npu"
+from .sites import CPU, LOCAL, MODEL, TARGET as NPU, assignment
 DEFAULT = {
     "sites": {
         CPU: {"thread_budget": 160, "default_threads": "auto", "ram_mib": None, "worker_limit": None},
@@ -216,6 +215,9 @@ class Policy:
         publish(self.state / "execution-policy.json", value, replace=True)
         return self.reload()
 
+    def site_config(self, role):
+        return self.config["sites"][NPU if role == LOCAL else role]
+
     def threads(self, row, role, backlog, saved=None):
         if row["stage"] == "original_b":
             return int(row["threads_per_rank"] or 4), "frozen_native_worker"
@@ -223,7 +225,7 @@ class Policy:
         if saved is None or saved["threads"] == requested:
             return requested, basis if saved is None else "checkpoint"
         old = saved["threads"]
-        if not self.config["sites"][role].get("allow_thread_change", False):
+        if not self.site_config(role).get("allow_thread_change", False):
             return old, "checkpoint (thread change disabled)"
         if (
             role != CPU
@@ -243,7 +245,7 @@ class Policy:
         return requested, basis + " (qualified checkpoint change)"
 
     def requested_threads(self, row, role, backlog):
-        site = self.config["sites"][role]
+        site = self.site_config(role)
         for field, identifier in (
             ("threads_by_task", row["task"]),
             ("threads_by_model", row["model"]),
@@ -256,7 +258,7 @@ class Policy:
             choice, source = site["default_threads"], "default_threads"
         if choice != "auto":
             return choice, source
-        if role == NPU:
+        if role != CPU:
             return int(row["threads_per_rank"] or 4), "frozen_rank"
         profile = self.profiles.get("models", {}).get(row["model"], {})
         measured = (
@@ -295,7 +297,7 @@ class Policy:
             placement = observed.get("runq", {})
             observations = placement.get("rank_observations", [])
             role = observed.get("site")
-            if role == NPU:
+            if role != CPU:
                 if not observations or any(
                     r["external_seen"] or r["missing_process_samples"] >= r["samples"] for r in observations
                 ):
@@ -322,7 +324,7 @@ class Policy:
         timing = row["rate_basis"]
         warm = None
         floor = {}
-        if role == NPU and row["stage"] != "original_b":
+        if role != CPU and row["stage"] != "original_b":
             floor = getattr(self, "window_floors", {}).get(f"{row['model']}/{row['batch']}/{row['ranks']}", {})
             ram = max(ram, floor.get("ram_mib", 0))
             group = "prefix" if row["stage"] == "prefix" else "arm"
@@ -357,13 +359,13 @@ class Policy:
             ) / 3600
             timing = "accepted_matching_site_rate"
         shared = (
-            role == NPU
+            role != CPU
             and int(row["ranks"] or 1) == 1
             and row["stage"] in ("prefix", "new_b", "original_b")
             and 0 < hours <= self.config["short_hours"]
             and self.config["workers_per_chip"] > 1
         )
-        site = self.config["sites"][role]
+        site = self.site_config(role)
 
         def reservation(field, default):
             return site.get(field + "_by_task", {}).get(
@@ -371,8 +373,10 @@ class Policy:
             )
 
         ram = reservation("ram_mib", ram)
-        hbm = reservation("hbm_mib", max(int(row["hbm_mib_per_rank"] or 0), floor.get("hbm_mib", 0),
-                                         (warm or {}).get("hbm_mib", 0))) if role == NPU else 0
+        hbm = max(int(row["hbm_mib_per_rank"] or 0), floor.get("hbm_mib", 0), (warm or {}).get("hbm_mib", 0))
+        if role == LOCAL and row["model"] == MODEL and (int(row["batch"] or 0), int(row["ranks"])) == (64, 4):
+            hbm = 61440  # The measured exclusive reservation, with local physical rank order.
+        hbm = reservation("hbm_mib", hbm) if role != CPU else 0
         seconds = max(1, math.ceil(hours * 3600))
         width = self.config["workers_per_chip"] if shared else 1
         slowdown = 1 + (width - 1) * (self.config["forecast"]["shared_slowdown"] - 1)
@@ -388,7 +392,7 @@ class Policy:
             reservation_seconds=math.ceil(seconds * slowdown),
             timing_source=timing,
             policy_revision=self.revision,
-            allow_thread_change=self.config["sites"][role].get("allow_thread_change", False),
+            allow_thread_change=self.site_config(role).get("allow_thread_change", False),
         )
 
     def priority(self, row, preferred, mode):
@@ -489,7 +493,7 @@ class Policy:
                 for name, c in study.spec(b)["cases"].items():
                     if b != (formal if name.startswith("s2-") else dev):
                         continue
-                    if (owners[mid] if name.startswith("s2-") else NPU) != role:
+                    if assignment((owners[mid], 0), name.startswith("s2-"))[0] != role:
                         continue
                     if c.get("parent"):
                         hashes.add(c["parent"]["sha256"])

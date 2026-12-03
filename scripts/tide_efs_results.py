@@ -14,6 +14,7 @@ import tempfile
 from functools import lru_cache
 
 from r3_efs.capacity import FOLLOW, SCREEN, validate_exclusion, validate_local_watch, validate_target_oom
+from r3_efs.sites import CPU as CPU_SITE, LOCAL, TARGET as NPU_SITE, assignment as task_assignment, field_transfer
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
@@ -32,9 +33,7 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-CPU_SITE = "local-cpu"
-NPU_SITE = "target-npu"
-SITES = {CPU_SITE, NPU_SITE}
+SITES = {CPU_SITE, NPU_SITE, LOCAL}
 
 
 def hashed(value):
@@ -55,7 +54,7 @@ class Evidence:
 
     def __init__(self, release, release_hash, owners, models, native):
         self.release, self.release_hash, self.owners, self.models = release, release_hash, owners, models
-        check(owners.keys() == models.keys() and set(owners.values()) <= SITES, "跨站初始模型归属不全")
+        check(owners.keys() == models.keys() and set(owners.values()) <= {CPU_SITE, NPU_SITE}, "跨站初始模型归属不全")
         self.bindings = {b: m for m, row in models.items() for b in (row["binding"], row.get("development_binding", row["binding"]))}
         self.native = native
         catalog = json.loads((release / "release.json").read_bytes())
@@ -186,7 +185,9 @@ class Evidence:
             mid = row["model"]
             check(mid in current, "改派模型不在本批")
             site, epoch = current[mid]
-            check(row == dict(model=mid, source=site, target=next(iter(SITES - {site})), epoch=epoch + 1,
+            target = row["target"]
+            allowed = row == field_transfer() if self.require_state_digest else {target, site} == {CPU_SITE, NPU_SITE}
+            check(allowed and row == dict(model=mid, source=site, target=target, epoch=epoch + 1,
                               release=self.release_hash), "跨站改派来源、代次或发布不符 " + mid)
             current[mid] = row["target"], row["epoch"]
         return current
@@ -346,6 +347,7 @@ class Evidence:
                   and product["model"] == mid and product["binding"] == row["binding"]
                   and product["execution_profile"]["backend"] == ("cpu" if source == CPU_SITE else "npu")
                   and product["execution_profile"]["threads"] == launch["threads"]
+                  and (source != LOCAL or product["execution_profile"]["site"] == LOCAL)
                   and product["plan"] == self.plan(row["binding"]) and product["seed"] == 2026112011
                   and fingerprint(product["seal"]) and fingerprint(product["parent"]) and fingerprint(product["coverage"])
                   and product["training_tokens"] == 0 and product["finite_parameters"] and product["causality"]["within_tolerance"]
@@ -355,7 +357,7 @@ class Evidence:
         ep = product["endpoint"]
         case, limit = ep["case"], ep["tokens"]
         formal = case.startswith("s2-")
-        site, epoch = assignments[mid] if formal else (NPU_SITE, 0)
+        site, epoch = task_assignment(assignments[mid], formal)
         binding = row["binding"] if formal else row.get("development_binding", row["binding"])
         spec = self.spec(binding)
         c = spec["cases"][case]
@@ -390,6 +392,7 @@ class Evidence:
                   and part["parameters"] == ranks[0]["parameters"] and done["rank"] == i
                   and ep["backend"] == profile["backend"] == backend and ep["execution_profiles"][i] == profile == part["execution_profile"]
                   and profile["threads"] == launch["threads"]
+                  and (source != LOCAL or profile["site"] == LOCAL)
                   and profile["threads"] == profile["requested_threads"] == profile["intraop"]
                   and all(done[k] == selection[k] for k in ("plan", "case", "world", "batch", "seed", "steps", "tokens", "parent", "allocation")),
                   "各 rank 端点与获胜代次不符 " + name)
@@ -401,7 +404,8 @@ class Evidence:
                           and not v["external_seen"] and v["max_queue_peers"] == 0 and v["samples"] > v["missing_process_samples"]
                           for v in samples), "配方比较缺少同芯片独占的有效采样")
             timing = ep["efs_timing"]
-            check(timing == [records[n]["efs_timing"] for n in done_names]
+            check((source != LOCAL or timing and timing[0]["site"] == LOCAL)
+                  and timing == [records[n]["efs_timing"] for n in done_names]
                   and len(timing) == world and all(v["end"] == v["measured_to"] == limit and v["begin"] == limit - 131072
                   and v["site"] == timing[0]["site"] == profile["site"] and math.isfinite(v["seconds"]) and v["seconds"] > 0
                   for v, profile in zip(timing, ep["execution_profiles"]))
@@ -548,6 +552,8 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                       or n.startswith("window/results/"))
         if "r3_efs/capacity.py" in catalog["files"]:
             static.extend(("results.py", "r3_efs/capacity.py"))
+        if "r3_efs/sites.py" in catalog["files"]:
+            static.append("r3_efs/sites.py")
         if "foundation-fork.json" in catalog["files"]:
             fork = json.loads(frozen("foundation-fork.json"))
             static.extend(("foundation-fork.json", "r3_window_recovery_proof.py"))
@@ -646,7 +652,7 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
             if row["kind"] == "accepted":
                 snapshot_policy(row["value"]["assignment"]["policy_revision"])
             remote[row["id"]] = row
-        if source == CPU_SITE and cohort:
+        if source != NPU_SITE and cohort:
             check(remote.get("cohort", {}).get("value") == cohort, "本机封存与目标站原件不符")
     for path, dest in ((run / "shards.json", "run/shards.json"), (state / "site.json", "state/site.json")):
         if path.is_file():
@@ -769,7 +775,7 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                               else detached / "native" / p["fingerprint"])
                     value.update(native_result=(folder / "result.json").read_bytes().decode(),
                                  native_verdict=(folder / "project-verdict.json").read_bytes().decode())
-                epoch = assignments[mid][1] if task.startswith("held/") or "/s2-" in task else 0
+                _, epoch = task_assignment(assignments[mid], task.startswith("held/") or "/s2-" in task)
                 proof.event(dict(kind="accepted", model=mid, source=source, id=task, value=value,
                                  epoch=epoch), source, assignments)
             yield task, p, attempt, None, source
@@ -951,7 +957,7 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
     return summary
 
 
-def export(run, release, state, checkpoints, results, output):
+def export(run, release, state, checkpoints, results, output, *, field_entry=None):
     output = output.absolute()
     sidecar = output.with_name(output.name + ".sha256")
     check(not any(c in output.name for c in "\n\r\\"), "请选择常规的输出文件名")
@@ -960,6 +966,8 @@ def export(run, release, state, checkpoints, results, output):
         staged = Path(tmp) / "archive"
         with tarfile.open(staged, "w:gz", compresslevel=6) as archive:
             summary = collect(archive, run, release, state, checkpoints, results)
+            if field_entry:
+                archive_bytes(archive, "field.pyz", field_entry.read_bytes())
         h = hashlib.sha256()
         with staged.open("rb") as stream:
             for block in iter(lambda: stream.read(2**20), b""):
@@ -977,7 +985,7 @@ def export(run, release, state, checkpoints, results, output):
     return dict(**summary, archive=str(output), bytes=output.stat().st_size, sha256=h.hexdigest())
 
 
-def main():
+def main(*, field_entry=None):
     parser = argparse.ArgumentParser(description="在挂载 EFS 的客户机上导出 R3 结果、配方和验收记录。")
     op = parser.add_mutually_exclusive_group(required=True)
     op.add_argument("--run-dir", type=Path)
@@ -1009,7 +1017,7 @@ def main():
                             if sha(p.read_bytes()) == expected), None)
             check(release is not None, "未找到匹配的发布，请指定 --release-dir")
         value = export(run, release, args.state_dir or run / "state", args.checkpoint_dir or run / "checkpoints",
-                       args.results_dir or run / "results", args.output)
+                       args.results_dir or run / "results", args.output, field_entry=field_entry)
     except (OSError, KeyError, ValueError) as exc:
         parser.exit(1, f"结果导出失败：{exc}\n")
     print(json.dumps(value, ensure_ascii=False))

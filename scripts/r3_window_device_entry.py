@@ -28,13 +28,29 @@ def main():
         binding = json.loads((entry.parent / "session.json").read_bytes())
         return enter(entry.parent, Path(binding["base"]), binding["receipt"])
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    parser.add_argument("--run-dir", type=Path, required=True)
+    parser.add_argument("--run-dir", type=Path)
+    parser.add_argument("--results", action="store_true")
+    parser.add_argument("--check-dir", type=Path)
     parser.add_argument("--devices", action="store_true")
+    parser.add_argument("--guide", action="store_true")
     args, other = parser.parse_known_args()
+    if args.guide:
+        if len(sys.argv) != 2:
+            parser.error("--guide takes no other arguments")
+        with zipfile.ZipFile(entry) as bundle:
+            guide = bundle.read("FIELD-GUIDE.md")
+            if digest(guide) != json.loads(bundle.read("runtime.json"))["files"]["FIELD-GUIDE.md"]:
+                raise ValueError("field guide checksum mismatch")
+            print(guide.decode(), end="")
+        return 0
     if args.devices and other:
         parser.error("--devices uses only --run-dir")
-    run = args.run_dir.resolve(strict=True)
-    release = run.parents[1] / "releases/r3-efs-v6"
+    if bool(args.run_dir) == bool(args.check_dir) or args.check_dir and not args.results:
+        parser.error("use --run-dir, or --results --check-dir for an unpacked result")
+    if args.devices and args.results:
+        parser.error("--devices and --results are separate operations")
+    run = args.run_dir.resolve(strict=True) if args.run_dir else args.check_dir.resolve(strict=True) / "run"
+    release = run.parents[1] / "releases/r3-efs-v6" if args.run_dir else run.parent / "release"
     with tempfile.TemporaryDirectory(prefix="tide-r3-devices-") as directory:
         programs = Path(directory)
         with zipfile.ZipFile(entry) as bundle:
@@ -54,8 +70,12 @@ def main():
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(body)
         receipt = dict(release=spec["release"], base_runq=spec["base_runq"], adapter=spec["adapter"],
-                       bundle_sha256=digest(entry.read_bytes()))
+                       bundle_sha256=digest(entry.read_bytes()), local_npu_model=spec.get("local_npu_model"))
         (programs / "session.json").write_text(json.dumps(dict(base=str(release), receipt=receipt)))
+        if args.results:
+            sys.path[:0] = [str(programs), str(release)]
+            sys.argv.remove("--results")
+            return runpy.run_path(str(programs / "results.py"))["main"](field_entry=entry)
         if args.devices:
             return subprocess.run(
                 [sys.executable, "-B", "-I", str(programs / "tools/runq/launcher.py"),

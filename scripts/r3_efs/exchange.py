@@ -1,5 +1,6 @@
 """Move adjudicated evidence between disconnected R3 sites; tensor bodies stay with their owner."""
 
+from collections import Counter
 import gzip
 import json
 import os
@@ -9,6 +10,7 @@ import time
 
 from .assets import read, sha
 from .ledger import bind, key, publish, sync_dir, wire
+from .sites import BINDING, LOCAL, MODEL, assignment, field_transfer
 
 if (Path(__file__).resolve().parents[1] / "results.py").is_file():
     from results import CPU_SITE, NPU_SITE, SITES, Evidence, check, fingerprint, hashed, policy_revision
@@ -74,7 +76,7 @@ def write_packet(path, body):
 
 class Exchange:
     def __init__(self, study, site, owners, *, initialize):
-        check(site in SITES, "站点角色必须选 target-npu 或 local-cpu")
+        check(site in SITES, "未知站点职责")
         self.study, self.site = study, site
         self.root = study.directory / "exchange"
         release_hash = sha(study.release / "release.json")
@@ -113,6 +115,35 @@ class Exchange:
                 self.history[path] = row
         self.assignments = self.proof.transfers(self.history.values())
 
+    def activate_field_split(self, *, write):
+        row = field_transfer()
+        check(self.identity["release"] == row["release"] and self.study.models[MODEL]["binding"] == BINDING,
+              "本机四卡分工与冻结发布不符")
+        path = self.transfer_path(row)
+        if path.is_file():
+            check(read(path) == row, "该模型已有不同的改派回执")
+            return
+        if not write:
+            return
+        self.writable()
+        if self.site == NPU_SITE:
+            # Earlier controllers cannot interpret this transfer. Drain a live earlier
+            # controller before activation, and never replace evidence it already wrote.
+            for status in self.study.results.glob("sessions/*/allocation.json"):
+                beat = self.study.directory / "sessions" / (status.parent.name + ".json")
+                last = status.with_name("status.json")
+                if (beat.is_file() and abs(time.time() - read(beat)["at"]) <= self.study.ledger.lease
+                        and (not last.is_file() or read(last).get("state") != "stopped")):
+                    check(path.is_file() and read(path) == row, "仍有旧控制器在运行，请先排空旧会话后再启用分工")
+            for owner in (self.study.directory / "tasks").glob("*/1/owner.json"):
+                task = read(owner)["task"]
+                check(self.study.task_model(task) != MODEL,
+                      "目标站已有该模型的认领，原记录已保留，请先复核 " + task)
+            check(not (self.study.directory / "decisions" / (BINDING + ".json")).exists()
+                  and self.gate(MODEL, 0, "transfer") == "transfer", "已有目标站正式链或选方，请先复核")
+        bind(path, row, not self.study.ledger.static)
+        self.load_history()
+
     def transfer_path(self, rec):
         return self.root / "transfers" / key(rec["model"]) / (str(rec["epoch"]) + ".json")
 
@@ -143,7 +174,7 @@ class Exchange:
     def transfer_plan(self, mid, target, expected_epoch):
         check(
             mid in self.assignments
-            and target in SITES - {self.site}
+            and {target, self.site} == {CPU_SITE, NPU_SITE}
             and type(expected_epoch) is int
             and expected_epoch >= 0,
             "改派需要本批模型、另一站点和当前归属代次",
@@ -205,7 +236,7 @@ class Exchange:
             "清单需为本批模型 ID 的非空 JSON 数组且不重复",
         )
         check(
-            target in SITES - {self.site} and type(epoch) is int and epoch >= 0,
+            {target, self.site} == {CPU_SITE, NPU_SITE} and type(epoch) is int and epoch >= 0,
             "清单改派需要目标站及当前归属代次",
         )
         result = {}
@@ -236,12 +267,14 @@ class Exchange:
         return w["kind"] == "held" or w.get("case", "").startswith("s2-")
 
     def permits(self, w):
-        if not self.formal(w):
-            return self.site == NPU_SITE
-        return self.assignments[w["model"]][0] == self.site and (self.site == NPU_SITE or w["world"] == 1)
+        owner, _ = assignment(self.assignments[w["model"]], self.formal(w))
+        return owner == self.site and (self.site != CPU_SITE or w["world"] == 1)
 
     def acquire(self, w, recover):
         self.writable()
+        whole_model = w["model"] == MODEL and self.identity["release"] == field_transfer()["release"]
+        if whole_model:
+            self.load_history()
         if not self.permits(w):
             return None
         revision = w.get("policy_revision", self.proof.default_policy)
@@ -251,7 +284,7 @@ class Exchange:
                 and (self.study.directory / "execution-policies" / (revision + ".json")).is_file(),
                 "认领缺少对应策略快照，请用 --set-policy 发布站点配置",
             )
-        if self.formal(w):
+        if self.formal(w) or whole_model:
             mid = w["model"]
             epoch = self.assignments[mid][1]
             # A stale ready list cannot bypass an already-issued withdrawal.
@@ -263,7 +296,7 @@ class Exchange:
             site = {
                 **vars(claim),
                 "site": self.site,
-                "epoch": self.assignments[w["model"]][1] if self.formal(w) else 0,
+                "epoch": assignment(self.assignments[w["model"]], self.formal(w))[1],
                 "release": self.identity["release"],
                 "policy_revision": revision,
             }
@@ -290,7 +323,7 @@ class Exchange:
             owner = read(s.ledger.files(name, gen) / "owner.json")
             mid = s.task_model(name)
             formal = name.startswith("held/") or "/s2-" in name
-            epoch = self.assignments[mid][1] if formal else 0
+            epoch = assignment(self.assignments[mid], formal)[1]
             value = dict(owner=owner, decision=dec, assignment=read(s.ledger.files(name, gen) / "site.json"))
             if name in s.names:
                 check(checkpoints is not None, "导出本站可选原 B 需要检查点根目录读取结果 JSON")
@@ -505,7 +538,7 @@ class Exchange:
         if not s.seal:
             local = s.results / "cohort.json"
             proposed = (
-                self.remote_seal if self.site == CPU_SITE else (read(local) if local.is_file() else None)
+                self.remote_seal if self.site != NPU_SITE else (read(local) if local.is_file() else None)
             )
             if proposed:
                 expected = s.build_seal()
@@ -547,7 +580,8 @@ class Exchange:
         return dict(
             site=self.site,
             seal_authority=NPU_SITE,
-            owned_models=sum(v[0] == self.site for v in self.assignments.values()),
+            owned_models=len(own),
+            formal_owners=dict(Counter(site for site, epoch in self.assignments.values())),
             transfers=len(self.history),
             imported_records=len(self.events),
             pending=self.pending(),

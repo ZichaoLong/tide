@@ -6,6 +6,7 @@ from itertools import count, cycle
 import math
 
 from .policy import CPU, NPU
+from .sites import LOCAL
 
 SEAL = "cohort/all-formals"
 FINISH = "cohort/all-confirmations"
@@ -32,7 +33,8 @@ def jobs_for(rows, owners, policy, with_cpu, saved=None):
         formal_chain = phase in ("new_b", "confirmation") or (phase == "prefix" and "/s2-" in name)
         role = owners[r["model"]] if with_cpu and formal_chain else NPU
         checkpoint = (saved or {}).get(name)
-        resolved = policy.resolve(r, role, len(chosen), checkpoint)
+        measured_site = LOCAL if owners[r["model"]] == LOCAL else role
+        resolved = policy.resolve(r, measured_site, len(chosen), checkpoint)
         deps = set(r["dependency"].split(" + ")) & chosen.keys()
         if phase == "new_b":
             deps.update(cal[r["model"]])

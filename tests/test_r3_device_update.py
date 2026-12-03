@@ -26,6 +26,9 @@ def test_field_update_is_repeatable_and_keeps_old_run(tmp_path, monkeypatch):
     old_module = release / update.MODULE
     old_module.parent.mkdir(parents=True)
     old_module.write_text("# old device parser\n")
+    placement = release / update.PLACEMENT
+    placement.write_bytes(b'        lease = placements[0]["lease"] if placements else None\n')
+    monkeypatch.setattr(update, "PLACEMENT_SHA", sha(placement))
     launcher = release / "tools/runq/launcher.py"
     launcher.write_text(
         "import hashlib, json, os, sys\nfrom pathlib import Path\n"
@@ -33,7 +36,7 @@ def test_field_update_is_repeatable_and_keeps_old_run(tmp_path, monkeypatch):
         "print(json.dumps([os.environ['RUNQ_EXECUTOR'], sys.argv[-1], hashlib.sha256(module.read_bytes()).hexdigest()]))\n"
     )
     put(release / "release.json", dict(runq={"commit": "frozen"}, files={
-        str(p.relative_to(release)): dict(sha256=sha(p), size=p.stat().st_size) for p in (launcher, old_module)
+        str(p.relative_to(release)): dict(sha256=sha(p), size=p.stat().st_size) for p in (launcher, old_module, placement)
     }))
     expected = sha(release / "release.json")
     monkeypatch.setattr(update, "BASE", expected)
@@ -66,3 +69,22 @@ def test_field_update_is_repeatable_and_keeps_old_run(tmp_path, monkeypatch):
     old_module.write_text("# locally altered\n")
     with pytest.raises(ValueError, match="changed frozen tool"):
         update.build_device_update(release, field)
+
+
+@pytest.mark.parametrize(("cases", "physical"), [
+    ([], None), ([("s0-g16r2", 2)], "0,1,2,3"), ([("s2-g16r2", 2)], "0,1"), ([("s2-g8r1", 1)], "0")
+])
+def test_local_start_uses_only_width_needed_by_phase(tmp_path, monkeypatch, cases, physical):
+    import r3_local_npu_allocation as local
+
+    calls = []
+    rows = [dict(site="local-npu", case=case, world=world) for case, world in cases]
+    monkeypatch.setattr(local.subprocess, "check_output", lambda *args, **kwargs: "\n".join(map(json.dumps, rows)))
+    monkeypatch.setattr(local.subprocess, "run", lambda argv, **kwargs: calls.append(argv))
+    local.start(tmp_path, tmp_path / "field.pyz", "test-allocation")
+    if physical is None:
+        assert not calls
+    else:
+        argv, = calls
+        assert argv[argv.index("--candidate-ids") + 1] == physical
+        assert int(argv[argv.index("--npu-count") + 1]) == len(physical.split(","))

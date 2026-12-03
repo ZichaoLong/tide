@@ -10,6 +10,7 @@ import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+from r3_efs import exchange, sites
 from r3_efs.assets import read, sha
 from r3_efs.exchange import CPU_SITE, NPU_SITE, packet, write_packet
 from r3_efs.ledger import Ledger, bind, key, wire
@@ -261,7 +262,7 @@ def accept(ctl, mid, case, limit):
         records["prefix.json"] = dict(plan=common["plan"], tokens=limit, checkpoint=rank)
     launch = dict(
         site=ex.site,
-        ownership_epoch=work["ownership_epoch"] if case.startswith("s2-") else 0,
+        ownership_epoch=sites.assignment(ex.assignments[mid], case.startswith("s2-"))[1],
         threads=3,
         policy_revision=work["policy_revision"],
         chip_mode="exclusive",
@@ -605,3 +606,86 @@ def test_single_target_v6_seals_and_detached_client_confirms_full_cohort(tmp_pat
     for value in (report, readback):
         assert (value["status"], value["new_b"], value["confirmations"], value["confirmed_relations"]) == (
             "final", 466, 466, 1032)
+
+
+def bind_fixture_split(monkeypatch, manifest, binding):
+    monkeypatch.setattr(sites, "BASE", manifest["release"])
+    monkeypatch.setattr(sites, "MODEL", "tide-0")
+    monkeypatch.setattr(exchange, "MODEL", "tide-0")
+    monkeypatch.setattr(exchange, "BINDING", binding)
+
+
+def test_field_split_preserves_started_target_and_fences_old_claim(tmp_path, monkeypatch):
+    src, owners, manifest = fixture_release(tmp_path, version="v6")
+    target = setup_site(tmp_path/"target", src, owners, manifest, NPU_SITE)
+    first = "tide-0"
+    bind_fixture_split(monkeypatch, manifest, target.models[first]["binding"])
+    old = next(w for w in target.ready() if w["model"] == first and w["case"].startswith("s0-"))
+    claim, _ = target.exchange.acquire(old, lambda _: None)
+    with pytest.raises(ValueError, match="已有该模型的认领"):
+        target.exchange.activate_field_split(write=True)
+    assert target.ledger.inspect(claim.task)[2]["owner"] == claim.owner
+    assert target.exchange.current_owners()[first] == NPU_SITE
+
+
+def test_field_split_local_development_through_global_seal_and_detached_results(tmp_path, monkeypatch):
+    src, owners, manifest = fixture_release(tmp_path, full=True, version="v6")
+    nr, lr = tmp_path / "target", tmp_path / "local"
+    target = setup_site(nr, src, owners, manifest, NPU_SITE)
+    local = setup_site(lr, src, owners, manifest, sites.LOCAL)
+    model = "tide-0"
+    binding = target.models[model]["binding"]
+    bind_fixture_split(monkeypatch, manifest, binding)
+    old = next(w for w in target.ready() if w["model"] == model and w["case"].startswith("s0-"))
+    for site in (target, local):
+        site.exchange.activate_field_split(write=True)
+        site.exchange.activate_field_split(write=True)
+    assert target.exchange.acquire(old, lambda _: None) is None
+    assert {w["model"] for w in local.ready()} == {model}
+    assert model not in {w["model"] for w in target.ready()}
+    for site in (target, local):
+        assert site.capacity_exclusions(model, {"max_candidate_ranks": 1}) == []
+    for limit in (SCREEN, FOLLOW):
+        for seed in range(2):
+            for batch in (2, 4):
+                accept(local, model, f"s{seed}-g{batch}r1", limit)
+        local.ready()
+    accept(local, model, "s2-prefix", MI)
+    readings = tmp_path / "development.gz"
+    local.exchange.export(readings)
+    assert binding not in local.decisions
+    target.exchange.ingest(readings)
+    assert target.exchange.ingest(readings)["new"] == 0
+    assert target.decisions[binding]["batch"] == 4
+    for mid in sorted(set(owners) - {model}):
+        if mid == "tide-1":
+            accept(target, mid, "s2-prefix", MI)
+        accept(target, mid, "s2-g2r1", FORMAL)
+    recipe = tmp_path / "recipes.gz"
+    target.exchange.export(recipe)
+    local.exchange.ingest(recipe)
+    assert [(w["case"], w["ownership_epoch"]) for w in local.ready()] == [("s2-g4r1", 1)]
+    accept(local, model, "s2-g4r1", FORMAL)
+    formal = tmp_path / "formal.gz"
+    local.exchange.export(formal, since=readings)
+    target.exchange.ingest(formal)
+    seal = tmp_path / "seal.gz"
+    target.exchange.export(seal, since=recipe)
+    local.exchange.ingest(seal)
+    assert [w["model"] for w in local.ready() if w["kind"] == "held"] == [model]
+    confirm(local, model)
+    for mid in sorted(set(owners) - {model}):
+        confirm(target, mid)
+    held = tmp_path / "held.gz"
+    local.exchange.export(held, since=formal)
+    target.exchange.ingest(held)
+    assert target.finish()
+    archive = tmp_path / "field-results.tar.gz"
+    report = export(nr, src, target.directory, nr/"checkpoints", target.results, archive)
+    assert (report["status"], report["new_b"], report["confirmed_relations"]) == ("final", 466, 1032)
+    root = tmp_path / "detached"
+    with tarfile.open(archive) as tar:
+        tar.extractall(root, filter="data")
+    verify = collect(None, root/"run", root/"release", root/"state", None, root/"results", detached=root)
+    assert verify["confirmations"] == 466
+    assert read(root/"comparisons.json")[model]["formal_site"] == sites.LOCAL

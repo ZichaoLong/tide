@@ -123,7 +123,8 @@ def test_return_package_replays_capacity_proof_and_rejects_tampering(tmp_path):
     src, owners, manifest = fixture_release(tmp_path, full=True, version="v6")
     # Freeze an actual portable validator into the fixture release.
     catalog = json.loads((src / "release.json").read_bytes())
-    for name, file in (("r3_efs/capacity.py", "r3_efs/capacity.py"), ("results.py", "tide_efs_results.py")):
+    for name, file in (("r3_efs/capacity.py", "r3_efs/capacity.py"), ("r3_efs/sites.py", "r3_efs/sites.py"),
+                       ("results.py", "tide_efs_results.py")):
         path = src / name
         path.parent.mkdir(parents=True, exist_ok=True)
         data = (SCRIPTS / file).read_bytes()

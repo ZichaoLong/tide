@@ -101,7 +101,7 @@ def target_capacity(sessions, ready, claimed, now, lease):
         if reporting(session, now, lease) and type(session.get("healthy_chips")) is int
     )
     widest = max(widths, default=None)
-    requests = Counter(w["world"] for w in ready if w["backend"] == "npu" and w["name"] not in claimed)
+    requests = Counter(w["world"] for w in ready if w.get("site_role", "target-npu") == "target-npu" and w["backend"] == "npu" and w["name"] not in claimed)
     return dict(
         observed_instances_by_healthy_chips=dict(widths),
         unobserved_instances=len(eligible) - sum(widths.values()),
@@ -191,11 +191,12 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
     p.add_argument("--object-dir", type=Path, help="导入对象目录，默认从 run-dir 找 objects/sha256")
     op = p.add_mutually_exclusive_group()
     from r3_efs import exchange
+    from r3_efs.sites import LOCAL, MODEL, assignment
 
     exchange.arguments(op, p)
     p.add_argument(
         "--role",
-        choices=("target-npu", "local-cpu"),
+        choices=("target-npu", "local-cpu", "local-npu"),
         help="站点职责，首次默认为 target-npu，此后从运行目录读取",
     )
     op.add_argument("--set-policy", type=Path, help="读取完整 JSON 策略，对后续认领生效")
@@ -284,9 +285,14 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
     manifest = read(run / "manifest.json")
     if manifest.get("schema") not in ("tide-r3-efs-run/v5", "tide-r3-efs-run/v6"):
         p.error("指定目录没有本批的共享清单")
+    split = bool(runtime_receipt and runtime_receipt.get("local_npu_model"))
+    if args.role == "local-npu" and not split:
+        p.error("本机 NPU 需要本批双站更新入口")
+    exchanging = args.exchange_import or args.exchange_export
     if manifest["schema"].endswith("/v6") and (args.role == "local-cpu" or args.cpu_candidates
-            or args.fillers == "on" or args.compare_candidates or exchange.requested(args) and not args.ownership):
-        p.error("v6 在目标 EFS 单站认领全部必做项；归属固定，旧 B 已从补位范围移出")
+            or args.fillers == "on" or args.compare_candidates or exchange.requested(args) and not args.ownership and not (split and exchanging)
+            or args.to_site or args.expect_epoch is not None):
+        p.error("v6 按已登记的 NPU 分工认领，手动改派、CPU 与旧 B 补位不在本批范围内")
     change = (
         args.set_policy
         or args.drain
@@ -340,12 +346,18 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         ledger.static = bool(read(run / "locations.json")["shards"])
     role_file = paths["state"] / "role.json"
     role = (read(role_file)["role"] if role_file.is_file() else "target-npu") if not args.role else args.role
+    if role == LOCAL and args.max_candidate_ranks and not args.plan:
+        p.error("本机按完整四卡候选做同站比较，目标实例的宽度上限请在目标账本设置")
     if role_file.is_file() and role != read(role_file)["role"]:
         p.error("该运行目录已绑定另一站点职责，请使用该站独立运行目录")
     if not client:
         bind(role_file, {"role": role}, not ledger.static)
     args.role = role
     study.attach_sites(role, read(release / "owners.json"), initialize=not client)
+    if split:
+        study.exchange.activate_field_split(write=not client)
+    elif role == "local-npu":
+        p.error("此账本已启用双站分工，请使用更新入口")
     study.execution_policy = Policy(release, paths["state"])
     if args.cpu_candidates:
         from r3_efs.policy import cpu_candidates
@@ -387,16 +399,13 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
             with concurrent.futures.ThreadPoolExecutor(4) as pool:
                 for _ in pool.map(check_object, subset.items()):
                     pass
-            print(
-                json.dumps(
-                    dict(
-                        role=role,
-                        verified=manifest["release"],
-                        objects_verified=len(subset),
-                        **catalog["summary"],
-                    )
-                )
-            )
+            summary = dict(catalog["summary"])
+            if split:
+                summary["frozen_formal_owners"] = summary["formal_owners"]
+                owners = study.exchange.current_owners()
+                summary["formal_owners"] = dict(Counter(owners.values()))
+                summary["field_split_applied"] = owners[MODEL] == LOCAL
+            print(json.dumps(dict(role=role, verified=manifest["release"], objects_verified=len(subset), **summary)))
             return
         print(
             json.dumps(
@@ -467,6 +476,9 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
                 scope=row["scope"],
                 ranks=int(row["ranks"]),
             )
+            formal = row["stage"] in ("new_b", "confirmation") or (row["stage"] == "prefix" and "/s2-" in args.task)
+            site, epoch = assignment(study.exchange.assignments[mid], formal)
+            info.update(assigned_site=site, ownership_epoch=epoch)
             if row["stage"] in ("screen", "follow"):
                 phase = int(args.task.rsplit("@", 1)[1])
                 info["candidate_exclusion"] = next((r for r in status["candidate_exclusions"].get(mid, [])
@@ -504,12 +516,6 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
             ):
                 info["decision"] = "imported"
             if (not info["decision"] or claim) and (row["stage"] != "original_b" or row["scope"] == "filler"):
-                formal = (
-                    row["stage"] in ("new_b", "confirmation")
-                    or row["stage"] == "prefix"
-                    and "/s2-" in args.task
-                )
-                site = info["formal_owner"] if formal else "target-npu"
                 study.execution_policy.refresh_evidence(study)
                 frontier = study.ready({mid}, readonly=True, all_sites=True)
                 available = next((w for w in frontier if w["name"] == args.task), None)
@@ -521,16 +527,11 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
                     else study.execution_policy.resolve(row, site)
                 )
                 info["prospective_request"] = settings
-                if not claim and not info["waiting"] and not decision:
-                    info["waiting"] = {
-                        "reason": (
-                            "assigned_to_peer"
-                            if role != site
-                            else "ready"
-                            if available
-                            else "awaiting_dependencies_or_selection"
-                        )
-                    }
+                if not claim and not decision:
+                    if role != site:
+                        info["waiting"] = {"reason": "assigned_to_peer", "site": site}
+                    elif not info["waiting"]:
+                        info["waiting"] = {"reason": "ready" if available else "awaiting_dependencies_or_selection"}
             status["task"] = info
         print(json.dumps(status, ensure_ascii=False, indent=2))
         return
@@ -584,7 +585,11 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
     if args.task in study.names and study.names[args.task] not in study.fillers:
         p.error("原配方任务在本次执行范围之外，见 policy.json")
     # Bind the measurement population once; all cooperating jobs use the same site.
-    if role=="local-cpu":args.site=role
+    if role in ("local-cpu", "local-npu"):
+        args.site = role
+    if role == "local-npu":
+        owned = {mid for mid, site in study.exchange.current_owners().items() if site == role}
+        assigned = owned if assigned is None else assigned & owned
     bind(paths["state"] / "site.json", {"site": args.site}, not ledger.static)
     from r3_efs.node import serve
 

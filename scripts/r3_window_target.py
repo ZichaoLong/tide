@@ -578,7 +578,7 @@ def build(args):
     overlays = {
         f"r3_efs/{name}.py": HERE / "r3_efs" / f"{name}.py"
         for name in ("study", "execution", "dispatch", "node", "policy", "planning", "simulation",
-                     "ledger", "exchange", "capacity", "assets")
+                     "ledger", "exchange", "capacity", "assets", "sites")
     }
     overlays.update(
         {
@@ -734,7 +734,7 @@ def main():
     a.add_argument("--archive", type=Path, required=True)
     v = ops.add_parser("verify", help="从解包根回读程序与全部目标对象")
     v.add_argument("--root", type=Path, required=True)
-    u = ops.add_parser("device-update", help="为已移交的 c9456142f2f5 制作独立 910B1 运行入口")
+    u = ops.add_parser("device-update", help="为已移交的 c9456142f2f5 制作 910B1 和本机四卡分工入口")
     u.add_argument("--root", type=Path, required=True)
     u.add_argument("--output", type=Path, required=True, help="小包输出目录")
     args = p.parse_args()

@@ -3,6 +3,7 @@
 from collections import Counter
 import time
 
+from .sites import LOCAL, assignment
 from .assets import read, sha
 from .dispatch import hardware_class
 from .ledger import bind, key, publish
@@ -217,6 +218,8 @@ class Study:
                 self.capacity_sessions.append(record.get("chip_profiles", [None] * record.get("healthy_chips", 0)))
 
     def capacity_exclusions(self, mid, strategy):
+        if getattr(self, "exchange", None) and self.exchange.assignments[mid][0] == LOCAL:
+            return []
         if not self.ledger.capacity_failures and not strategy.get("max_candidate_ranks"):
             return []
         row = self.models[mid]
@@ -274,6 +277,8 @@ class Study:
         out = {}
         for mid, batch, ranks in sorted(reviewed):
             row = self.models[mid]
+            exchange = getattr(self, "exchange", None)
+            owner = assignment(exchange.assignments[mid], False)[0] if exchange else "target-npu"
             binding = row.get("development_binding", row["binding"])
             decision = self.decisions.get(row["binding"], {})
             exclusions = decision.get("capacity_exclusions", []) if decision else self.capacity_exclusions(mid, strategy)
@@ -296,6 +301,8 @@ class Study:
                         state = omitted["kind"]
                     elif decision:
                         state = "not_selected"
+                    elif exchange and owner != exchange.site:
+                        state = "assigned_to_peer"
                     elif limit == FOLLOW and (binding, f"{case}@{SCREEN}") not in self.products:
                         state = "awaiting_screen"
                     elif seed and stage[0]["state"] != "accepted":
@@ -308,7 +315,7 @@ class Study:
                 stages[label] = stage
             proofs = self.capacity_proofs(mid, batch, ranks, FOLLOW)
             out[f"{mid}/{batch}/{ranks}"] = dict(
-                **stages, exclusions=[exclusion_summary(x) for x in exclusions
+                **stages, assigned_site=owner, exclusions=[exclusion_summary(x) for x in exclusions
                                          if (x["batch"], x["ranks"]) == (batch, ranks)],
                 target_failures=[dict(task=p["task"], generation=p["generation"], profile=p["capacity_oom"]["profile"])
                                  for p in proofs],
@@ -528,8 +535,7 @@ class Study:
                 w["strategy_sha256"] = revision
         if self.exchange:
             for w in work:
-                w["site_role"] = self.exchange.assignments[w["model"]][0] if self.exchange.formal(w) else "target-npu"
-                w["ownership_epoch"] = self.exchange.assignments[w["model"]][1] if self.exchange.formal(w) else 0
+                w["site_role"], w["ownership_epoch"] = assignment(self.exchange.assignments[w["model"]], self.exchange.formal(w))
                 w["backend"] = "cpu" if w["site_role"] == "local-cpu" else "npu"
             if not all_sites:
                 work = [w for w in work if self.exchange.permits(w)]

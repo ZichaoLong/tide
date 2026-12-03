@@ -255,6 +255,7 @@ def hybrid_plan(study, checkpoints, args):
     import json
     from copy import copy
     from .policy import CPU, NPU
+    from .sites import LOCAL, assignment
     from .simulation import scenarios
 
     rows = []
@@ -288,7 +289,7 @@ def hybrid_plan(study, checkpoints, args):
     for row in rows:
         stage = row["stage"]
         formal = stage in ("new_b", "confirmation") or (stage == "prefix" and "/s2-" in row["task"])
-        owner = owners[row["model"]] if formal else NPU
+        owner = assignment((owners[row["model"]], 0), formal)[0]
         placement = policy.resolve(row, owner, backlog[owner], saved.get(row["task"]))
         dispatchable = not (stage == "original_b" and row["scope"] != "filler")
         row.update(
@@ -297,7 +298,7 @@ def hybrid_plan(study, checkpoints, args):
             thread_source=placement["thread_source"] if dispatchable else "",
             request_ram_mib=placement["ram_mib"] if dispatchable else 0,
             request_hbm_mib=placement["hbm_mib"] if dispatchable else 0,
-            chip_mode=placement["chip_mode"] if owner == NPU and dispatchable else "",
+            chip_mode=placement["chip_mode"] if owner != CPU and dispatchable else "",
             share_width=placement["share_width"] if dispatchable else 0,
             site_rate_basis=placement["timing_source"],
             expected_seconds=placement["estimated_seconds"]
@@ -329,11 +330,25 @@ def hybrid_plan(study, checkpoints, args):
         sim = config["forecast"]
         report["instance_layout"] = dict(kind="assumed_pattern", repeating_instance_sizes=sim["instance_chips"]
                                          or [sim["chips_per_instance"]], capacity_events=sim["capacity_events"])
+    local_models = {m for m, role in owners.items() if role == LOCAL}
+    target_rows = [r for r in rows if r["model"] not in local_models] if local_models else rows
     report["scenarios"] = scenarios(
-        rows, owners, forecast_policy, args.chips, strategy["prefer_models"], saved=saved, track_models=tracked
+        target_rows, owners, forecast_policy, args.chips, strategy["prefer_models"], saved=saved, track_models=tracked
     )
     primary = "cpu+npu+sharing" if CPU in owners.values() else "npu+sharing"
     report["full_batch_days"] = {n: v["days"] for n, v in report["scenarios"][primary].items()}
+    if local_models:
+        # Replay the disconnected four-chip machine independently. A site cannot borrow
+        # ranks from the other site, and the time of the manual seal exchange is unknown.
+        local_policy = copy(policy)
+        local_policy.config = {**config, "forecast": {**config["forecast"], "instance_chips": [4], "capacity_events": []}}
+        local_rows = [r for r in rows if r["model"] in local_models]
+        local_runs = scenarios(local_rows, dict.fromkeys(local_models, LOCAL), local_policy, [4],
+                               strategy["prefer_models"], saved=saved, track_models=tracked & local_models)
+        report["target_execution_days"] = report.pop("full_batch_days")
+        report["local_npu"] = dict(models=sorted(local_models), chips=4, scenarios=local_runs,
+                                   comment="Separate four-chip replay; manual exchange and remote cohort wait are excluded.")
+        report["full_batch_days"] = None
     if args.compare_candidates:
         from .policy import cpu_candidates
 
