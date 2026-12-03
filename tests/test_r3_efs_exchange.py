@@ -628,6 +628,17 @@ def test_field_split_preserves_started_target_and_fences_old_claim(tmp_path, mon
     assert target.exchange.current_owners()[first] == NPU_SITE
 
 
+def test_two_first_jobs_read_the_same_independent_partition(tmp_path, monkeypatch):
+    src, owners, manifest = fixture_release(tmp_path, version="v6")
+    first, second = [setup_site(tmp_path/"target", src, owners, manifest, NPU_SITE) for _ in range(2)]
+    bind_fixture_split(monkeypatch, manifest, first.models["tide-0"]["binding"])
+    for ctl in (first, second):
+        ctl.exchange.activate_field_split(write=True)
+        ctl.exchange.activate_independent(write=True)
+    assert first.exchange.scope == second.exchange.scope
+    assert set(second.exchange.scope["models"]) == owners.keys() - {"tide-0"}
+
+
 def test_field_split_local_development_through_global_seal_and_detached_results(tmp_path, monkeypatch):
     src, owners, manifest = fixture_release(tmp_path, full=True, version="v6")
     nr, lr = tmp_path / "target", tmp_path / "local"

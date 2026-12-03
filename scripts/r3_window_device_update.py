@@ -96,23 +96,46 @@ def build_device_update(release, output):
         return dict(file=str(dest), bytes=dest.stat().st_size, sha256=digest, release=BASE)
 
 
-def direct_package(bundle, destination):
-    """Deliver the immutable entry and its embedded guide to a site that already has the release."""
+def direct_package(release, bundle, destination):
+    """Ship a plain Python runtime and the complete c945 release, leaving the ledger and objects in place."""
     destination = destination.resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(bundle) as program:
-        members = {"r3-job-03/runtime.pyz": bundle.read_bytes(),
-                   "r3-job-03/job.py": program.read("public-job.py"),
-                   "r3-job-03/install.py": (HERE / "r3_window_install_job.py").read_bytes(),
-                   "r3-job-03/README.md": program.read("FIELD-GUIDE.md")}
+    prefix = "r3-job-04/"
+    catalog_body = (release / "release.json").read_bytes()
+    catalog = json.loads(catalog_body)
+
+    def add(archive, name, body, mode=0o644):
+        info = tarfile.TarInfo(name)
+        info.size, info.mode = len(body), mode
+        archive.addfile(info, io.BytesIO(body))
+
     with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
         staged = Path(tmp) / "update"
-        with staged.open("wb") as stream, gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0) as compressed:
-            with tarfile.open(fileobj=compressed, mode="w") as archive:
-                for name, body in members.items():
-                    info = tarfile.TarInfo(name)
-                    info.size, info.mode = len(body), 0o644
-                    archive.addfile(info, io.BytesIO(body))
+        with zipfile.ZipFile(bundle) as program, staged.open("wb") as stream:
+            index = program.read("runtime.json")
+            spec = json.loads(index)
+            if hashlib.sha256(catalog_body).hexdigest() != spec["release"] or spec["release"] != BASE:
+                raise ValueError("the runtime and release directory must both belong to c945")
+            launcher = (HERE / "r3_window_plain_job.py").read_bytes().replace(
+                b"@RUNTIME_INDEX_SHA256@", hashlib.sha256(index).hexdigest().encode())
+            with gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0, compresslevel=5) as compressed, \
+                    tarfile.open(fileobj=compressed, mode="w|") as archive:
+                for name, rec in sorted(catalog["files"].items()):
+                    source = release / name
+                    body = source.read_bytes()
+                    if len(body) != rec["size"] or hashlib.sha256(body).hexdigest() != rec["sha256"]:
+                        raise ValueError("changed c945 release file " + name)
+                    add(archive, prefix + "base/" + name, body, 0o755 if source.stat().st_mode & 0o100 else 0o644)
+                add(archive, prefix + "base/release.json", catalog_body)
+                for name, expected in sorted(spec["files"].items()):
+                    body = program.read(name)
+                    if hashlib.sha256(body).hexdigest() != expected:
+                        raise ValueError("changed field program " + name)
+                    add(archive, prefix + name, body)
+                add(archive, prefix + "runtime.json", index)
+                add(archive, prefix + "job.py", launcher)
+                # Publish the public entry last, after all versioned dependencies.
+                add(archive, "releases/r3-efs-v6/job.py", launcher)
         digest = sha(staged)
         sidecar = Path(tmp) / "checksum"
         sidecar.write_text(f"{digest}  {destination.name}\n")

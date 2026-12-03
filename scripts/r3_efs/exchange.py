@@ -99,10 +99,12 @@ class Exchange:
         self.recipes = {}
         self.held = {}
         self.remote_seal = None
-        self.load_history()
         self.scope = None
         marker = self.root / "independent.json"
-        if marker.is_file():
+        # A concurrent first job publishes the transfer before publishing the scope.
+        has_scope = marker.is_file()
+        self.load_history()
+        if has_scope:
             self.scope = independent_scope(release_hash, site, study.models)
             check(read(marker) == self.scope, "已登记的独立分工与冻结发布不符")
             check(set(self.scope["models"]) == {m for m, (s, _) in self.assignments.items() if s == site},
@@ -153,6 +155,7 @@ class Exchange:
         path = self.transfer_path(row)
         if path.is_file():
             check(read(path) == row, "该模型已有不同的改派回执")
+            self.load_history()
             return
         if not write:
             return

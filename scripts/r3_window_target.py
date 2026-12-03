@@ -741,9 +741,10 @@ def main():
     args = p.parse_args()
     if args.op == "device-update":
         from r3_window_device_update import build_device_update, direct_package
-        result = build_device_update(args.root / RELEASE, args.output)
+        release = args.root / RELEASE
+        result = build_device_update(release, args.output)
         if args.archive:
-            result["archive"] = direct_package(Path(result["file"]), args.archive)
+            result["archive"] = direct_package(release, Path(result["file"]), args.archive)
         print(json.dumps(result, indent=2))
         return
     if args.op == "build" and args.catalog_only and args.archive:

@@ -125,13 +125,13 @@ def configure(run, paths, manifest, models, shard, init=False, readonly=False):
     if not mode.exists():
         for role, name in (("state", "tasks"), ("checkpoints", "attempts"), ("results", "accepted"),
                            ("results", "final.json")):
-            if (paths[role] / name).exists():
+            if (paths[role] / name).exists() and not mode.exists():
                 raise ValueError("existing run records without their locations.json: " + str(paths[role]))
-        if readonly:
+        if readonly and not mode.exists():
             return
     static = shard is not None
-    if not mode.exists() and static and not init:
-        raise ValueError("initialize fixed partitions once with --init --shard 1/N")
+    if not mode.exists() and static and not init and shard[0] != 1:
+        raise ValueError("固定分片布局尚未建立，请先启动使用 --shard 1/N 的实例")
     if mode.exists():
         contract = read(mode)
     else:
@@ -372,7 +372,7 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
             if exchanging:
                 p.error("两站独立运行，结案时用 --merge-results 合并两份站点终包")
             if not study.exchange.scope and (args.list or args.plan or args.ownership):
-                p.error("独立分工尚未启用，请先用新入口 --init")
+                p.error("独立分工尚未启用，启动首个作业后即可查询")
     elif role == "local-npu":
         p.error("此账本已启用双站分工，请使用更新入口")
     study.execution_policy = Policy(release, paths["state"])
@@ -450,6 +450,10 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         status = study.status(paths["checkpoints"])
         if runtime_receipt and runtime_receipt.get("protocol") == INDEPENDENT and not study.exchange.scope:
             status["pending_protocol"] = dict(protocol=INDEPENDENT, action="--init", current_ledger="prior_protocol")
+            if runtime_receipt.get("runtime_index_sha256"):
+                from r3_efs.sites import independent_scope
+                planned = independent_scope(manifest["release"], role, study.models)
+                status["pending_protocol"].update(action="start_job", site=role, planned_models=len(planned["models"]))
         now = time.time()
         offered = [] if status["draining"] or status["final_published"] else study.ready(readonly=True, all_sites=True)
         status["candidate_exclusions"] = study.selection_exclusions()
@@ -620,6 +624,9 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
     bind(paths["state"] / "site.json", {"site": args.site}, not ledger.static)
     from r3_efs.node import serve
 
+    if runtime_receipt and runtime_receipt.get("runtime_index_sha256"):
+        print(json.dumps(dict(site=role, site_models=len(study.exchange.scope["models"]),
+                              protocol=study.exchange.scope["schema"])), flush=True)
     serve(args, study, objects, paths["checkpoints"], manifest, assigned,
           programs=programs, runtime_receipt=runtime_receipt)
 

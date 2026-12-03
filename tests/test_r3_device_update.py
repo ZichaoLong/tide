@@ -1,6 +1,7 @@
 """A device-only field update must reuse the bound batch and verify the code it executes."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -28,7 +29,7 @@ def test_field_update_is_repeatable_and_keeps_old_run(tmp_path, monkeypatch):
     old_module.parent.mkdir(parents=True)
     old_module.write_text("# old device parser\n")
     old_entry = release / "job.py"
-    old_entry.write_text("# original release entry\n")
+    old_entry.write_text("print('original rank command')\n")
     placement = release / update.PLACEMENT
     placement.write_bytes(b'        lease = placements[0]["lease"] if placements else None\n')
     monkeypatch.setattr(update, "PLACEMENT_SHA", sha(placement))
@@ -56,32 +57,42 @@ def test_field_update_is_repeatable_and_keeps_old_run(tmp_path, monkeypatch):
     created = update.build_device_update(release, field)
     assert update.build_device_update(release, field) == created
     archive = Path(created["file"])
-    direct = field / "update-03.tar.gz"
-    assert update.direct_package(archive, direct) == update.direct_package(archive, direct)
+    direct = field / "update-04.tar.gz"
+    assert update.direct_package(release, archive, direct) == update.direct_package(release, archive, direct)
     with tarfile.open(direct) as delivery:
-        assert delivery.getnames() == ["r3-job-03/runtime.pyz", "r3-job-03/job.py", "r3-job-03/install.py", "r3-job-03/README.md"]
-        assert delivery.extractfile("r3-job-03/runtime.pyz").read() == archive.read_bytes()
-        delivery.extractall(tmp_path)
+        names = delivery.getnames()
+        assert names[-1] == "releases/r3-efs-v6/job.py"
+        assert all(n.startswith("r3-job-04/") for n in names[:-1])
+        assert not any(n.endswith((".pyz", "/install.py")) for n in names)
+        assert delivery.extractfile("r3-job-04/base/job.py").read() == before[old_entry]
+        delivery.extractall(tmp_path, filter="data")
+    assert all(p.read_bytes() == value for p, value in before.items() if p != old_entry)
+    assert old_entry.read_bytes() == (tmp_path / "r3-job-04/job.py").read_bytes()
     args = [sys.executable, "-B", str(archive), "--run-dir", str(run), "--devices"]
-    assert json.loads(subprocess.check_output(args)) == ["container", "devices", update.PIN["sha256"]]
-    assert all(p.read_bytes() == body for p, body in before.items())
-    from r3_window_install_job import install
-    with monkeypatch.context() as patch:
-        calls = []
-        patch.setattr(subprocess, "run", lambda args, **kw: calls.append(args))
-        install(tmp_path, run, [])
-        install(tmp_path, run, [])
-        assert all("--init" in command for command in calls)
-        assert old_entry.read_bytes() == (update.HERE / "r3_window_public_job.py").read_bytes()
-        old_entry.write_text("# a user-modified entry\n")
-        with pytest.raises(ValueError, match="其他版本"):
-            install(tmp_path, run, [])
-        old_entry.write_bytes(before[old_entry])
+    report = ["container", "devices", update.PIN["sha256"]]
+    assert json.loads(subprocess.check_output(args)) == report
+    assert json.loads(subprocess.check_output([sys.executable, str(old_entry), "--devices"])) == report
+    assert subprocess.check_output([sys.executable, str(old_entry), "_rank"], text=True).strip() == "original rank command"
     modelarts_code = tmp_path / "external-code/job.py"
     modelarts_code.parent.mkdir()
-    modelarts_code.write_bytes((tmp_path / "r3-job-03/job.py").read_bytes())
-    assert json.loads(subprocess.check_output([sys.executable, str(modelarts_code), "--run-dir", str(run), "--devices"])) == [
-        "container", "devices", update.PIN["sha256"]]
+    modelarts_code.write_bytes(old_entry.read_bytes())
+    assert json.loads(subprocess.check_output([sys.executable, str(modelarts_code), "--run-dir", str(run), "--devices"])) == report
+    manifest = run / "manifest.json"
+    mode = manifest.stat().st_mode
+    manifest.chmod(0)
+    try:
+        if not os.access(manifest, os.R_OK):
+            denied = subprocess.run([sys.executable, str(old_entry), "--devices"], capture_output=True, text=True)
+            assert denied.returncode and "PermissionError" in denied.stderr and str(manifest) in denied.stderr
+            assert f"uid={os.geteuid()} gid={os.getegid()}" in denied.stderr
+    finally:
+        manifest.chmod(mode)
+    damaged_module = tmp_path / "r3-job-04/controller.py"
+    damaged_module.write_bytes(b"# interrupted update\n")
+    failure = subprocess.run([sys.executable, str(old_entry), "--devices"], capture_output=True, text=True)
+    assert failure.returncode and str(damaged_module) in failure.stderr and "CalledProcessError" not in failure.stderr
+    # Subsequent checks concern the standalone return verifier and its original build inputs.
+    old_entry.write_bytes(before[old_entry])
     with zipfile.ZipFile(archive) as source:
         body = {name: source.read(name) for name in source.namelist()}
     assert hashlib.sha256(body[update.MODULE]).hexdigest() == update.PIN["sha256"]

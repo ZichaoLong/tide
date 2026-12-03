@@ -2,29 +2,23 @@
 
 本批 466 个正式模型各跑一条 12 Mi 的新 B。本机 0–3 从双种子校准到独立确认完整负责 D256-X_reverse mixed9，目标 EFS 独立完成其余 465 个模型。每站在本站全部正式权重封存后，对每个模型评估 131,072 个保留 token。已有的 186 个原配方 B 用于对照，其余旧 B 已退出派发。镜像为 `l00580095-torch2.10-cann9.1-r1-arm64:r1`。[两站断联的现场操作与科研协议](r3-split-site.md)
 
-## 直传小包
+## 免安装更新包
 
-已解包 `c9456142f2f5` 的目标站直接下载 `~/Downloads/tide-r3-v6-target-update-03.tar.gz` 和旁边的 `.sha256`。在挂卷客户机把 `root` 换为原发布的解包根。目标站还有原始单站或 `01` 活动会话时先按手册逐个排空；上次在发现设备时已经退出的作业可直接切换。
+下载源机 `~/Downloads/tide-r3-v6-target-update-04.tar.gz`，在目标挂卷客户机解到原 EFS 根。原镜像和卷上的检查点可以接续。原始单站或 `01` 的活动会话需先自然排空，`02`、`03` 的独立会话可以继续运行。
 
 ```bash
-root=/mnt/efs/tide-v6
-sha256sum -c tide-r3-v6-target-update-03.tar.gz.sha256
-tar -xzf tide-r3-v6-target-update-03.tar.gz -C "$root"
-run="$root/runs/r3-ab-v6"
-rel="$root/releases/r3-efs-v6"
-python3 -B "$root/r3-job-03/install.py"
-job() { python3 -B "$rel/job.py" --run-dir "$run" "$@"; }
+tar --no-same-owner -xzf tide-r3-v6-target-update-04.tar.gz -C /mnt/efs/tide-v6
 ```
 
-应显示 `target-npu`、`465`。每个使用动态认领的实例填同一条前台启动命令。
+每个动态认领实例填写同一条启动命令，按实际挂载位置替换路径。前台进程自动初始化或接续，成功接入输出 `target-npu`、`465`。
 
 ```bash
-exec python3 -B -u /mnt/efs/tide-v6/releases/r3-efs-v6/job.py --run-dir /mnt/efs/tide-v6/runs/r3-ab-v6
+exec python3 -u /mnt/efs/tide-v6/releases/r3-efs-v6/job.py
 ```
 
 ## 首次解包基础发布
 
-若在空卷重新部署，先在挂卷客户机核对原发布 `.tar.sha256`，把原 tar 解到新运行根，再按上节安装 `03`。现场可运行 `job --verify-all` 回读 476 个输入。各实例需要共用同一份可写账本、结果与检查点。新作业在同样的挂卷上运行同一个前台入口。
+若在空卷重新部署，先在挂卷客户机核对原发布 `.tar.sha256` 并解包，再按上节解压 `04`。可用 `job.py --verify-all` 在挂卷客户机回读 476 个输入。所有实例共用同一份可写账本、结果与检查点。
 
 ### 已解包 c9456142f2f5 的 910B1 作业
 
@@ -32,9 +26,13 @@ exec python3 -B -u /mnt/efs/tide-v6/releases/r3-efs-v6/job.py --run-dir /mnt/efs
 
 ## 挂卷查询、诊断和收尾
 
-在挂卷客户机沿用上文的 `job`、`run`、`rel`。
+在挂卷客户机上按实际路径定义 `job`，进程运行时以及退出后均可使用。
 
 ```bash
+root=/mnt/efs/tide-v6
+run="$root/runs/r3-ab-v6"
+rel="$root/releases/r3-efs-v6"
+job() { python3 -B "$rel/job.py" "$@"; }
 job --status
 job --plan --instances 4 2 1 1
 job --plan --chips 8 16 32 64 100 --tasks-csv remaining.csv
@@ -108,7 +106,7 @@ job --plan --instances 4 --assume-recipe "$model=16/2"
 
 `--plan --instances 1x8` 表示八个单卡实例，`--instances 4 2 1 1` 表示上述四个混合实例。这些参数只影响本次只读预演。本轮用 `site_execution.days` 查看本站给定组合的完工预估，另一站的进度在运行中未知。某个组合的天数为 `null` 时看 `scenarios` 中 `npu+sharing` 的 `completed_tasks_by_stage`、`last_completion_days` 和 `ready_beyond_instance_width_by_ranks`。`--chips` 按策略中的实例大小分组，默认每组八卡、末组取余。按该假设持续有 8、16、32、64、100 卡时，全批确认约需 109.0、50.6、25.3、17.6、17.6 天。现场有新端点或实例组合变化时，可从当前账本重新预演。
 
-跨主机共享试验应从两个不同实例或主机同时使用同一个新名称和各自的 peer 序号。若选固定分片，部署到独立的新运行目录，用 `--init --shard 1/N` 初始化，并给各实例固定 `--shard I/N`，一片同时一个写者。不要在已开工的动态账本上切换协调方式。
+跨主机共享试验应从两个不同实例或主机同时使用同一个新名称和各自的 peer 序号。若选固定分片，部署到独立的新运行目录，让 `--shard 1/N` 的首个实例建立布局，随后各实例使用固定的 `--shard I/N`，一片同时一个写者。不要在已开工的动态账本上切换协调方式。
 
 在目标返回的普通小包之外，需要排查失败时可执行下面的命令。多 rank 精确复现需要同一代的全组权重。确认全部完成前，先以 `checkpoints.py usage` 和共享卷实际配额跟踪用量。`compact` 的预览、应用与滚动整理，以及单 rank 检查方法均在随包 `CHECKPOINTS.md` 中。
 

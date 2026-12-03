@@ -134,7 +134,9 @@ def test_static_without_link_and_separate_storage(shared, monkeypatch):
     run.mkdir()
     manifest = {"release": "a" * 64}
     roots = {n: shared / n for n in ("state", "results", "checkpoints")}
-    one = configure(run, roots, manifest, models, (1, 2), init=True)
+    with pytest.raises(ValueError, match="1/N"):
+        configure(run, roots, manifest, models, (2, 2))
+    one = configure(run, roots, manifest, models, (1, 2))
     two = configure(run, roots, manifest, models, (2, 2))
     assert not one & two and one | two == models.keys()
     assert shard_map(models, 2) == shard_map(dict(reversed(list(models.items()))), 2)

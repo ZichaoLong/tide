@@ -1,35 +1,33 @@
 # c945 批次两站断联运行手册
 
-本批使用原发布 `c9456142f2f5` 和 `job.py` 更新包 `03`。本机物理 Device 0–3 承担 D256-X_reverse mixed9 的两个开发种子、条件延长、选方、正式 B 和保留集确认。选中 `64/4` 时，本机用四卡跑正式后段；`16/2` 用两卡，`8/1` 用一卡。目标站承担其余 465 个模型，包括另五个有 `64/4` 候选的模型。两个站点可以同时启动，各自推进到终态，只在最后合并一次结果。
+本批使用原发布 `c9456142f2f5` 和免安装更新包 `04`。本机物理 Device 0–3 承担 D256-X_reverse mixed9 的两个开发种子、条件延长、选方、正式 B 和保留集确认。选中 `64/4` 时，本机用四卡跑正式后段；`16/2` 用两卡，`8/1` 用一卡。目标站承担其余 465 个模型，包括另五个有 `64/4` 候选的模型。两个站点可以同时启动，各自推进到终态，只在最后合并一次结果。
 
 ## 在目标站开始
 
-将 `tide-r3-v6-target-update-03.tar.gz` 及同名 `.sha256` 从源机 `~/Downloads/` 直接取到挂载 EFS 的客户机。解包会新增 `r3-job-03/`，其中 `install.py` 初始化本站并原子安装可阅读的 Python 入口，`README.md` 是本手册。继续使用原路径 `releases/r3-efs-v6/job.py`，基础发布的原始入口字节也随包保存并参与 `--verify-all` 校验。沿用已解包的 476 个输入、训练镜像、账本、检查点与结果目录。`01` 的早期回执可以留在原处；已用断联版 `02` 启动的会话可继续运行，新作业使用原路径 `job.py`。
-
-若原始单站入口或 `01` 还有活动实例，在该版本执行 `--drain-session 会话ID`，等该实例在途任务结束后启用新入口。首次设备发现已经失败且作业已退出的情况可直接执行以下命令。将 `/mnt/efs/tide-v6` 换为原发布的解包根目录，里面应能看到 `releases`、`objects` 和 `runs`。
+在挂载 EFS 的客户机上，将更新包解到原来包含 `runs`、`objects` 和 `releases` 的目录。已有原包或装过 `01` 至 `03` 都使用同一个 `04` 包。它包含完整的冻结代码、规格和验收资料，直接使用卷上原有的账本、训练数据及检查点。
 
 ```bash
-root=/mnt/efs/tide-v6
-sha256sum -c tide-r3-v6-target-update-03.tar.gz.sha256
-tar -xzf tide-r3-v6-target-update-03.tar.gz -C "$root"
-run="$root/runs/r3-ab-v6"
-python3 -B "$root/r3-job-03/install.py"
-job() { python3 -B "$root/releases/r3-efs-v6/job.py" --run-dir "$run" "$@"; }
+tar --no-same-owner -xzf tide-r3-v6-target-update-04.tar.gz -C /mnt/efs/tide-v6
 ```
 
-安装应输出 `site=target-npu`、`site_models=465`。重复执行可接续。如果之前自定义了 `--state-dir`、`--checkpoint-dir`、`--results-dir` 或 `--object-dir`，给 `install.py`、启动和查询命令都传原参数；导出时传原状态、检查点和结果目录。固定分片布局安装时给 `install.py` 传 `--shard 1/N`，每个运行实例指定其原有的 `--shard i/N`，每片一个写者。动态共享布局的每个作业使用如下同一条前台启动命令，可随时增加实例或在中断后重提。
+每个 ModelArts 作业使用同一条前台命令，将 `/mnt/efs/tide-v6` 换为该容器的实际挂载路径。
 
 ```bash
-exec python3 -B -u /mnt/efs/tide-v6/releases/r3-efs-v6/job.py --run-dir /mnt/efs/tide-v6/runs/r3-ab-v6
+exec python3 -u /mnt/efs/tide-v6/releases/r3-efs-v6/job.py
 ```
 
-平台若要求在单独的作业代码目录选择 Python 启动文件，可直接选择或复制包内的 `r3-job-03/job.py` 到该目录。给它相同的 EFS 绝对路径 `--run-dir`，它会找到该批运行程序。
+首个作业自动接续或初始化账本，绑定本站后会打印 `"site": "target-npu"` 和 `"site_models": 465`。`03` 安装失败后也可直接解压 `04`。已用独立协议启动的会话继续原有任务。若旧单站或 `01` 会话仍在运行，先让旧会话自然排空，再启用独立认领。入口会直接显示具体的路径、权限或账本冲突原因。`--status` 是只读查看，首次开跑前的 `pending_protocol` 会列出计划分工。
+
+从 EFS 原路径运行时自动使用同一根目录的 `runs/r3-ab-v6`。若平台要求上传一个 Python 启动文件，可从包内取 `r3-job-04/job.py`，在平台启动参数填 `--run-dir /mnt/efs/tide-v6/runs/r3-ab-v6`。之前自定义过状态、检查点、结果或对象目录时，继续使用原目录参数。固定分片沿用 `--shard i/N`，每片一个写者；全新固定布局先启动 `--shard 1/N`。动态认领使用上面的单行命令。
+
+若入口显示 `PermissionError`，从日志取出路径和进程的 UID、GID，在容器与挂卷机各用 `id`、`ls -ldn 路径` 核对。作业需要能遍历上级目录、读取程序与输入、共同读写同一账本及检查点。新生成的私有记录通常是 `0600`，跨作业接续时要确认容器在 EFS 上的实际文件所有者身份一致。
 
 进入获配容器可给入口加 `--devices` 查看实际授权的芯片和每卡 HBM。控制器只在同一实例上集齐一个任务需要的 rank。持续没有可执行工作时实例按 `--idle-exit` 退出，默认 300 秒。实例退出与完成本站全部工作是两种状态，挂卷查询的 `final_published` 和终包验收给出本站是否完成。仅获配单卡实例时，已有四 rank 配方仍需等待适合的实例。
 
 ## 在挂卷客户机查看或接续
 
 ```bash
+job() { python3 -B /mnt/efs/tide-v6/releases/r3-efs-v6/job.py "$@"; }
 job --status
 job --ownership multiscale_timed-d256-x_reverse-mixed9-e7d7132220
 job --plan --instances 4 2 1 1
