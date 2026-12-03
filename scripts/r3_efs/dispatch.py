@@ -34,7 +34,7 @@ def smi_models(table):
 
 
 def smi_driver(table):
-    match = re.search(r"npu-smi[^\n]*?\bVersion\s*:\s*([^\s|]+)", table, re.IGNORECASE)
+    match = re.search(r"npu-smi[^\n]*?\bVersion(?:\s*:\s*|\s+)([^\s|]+)", table, re.IGNORECASE)
     return match[1] if match else None
 
 

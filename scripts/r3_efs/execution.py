@@ -21,8 +21,9 @@ from tide_portable import require
 
 
 class Execution:
-    def __init__(self, study, objects, checkpoints, cache):
+    def __init__(self, study, objects, checkpoints, cache, programs=None):
         self.study, self.release, self.objects = study, study.release, objects
+        self.entrypoint = (programs or self.release) / "job.py"
         self.checkpoints, self.cache = checkpoints, cache
         self.static = study.ledger.static
         self.data_inputs = {
@@ -247,7 +248,7 @@ class Execution:
             bind(a / "confirmation" / h / "list.json", seal, not self.static)
             self.install_product(area, self.study.products[b, case + "@" + str(FORMAL)])
             return [
-                [sys.executable, "-B", str(self.release / "job.py"), "_held", str(area), h, w["model"], a.name]
+                [sys.executable, "-B", str(self.entrypoint), "_held", str(area), h, w["model"], a.name]
             ]
         start = self.segment_resume(w, recovery)
         if start:
@@ -266,7 +267,7 @@ class Execution:
             [
                 sys.executable,
                 "-B",
-                str(self.release / "job.py"),
+                str(self.entrypoint),
                 "_rank",
                 str(area),
                 sha(area / "plan.json"),

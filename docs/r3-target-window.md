@@ -24,6 +24,20 @@ python3 -B "$rel/job.py" --run-dir "$run" --init
 exec python3 -B -u /mnt/efs/tide-v6/releases/r3-efs-v6/job.py --run-dir /mnt/efs/tide-v6/runs/r3-ab-v6
 ```
 
+### 已解包 c9456142f2f5 的 910B1 作业
+
+这份原包的 runq 只识别带物理 ID 的四数字映射行。现场的 `0 0 0 Ascend 910B1` 只有三个数字，导致首次认领前报告 `no granted accelerator chips`。从华东二交付目录下载 `tide-r3-910b1-b9f2cc53d356.pyz`，直接放在 EFS 的 `tide-v6` 根目录。文件为 102,321 字节，SHA-256 为 `b9f2cc53d356cf74dbcccb8e66cb65c9dc9eed6ac09e08d5f045a39960345bc5`。已初始化的作业继续用同一个 `--run-dir` 和原来的目录参数。镜像和 476 个输入可以沿用。
+
+作业启动命令如下。将 `/mnt/efs/tide-v6` 换为容器内的实际路径。
+
+```bash
+exec python3 -B -u /mnt/efs/tide-v6/tide-r3-910b1-b9f2cc53d356.pyz --run-dir /mnt/efs/tide-v6/runs/r3-ab-v6
+```
+
+在获配容器内给这条命令末尾加 `--devices`，即可单独查看卡号、各芯片健康、HBM 用量及总量（字节），然后退出。在挂卷裸金属继续用原有 `job.py --run-dir … --status` 查询。新入口先核对批次摘要，再将校验过的工具解到本实例的临时目录。调度器和所有 rank 使用同一版适配器，会话的 `allocation.json` 记录小包摘要。旧会话、任务认领、检查点与结果仍在原路径。
+
+在源站以 `python scripts/r3_window_target.py device-update --root 已解包根 --output 输出目录` 可复制作业入口。此后从维护源码重新制作的完整包直接使用内置的修复版 `job.py` 和 runq。
+
 ## 挂卷查询、诊断和收尾
 
 ```bash

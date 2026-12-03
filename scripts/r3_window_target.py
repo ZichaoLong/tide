@@ -559,6 +559,8 @@ def package(root, dest):
 
 
 def build(args):
+    from r3_window_device_update import MODULE, PIN, adapter
+
     source = args.from_v5.expanduser().resolve(strict=True)
     require(sha(source / "release.json") == V5, "expected the validated v5 release " + V5)
     old = read(source / "release.json")
@@ -591,6 +593,7 @@ def build(args):
             "README.md": HERE.parent / "docs/r3-target-window.md",
         }
     )
+    overlays[MODULE] = adapter(old)
     data = read(source / "study.json")
     old_policy = read(source / "policy.json")
     catalog = read(source / "objects.json")
@@ -665,7 +668,8 @@ def build(args):
         )
         put(
             stage / "release.json",
-            dict(old, schema="tide-r3-efs/v6", source_release=V5, summary=summary, files=inventory(stage)),
+            dict(old, schema="tide-r3-efs/v6", source_release=V5, summary=summary, files=inventory(stage),
+                 runq={**old["runq"], "module_overrides": {MODULE: PIN}}),
         )
         h = sha(stage / "release.json")
         final = root / RELEASE
@@ -730,7 +734,14 @@ def main():
     a.add_argument("--archive", type=Path, required=True)
     v = ops.add_parser("verify", help="从解包根回读程序与全部目标对象")
     v.add_argument("--root", type=Path, required=True)
+    u = ops.add_parser("device-update", help="为已移交的 c9456142f2f5 制作独立 910B1 运行入口")
+    u.add_argument("--root", type=Path, required=True)
+    u.add_argument("--output", type=Path, required=True, help="小包输出目录")
     args = p.parse_args()
+    if args.op == "device-update":
+        from r3_window_device_update import build_device_update
+        print(json.dumps(build_device_update(args.root / RELEASE, args.output), indent=2))
+        return
     if args.op == "build" and args.catalog_only and args.archive:
         p.error("归档需要输入对象正文")
     result = (

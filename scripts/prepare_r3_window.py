@@ -18,6 +18,8 @@ from r3_window_plan import freeze, immutable, wire
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
+DEVICE_UPDATE_TOOLS = ("r3_window_device_update.py", "r3_window_device_entry.py",
+                       "vendor/runq-910b1/cloud_devices.py")
 
 
 def freeze_copy(source, dest, digest):
@@ -98,11 +100,11 @@ def update_tools(root):
                 changes[target] = body
                 kit["files"][name] = new
         if "software/scripts/r3_window_target.py" in kit["files"]:
-            for name in ("scripts/r3_window_fork.py", "scripts/r3_window_recovery_proof.py",
-                         "scripts/r3_efs/capacity.py"):
-                installed = "software/" + name
+            for name in ("r3_window_fork.py", "r3_window_recovery_proof.py", "r3_efs/capacity.py",
+                         *DEVICE_UPDATE_TOOLS):
+                installed = "software/scripts/" + name
                 if installed not in kit["files"]:
-                    body = (REPO / name).read_bytes()
+                    body = (REPO / "scripts" / name).read_bytes()
                     target = root / installed
                     if target.exists() and target.read_bytes() != body:
                         raise ValueError("different pre-existing kit file: " + name)
@@ -113,6 +115,7 @@ def update_tools(root):
             # The manifest is the commit marker. Interrupted updates can repeat with the same source.
             changes[manifest] = wire(kit)
         for dest, data in changes.items():
+            dest.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as temp:
                 path = Path(temp.name)
                 try:
@@ -152,6 +155,7 @@ def prepare(source, table, root, source_tar=None, input_list=None):
             "r3_window_run.py",
             "r3_window_worker.py",
             "r3_window_target.py",
+            *DEVICE_UPDATE_TOOLS,
             "r3_window_fork.py",
             "r3_window_recovery_proof.py",
             "tide_efs.py",

@@ -168,7 +168,7 @@ def configure(run, paths, manifest, models, shard, init=False, readonly=False):
         return {m for m, i in rows.items() if i == shard[0]}
 
 
-def main():
+def main(*, release=HERE, programs=None, runtime_receipt=None):
     if len(sys.argv) > 1 and sys.argv[1] == "_group":
         from r3_efs.dispatch import rank_command
 
@@ -311,7 +311,7 @@ def main():
         or args.strategy == "show"
     )
     objects = (args.object_dir or run.parents[1] / "objects/sha256").resolve(strict=not (client or args.init))
-    catalog = verify(HERE, objects, manifest, args.verify or args.verify_all)
+    catalog = verify(release, objects, manifest, args.verify or args.verify_all)
     from r3_efs.study import Study
 
     paths = dict(
@@ -324,7 +324,7 @@ def main():
         print(json.dumps(probe(paths, args.probe_share, args.peer, args.timeout), indent=2))
         return
     ledger = Ledger(paths["state"], uuid.uuid4().hex, static=bool(args.shard))
-    study = Study(HERE, paths["state"], paths["results"], ledger, object_dirs=(objects, paths["checkpoints"] / "objects"))
+    study = Study(release, paths["state"], paths["results"], ledger, object_dirs=(objects, paths["checkpoints"] / "objects"))
     assigned = configure(
         run,
         paths,
@@ -345,8 +345,8 @@ def main():
     if not client:
         bind(role_file, {"role": role}, not ledger.static)
     args.role = role
-    study.attach_sites(role, read(HERE / "owners.json"), initialize=not client)
-    study.execution_policy = Policy(HERE, paths["state"])
+    study.attach_sites(role, read(release / "owners.json"), initialize=not client)
+    study.execution_policy = Policy(release, paths["state"])
     if args.cpu_candidates:
         from r3_efs.policy import cpu_candidates
 
@@ -369,7 +369,7 @@ def main():
         return
     if args.verify or args.verify_all or args.inputs:
         subset = (
-            read(HERE / "objects.json")
+            read(release / "objects.json")
             if args.verify_all
             else study.execution_policy.inputs(study, study.exchange.current_owners(), role)
         )
@@ -588,7 +588,8 @@ def main():
     bind(paths["state"] / "site.json", {"site": args.site}, not ledger.static)
     from r3_efs.node import serve
 
-    serve(args, study, objects, paths["checkpoints"], manifest, assigned)
+    serve(args, study, objects, paths["checkpoints"], manifest, assigned,
+          programs=programs, runtime_receipt=runtime_receipt)
 
 
 if __name__ == "__main__":

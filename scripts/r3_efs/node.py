@@ -370,7 +370,8 @@ def adopt_account_generation(study, engine, queue, work, checkpoints):
     return True
 
 
-def serve(args, study, objects, checkpoints, manifest, assigned):
+def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=None, runtime_receipt=None):
+    programs = programs or study.release
     ledger = study.ledger
     role = getattr(args, "role", NPU)
     policy = getattr(study, "execution_policy", None)
@@ -429,6 +430,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                 runtime=runtime,
                 release=manifest["release"],
             )
+            if runtime_receipt is not None:
+                alloc["device_runtime"] = runtime_receipt
             bind(local / "allocation.json", alloc)
             env = {
                 "MAFLOW_RUN": alloc["name"],
@@ -437,9 +440,9 @@ def serve(args, study, objects, checkpoints, manifest, assigned):
                 "TIDE_EFS_STATIC": str(int(ledger.static)),
             }
             bind(logdir / "allocation.json", alloc, not ledger.static)
-            engine = Execution(study, objects, checkpoints, local / "cache")
+            engine = Execution(study, objects, checkpoints, local / "cache", programs)
             queue_class = AccountQueue if role == CPU else Queue
-            q = queue_class(study.release, local, env, log)
+            q = queue_class(programs, local, env, log)
             waits = {}
             last_work = time.monotonic()
             next_frontier = 0.0
