@@ -4,6 +4,24 @@
 
 基础包提供 466 个正式模型。正式后段配方由同站的双开发种子、独占计时和冻结质量规则选出。每个模型跑一条 12 Mi 的新 B。466 条正式轨迹封存后，分别用 131,072 个保留 token 独立确认。已有的 186 个原配方 B 用于对照，其余旧 B 已退出派发。Settle 的正式 1 Mi 前缀在目标站从头开始。训练镜像为 `l00580095-torch2.10-cann9.1-r1-arm64:r1`。
 
+## 直传小包
+
+已解包 `c9456142f2f5` 的站点可从源机 `~/Downloads/tide-r3-v6-target-update-01.tar.gz` 直接取件。包内含已核验的 `r3-split.pyz`、目标站激活脚本和本机前三条初筛回执。归档为 177,057 字节，SHA-256 为 `e0c3ccb613084ec8a382e810274994d1536939da75650ec3f1f516188b08a690`。
+
+在挂卷裸金属进入下载文件所在目录，将 `root` 换为原 EFS 运行根，执行以下两步。
+
+```bash
+root=/mnt/efs/tide-v6
+tar -xzf tide-r3-v6-target-update-01.tar.gz -C "$root"
+sh "$root/r3-update/activate.sh"
+```
+
+激活脚本初始化目标账本并导入截至 12 月 3 日 19:17 的回执。重复激活会跳过已收记录。自定义目录和固定分片的参数见包内 `r3-update/README.md`。各动态作业使用下列前台命令，按容器内的挂载位置替换路径。
+
+```bash
+exec python3 -B -u /mnt/efs/tide-v6/r3-split.pyz --run-dir /mnt/efs/tide-v6/runs/r3-ab-v6
+```
+
 ## 收到单个目标包
 
 在挂载 EFS 的客户机上解到新的运行根目录。镜像按目标工作空间正常登记一次。各作业可用不同的挂载名，但需要同一份可写账本、结果与检查点。
