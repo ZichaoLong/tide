@@ -114,3 +114,15 @@ job --plan --instances 4 --assume-recipe "$model=16/2"
 python3 -B "$rel/checkpoints.py" --run-dir "$run" failures
 python3 -B "$rel/checkpoints.py" --run-dir "$run" export --task "$task" --generation "$gen" --rank 0 --output fault.tar
 ```
+
+### 批量出现 `runq rank state ['failed']`
+
+这条消息记录整组任务的退出状态。一条普通任务失败会重试，第二次普通失败后该任务阻塞。若只有一个实例持续产生新故障，可用 `--drain-session 会话ID` 让它跑完在途任务。若多个实例领到新任务就失败，可用 `--drain` 暂停目标站新认领。修复后，`--refill` 解除全站排空；已退出的实例重新提交，已阻塞的任务按实际代次用 `--retry-blocked` 单独恢复。
+
+将源机 `~/Downloads/tide-r3-v6-rank-failures.py` 复制到目标挂卷机上的任意路径，即可在作业运行期间或退出后生成小报告。用有权读取账本和检查点目录的账户执行。
+
+```bash
+python3 tide-r3-v6-rank-failures.py --run-dir "$run" rank-failures
+```
+
+报告按会话统计上述错误的代次数，按任务去重，给出最近三个不同任务的原始异常链、各 rank 日志尾及 runq 的退出码和原因。分开查看 `failed_attempts` 和 `distinct_tasks` 可以识别同一任务的重试。挂载路径与作业不同时，用客户机的路径；分盘使用原目录参数。只用现场已有文件时，运行上面的 `checkpoints.py … failures`，进入一条记录的 `attempt_dir`。训练端异常在 `models/*/out/*/failure-g*-r*.json`，每个 rank 的输出在 `rank-*.log`。队列在 rank 写日志之前就失败时，先查 `runq-receipt.json` 的 `reason`、`rc`。其中的 `log` 若指向容器内的临时路径，需要在原会话退出前查看。

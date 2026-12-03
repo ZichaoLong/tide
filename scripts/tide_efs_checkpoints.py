@@ -142,6 +142,70 @@ def work_dirs(attempt, work):
     return attempt.directory, attempt.directory / "output"
 
 
+def rank_failure_details(attempt):
+    folder = attempt.directory
+    result = dict(task=attempt.owner["task"], generation=attempt.owner["generation"],
+                  session=attempt.owner["owner"], decision=attempt.status,
+                  reason=attempt.decision.get("reason"), attempt_dir=str(folder), ranks=[])
+    errors = []
+    try:
+        work = attempt.work()
+        result.update(model=work.get("model"), case=work.get("case"), world=work.get("world"))
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        work = {}
+        errors.append(str(error))
+    try:
+        receipt = read(folder / "runq-receipt.json")
+        result["runq"] = {k: receipt.get(k) for k in ("state", "rc", "reason", "placements", "launch", "log")}
+    except (OSError, ValueError) as error:
+        errors.append(str(error))
+    _, out = work_dirs(attempt, work)
+    generation = attempt.owner["generation"]
+    try:
+        logs = {p.stem[5:]: p for p in folder.glob("rank-*.log") if p.stem[5:].isdigit()}
+        traces = {p.stem.rsplit("-r", 1)[-1]: p for p in out.glob(f"failure-g{generation}-r*.json")
+                  if p.stem.rsplit("-r", 1)[-1].isdigit()}
+    except OSError as error:
+        logs, traces = {}, {}
+        errors.append(str(error))
+    for rank in sorted(logs.keys() | traces.keys(), key=int):
+        row = dict(rank=int(rank))
+        if rank in traces:
+            try:
+                body = read(traces[rank])["trace"]
+                # Preserve the first cause in chained exceptions and the final wrapper.
+                row["trace"] = body if len(body) <= 8192 else body[:4096] + "\n[…]\n" + body[-4096:]
+            except (OSError, TypeError, KeyError, ValueError) as error:
+                errors.append(f"{traces[rank]}: {error}")
+        if rank in logs:
+            try:
+                with logs[rank].open("rb") as stream:
+                    stream.seek(max(0, os.fstat(stream.fileno()).st_size - 4096))
+                    row["log_tail"] = stream.read(4096).decode(errors="replace")
+            except OSError as error:
+                errors.append(str(error))
+        result["ranks"].append(row)
+    if errors:
+        result["read_errors"] = errors
+    return result
+
+
+def rank_failures(run):
+    """Count the reported queue failures, sampling one recent generation per task."""
+    latest, last_status, sessions, errors = {}, {}, Counter(), []
+    for attempt in run.attempts(errors=errors):
+        task = attempt.owner["task"]
+        last_status[task] = attempt.status
+        if "runq rank state ['failed']" in (attempt.decision.get("reason") or ""):
+            sessions[attempt.owner["owner"]] += 1
+            latest[task] = attempt
+    newest = sorted(latest.values(), key=lambda a: (a.record_dir / "decision.json").stat().st_mtime_ns, reverse=True)
+    return dict(failed_attempts=sum(sessions.values()), distinct_tasks=len(latest),
+                last_decision_by_task=dict(Counter(last_status[t] for t in latest)),
+                failed_attempts_by_session=dict(sessions),
+                recent_examples=[rank_failure_details(a) for a in newest[:3]], ledger_read_errors=errors)
+
+
 def usage(run):
     counts = {k: Counter(files=0, unique_file_bytes=0, allocated_bytes=0) for k in
               ("frozen_inputs", "run_objects", "attempt_tensors", "attempt_other")}
@@ -386,7 +450,7 @@ def diagnostic_files(run, attempt, w, area, out):
              "session/allocation.json": session / "allocation.json", "session/runq.log": session / "runq.log"}
     if attempt.owner["generation"] > 1:
         files["state/preceding-decision.json"] = attempt.record_dir.parent / str(attempt.owner["generation"]-1) / "decision.json"
-    entries = [base / n for n in ("task.json", "recipe.json", "runtime-plan.json")]
+    entries = [base / n for n in ("task.json", "recipe.json", "runtime-plan.json", "runq-receipt.json")]
     entries.extend(base.glob("rank-*.log"))
     if w.get("kind") in ("held", "segment"):
         entries.extend([area / "plan.json", area / "spec.json"])
@@ -583,6 +647,7 @@ def main():
     sub = p.add_subparsers(dest="action", required=True)
     sub.add_parser("usage", help="统计冻结输入、运行对象、工作张量和其他工作文件的字节数")
     sub.add_parser("failures", help="列出重试、阻塞和失联接管的任务、代次及原因")
+    sub.add_parser("rank-failures", help="统计各会话的 runq rank state ['failed']，读取最近三个不同任务的原始异常与队列回执")
     compact_cmd = sub.add_parser("compact", help="合并成功尝试的终点工作副本，默认预览")
     compact_cmd.add_argument("--drop-previous", action="store_true", help="同时回收成功尝试的上一滚动点与切换边界")
     compact_cmd.add_argument("--apply", action="store_true", help="复核完整终点摘要并执行")
@@ -614,6 +679,8 @@ def main():
         elif args.action == "failures":
             report = [dict(**a.owner, status=a.status, reason=a.decision.get("reason"), attempt_dir=str(a.directory))
                       for a in run.attempts() if a.status in ("retry", "blocked", "fenced")]
+        elif args.action == "rank-failures":
+            report = rank_failures(run)
         else:
             report = export_attempt(run, args.task, args.generation, args.point, args.rank, args.output, args.suspect_file)
     except (OSError, KeyError, ValueError, ImportError, tarfile.TarError) as error:

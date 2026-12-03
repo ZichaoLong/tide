@@ -11,7 +11,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from r3_efs.ledger import Ledger, bind
 from tide_efs import configure
-from tide_efs_checkpoints import Run, compact, compact_reports, digest, export_attempt, usage
+from tide_efs_checkpoints import Run, compact, compact_reports, digest, export_attempt, rank_failures, usage
 
 
 @pytest.fixture
@@ -138,11 +138,50 @@ def test_authorized_retry_preserves_prior_fault_for_export(shared, tmp_path):
     assert [a.status for a in shared.attempts(task)] == ["blocked", "released"]
     assert not compact(shared, apply=True, drop_previous=True)["errors"]
     assert (folder / "g1-t64-r0.pt").is_file()
+    receipt = {"state": "failed", "reason": "rank 1 exited 1", "rc": 1}
+    bind(next(shared.attempts(task)).directory / "runq-receipt.json", receipt)
     logs = tmp_path / "logs.tar"
     export_attempt(shared, task, 1, "none", None, logs)
     with tarfile.open(logs) as archive:
         assert json.load(archive.extractfile("state/retry.json"))["generation"] == 1
+        assert json.load(archive.extractfile("attempt/runq-receipt.json")) == receipt
         assert not any(n.startswith("weights/") for n in archive.getnames())
+
+
+def test_rank_failures_counts_attempts_and_reports_underlying_evidence(shared):
+    task, _, _, _ = writer(shared, "claimed")
+    ledger = Ledger(shared.state, "worker1")
+    reason = "runq rank state ['failed']"
+    first = ledger.claim(task, 1)
+    assert ledger.decide(first, "retry", reason=reason)
+    second, _ = ledger.acquire(task, lambda _: None)
+    previous = next(shared.attempts(task))
+    folder = shared.cp / "attempts" / second.token
+    work = previous.work()
+    bind(folder / "task.json", work)
+    bind(folder / "runq-receipt.json", {"state": "failed", "reason": "rank 1 exited 1", "rc": 1})
+    trace_dir = folder / "models" / work["binding"] / "out" / work["case"]
+    bind(trace_dir / "failure-g2-r1.json", {"trace": "ImportError: missing library\nRuntimeError: backend failed"})
+    bind(trace_dir / "failure-g1-r0.json", {"trace": "from another generation"})
+    (folder / "rank-0.log").write_bytes(b"p" * 8000 + b"peer stopped")
+    assert ledger.decide(second, "blocked", reason=reason)
+    other = Ledger(shared.state, "worker2")
+    claim = other.claim("early", 1)
+    bind(shared.cp / "attempts" / claim.token / "runq-receipt.json", {"state": "failed", "reason": "worker outside allocation"})
+    assert other.decide(claim, "retry", reason=reason)
+    resumed, _ = other.acquire("early", lambda _: None)
+    assert other.decide(resumed, "completed")
+    assert other.decide(other.claim("unrelated", 1), "blocked", reason="missing parent")
+    report = rank_failures(shared)
+    assert (report["failed_attempts"], report["distinct_tasks"]) == (3, 2)
+    assert report["failed_attempts_by_session"] == {"worker1": 2, "worker2": 1}
+    assert report["last_decision_by_task"] == {"blocked": 1, "completed": 1}
+    rows = {r["task"]: r for r in report["recent_examples"]}
+    assert rows["early"]["ranks"] == [] and rows["early"]["runq"]["reason"] == "worker outside allocation"
+    row = rows[task]
+    assert row["generation"] == 2 and row["runq"]["rc"] == 1
+    assert len(row["ranks"][0]["log_tail"]) == 4096 and "peer stopped" in row["ranks"][0]["log_tail"]
+    assert "trace" not in row["ranks"][0] and "ImportError: missing library" in row["ranks"][1]["trace"]
 
 
 def test_corrupt_or_unsaved_fault_can_be_collected_separately(shared, tmp_path):
