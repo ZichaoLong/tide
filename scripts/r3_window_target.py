@@ -737,10 +737,14 @@ def main():
     u = ops.add_parser("device-update", help="为已移交的 c9456142f2f5 制作 910B1 和本机四卡分工入口")
     u.add_argument("--root", type=Path, required=True)
     u.add_argument("--output", type=Path, required=True, help="小包输出目录")
+    u.add_argument("--archive", type=Path, help="供已解包站点直接下载的 .tar.gz 更新包")
     args = p.parse_args()
     if args.op == "device-update":
-        from r3_window_device_update import build_device_update
-        print(json.dumps(build_device_update(args.root / RELEASE, args.output), indent=2))
+        from r3_window_device_update import build_device_update, direct_package
+        result = build_device_update(args.root / RELEASE, args.output)
+        if args.archive:
+            result["archive"] = direct_package(Path(result["file"]), args.archive)
+        print(json.dumps(result, indent=2))
         return
     if args.op == "build" and args.catalog_only and args.archive:
         p.error("归档需要输入对象正文")

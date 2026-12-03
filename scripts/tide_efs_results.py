@@ -14,7 +14,8 @@ import tempfile
 from functools import lru_cache
 
 from r3_efs.capacity import FOLLOW, SCREEN, validate_exclusion, validate_local_watch, validate_target_oom
-from r3_efs.sites import CPU as CPU_SITE, LOCAL, TARGET as NPU_SITE, assignment as task_assignment, field_transfer
+from r3_efs.sites import (CPU as CPU_SITE, LOCAL, TARGET as NPU_SITE, SITE_FINAL, SITE_SEAL,
+                          assignment as task_assignment, field_transfer, independent_scope)
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
@@ -266,8 +267,13 @@ class Evidence:
             check(basis == "audited_original_no_feasible_paired_alternative", "未知选方依据")
         return complete
 
-    def seal(self, value):
-        check(value["models"].keys() == self.models.keys() and value["schema"] == "tide-segmented-confirmation-list/v1"
+    def seal(self, value, scope=None):
+        members = self.models.keys()
+        if scope:
+            check(scope == independent_scope(self.release_hash, scope["site"], self.models) and value.get("scope") == scope,
+                  "封存的独立站点或职责范围不符")
+            members = set(scope["models"])
+        check(value["models"].keys() == members and value["schema"] == (SITE_SEAL if scope else "tide-segmented-confirmation-list/v1")
               and value["stage_a_status"] == "passed" and value["relation_count"] == 1032 and value["repeat_status"] == "cancelled"
               and value["matched_controls"] == 122 and all(value[k] == h for k,h in self.seal_hashes.items()),
               "封存名单的版本或范围不符")
@@ -293,7 +299,7 @@ class Evidence:
         check(endpoint["parent"] == parent, "正式端点不来自冻结的前缀权重")
         return True
 
-    def event(self, event, source, assignments):
+    def event(self, event, source, assignments, *, scope=None):
         kind, mid, name, value = (event[k] for k in ("kind", "model", "id", "value"))
         check(event["source"] == source and source in SITES, "记录来源与站点不符")
         if kind == "seal":
@@ -303,12 +309,16 @@ class Evidence:
             self.seal(value)
             return
         check(mid in self.models, "记录模型不在冻结清单")
+        if scope:
+            check(source == scope["site"] and mid in scope["models"] and assignments[mid][0] == source,
+                  "独立站点的记录来自职责范围之外")
         row = self.models[mid]
         if kind == "recipe":
             binding = row["binding"]
             spec = self.spec(binding)
             choice = f"s2-g{value['batch']}r{value['ranks']}"
-            check(name == "recipe/" + binding and source == NPU_SITE and event["epoch"] == 0 and value["model"] == mid
+            signer = assignments[mid] if scope else (NPU_SITE, 0)
+            check(name == "recipe/" + binding and (source, event["epoch"]) == signer and value["model"] == mid
                   and value["model_binding"] == binding and value["old_formal_sha256"] == spec["formal_sha256"]
                   and value["development_binding"] == row.get("development_binding", binding)
                   and choice in spec["cases"] and spec["cases"][choice]["kind"] == "formal", "选方来源或候选配方不符 " + mid)
@@ -486,7 +496,7 @@ def verify_final(final, cohort, models, recipes, originals, formals, held):
           and held.keys() == models and formals.keys() == models and recipes.keys() == models,
           "终态与扫描到的必做证据不全，请核对挂载目录后重新导出")
     is_v1 = final["schema"] == "tide-r3-efs-final/v1"
-    check(is_v1 or final["schema"] in ("tide-r3-efs-final/v2", "tide-r3-efs-final/v3", "tide-r3-efs-final/v4", "tide-r3-efs-final/v5", "tide-r3-efs-final/v6"), "未知终态格式")
+    check(is_v1 or final["schema"] in (SITE_FINAL, "tide-r3-efs-final/v2", "tide-r3-efs-final/v3", "tide-r3-efs-final/v4", "tide-r3-efs-final/v5", "tide-r3-efs-final/v6"), "未知终态格式")
     final_rows = final["comparisons"] if is_v1 else final["models"]
     check(final_rows.keys() == models, "终态模型名单不一致")
     if is_v1:
@@ -502,7 +512,7 @@ def verify_final(final, cohort, models, recipes, originals, formals, held):
                   and entry["delta"] == formals[mid] - originals[mid]["nll"], "v1 配对结果不一致 " + mid)
 
 
-def collect(archive, run, release, state, checkpoints, results, *, detached=None):
+def collect(archive, run, release, state, checkpoints, results, *, detached=None, merge_data=None):
     started = now()
     run_bytes = (run / "manifest.json").read_bytes()
     manifest = json.loads(run_bytes)
@@ -598,8 +608,11 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                     "result_sha256": item["sha256"]}, "本机锚点与其各 rank 前件不符")
 
     # Read the batch gate first. New decisions may appear while scanning a live batch.
-    final = archive_json(archive, results / "final.json", "results/final.json") if (results / "final.json").is_file() else None
-    cohort = archive_json(archive, results / "cohort.json", "results/cohort.json") if (results / "cohort.json").is_file() else None
+    scope_file = state / "exchange/independent.json"
+    scope = archive_json(archive, scope_file, "state/exchange/independent.json") if scope_file.is_file() else None
+    final_name, seal_name = ("site-final.json", "site-cohort.json") if scope else ("final.json", "cohort.json")
+    final = archive_json(archive, results / final_name, "results/" + final_name) if (results / final_name).is_file() else None
+    cohort = archive_json(archive, results / seal_name, "results/" + seal_name) if (results / seal_name).is_file() else None
     cohort_digest = sha(wire(cohort)) if cohort else None
     remote = {}
     source = None
@@ -644,7 +657,15 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
             check(path.parent.name == sha(row["model"].encode()) and path.stem == str(row["epoch"]), "改派回执名称不符")
             transfers.append(row)
         assignments = proof.transfers(transfers)
+        if scope:
+            check(scope == independent_scope(manifest["release"], source, study["models"])
+                  and set(scope["models"]) == {m for m,(s,_) in assignments.items() if s == source},
+                  "独立结果包站点、分工或冻结发布不符")
         for path in sorted((root / "events").glob("*.json")):
+            if scope:
+                # Imported early screens from update 01 remain in the site's old ledger.
+                # Independent decisions and their return archives use only owner evidence.
+                continue
             row = archive_json(archive, path, "state/exchange/events/" + path.name)
             check(source and path.stem == sha(row["id"].encode()) and row["source"] in SITES - {source},
                   "回传的跨站来源不符")
@@ -652,7 +673,7 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
             if row["kind"] == "accepted":
                 snapshot_policy(row["value"]["assignment"]["policy_revision"])
             remote[row["id"]] = row
-        if source != NPU_SITE and cohort:
+        if not scope and source != NPU_SITE and cohort:
             check(remote.get("cohort", {}).get("value") == cohort, "本机封存与目标站原件不符")
     for path, dest in ((run / "shards.json", "run/shards.json"), (state / "site.json", "state/site.json")):
         if path.is_file():
@@ -695,7 +716,7 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
         recipes[mid] = recipe
         if proof:
             proof.event(dict(kind="recipe", model=mid, value=recipe, id="recipe/" + path.stem,
-                             source=source, epoch=0), source, assignments)
+                             source=source, epoch=assignments[mid][1] if scope else 0), source, assignments, scope=scope)
     for row in remote.values():
         if row["kind"] == "recipe":
             check(row["model"] not in recipes, "另一站重复签发选方")
@@ -777,7 +798,7 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                                  native_verdict=(folder / "project-verdict.json").read_bytes().decode())
                 _, epoch = task_assignment(assignments[mid], task.startswith("held/") or "/s2-" in task)
                 proof.event(dict(kind="accepted", model=mid, source=source, id=task, value=value,
-                                 epoch=epoch), source, assignments)
+                                 epoch=epoch), source, assignments, scope=scope)
             yield task, p, attempt, None, source
         for task, row in remote.items():
             if row["kind"] != "accepted" or (task.startswith("held/") and not cohort):
@@ -813,7 +834,7 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
         elif task.startswith("held/"):
             mid = product["model"]
             if cohort is None:
-                cohort = archive_json(archive, results / "cohort.json", "results/cohort.json")
+                cohort = archive_json(archive, results / seal_name, "results/" + seal_name)
                 cohort_digest = sha(wire(cohort))
             entry = cohort["models"][mid]
             ev = product["confirmation"]
@@ -847,7 +868,7 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                 dev_endpoints.setdefault(binding, {})[point] = ep
     if proof:
         for recipe in recipes.values():
-            if source != NPU_SITE:
+            if not scope and source != NPU_SITE:
                 # Imported recipe events already carry the target's immutable decision and raw observations.
                 continue
             for exclusion in recipe.get("capacity_exclusions", []):
@@ -871,8 +892,8 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                   and [r["sha256"] for r in ep["checkpoints"]] == entry["checkpoint_sha256"],
                   "正式各 rank 端点与封存名单不符 " + mid)
     if final is not None:
-        check(final["schema"].rsplit("/", 1)[-1] == catalog["schema"].rsplit("/", 1)[-1], "终态发布版本不符")
-        verify_final(final, cohort, study["models"].keys(), recipes, originals, formals, held)
+        check(final["schema"] == SITE_FINAL if scope else final["schema"].rsplit("/", 1)[-1] == catalog["schema"].rsplit("/", 1)[-1], "终态发布版本不符")
+        verify_final(final, cohort, set(scope["models"]) if scope else study["models"].keys(), recipes, originals, formals, held)
     comparisons = {}
     for mid, row in study["models"].items():
         orig = originals.get(mid)
@@ -925,7 +946,7 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                   (mid, kind) for mid in subjects for kind in ("dense_total", "dense_active", "moe_joint")}
               and {r["control_id"] for r in relations} == control_ids, "跨站匹配清单不完整")
         if cohort:
-            proof.seal(cohort)
+            proof.seal(cohort, scope)
             check(json.loads(frozen("campaign/campaign/stage-a-report.json"))["status"] == "passed"
                   and cohort["relation_count"] == len(relations) and cohort["matched_controls"] == len(control_ids),
                   "封存没有绑定阶段 A 或完整匹配名单")
@@ -945,6 +966,12 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
         archive_bytes(archive, "matches.json", wire(matched))
         if detached is not None:
             check(json.loads((detached / "matches.json").read_bytes()) == matched, "匹配关系与重算结果不符")
+    if scope:
+        summary.update(protocol=scope["schema"], site_models=len(scope["models"]),
+                       site_scope_sha256=hashed(scope), status="site_final" if final else "partial")
+        if merge_data is not None and final:
+            merge_data.update(scope=scope, seal=cohort_digest, models={m: comparisons[m] for m in scope["models"]},
+                              endpoints=dev_endpoints, decisions={d["model_binding"]: d for d in recipes.values()})
     archive_bytes(archive, "summary.json", wire(summary))
     if detached is not None:
         stored = json.loads((detached / "summary.json").read_bytes())
@@ -957,7 +984,7 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
     return summary
 
 
-def export(run, release, state, checkpoints, results, output, *, field_entry=None):
+def export(run, release, state, checkpoints, results, output, *, field_entry=None, require_site_final=False):
     output = output.absolute()
     sidecar = output.with_name(output.name + ".sha256")
     check(not any(c in output.name for c in "\n\r\\"), "请选择常规的输出文件名")
@@ -966,6 +993,7 @@ def export(run, release, state, checkpoints, results, output, *, field_entry=Non
         staged = Path(tmp) / "archive"
         with tarfile.open(staged, "w:gz", compresslevel=6) as archive:
             summary = collect(archive, run, release, state, checkpoints, results)
+            check(not require_site_final or summary["status"] == "site_final", "本站仍有正式端点或独立确认待完成")
             if field_entry:
                 archive_bytes(archive, "field.pyz", field_entry.read_bytes())
         h = hashlib.sha256()
@@ -991,6 +1019,7 @@ def main(*, field_entry=None):
     op.add_argument("--run-dir", type=Path)
     op.add_argument("--check-dir", type=Path, help="在接收端从解包的逐项证据重算汇总及配对表")
     parser.add_argument("--require-final", action="store_true", help="接收端要求全批正式终态")
+    parser.add_argument("--require-site-final", action="store_true", help="独立站导出或回读时要求本站全部确认完成")
     parser.add_argument("--release-dir", type=Path, help="默认在相邻 releases/ 中按运行清单摘要选择")
     parser.add_argument("--state-dir", type=Path)
     parser.add_argument("--checkpoint-dir", type=Path)
@@ -1005,6 +1034,7 @@ def main(*, field_entry=None):
                       "带回的结果与指定发布不匹配")
             value = collect(None, root / "run", root / "release", root / "state", None, root / "results", detached=root)
             check(not args.require_final or value["status"] == "final", "逐项核对通过，目前只到中期")
+            check(not args.require_site_final or value["status"] == "site_final", "尚未取得独立站点终态")
             print(json.dumps(value, ensure_ascii=False))
             return
         if not args.output or args.require_final:
@@ -1017,7 +1047,8 @@ def main(*, field_entry=None):
                             if sha(p.read_bytes()) == expected), None)
             check(release is not None, "未找到匹配的发布，请指定 --release-dir")
         value = export(run, release, args.state_dir or run / "state", args.checkpoint_dir or run / "checkpoints",
-                       args.results_dir or run / "results", args.output, field_entry=field_entry)
+                       args.results_dir or run / "results", args.output, field_entry=field_entry,
+                       require_site_final=args.require_site_final)
     except (OSError, KeyError, ValueError) as exc:
         parser.exit(1, f"结果导出失败：{exc}\n")
     print(json.dumps(value, ensure_ascii=False))

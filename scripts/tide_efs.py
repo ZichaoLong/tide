@@ -17,7 +17,7 @@ from r3_efs.assets import read, sha
 from r3_efs.ledger import Ledger, bind, publish, shard_map
 
 
-def verify(release, objects, manifest, full):
+def verify(release, objects, manifest, full, *, public_entry=None):
     catalog = read(release / "release.json")
     if (
         manifest["release"] != sha(release / "release.json")
@@ -47,13 +47,18 @@ def verify(release, objects, manifest, full):
             raise ValueError("missing or changed " + str(p))
 
     files = catalog["files"]
+    original_entry = release / "job.py"
+    if public_entry and original_entry.read_bytes() == (public_entry / "public-job.py").read_bytes():
+        # The installed, reviewed entry delegates to the new controller. Verify the
+        # preserved c945 executable against its original release digest as well.
+        original_entry = public_entry / "base-job.py"
     if catalog["schema"] == "tide-r3-efs/v6":
         need.update(("window-handoff.json", "window-measurements.json", "input-checksums.sha256"))
     if not need <= files.keys():
         raise ValueError("incomplete executable release")
     for n, v in files.items():
         if full or n in need or n.startswith(("r3_efs/", "worker/", "tools/", "campaign/campaign/")):
-            check((release / n, v))
+            check((original_entry if n == "job.py" else release / n, v))
     if read(release / "study.json")["deadline"] is not None or manifest["deadline"] is not None:
         raise ValueError("this release runs to the frozen task endpoints without a calendar deadline")
     return catalog
@@ -90,10 +95,10 @@ def reporting(session, now, lease):
     )
 
 
-def target_capacity(sessions, ready, claimed, now, lease):
+def target_capacity(sessions, ready, claimed, now, lease, *, site="target-npu"):
     eligible = [
         session for session in sessions.values()
-        if session.get("backend") == "target-npu" and session.get("state") != "stopped"
+        if session.get("backend") == site and session.get("state") != "stopped"
         and not session.get("drain_requested")
     ]
     widths = Counter(
@@ -101,7 +106,8 @@ def target_capacity(sessions, ready, claimed, now, lease):
         if reporting(session, now, lease) and type(session.get("healthy_chips")) is int
     )
     widest = max(widths, default=None)
-    requests = Counter(w["world"] for w in ready if w.get("site_role", "target-npu") == "target-npu" and w["backend"] == "npu" and w["name"] not in claimed)
+    requests = Counter(w["world"] for w in ready if w.get("site_role", "target-npu") == site
+                       and w["backend"] == "npu" and w["name"] not in claimed)
     return dict(
         observed_instances_by_healthy_chips=dict(widths),
         unobserved_instances=len(eligible) - sum(widths.values()),
@@ -169,6 +175,8 @@ def configure(run, paths, manifest, models, shard, init=False, readonly=False):
 
 
 def main(*, release=HERE, programs=None, runtime_receipt=None):
+    from r3_efs.sites import INDEPENDENT
+
     if len(sys.argv) > 1 and sys.argv[1] == "_group":
         from r3_efs.dispatch import rank_command
 
@@ -179,9 +187,11 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         _, _, area, h, case, rank, g, limit = sys.argv
         return run_rank(Path(area), h, case, int(rank), int(g), int(limit))
     if len(sys.argv) > 1 and sys.argv[1] == "_held":
-        from tide_calibration_products import run_confirmation
-
         _, _, area, h, mid, k = sys.argv
+        if runtime_receipt and runtime_receipt.get("protocol") == INDEPENDENT:
+            from r3_efs.offline import site_confirmation
+            return site_confirmation(release, Path(area), h, mid, k)
+        from tide_calibration_products import run_confirmation
         return run_confirmation(Path(area), h, mid, k, deadline=math.inf)
     p = argparse.ArgumentParser(description="在每份作业中启动同一入口，按已分配资源认领并接续 R3。")
     p.add_argument("--run-dir", type=Path, required=True, help="解包得到的 runs/r3-ab-v6 或对应版本的运行目录")
@@ -317,7 +327,8 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         or args.strategy == "show"
     )
     objects = (args.object_dir or run.parents[1] / "objects/sha256").resolve(strict=not (client or args.init))
-    catalog = verify(release, objects, manifest, args.verify or args.verify_all)
+    public_entry = programs if runtime_receipt and runtime_receipt.get("original_job_entry") else None
+    catalog = verify(release, objects, manifest, args.verify or args.verify_all, public_entry=public_entry)
     from r3_efs.study import Study
 
     paths = dict(
@@ -356,6 +367,12 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
     study.attach_sites(role, read(release / "owners.json"), initialize=not client)
     if split:
         study.exchange.activate_field_split(write=not client)
+        if runtime_receipt.get("protocol") == INDEPENDENT:
+            study.exchange.activate_independent(write=not client)
+            if exchanging:
+                p.error("两站独立运行，结案时用 --merge-results 合并两份站点终包")
+            if not study.exchange.scope and (args.list or args.plan or args.ownership):
+                p.error("独立分工尚未启用，请先用新入口 --init")
     elif role == "local-npu":
         p.error("此账本已启用双站分工，请使用更新入口")
     study.execution_policy = Policy(release, paths["state"])
@@ -431,10 +448,15 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         return
     if args.status:
         status = study.status(paths["checkpoints"])
+        if runtime_receipt and runtime_receipt.get("protocol") == INDEPENDENT and not study.exchange.scope:
+            status["pending_protocol"] = dict(protocol=INDEPENDENT, action="--init", current_ledger="prior_protocol")
         now = time.time()
         offered = [] if status["draining"] or status["final_published"] else study.ready(readonly=True, all_sites=True)
         status["candidate_exclusions"] = study.selection_exclusions()
         status["target_capacity"] = target_capacity(status["sessions"], offered, status["claimed"], now, ledger.lease)
+        if runtime_receipt and runtime_receipt.get("protocol") == INDEPENDENT:
+            status["site_capacity"] = (status["target_capacity"] if role == "target-npu" else
+                                       target_capacity(status["sessions"], offered, status["claimed"], now, ledger.lease, site=role))
         reasons = {}
         task_waits = {}
         for owner, session in status["sessions"].items():
@@ -536,7 +558,7 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         print(json.dumps(status, ensure_ascii=False, indent=2))
         return
     if args.list:
-        if (paths["results"] / "final.json").is_file() or (paths["state"] / "drain").is_file():
+        if (paths["results"] / ("site-final.json" if study.exchange.scope else "final.json")).is_file() or (paths["state"] / "drain").is_file():
             return
         ready = study.ready(assigned, readonly=True)
         study.execution_policy.refresh_evidence(study)
@@ -545,6 +567,11 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
                 print(json.dumps(row, ensure_ascii=False))
         return
     if args.init:
+        if study.exchange.scope:
+            study.ready(assigned)
+            study.finish()
+            print(json.dumps(dict(protocol=study.exchange.scope["schema"], site=role,
+                                  site_models=len(study.exchange.scope["models"]))))
         return
     if change and not (run / "locations.json").is_file():
         p.error("请先用 --init 初始化本批运行布局")

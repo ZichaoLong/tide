@@ -689,3 +689,96 @@ def test_field_split_local_development_through_global_seal_and_detached_results(
     verify = collect(None, root/"run", root/"release", root/"state", None, root/"results", detached=root)
     assert verify["confirmations"] == 466
     assert read(root/"comparisons.json")[model]["formal_site"] == sites.LOCAL
+
+
+def test_independent_sites_finish_without_exchange_and_merge_only_final_returns(tmp_path, monkeypatch):
+    from r3_efs.offline import merge_results
+    src, owners, manifest = fixture_release(tmp_path, full=True, version="v6")
+    local = setup_site(tmp_path/"local", src, owners, manifest, sites.LOCAL)
+    target = setup_site(tmp_path/"target", src, owners, manifest, NPU_SITE)
+    model = "tide-0"
+    binding = local.models[model]["binding"]
+    bind_fixture_split(monkeypatch, manifest, binding)
+    for ctl in (local, target):
+        ctl.exchange.activate_field_split(write=True)
+    # An update-01 screen is a retained historical record on the target.
+    accept(local, model, "s0-g2r1", SCREEN)
+    early = tmp_path/"early.gz"
+    local.exchange.export(early)
+    target.exchange.ingest(early)
+    # Migrate with a fresh process, as the deployment does.
+    target = setup_site(tmp_path/"target", src, owners, manifest, NPU_SITE)
+    for ctl in (local, target):
+        ctl.exchange.activate_independent(write=True)
+        ctl.exchange.activate_independent(write=True)
+    assert all(w["model"] != model for w in target.ready(all_sites=True))
+    assert (binding, "s0-g2r1@" + str(SCREEN)) not in target.products
+    for limit in (SCREEN, FOLLOW):
+        for seed in range(2):
+            for batch in (2, 4):
+                if limit != SCREEN or seed or batch != 2:
+                    accept(local, model, f"s{seed}-g{batch}r1", limit)
+        local.ready()
+    accept(local, model, "s2-prefix", MI)
+    assert local.decisions[binding]["batch"] == 4
+    assert not local.seal
+    accept(local, model, "s2-g4r1", FORMAL)
+    assert [w["model"] for w in local.ready()] == [model]
+    assert set(local.seal["models"]) == {model}
+    # Exercise the actual _held entry point with a stand-in for the expensive tensor evaluation.
+    from types import SimpleNamespace
+    import tide_efs
+    attempt = tmp_path / "held-attempt"
+    area = attempt / "models" / binding
+    area.mkdir(parents=True)
+    (area / "spec.json").write_bytes((src / "specs" / (binding + ".json")).read_bytes())
+    seal_hash = hashed(local.seal)
+    bind(attempt / "confirmation" / seal_hash / "list.json", local.seal)
+    bind(attempt / "task.json", dict(kind="held", name="held/" + model, binding=binding,
+                                     case="s2-g4r1", site=sites.LOCAL))
+    with monkeypatch.context() as patch:
+        evaluator = SimpleNamespace(__file__=src / "worker/tide_calibration_products.py",
+                                    confirm_endpoint=lambda *args, **kwargs: (args, kwargs))
+        patch.setitem(sys.modules, "tide_calibration_products", evaluator)
+        patch.setattr(sys, "argv", ["job.py", "_held", str(area), seal_hash, model, attempt.name])
+        receipt = {"protocol": sites.INDEPENDENT}
+        patch.setenv("TIDE_R3_SITE", NPU_SITE)
+        with pytest.raises(ValueError, match="本站确认"):
+            tide_efs.main(release=src, runtime_receipt=receipt)
+        patch.setenv("TIDE_R3_SITE", sites.LOCAL)
+        args, kwargs = tide_efs.main(release=src, runtime_receipt=receipt)
+        assert args[:5] == (area, local.seal["models"][model], model, seal_hash, attempt.name)
+        assert kwargs["evaluation_tokens"] == 131072 and kwargs["formal_tokens"] == FORMAL
+    confirm(local, model)
+    local.ready()
+    assert local.finish() and not target.seal
+
+    def returned(ctl, name):
+        run = ctl.directory.parent
+        out = tmp_path/(name + ".tar.gz")
+        export(run, src, ctl.directory, run/"checkpoints", ctl.results, out, require_site_final=True)
+        return out
+
+    local_file = returned(local, "local-results")
+    with pytest.raises(ValueError, match="本站仍有"):
+        returned(target, "premature")
+    assert not (tmp_path/"premature.tar.gz").exists()
+    for mid in sorted(set(owners) - {model}):
+        if mid == "tide-1":
+            accept(target, mid, "s2-prefix", MI)
+        accept(target, mid, "s2-g2r1", FORMAL)
+    assert len(target.ready()) == 465
+    for mid in sorted(set(owners) - {model}):
+        confirm(target, mid)
+    target.ready()
+    assert target.finish()
+    target_file = returned(target, "target-results")
+    result = tmp_path/"merged.json"
+    with pytest.raises(ValueError, match="重复"):
+        merge_results([local_file, local_file], result, collect)
+    joined = merge_results([target_file, local_file], result, collect)
+    assert [joined[k] for k in ("new_b","confirmations","confirmed_relations","cross_site_relations")] == [466,466,1032,3]
+    assert merge_results([local_file, target_file], result, collect) == joined
+    assert read(result)["models"][model]["formal_site"] == sites.LOCAL
+    coverage = read(result)["cross_site_development"]["coverage"]
+    assert len(coverage) == 6 and all(item["status"] == "unavailable" for item in coverage)

@@ -10,7 +10,7 @@ import time
 
 from .assets import read, sha
 from .ledger import bind, key, publish, sync_dir, wire
-from .sites import BINDING, LOCAL, MODEL, assignment, field_transfer
+from .sites import BINDING, INDEPENDENT, LOCAL, MODEL, assignment, field_transfer, independent_scope
 
 if (Path(__file__).resolve().parents[1] / "results.py").is_file():
     from results import CPU_SITE, NPU_SITE, SITES, Evidence, check, fingerprint, hashed, policy_revision
@@ -100,6 +100,37 @@ class Exchange:
         self.held = {}
         self.remote_seal = None
         self.load_history()
+        self.scope = None
+        marker = self.root / "independent.json"
+        if marker.is_file():
+            self.scope = independent_scope(release_hash, site, study.models)
+            check(read(marker) == self.scope, "已登记的独立分工与冻结发布不符")
+            check(set(self.scope["models"]) == {m for m, (s, _) in self.assignments.items() if s == site},
+                  "独立确认名单与本站归属不符")
+
+    def activate_independent(self, *, write):
+        if self.scope or not write:
+            return
+        self.writable()
+        scope = independent_scope(self.identity["release"], self.site, self.study.models)
+        members = set(scope["models"])
+        check(members == {m for m, (s, _) in self.assignments.items() if s == self.site}, "请先初始化模型归属")
+        for allocation in self.study.results.glob("sessions/*/allocation.json"):
+            beat = self.study.directory / "sessions" / (allocation.parent.name + ".json")
+            status = allocation.with_name("status.json")
+            if (beat.is_file() and abs(time.time() - read(beat)["at"]) <= self.study.ledger.lease
+                    and (not status.is_file() or read(status).get("state") != "stopped")):
+                check(read(allocation).get("device_runtime", {}).get("protocol") == INDEPENDENT,
+                      "旧会话仍在运行，先用旧入口 --drain-session 自然排空 " + allocation.parent.name)
+        check(not any((self.study.results / f).exists() for f in ("cohort.json", "final.json")),
+              "已有全批封存，请保留旧结果另行复核")
+        for path in (self.study.directory / "decisions").glob("*.json"):
+            check(read(path)["model"] in members, "发现已签发的对端正式配方 " + path.name)
+        for path in (self.root / "events").glob("*.json"):
+            event = read(path)
+            check(event["kind"] == "accepted" and event["id"].startswith("seg/")
+                  and "/s2-" not in event["id"], "已有对端正式证据，请保留后复核 " + event["id"])
+        self.scope = bind(self.root / "independent.json", scope, not self.study.ledger.static)
 
     def writable(self):
         check(
@@ -506,6 +537,14 @@ class Exchange:
     def refresh(self):
         self.load_history()
         s = self.study
+        if self.scope:
+            path = s.results / "site-cohort.json"
+            if not s.seal and path.is_file():
+                expected = s.build_seal()
+                if expected:
+                    check(read(path) == expected, "本站封存与逐项正式回执重算不符")
+                    s.seal = expected
+            return
         for path in (self.root / "events").glob("*.json"):
             if path.stem in self.events:
                 continue
@@ -573,6 +612,11 @@ class Exchange:
         last = self.root / "last-import.json"
         s = self.study
         own = {m for m, (site, _) in self.assignments.items() if site == self.site}
+        if self.scope:
+            return dict(site=self.site, protocol=INDEPENDENT, recipe_authority=self.site, seal_authority=self.site,
+                        owned_models=len(own), formal_owners=dict(Counter(s for s, _ in self.assignments.values())),
+                        inter_site_dependencies=0, site_sealed=bool(s.seal),
+                        owned_confirmations=len(own & s.confirmed.keys()))
         peer = self.assignments.keys() - own
         formals = {
             p["endpoint"]["model"] for p in s.products.values() if p["endpoint"]["tokens"] == 12 * 2**20

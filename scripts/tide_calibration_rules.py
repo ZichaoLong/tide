@@ -153,7 +153,7 @@ def frontier(self, mid, row, end, decisions, representative=False, exhausted=(),
     return set(jobs.values())
 
 
-def seal_cohort(root, index, decisions, endpoints, manifest_sha, audit_sha):
+def seal_cohort(root, index, decisions, endpoints, manifest_sha, audit_sha, *, scope=None):
     manifest = read(root / "model-manifest.json")
     report = read(root / "stage-a-report.json")
     catalog = read(root / "control-catalog.json")
@@ -172,7 +172,11 @@ def seal_cohort(root, index, decisions, endpoints, manifest_sha, audit_sha):
         "incomplete final catalog",
     )
     entries = {}
-    for mid in sorted(all_models):
+    members = scope["models"] if scope else sorted(all_models)
+    if scope:
+        from r3_efs.sites import independent_scope
+        require(scope == independent_scope(scope["release"], scope["site"], all_models), "wrong site cohort")
+    for mid in members:
         row = index.get(mid, {})
         if not row.get("formal"):
             return None
@@ -208,7 +212,7 @@ def seal_cohort(root, index, decisions, endpoints, manifest_sha, audit_sha):
             old_formal_sha256=d["old_formal_sha256"],
             decision_sha256=digest(d),
         )
-    return dict(
+    seal = dict(
         schema="tide-segmented-confirmation-list/v1",
         stage_a_status="passed",
         stage_a_report_sha256=audit_sha,
@@ -219,6 +223,10 @@ def seal_cohort(root, index, decisions, endpoints, manifest_sha, audit_sha):
         repeat_status="cancelled",
         models=entries,
     )
+    if scope:
+        from r3_efs.sites import SITE_SEAL
+        seal.update(schema=SITE_SEAL, scope=scope)
+    return seal
 
 
 def control_order(ctl, rows):

@@ -1,13 +1,16 @@
 """Package the c945 two-site controller, result verifier and reviewed 910B1 device adapter."""
 import hashlib
+import gzip
+import io
 import json
 import os
 from pathlib import Path
+import tarfile
 import tempfile
 import zipfile
 
 from r3_efs.assets import read, sha
-from r3_efs.sites import BASE, MODEL
+from r3_efs.sites import BASE, INDEPENDENT, MODEL
 
 
 HERE = Path(__file__).resolve().parent
@@ -43,11 +46,22 @@ def build_device_update(release, output):
             files[name] = path.read_bytes()
     files[MODULE] = adapter(catalog).read_bytes()
     files["controller.py"] = (HERE / "tide_efs.py").read_bytes()
-    for name in ("node", "execution", "dispatch", "exchange", "planning", "policy", "simulation", "sites", "study", "capacity"):
+    original = release / "job.py"
+    if sha(original) != catalog["files"]["job.py"]["sha256"]:
+        raise ValueError("the original job.py differs from the frozen release")
+    files["base-job.py"] = original.read_bytes()
+    files["public-job.py"] = (HERE / "r3_window_public_job.py").read_bytes()
+    for name in ("node", "execution", "dispatch", "exchange", "planning", "policy", "simulation", "sites", "study", "capacity", "offline"):
         key = f"r3_efs/{name}.py"
         files[key] = (HERE / key).read_bytes()
     files["FIELD-GUIDE.md"] = (HERE.parent / "docs/r3-split-site.md").read_bytes()
     files["results.py"] = (HERE / "tide_efs_results.py").read_bytes()
+    files["tide_calibration_rules.py"] = (HERE / "tide_calibration_rules.py").read_bytes()
+    for name in ("tide_calibration_plan.py", "tide_portable.py"):
+        source = release / "worker" / name
+        if sha(source) != catalog["files"]["worker/" + name]["sha256"]:
+            raise ValueError("changed frozen calibration dependency: " + name)
+        files[name] = source.read_bytes()
     files["r3_window_recovery_proof.py"] = (HERE / "r3_window_recovery_proof.py").read_bytes()
     # Sort only after runq admits the whole group. Its rank receipts and actual devices
     # then use the same order as the local per-rank capacity measurements.
@@ -60,7 +74,7 @@ def build_device_update(release, output):
     files[PLACEMENT] = source.replace(before, order_ranks + before)
     files["__main__.py"] = (HERE / "r3_window_device_entry.py").read_bytes()
     receipt = dict(schema="tide-r3-device-runtime/v1", release=BASE,
-                   base_runq=catalog["runq"]["commit"], adapter=PIN, local_npu_model=MODEL,
+                   base_runq=catalog["runq"]["commit"], adapter=PIN, local_npu_model=MODEL, protocol=INDEPENDENT,
                    files={k: hashlib.sha256(v).hexdigest() for k, v in files.items()})
     files["runtime.json"] = json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode()
     output.mkdir(parents=True, exist_ok=True)
@@ -73,10 +87,39 @@ def build_device_update(release, output):
                 entry.external_attr = 0o600 << 16
                 bundle.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED)
         digest = sha(archive)
-        dest = output / f"tide-r3-split-{digest[:12]}.pyz"
+        dest = output / f"tide-r3-offline-{digest[:12]}.pyz"
         try:
             os.link(archive, dest)
         except FileExistsError:
             if sha(dest) != digest:
                 raise ValueError("existing device update differs: " + str(dest))
         return dict(file=str(dest), bytes=dest.stat().st_size, sha256=digest, release=BASE)
+
+
+def direct_package(bundle, destination):
+    """Deliver the immutable entry and its embedded guide to a site that already has the release."""
+    destination = destination.resolve()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(bundle) as program:
+        members = {"r3-job-03/runtime.pyz": bundle.read_bytes(),
+                   "r3-job-03/job.py": program.read("public-job.py"),
+                   "r3-job-03/install.py": (HERE / "r3_window_install_job.py").read_bytes(),
+                   "r3-job-03/README.md": program.read("FIELD-GUIDE.md")}
+    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+        staged = Path(tmp) / "update"
+        with staged.open("wb") as stream, gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0) as compressed:
+            with tarfile.open(fileobj=compressed, mode="w") as archive:
+                for name, body in members.items():
+                    info = tarfile.TarInfo(name)
+                    info.size, info.mode = len(body), 0o644
+                    archive.addfile(info, io.BytesIO(body))
+        digest = sha(staged)
+        sidecar = Path(tmp) / "checksum"
+        sidecar.write_text(f"{digest}  {destination.name}\n")
+        for src, dst in ((staged, destination), (sidecar, destination.with_name(destination.name + ".sha256"))):
+            try:
+                os.link(src, dst)
+            except FileExistsError:
+                if sha(src) != sha(dst):
+                    raise ValueError(f"已有不同的交付文件 {dst}")
+    return dict(file=str(destination), bytes=destination.stat().st_size, sha256=digest)

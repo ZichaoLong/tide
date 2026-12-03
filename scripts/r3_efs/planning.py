@@ -276,6 +276,7 @@ def hybrid_plan(study, checkpoints, args):
         report["scenario"]["max_candidate_ranks_override"] = rank_override
     policy = study.execution_policy
     owners = study.exchange.current_owners()
+    scope = getattr(study.exchange, "scope", None)
     backlog = Counter(owners.values())
     config = policy.config
     policy.mode = strategy["mode"]
@@ -292,6 +293,8 @@ def hybrid_plan(study, checkpoints, args):
         owner = assignment((owners[row["model"]], 0), formal)[0]
         placement = policy.resolve(row, owner, backlog[owner], saved.get(row["task"]))
         dispatchable = not (stage == "original_b" and row["scope"] != "filler")
+        if scope:
+            row["progress_source"] = "onsite_ledger" if owner == scope["site"] else "peer_unobserved"
         row.update(
             assigned_site=owner if dispatchable else "",
             request_threads=placement["threads"] if dispatchable else 0,
@@ -338,16 +341,21 @@ def hybrid_plan(study, checkpoints, args):
     primary = "cpu+npu+sharing" if CPU in owners.values() else "npu+sharing"
     report["full_batch_days"] = {n: v["days"] for n, v in report["scenarios"][primary].items()}
     if local_models:
-        # Replay the disconnected four-chip machine independently. A site cannot borrow
-        # ranks from the other site, and the time of the manual seal exchange is unknown.
+        # Ranks must be allocated on a single instance at a single site.
         local_policy = copy(policy)
         local_policy.config = {**config, "forecast": {**config["forecast"], "instance_chips": [4], "capacity_events": []}}
         local_rows = [r for r in rows if r["model"] in local_models]
         local_runs = scenarios(local_rows, dict.fromkeys(local_models, LOCAL), local_policy, [4],
                                strategy["prefer_models"], saved=saved, track_models=tracked & local_models)
         report["target_execution_days"] = report.pop("full_batch_days")
-        report["local_npu"] = dict(models=sorted(local_models), chips=4, scenarios=local_runs,
-                                   comment="Separate four-chip replay; manual exchange and remote cohort wait are excluded.")
+        report["local_npu"] = dict(models=sorted(local_models), chips=4, scenarios=local_runs)
+        if scope:
+            report["site_execution"] = dict(site=scope["site"], models=len(scope["models"]), observed="onsite_ledger",
+                                            peer_progress="unknown", inter_site_dependencies=0,
+                                            days=local_runs[primary]["4"]["days"] if scope["site"] == LOCAL
+                                            else report["target_execution_days"])
+        else:
+            report["local_npu"]["comment"] = "Separate four-chip replay; manual exchange and remote cohort wait are excluded."
         report["full_batch_days"] = None
     if args.compare_candidates:
         from .policy import cpu_candidates

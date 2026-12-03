@@ -3,7 +3,7 @@
 from collections import Counter
 import time
 
-from .sites import LOCAL, assignment
+from .sites import LOCAL, SITE_FINAL, assignment
 from .assets import read, sha
 from .dispatch import hardware_class
 from .ledger import bind, key, publish
@@ -399,11 +399,14 @@ class Study:
         self.refresh_capacity()
 
     def build_seal(self):
-        if len(self.decisions) != len(self.models):
+        scope = getattr(self.exchange, "scope", None)
+        members = scope["models"] if scope else self.models
+        if any(self.models[mid]["binding"] not in self.decisions for mid in members):
             return None
         root = self.release / "campaign/campaign"
         seal = seal_cohort(root, self.models, self.decisions, self.endpoints,
-                           sha(root / "model-manifest.json"), sha(root / "stage-a-report.json"))
+                           sha(root / "model-manifest.json"), sha(root / "stage-a-report.json"),
+                           **({"scope": scope} if scope else {}))
         if seal:
             if self.exchange:
                 for entry in seal["models"].values():
@@ -416,7 +419,8 @@ class Study:
 
     def ready(self, assigned=None, *, readonly=False, strategy=None, all_sites=False):
         self.refresh()
-        authority = not self.exchange or self.exchange.site == "target-npu"
+        scope = getattr(self.exchange, "scope", None)
+        authority = bool(scope) or not self.exchange or self.exchange.site == "target-npu"
         if self.seal and self.exchange and not authority and not readonly:
             bind(self.results / "cohort.json", self.seal, not self.ledger.static)
         if strategy is None:
@@ -428,7 +432,8 @@ class Study:
                 if not dest.exists():
                     bind(dest, accepted, not self.ledger.static)
             self.accepted.clear()
-        assigned = set(self.models) if assigned is None else assigned
+        population = {m: self.models[m] for m in scope["models"]} if scope else self.models
+        assigned = set(population) if assigned is None else assigned & population.keys()
         work = []
         for m, r in self.data["native"].items():
             n = r["task"]
@@ -446,7 +451,7 @@ class Study:
                     **{k: r[k] for k in ("backend", "ram_mib", "hbm_mib", "threads")},
                 )
             )
-        ranking = persistent_reversals(control_order(self, self.models)["rows"])
+        ranking = persistent_reversals(control_order(self, population)["rows"])
         for m in sorted(assigned):
             if m in self.review:
                 continue
@@ -495,7 +500,7 @@ class Study:
         if not readonly and authority and not self.seal:
             seal = self.build_seal()
             if seal:
-                self.seal = bind(self.results / "cohort.json", seal, not self.ledger.static)
+                self.seal = bind(self.results / ("site-cohort.json" if scope else "cohort.json"), seal, not self.ledger.static)
         if self.seal:
             for m in assigned - self.confirmed.keys():
                 name = "held/" + m
@@ -591,7 +596,8 @@ class Study:
             **({"exchange": self.exchange.status()} if self.exchange else {}),
             sessions=sessions,
             capacity_reviews=self.capacity_status(sessions, self.strategy()),
-            models=len(self.models),
+            models=len(self.exchange.scope["models"]) if getattr(self.exchange, "scope", None) else len(self.models),
+            batch_models=len(self.models),
             native_completed=len(self.native),
             original_b_scope=dict(classified),
             native_filler_remaining=len(self.fillers - self.native.keys()),
@@ -603,7 +609,7 @@ class Study:
             confirmations=len(self.confirmed),
             draining=(self.directory / "drain").is_file(),
             strategy=self.strategy(),
-            final_published=(self.results / "final.json").is_file(),
+            final_published=(self.results / ("site-final.json" if getattr(self.exchange, "scope", None) else "final.json")).is_file(),
             blocked=self.blocked,
             models_requiring_review=self.review,
             deadline=self.data["deadline"],
@@ -612,7 +618,9 @@ class Study:
     def finish(self):
         if self.finished:
             return True
-        if not self.seal or self.confirmed.keys() != self.models.keys():
+        scope = getattr(getattr(self, "exchange", None), "scope", None)
+        members = set(scope["models"]) if scope else self.models.keys()
+        if not self.seal or self.confirmed.keys() != members:
             if getattr(self, "exchange", None):
                 return False
             path = self.results / "final.json"
@@ -625,7 +633,7 @@ class Study:
             self.finished = True
             return True
         endpoints = {}
-        for m in self.models:
+        for m in members:
             entry = self.seal["models"][m]
             endpoints[m] = dict(
                 selected_nll=entry["selection_nll"],
@@ -633,9 +641,9 @@ class Study:
                 confirmation=self.confirmed[m]["confirmation"]["nll"],
             )
         bind(
-            self.results / "final.json",
+            self.results / ("site-final.json" if scope else "final.json"),
             dict(
-                schema=self.manifest["schema"].replace("efs/", "efs-final/") if getattr(self, "exchange", None) else "tide-r3-efs-final/v4",
+                schema=SITE_FINAL if scope else self.manifest["schema"].replace("efs/", "efs-final/") if getattr(self, "exchange", None) else "tide-r3-efs-final/v4",
                 cohort=digest(self.seal),
                 seed=2026112011,
                 formal_tokens=FORMAL,
