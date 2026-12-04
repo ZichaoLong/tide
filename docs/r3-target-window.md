@@ -14,6 +14,23 @@ r2 从 r1 的 ARM64 镜像构建，新增官方 `Ascend-cann-910b-ops_9.1.0_linu
 
 ## 挂卷查询、诊断和收尾
 
+在挂卷机上将单文件 `tide_status.py` 放到顶层 `job.py` 旁，即可用运行 `job.py` 的 Python 查看中文报告。可以在作业运行期间复制或替换查看脚本。脚本调用已安装的只读查询，并按需读取冻结清单、EFS 上的裁决和对应代次的日志。放在其他目录时，可用 `--root /实际挂载路径/tide` 指定根目录。[查看脚本](../scripts/tide_status.py)
+
+```bash
+cd /efs-mi-east4-4/l00580095/tide
+python3 tide_status.py                 # 本站进度、可接单卡数、就绪任务、当前阻塞数
+python3 tide_status.py jobs            # 哪些会话在接单，哪些在线但零认领，心跳与卡上余量
+python3 tide_status.py running         # 按任务查看模型、训练阶段、作业及累计 token
+python3 tide_status.py errors          # 自动定位当前阻塞的代次和 rank，另列会话异常退出记录
+python3 tide_status.py history         # 查看历次重试、释放、失联接管和当时的阻塞
+python3 tide_status.py task "$task"    # task 变量填上面输出的完整任务 ID
+python3 tide_status.py storage         # 按需扫描，统计检查点等文件的占盘
+```
+
+`errors` 默认展示前十个阻塞任务，`--limit 0` 可看全部。`task "$task" --generation 2` 可查看某项任务第二次尝试的现场。要持续看总览可用 `watch -n 60 python3 tide_status.py`。会话、卡数和在途认领来自 EFS，平台排队中和登记前退出的作业可在 ModelArts 页面查询。已认领任务包括正在准备或等待本实例资源的任务。
+
+看到“等待满足卡组、每卡显存及主机资源的实例”时，看 `jobs` 的健康卡数和资源采样时间。看到任务阻塞时，看 `errors` 中的账本原因、队列退出的 rank 及该代异常。**每卡预约**是派发时的申请量。**进程显存采样峰值**是采样命中过的最大占用，缺测显示“未知”。**本次申请**和**当时空闲**取自分配器报错的那次申请，**分配器已保留**包括已经分配给张量的空间。各 rank 的显存单独查看。
+
 在挂卷客户机上按实际路径定义 `job`，进程运行时以及退出后均可使用。
 
 ```bash
