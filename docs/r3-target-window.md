@@ -4,15 +4,7 @@
 
 ## 完整运行包
 
-目标镜像选 `l00580095-torch2.10-cann9.1-910b-r2-arm64:r2`。目标站已解开 06 时只下载华东二 OBS 的 `tide-r3-efs-v6-program-07.tar.gz` 和同名 `.sha256`；空目录首装时另下载一次底包 `tide-r3-efs-v6-base-c9456142f2f5.tar` 和同名 `.sha256`。安装完成后可直接替换程序或在线更新。[已有 06、全新安装和在线更新命令](r3-split-site.md#在目标站开始)
-
-每个动态认领实例填写同一条前台启动命令。
-
-```bash
-exec python3 -u /mnt/efs/tide-v6-06/releases/r3-efs-v6/job.py
-```
-
-入口支持挂卷机 `--verify-all`、容器内 `--devices`、`--check-image` 和 `--check-embedding`。镜像检查核对 GatherV2 动态索引和内核，算子检查用一张获配卡验证前向和反向。维护者用 `python scripts/r3_window_target.py pack-base --root 原始c945发布根 --archive 底包.tar` 生成一次性底包，用 `device-update --root 原始c945发布根 --output 工具输出目录 --program-archive 程序包.tar.gz` 单独发布程序。
+现场底包为原始 `tide-r3-efs-v6-c9456142f2f5.tar`。目标站已解到 `/efs-mi-east4-4/l00580095/tide`。用单文件累计包在挂载机安装，作业前台运行 `exec python3 -u /efs-mi-east4-4/l00580095/tide/job.py`。每次新发布都可直接从原包或同系列较早修订安装。核对安装版本、查询正在使用的修订、上传平台入口以及导出结果的命令见[目标站一页操作卡](r3-c945-site.md)。
 
 r2 从 r1 的 ARM64 镜像构建，新增官方 `Ascend-cann-910b-ops_9.1.0_linux-aarch64.run`。重建时将安装包放入 Docker 构建上下文，使用登记的 r1 和安装包摘要。镜像默认用户为 `ma-user`。[镜像配方](../images/cann-910b/Dockerfile) · [华为 CANN 9.1.0 安装包](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/910/softwareinst/instg/instg_0003.html)
 
@@ -23,10 +15,8 @@ r2 从 r1 的 ARM64 镜像构建，新增官方 `Ascend-cann-910b-ops_9.1.0_linu
 在挂卷客户机上按实际路径定义 `job`，进程运行时以及退出后均可使用。
 
 ```bash
-root=/mnt/efs/tide-v6-06
-run="$root/runs/r3-ab-v6"
-rel="$root/releases/r3-efs-v6"
-job() { python3 -B "$rel/job.py" "$@"; }
+root=/efs-mi-east4-4/l00580095/tide
+job() { python3 -B "$root/job.py" "$@"; }
 job --status
 job --plan --instances 4 2 1 1
 job --plan --chips 8 16 32 64 100 --tasks-csv remaining.csv
@@ -48,14 +38,7 @@ job --checkpoints usage
 
 `window-handoff.json` 列出本机窗口已验收、未完成及退回项，`window-measurements.json` 给出每项峰值和纯训练速度的来源。只接纳能按冻结输入回验的两个开发种子的完整 1 Mi 前缀。本机 1.125 Mi 及工程短窗只用于资源和速度估算。目标站重新执行两个种子的独占筛查。其后若冻结规则要求延长，每个候选先核对目标自身 1.125 Mi 端点的各 rank 状态、曝光量及数据覆盖；与本机锚点的前件完全相符时，可以从 1.875 Mi 的同代完整 rank 组接续，并在目标站测量最后 131,072 个 token。缺件、状态不符或首次恢复失败时，从目标站自身的筛查点继续。目标站新产生的配对计时和验收进度以其 EFS 回执为准。
 
-本批已冻结本机移交的输入。按下列命令可从保存的 c945 发布重新生成程序小包。`window pack` 用于重新冻结本机窗口成果。重新冻结的科学输入具有独立的发布身份。
-
-```bash
-base="$HOME/r3-window-v6/exports/c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db"
-.venv-pilot-r3/bin/python scripts/r3_window_target.py device-update \
-  --root "$base" --output "$HOME/r3-window-v6/exports" \
-  --program-archive "$HOME/Downloads/tide-r3-efs-v6-program-07.tar.gz"
-```
+本批已冻结本机移交的输入。`window pack` 用于重新冻结科研输入。发布当前 c945 应用更新使用 `cumulative-update`，只读取原发布和本仓维护源码。每个修订号绑定一个安装包摘要。[累计更新的构建和验收](r3-c945-releases.md)
 
 ## 任务与资源波动
 
@@ -92,9 +75,9 @@ job --plan --instances 4 --assume-recipe "$model=64/4"
 job --plan --instances 4 --assume-recipe "$model=16/2"
 ```
 
-从目标站 465 个模型的空账本，对照 06 同配方首测串行与 07 不同空卡可独立首测。每行固定同一批实例并假设持续可用，速率取冻结估计，未选方模型沿用原 batch 做正式后段，只计已知必要的延长，假设没有新增 OOM。
+从目标站 465 个模型的空账本，比较同配方串行首测与不同空卡可独立首测。001 沿用独立首测。表中是先前对这两种策略的预演，每行固定同一批实例并假设持续可用，速率取冻结估计，未选方模型沿用原 batch 做正式后段，只计已知必要的延长，假设没有新增 OOM。
 
-| 实例组合 | 06 完工天数 | 07 完工天数 | 07 相对 06 |
+| 实例组合 | 串行首测完工天数 | 独立首测完工天数 | 独立首测工期变化 |
 |---|---:|---:|---|
 | 4 + 2 + 1 + 1 卡 | 96.378 | 96.242 | 提前约 3.3 小时 |
 | 8 个四卡实例 | 21.206 | 21.351 | 延后约 3.5 小时 |

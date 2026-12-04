@@ -1,6 +1,6 @@
 # c945 批次两站断联运行手册
 
-本批使用原发布 `c9456142f2f5` 和目标站程序包 `07`。本机物理 Device 0–3 承担 D256-X_reverse mixed9 的两个开发种子、条件延长、选方、正式 B 和保留集确认。选中 `64/4` 时，本机用四卡跑正式后段；`16/2` 用两卡，`8/1` 用一卡。目标站承担其余 465 个模型，包括另五个有 `64/4` 候选的模型。两个站点可以同时启动，各自推进到终态，只在最后合并一次结果。
+本批使用原发布 `c9456142f2f5` 和目标站累计更新系列。本机物理 Device 0–3 承担 D256-X_reverse mixed9 的两个开发种子、条件延长、选方、正式 B 和保留集确认。选中 `64/4` 时，本机用四卡跑正式后段；`16/2` 用两卡，`8/1` 用一卡。目标站承担其余 465 个模型，包括另五个有 `64/4` 候选的模型。两个站点可以同时启动，各自推进到终态，只在最后合并一次结果。
 
 ## 在目标站开始
 
@@ -17,39 +17,7 @@ sha256sum -c "$name.sha256"
 
 完整 tar 的 SHA-256 为 `b2804bda8f7804db4647dc47a172c1fe49ca8bd7fcaef387bde34da07b033020`。EFS 会话记录的是这份可导入发布的镜像清单和配置摘要，并核验容器中安装的 910B 内核。目标镜像仓库重新编码清单时可用配置摘要 `sha256:354a19b4bad2f90c46c9580fd7b0145afbe7ad2f701539a7ee23d4158c0410a3` 与源发布核对。
 
-华东二下载服务地址为 `https://obs.cn-east-4.myhuaweicloud.com`，桶为 `meta-intelligence`，目录为 `l00580095/tide-learning-lab/handoff/r3-efs-v6/`。用自己的凭据下载所需文件和同名 `.sha256`。将示例中的 `root` 换为实际可写 EFS 挂载目录。
-
-**已经解开 06** 的站点只取 `tide-r3-efs-v6-program-07.tar.gz` 和它的校验文件。保留 `objects/`、`r3-job-06/base/` 和 `runs/`。第一次切换用下面三步，原账本、在途代次和检查点都可接续。现场手册随小包放在 `r3-program/TARGET-GUIDE.md`，也可用入口的 `--guide` 读取。
-
-```bash
-root=/mnt/efs/tide-v6-06
-sha256sum -c tide-r3-efs-v6-program-07.tar.gz.sha256 &&
-tar --no-same-owner -xf tide-r3-efs-v6-program-07.tar.gz -C "$root" &&
-python3 -B "$root/r3-program/job.py" --install
-```
-
-**从空目录首装** 时另取一次底包 `tide-r3-efs-v6-base-c9456142f2f5.tar` 和它的校验文件，先执行以下命令，再执行上面的程序安装。底包含 476 个冻结输入、批次规格、冻结代码和首次运行清单模板。初次安装后可在挂卷机运行 `python3 -B "$root/releases/r3-efs-v6/job.py" --verify-all` 完整回读；日常程序更新只校验小包和底包身份。
-
-```bash
-root=/mnt/efs/tide-v6-06
-mkdir -p "$root" &&
-sha256sum -c tide-r3-efs-v6-base-c9456142f2f5.tar.sha256 &&
-tar --no-same-owner -xf tide-r3-efs-v6-base-c9456142f2f5.tar -C "$root"
-```
-
-**以后更新** 时，已有作业在跑的站点可从旧入口一次安装新包。下面的文件名换成当次下载的版本。程序载荷在 EFS 上原子替换。每个新会话只解开自己的实例临时副本，其所有后续 rank 使用同一版程序。旧 06 会话继续用原目录；如需让某个旧会话完成在途任务后退出，使用 `--drain-session 会话ID`。当前台作业均已退出，也可以仅删除 `"$root/r3-program"` 并将新小包解到 `"$root"`，随后使用原启动命令。
-
-```bash
-python3 -B "$root/releases/r3-efs-v6/job.py" --install "$PWD/tide-r3-efs-v6-program-07.tar.gz"
-```
-
-每个 ModelArts 作业使用同一条前台命令，将 `/mnt/efs/tide-v6-06` 换为该容器的实际挂载路径。
-
-```bash
-exec python3 -u /mnt/efs/tide-v6-06/releases/r3-efs-v6/job.py
-```
-
-首个实例自动创建共享账本并绑定 `target-npu`，本站范围为 465 个模型。后续所有实例使用相同命令，重启也使用原目录。若平台要求单独上传启动文件，从 06 首次换到 07 时上传包内的 `r3-program/job.py`（以后同格式的小包复用该入口），填写 `--run-dir /mnt/efs/tide-v6-06/runs/r3-ab-v6`。在挂卷机可用同一入口加 `--status` 查看进度，或加 `--verify-all` 回读全部输入。
+目标站已将原始 `tide-r3-efs-v6-c9456142f2f5.tar` 解到 `/efs-mi-east4-4/l00580095/tide`。挂载机安装当次单文件累计更新。所有实例长期使用同一顶层入口，首个作业初始化共享账本，后续实例从原账本认领。独立上传的同款启动文件也会转到 EFS 顶层入口。[安装、版本、启动及查询命令](r3-c945-site.md)
 
 ### 目标站怎样测显存
 
@@ -59,7 +27,7 @@ exec python3 -u /mnt/efs/tide-v6-06/releases/r3-efs-v6/job.py
 
 运行中发现超过预约的进程峰值时会在共享卷发布上调依据，按 256 MiB 分档限制写入次数。每次结束都记录可归属的实际峰值。一次经日志确认的共享 OOM 会让该环境和配方的后续任务改为独占。独占的开发候选仍按原容量证据规则选方。正式 B 普通失败累计两次会阻塞该任务并保留现场。查全站看 `job --status` 的 `target_hbm`，查单项用 `job --status --task "$task"` 查看模型各配方的峰值、卡型和任务的实际预约。目标站的真实显存读数从第一份作业开始积累。
 
-`--status` 的 `target_hbm.probe_wait` 给出当前有等待的模型，以及 07 会话观测到的、仅因首测或先行种子门槛而空出的卡时下界。只计两次采样间确有空卡、主存及线程、同时没有其他任务可派的区间，同一任务在多个实例的重复机会只计一次。数据覆盖从 07 会话开始。未有受测会话时读数为 `null`，`preferred_models_waiting` 显示此刻等候先行测量的优先模型。用 `--plan --instances 4 2 1 1` 查看预演 JSON 中 `scenarios["npu+sharing"]["8"].first_probe_comparison`，其中 `days_saved` 为旧策略天数减去新策略天数，`formal_days_saved` 按优先链或 `--track-model` 的模型给出正式端点时间差。实际作业波动、OOM、模型最终选方和速度都会改变工期。
+`--status` 的 `target_hbm.probe_wait` 给出当前有等待的模型，以及 带首测等待采样的会话观测到的、仅因首测或先行种子门槛而空出的卡时下界。只计两次采样间确有空卡、主存及线程、同时没有其他任务可派的区间，同一任务在多个实例的重复机会只计一次。首次带采样的会话启动后开始计数。未有受测会话时读数为 `null`，`preferred_models_waiting` 显示此刻等候先行测量的优先模型。用 `--plan --instances 4 2 1 1` 查看预演 JSON 中 `scenarios["npu+sharing"]["8"].first_probe_comparison`，其中 `days_saved` 为旧策略天数减去新策略天数，`formal_days_saved` 按优先链或 `--track-model` 的模型给出正式端点时间差。实际作业波动、OOM、模型最终选方和速度都会改变工期。
 
 若入口显示 `PermissionError`，从日志取出路径和进程的 UID、GID，在容器与挂卷机各用 `id`、`ls -ldn 路径` 核对。作业需要能遍历上级目录、读取程序与输入、共同读写同一账本及检查点。新生成的私有记录通常是 `0600`，跨作业接续时要确认容器在 EFS 上的实际文件所有者身份一致。
 
@@ -70,13 +38,13 @@ exec python3 -u /mnt/efs/tide-v6-06/releases/r3-efs-v6/job.py
 现场退出码 1 对应的日志若同时含 `aclnnEmbedding`、`561103` 和 910B 的 `GatherV2AiCore` 动态内核 JSON 缺失，r1 在该卡上缺少相应的 CANN 算子。作业只更换启动脚本无法补齐镜像内核。多个旧作业反复报这一错误时，可先在挂卷机执行以下命令，等待在途任务结束及旧实例退出。
 
 ```bash
-root=/mnt/efs/tide-v6-06
-job() { python3 -B "$root/releases/r3-efs-v6/job.py" "$@"; }
+root=/efs-mi-east4-4/l00580095/tide
+job() { python3 -B "$root/job.py" "$@"; }
 job --drain
 job --status
 ```
 
-完成程序安装后在一个选择 r2 的获配容器内，可先执行 `python3 -B /mnt/efs/tide-v6-06/releases/r3-efs-v6/job.py --check-embedding`。它只选一张获配卡，将包含重复索引的前向输出及反向梯度与 CPU 期望值核对，打印卡型、物理 ID 和两项 `passed` 后退出。整站排空期间也可使用。正式实例在首次认领前会自行核验 910B 索引及其引用的内核文件。
+完成程序安装后在一个选择 r2 的获配容器内，可先执行 `python3 -B /efs-mi-east4-4/l00580095/tide/job.py --check-embedding`。它只选一张获配卡，将包含重复索引的前向输出及反向梯度与 CPU 期望值核对，打印卡型、物理 ID 和两项 `passed` 后退出。整站排空期间也可使用。正式实例在首次认领前会自行核验 910B 索引及其引用的内核文件。
 
 若选择接续旧账本，可在挂卷机列出退出 rank 日志能确认为同一错误的阻塞代次。回执缺失、日志截断或其他原因可用 `rank-failures`、`failures` 以及原始 rank 日志单独定位。
 
@@ -93,7 +61,7 @@ job --retry-blocked "$generation" --task "$task"
 ## 在挂卷客户机查看或接续
 
 ```bash
-job() { python3 -B /mnt/efs/tide-v6-06/releases/r3-efs-v6/job.py "$@"; }
+job() { python3 -B /efs-mi-east4-4/l00580095/tide/job.py "$@"; }
 job --status
 job --ownership multiscale_timed-d256-x_reverse-mixed9-e7d7132220
 job --plan --instances 4 2 1 1
@@ -111,15 +79,12 @@ job --plan --instances 4 2 1 1
 job --results --require-site-final --output "$PWD/target-final.tar.gz"
 ```
 
-本机终包由接续服务生成。将目标两文件放到本机当前目录。只解开程序小包，即可用其中的验收器回读两站的镜像回执及结果。
+本机终包由接续服务生成。将目标两文件放到本机当前目录。下载目标累计安装包后，可直接用它验收两站结果。
 
 ```bash
 sha256sum -c target-final.tar.gz.sha256
-tools=$(mktemp -d)
-tar --no-same-owner -xf "$HOME/Downloads/tide-r3-efs-v6-program-07.tar.gz" -C "$tools"
-python3 -B "$tools/r3-program/job.py" \
-  --merge-results "$HOME/Downloads/tide-r3-local-final.tar.gz" target-final.tar.gz \
-  --output merged.json
+python3 "$HOME/Downloads/tide-r3-c945-update-001.py" --merge-results \
+  "$HOME/Downloads/tide-r3-local-final.tar.gz" target-final.tar.gz --output merged.json
 ```
 
 成功时返回 `status=final`、`new_b=466`、`confirmations=466`、`confirmed_relations=1032` 和 `cross_site_relations=3`。`merged.json` 保留每个模型的正式与确认损失、每项匹配的两种差值、两份终包及封存摘要。相同输入可重复校验。

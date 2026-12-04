@@ -33,7 +33,7 @@ def adapter(catalog):
     return ADAPTER
 
 
-def build_device_update(release, output):
+def build_device_update(release, output, *, revision=None):
     if sha(release / "release.json") != BASE:
         raise ValueError("this device update requires the c9456142f2f5 field release")
     catalog = read(release / "release.json")
@@ -54,7 +54,11 @@ def build_device_update(release, output):
     for name in ("node", "execution", "dispatch", "exchange", "planning", "policy", "simulation", "sites", "study", "ledger", "hbm", "probe_wait", "capacity", "offline", "operators"):
         key = f"r3_efs/{name}.py"
         files[key] = (HERE / key).read_bytes()
-    files["FIELD-GUIDE.md"] = (HERE.parent / "docs/r3-split-site.md").read_bytes()
+    guide = "r3-c945-site.md" if revision is not None else "r3-split-site.md"
+    files["FIELD-GUIDE.md"] = (HERE.parent / "docs" / guide).read_bytes()
+    if revision is not None:
+        files["FIELD-GUIDE.md"] = files["FIELD-GUIDE.md"].replace(
+            b"tide-r3-c945-update-001.py", f"tide-r3-c945-update-{revision:03d}.py".encode())
     files["results.py"] = (HERE / "tide_efs_results.py").read_bytes()
     files["checkpoints.py"] = (HERE / "tide_efs_checkpoints.py").read_bytes()
     files["tide_calibration_rules.py"] = (HERE / "tide_calibration_rules.py").read_bytes()
@@ -76,10 +80,14 @@ def build_device_update(release, output):
                    b'            placements = sorted(placements, key=lambda slot: slot["physical"])\n')
     files[PLACEMENT] = source.replace(before, order_ranks + before)
     files["__main__.py"] = (HERE / "r3_window_device_entry.py").read_bytes()
+    if revision is not None:
+        files["c945-launcher.py"] = (HERE / "r3_c945_job.py").read_bytes()
     receipt = dict(schema="tide-r3-device-runtime/v1", release=BASE,
                    base_runq=catalog["runq"]["commit"], adapter=PIN, local_npu_model=MODEL, protocol=INDEPENDENT,
                    target_910b_ops=True, target_hbm=True,
                    files={k: hashlib.sha256(v).hexdigest() for k, v in files.items()})
+    if revision is not None:
+        receipt.update(program_revision=revision, ledger_format=1, entry_sha256=receipt["files"]["c945-launcher.py"])
     files["runtime.json"] = json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode()
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as temp:

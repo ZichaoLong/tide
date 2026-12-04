@@ -9,9 +9,9 @@
 
 | 用户任务 | 从哪里接手 |
 |---|---|
-| 查状态 | 本机校准用 `~/r3-window-v6/window status`，核验实测并按目标实例组合预演用 `window review --instances 4 2 1 1`。本机正式 D256-X_reverse mixed9 用 `python3 ~/r3-window-v6/local-npu/job.py --run-dir … --status`，目标站用 `python3 releases/r3-efs-v6/job.py --status`。源站既有 A/B 账本可只读运行 `python scripts/status.py --json`。[本机窗口](docs/r3-local-window.md) · [目标站](docs/r3-target-window.md) · [源站状态](docs/README.md#查状态) |
+| 查状态 | 本机校准用 `~/r3-window-v6/window status`，核验实测并按目标实例组合预演用 `window review --instances 4 2 1 1`。本机正式 D256-X_reverse mixed9 用 `python3 ~/r3-window-v6/local-npu/job.py --run-dir … --status`，目标站用 `python3 /efs-mi-east4-4/l00580095/tide/job.py --status`。源站既有 A/B 账本可只读运行 `python scripts/status.py --json`。[本机窗口](docs/r3-local-window.md) · [目标站](docs/r3-target-window.md) · [源站状态](docs/README.md#查状态) |
 | 手动派发或调整自动并发 | 本机校准在用户指定的八颗 Device 上按所选任务收尾，硬时限由首次开跑时显式选用，使用 `window start/optional/anchor/stop`。目标作业用 `--strategy`、`--set-policy` 或 `--drain-session` 热调下一批认领。[本机派发](docs/r3-local-window.md) · [目标调度](docs/r3-target-window.md) |
-| 在目标环境的共享 EFS 开跑、接续或取回 R3 结果 | 本批使用 c945 一次性底包及 `tide-r3-efs-v6-program-07.tar.gz`，已解开 06 时仅更新小包，所有目标实例运行同一个 `releases/r3-efs-v6/job.py`。首次独占实测 HBM，后续实例从共享账本接续。目标站完成 465 项，本机 0–3 完成一项。查进度用 `--status`，返回目标终包用 `--results --require-site-final`，最后用 `--merge-results` 合并两站。[目标站现场手册](docs/r3-split-site.md) · [故障取证](docs/r3-efs-checkpoints.md) |
+| 在目标环境的共享 EFS 开跑、接续或取回 R3 结果 | 从原始 c945 加单文件累计更新，直接跳版。目标端挂载机和所有实例使用 `/efs-mi-east4-4/l00580095/tide/job.py`。目标站负责 465 项，本机 0–3 负责一项。查安装和各会话修订用 `--version`、`--status`，返回终包用 `--results --require-site-final`，最终用 `--merge-results`。新修订须按累计发布规范验收。[现场操作卡](docs/r3-c945-site.md) · [发布规范](docs/r3-c945-releases.md) · [故障取证](docs/r3-efs-checkpoints.md) |
 | 接续同一批 | 对照交接和待办，核对冻结计划、数据、已消费预算、当批停止条件、检查点和阶段门禁。在新目录冻结通过验收的改动。[当前交接](docs/STATUS.md) · [当前待办](docs/ROADMAP.md) |
 | 在本机与 ModelArts 之间分工或接续 | 本轮贵阳作业已结束，Stage A 已通过。本机工程窗口已收尾，两站在各自的正式账本推进分工。本机与目标计时分别登记。[本机校准](docs/r3-local-window.md) · [目标共享卷](docs/r3-target-window.md) · [其他批次跨位置执行](docs/portable-execution.md) |
 | 定位和修改 | 从失败任务、原始证据和独立回归找到维护源码。实验调度、训练封装、选方与报告归本仓 `pilotlab/`。模型算子、梯度和状态修复落在用户指定的基座，数学定义对照用户指定的语义仓库。正式作业冻结验收过的基座版本。[定位入口](docs/README.md#定位和修改) |

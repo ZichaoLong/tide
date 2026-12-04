@@ -744,7 +744,15 @@ def main():
     u.add_argument("--archive", type=Path, help="供已解包站点直接下载的 .tar.gz 更新包")
     u.add_argument("--full-archive", type=Path, help="生成可在新 EFS 根一次解开的完整 .tar，包含全部冻结输入")
     u.add_argument("--program-archive", type=Path, help="生成只需替换 r3-program 的程序小包")
+    cumulative = ops.add_parser("cumulative-update", help="从原始 c945 直接发布单个可跳版安装的 Python 文件")
+    cumulative.add_argument("--root", type=Path, required=True, help="原始 c945 解包根目录")
+    cumulative.add_argument("--output", type=Path, required=True, help="交付目录")
+    cumulative.add_argument("--revision", type=int, required=True, help="累计修订号，例如 1")
     args = p.parse_args()
+    if args.op == "cumulative-update":
+        from r3_c945_package import build as build_update
+        print(json.dumps(build_update(args.root, args.output, args.revision), indent=2))
+        return
     if args.op == "pack-base":
         from r3_window_split import base_package
         print(json.dumps(base_package(args.root, args.archive), indent=2))

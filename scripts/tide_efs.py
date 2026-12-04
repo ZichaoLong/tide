@@ -472,13 +472,17 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         return
     if args.status:
         status = study.status(paths["checkpoints"])
+        if runtime_receipt and runtime_receipt.get("program_revision"):
+            status["program"] = dict(revision=runtime_receipt["program_revision"], release=manifest["release"],
+                                     ledger_format=runtime_receipt["ledger_format"])
         if ledger.target_memory:
             from r3_efs.probe_wait import observed_idle
             row = study.execution_policy.rows.get(args.task, {})
             status["target_hbm"] = ledger.target_memory.status(row.get("model"))
             status["target_hbm"]["probe_wait"] = observed_idle(paths["results"], row.get("model"))
         if runtime_receipt and runtime_receipt.get("protocol") == INDEPENDENT and not study.exchange.scope:
-            status["pending_protocol"] = dict(protocol=INDEPENDENT, action="--init", current_ledger="prior_protocol")
+            phase = "prior_protocol" if (run / "locations.json").exists() else "uninitialized"
+            status["pending_protocol"] = dict(protocol=INDEPENDENT, action="--init", current_ledger=phase)
             if runtime_receipt.get("runtime_index_sha256"):
                 from r3_efs.sites import independent_scope
                 planned = independent_scope(manifest["release"], role, study.models)

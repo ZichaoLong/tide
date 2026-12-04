@@ -140,6 +140,8 @@ def main():
     receipt = dict(release=spec["release"], base_runq=spec["base_runq"], adapter=spec["adapter"],
                    protocol=spec["protocol"], local_npu_model=spec["local_npu_model"], runtime_index_sha256=INDEX_SHA256,
                    target_910b_ops=spec["target_910b_ops"], target_hbm=spec["target_hbm"])
+    if "program_revision" in spec:
+        receipt.update(program_revision=f"{spec['program_revision']:03d}", ledger_format=spec["ledger_format"])
     return controller_main(release=release, programs=programs, runtime_receipt=receipt)
 
 

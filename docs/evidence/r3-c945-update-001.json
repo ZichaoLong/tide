@@ -1,0 +1,177 @@
+{
+  "schema": "tide-r3-c945-update-receipt/v1",
+  "revision": "001",
+  "ledger_format": 1,
+  "file": "tide-r3-c945-update-001.py",
+  "bytes": 340449,
+  "sha256": "42874eea578041a24933f5bd2db223eb80cdec5a8753441110812e8651be7215",
+  "release": "c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db",
+  "baseline": {
+    "file": "tide-r3-efs-v6-c9456142f2f5.tar",
+    "bytes": 41963448320,
+    "sha256": "e52534d61d85b7d6e0f7369edbe98525a35768dd4e6fd26dcfcb36b52be15ae5",
+    "archive_sha256_verified_locally": true,
+    "initially_only_run_file": "runs/r3-ab-v6/manifest.json",
+    "frozen_files_same_before_and_after": {
+      "releases/r3-efs-v6/release.json": "c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db",
+      "releases/r3-efs-v6/job.py": "29ce7b4dfb39e9c22717b628bf19779f2c9a6087c94934230a8c225a0aec708d",
+      "runs/r3-ab-v6/manifest.json": "02cd319c1319ffc0ec6ec78836d61285e4fbf2ec5e706d082a4d4de0777a40b2"
+    }
+  },
+  "launcher": {
+    "field_path": "/efs-mi-east4-4/l00580095/tide/job.py",
+    "sha256": "9fbcb6be791534f0640e6974ded083044dacf4f899372e2c7f26d59777032f93",
+    "platform_copy": {
+      "default_root": {
+        "revision": "001",
+        "release": "c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db",
+        "ledger_format": 1,
+        "root": "/efs-mi-east4-4/l00580095/tide"
+      },
+      "explicit_run_dir": {
+        "revision": "001",
+        "release": "c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db",
+        "ledger_format": 1,
+        "root": "/efs-mi-east4-4/l00580095/tide"
+      }
+    }
+  },
+  "installation": {
+    "first": "installed",
+    "repeat": "already_installed",
+    "created_at_root": [
+      "job.py",
+      ".tide-program/"
+    ],
+    "reproducible_from_original_archive_and_source_export": true,
+    "compatible_skip_on_real_frozen_release": {
+      "simulated_revision": "003",
+      "direct": "installed",
+      "from_001": "installed",
+      "repeat": "already_installed",
+      "older": "newer_installed",
+      "ledger_files_preserved": 9,
+      "models": 465
+    }
+  },
+  "local_rehearsal": {
+    "uid": 1000,
+    "gid": 100,
+    "python": "3.12.3",
+    "device_nodes": [],
+    "network": "none",
+    "runtime": "runc",
+    "container_user": "ma-user",
+    "test_volume_access": "scratch-only ACL for rootless UID mapping",
+    "image_check": {
+      "image": "l00580095-torch2.10-cann9.1-910b-r2-arm64:r2",
+      "image_digest": "sha256:10c9ecfc7d35eaefc474c26d3239c6e7e931813d219066b8f3065e5b04ea99d4",
+      "image_config_digest": "sha256:354a19b4bad2f90c46c9580fd7b0145afbe7ad2f701539a7ee23d4158c0410a3",
+      "image_digest_source": "release_manifest_and_installed_910b_ops",
+      "cann_ops": {
+        "installer_sha256": "f57d48539e4b33033b81396478ffb757a373e9aa0addc4b99f150d477c14e6aa",
+        "gather_v2_catalog_sha256": "ab92bbc18059bfba004b608f9eabe946ae96ae1630fdff19a1e146547de58a38",
+        "verified_binaries": 96
+      }
+    },
+    "field_path": "/efs-mi-east4-4/l00580095/tide",
+    "before": {
+      "protocol": "tide-r3-independent-sites/v1",
+      "action": "start_job",
+      "current_ledger": "uninitialized",
+      "site": "target-npu",
+      "planned_models": 465
+    },
+    "after": {
+      "protocol": "tide-r3-independent-sites/v1",
+      "site": "target-npu",
+      "site_models": 465
+    },
+    "post_init_claims": 0,
+    "post_init_blocked": 0,
+    "objects_verified": 476,
+    "object_bytes": 41495008272,
+    "formal_owners": {
+      "target-npu": 465,
+      "local-npu": 1
+    },
+    "usage": {
+      "frozen_inputs": {
+        "files": 476,
+        "unique_file_bytes": 41495008272,
+        "allocated_bytes": 41496678400
+      },
+      "run_objects": {
+        "files": 0,
+        "unique_file_bytes": 0,
+        "allocated_bytes": 0
+      },
+      "attempt_tensors": {
+        "files": 0,
+        "unique_file_bytes": 0,
+        "allocated_bytes": 0
+      },
+      "attempt_other": {
+        "files": 0,
+        "unique_file_bytes": 0,
+        "allocated_bytes": 0
+      }
+    },
+    "real_training_run": false
+  },
+  "result_checks": {
+    "actual_release_detached_partial": {
+      "status": "partial",
+      "release": "c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db",
+      "site_models": 465,
+      "new_b": 0,
+      "bytes": 5855642,
+      "sha256": "180502005ea6b99081e645e3c0fa687be600c89380523f956a62847229b1d08d",
+      "tensor_files": 0,
+      "unmounted_efs": true,
+      "source_checkout_available": false,
+      "premature_site_final_refused": {
+        "exit_code": 1,
+        "error": "结果导出失败：尚未取得独立站点终态"
+      },
+      "premature_merge_refused": {
+        "exit_code": 1,
+        "error": "R3 ValueError · 合并需要已逐项验收的独立站终包 /evidence/target-partial.tar.gz"
+      }
+    },
+    "full_scale_fixture": {
+      "synthetic": true,
+      "binding_overrides": {
+        "BASE": "d2ce468f9a15a3ae1db3c281cfd80d381eaf3f4b57183425a81101096cd0fe19",
+        "MODEL": "tide-0"
+      },
+      "note": "On an isolated client only the in-memory release and model constants were bound to synthetic inputs.",
+      "status": "final",
+      "sha256": "a97ba980a27875f91c8b262d17ccb4f6113a63fc97c8c74e18008207633d2496",
+      "new_b": 466,
+      "confirmations": 466,
+      "confirmed_relations": 1032,
+      "cross_site_relations": 3
+    }
+  },
+  "regression": {
+    "passed": 142,
+    "elapsed_seconds": 88.9,
+    "scope": "test_r3_{c945_update,capacity_evidence,device_update,dispatch,efs*,hybrid_policy,split_program,target_hbm,window_fork,window_plan,window_recovery_proof,window_run,window_target,window_worker}.py",
+    "focused": "tests/test_r3_c945_update.py",
+    "focused_cases": 7,
+    "checks": [
+      "direct and skipped upgrades, concurrent installers and downgrade protection",
+      "recovery after interruption between the bundle and the public entry",
+      "already accepted native ledger product and resumed checkpoint at generation 2",
+      "private controller snapshot dispatches a later rank after a live update",
+      "incompatible simulated format names live session, blocks partial readers and resumes from journal",
+      "per-session program revision and legacy session with no revision"
+    ]
+  },
+  "field_pending": [
+    "910B1 Embedding forward and backward",
+    "first real training update, checkpoint and measured target HBM",
+    "multi-host EFS semantics including POSIX locking for concurrent publishers or future migrations"
+  ]
+}

@@ -1,6 +1,6 @@
 # R3 的检查点占用与故障回传
 
-v6 程序包 07 在挂卷机使用 `python3 releases/r3-efs-v6/job.py --checkpoints usage`。将 `usage` 换为下文的 `failures`、`rank-failures`、`export`、`compact` 等子命令可对同一运行根操作。[v6 使用手册](r3-split-site.md)
+目标站累计版在挂卷机使用 `python3 /efs-mi-east4-4/l00580095/tide/job.py --checkpoints usage`。将 `usage` 换为下文的 `failures`、`rank-failures`、`export`、`compact` 等子命令可对同一运行根操作。[v6 使用手册](r3-split-site.md)
 
 v5 随包提供 `releases/r3-efs-v5/checkpoints.py`，可读 v1 至 v5。下文使用 v5 的运行目录。排查已有故障时，选择该代对应的发布和运行目录。[开发仓库入口](../scripts/tide_efs_checkpoints.py)
 

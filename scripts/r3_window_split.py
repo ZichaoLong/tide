@@ -34,7 +34,8 @@ def base_package(root, destination):
     return package(root, destination, members=sorted(members, key=lambda member: member[0].name))
 
 
-def program_package(bundle, destination):
+def runtime_bundle(bundle):
+    """Freeze the private rank entry and the complete program in one checksummed blob."""
     entry = (HERE / "r3_window_plain_job.py").read_bytes()
     buf = io.BytesIO(bundle.read_bytes())
     with zipfile.ZipFile(buf, "a") as archive:
@@ -43,8 +44,13 @@ def program_package(bundle, destination):
         entry = entry.replace(b"@RUNTIME_INDEX_SHA256@", hashlib.sha256(index).hexdigest().encode())
         archive.writestr(zipfile.ZipInfo("job.py"), entry, compress_type=zipfile.ZIP_DEFLATED)
     body = buf.getvalue()
+    return hashlib.sha256(body).hexdigest().encode() + b"\n" + body, guide
+
+
+def program_package(bundle, destination):
+    body, guide = runtime_bundle(bundle)
     files = {"job.py": (HERE / "r3_field_bootstrap.py").read_bytes(), "TARGET-GUIDE.md": guide,
-             "runtime.bundle": hashlib.sha256(body).hexdigest().encode() + b"\n" + body}
+             "runtime.bundle": body}
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         path = Path(temp) / destination.name

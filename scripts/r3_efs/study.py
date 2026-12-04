@@ -606,6 +606,7 @@ class Study:
             beat = self.directory / "sessions" / (owner + ".json")
             allocation = read(path)
             sessions[owner] = dict(allocation=allocation["name"], backend=allocation.get("backend"),
+                                   program_revision=(allocation.get("device_runtime") or {}).get("program_revision"),
                                    last_heartbeat=read(beat)["at"] if beat.is_file() else None,
                                    drain_requested=path.with_name("drain.json").is_file(),
                                    **(read(sample) if sample.is_file() else {}))
