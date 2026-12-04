@@ -1,7 +1,13 @@
+import hashlib
+import json
+import os
 from pathlib import Path
+import re
 import sys
 from textwrap import dedent
 from types import SimpleNamespace
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import tide_status as view
@@ -104,3 +110,88 @@ def test_query_uses_read_only_actions_and_supports_relocated_directories(tmp_pat
     view.main(["storage", "--root", str(root), "--checkpoint-dir", "separate weights"])
     report = capsys.readouterr().out
     assert "4.00 KiB" in report and "文件系统可用  1.00 GiB" in report
+
+
+def io_receipt(name, at, world):
+    tokens = 1179648
+    identity = dict(plan="p", case="screen", tokens=tokens, steps=32, rank=0, world=world, job="1", allocation="a")
+    selected = dict(identity, at=at - 10, elapsed_seconds=10100, selection={"seconds": 20})
+    done = dict(identity, at=at, elapsed_seconds=10110, executed_train_tokens=131072,
+                efs_timing=dict(begin=tokens - 131072, end=tokens, measured_to=tokens, seconds=70))
+    records = {f"selection-{tokens}.json": selected, f"done-{tokens}-0.json": done}
+    endpoint = dict(tokens=tokens, world=world, model=name, case="screen", checkpoints=[{"sha256": "e"*64}]*world)
+    binding = hashlib.sha256(name.encode()).hexdigest()
+    return dict(task=f"seg/{binding}/screen@{tokens}", generation=1,
+                product=dict(attempt=name, records=records, endpoint=endpoint))
+
+
+def test_io_uses_local_accepted_endpoints_and_paired_rank_seconds(shared, capsys, monkeypatch):
+    now = view.time.time()
+    one = io_receipt("one", now-60, 1)
+    four = io_receipt("four", now-120, 4)
+    done = four["product"]["records"]["done-1179648-0.json"]
+    done["elapsed_seconds"] += 30
+    partial = io_receipt("partial", now-180, 2)
+    partial["product"]["records"]["done-1179648-0.json"]["executed_train_tokens"] = 512
+    old = io_receipt("old", now-2400, 1)
+    old_records = old["product"]["records"]
+    old_records["done-0.json"] = old_records.pop("done-1179648-0.json")
+    for folder, name, rec in (("accepted", "a", one), ("k1-005/accepted", "b", four),
+                              ("accepted", "c", partial), ("accepted", "d", old),
+                              ("accepted", "duplicate", four),
+                              ("accepted", "imported", {"task": "seg/imported", "product": {"records": {}}}),
+                              ("accepted", "confirmation", {"task": "held/eval", "product": {}})):
+        bind(shared.results / folder / (name + ".json"), rec)
+    (shared.cp / "objects").mkdir(exist_ok=True)
+    (shared.cp / "objects" / ("e"*64)).write_bytes(b"0123456789")
+    monkeypatch.setattr(view, "checkpoint_reader", lambda args: (shared, work_dirs))
+    view.checkpoint_io(SimpleNamespace(minutes=30, limit=1))
+    report = capsys.readouterr().out
+    assert "最近 30 分钟  3 个训练端点" in report and "此前 30 分钟  1 个训练端点" in report
+    assert "可算占比 2 组" in report and "训练 56.5% · 评估 16.1% · 检查点收尾 27.4%" in report
+    assert "收尾 40.00 秒" in report and "整组 40 B · four screen" in report
+    assert "训练窗 70.0 秒" in report
+    done["job"] = "different-attempt"
+    with pytest.raises(ValueError, match="同一进程"):
+        view.endpoint_io(four)
+
+
+def test_nfs_uses_exact_mount_and_renders_interval_deltas_without_io(tmp_path, monkeypatch, capsys):
+    mount = tmp_path / "mount with spaces"
+    mount.mkdir()
+    dev = mount.stat().st_dev
+    encoded = str(mount).replace(" ", r"\040")
+    mountinfo = f"18 1 {os.major(dev)}:{os.minor(dev)} / {encoded} rw - nfs4 host:/volume rw\n"
+    stats = ("device other mounted on / with fstype nfs statvers=1.1\n"
+             f"device host:/volume mounted on {encoded} with fstype nfs4 statvers=1.1\n"
+             " bytes: 0 0 0 0 1048576 0 0 0\n READ: 5 5 0 0 0 1 4 6 0\n"
+             " WRITE: 2 2 0 0 0 1 3 6 0\n COMMIT: 0 0 0 0 0 0 0 0 0\n"
+             "device none mounted on /other with fstype overlay\n READ: 999 999 0 0 0 0 0 0 0\n")
+    snapshots = iter([stats, stats.replace("1048576 0", "5242880 0").replace("5 5 0 0 0 1 4 6", "7 7 0 0 0 3 12 18")])
+    monkeypatch.setattr(Path, "read_text", lambda p: mountinfo if p.name == "mountinfo" else next(snapshots))
+    monkeypatch.setattr(view.time, "sleep", lambda _: None)
+    ticks = iter([100, 102])
+    monkeypatch.setattr(view.time, "monotonic", lambda: next(ticks))
+    view.client_io(mount, interval=2, count=1)
+    output = capsys.readouterr().out
+    assert re.search(r"READ\s+2\.00\s+1\.0\s+1\.00\s+4\.00\s+6\.00", output)
+    assert re.search(r"WRITE\s+0\.00\s+0\.0\s+—\s+—\s+—", output)
+    monkeypatch.setattr(Path, "read_text", lambda p: mountinfo.replace(" nfs4 ", " overlay "))
+    with pytest.raises(ValueError, match="overlay"):
+        view.nfs_snapshot(mount)
+
+
+def test_formal_io_estimate_requires_previous_boundary_from_the_same_attempt(tmp_path):
+    receipt = io_receipt("formal", 1500, 4)
+    binding = receipt["task"].split("/")[1]
+    directory = tmp_path / "attempts" / "formal" / "models" / binding / "out" / "screen"
+    saved = directory / "checkpoints" / "g1-t1048576-r0.pt"
+    previous = dict(tokens=1048576, case="screen", plan="p", elapsed_seconds=9920,
+                    ranks=[dict(path=str(saved), generation=1)])
+    directory.mkdir(parents=True)
+    manifest = directory / "resume-previous.json"
+    manifest.write_text(json.dumps(previous))
+    assert view.prior_window_seconds(tmp_path, receipt) == 160  # 10100 - 9920 - 20 s of evaluation
+    previous["ranks"][0]["path"] = str(saved).replace("/formal/", "/predecessor/")
+    manifest.write_text(json.dumps(previous))
+    assert view.prior_window_seconds(tmp_path, receipt) is None

@@ -6,9 +6,12 @@ from collections import Counter
 import csv
 from datetime import datetime
 import json
+import math
+import os
 from pathlib import Path
 import re
 import runpy
+from statistics import median
 import subprocess
 import sys
 import time
@@ -26,6 +29,7 @@ VIEWS = {
     "history": "历次重试、释放、失联接管和阻塞，按裁决时间从新到旧",
     "task": "指定任务 ID，查看依赖、进度、历次尝试和选定代次的现场",
     "storage": "扫描共享卷，统计冻结输入、检查点与运行文件占用",
+    "io": "挂卷机读近期端点的检查点收尾耗时，训练实例加 --client 采样该挂载的 NFS 吞吐和延迟",
 }
 STATES = {
     "claimed": "已认领", "running": "执行中", "queued": "已排队", "pending": "等待启动",
@@ -499,6 +503,205 @@ def storage(data):
     print("检查点文件系统可用  " + size(data.get("checkpoint_filesystem_available_bytes")))
 
 
+def endpoint_io(receipt):
+    product = receipt["product"]
+    if not receipt["task"].startswith("seg/") or not product.get("attempt"):
+        return None
+    ep, records = product["endpoint"], product["records"]
+    tokens = ep["tokens"]
+    selected = records[f"selection-{tokens}.json"]
+    done = records.get(f"done-{tokens}-0.json") or records["done-0.json"]
+    identity = ("plan", "case", "tokens", "steps", "rank", "world", "job", "allocation")
+    if (any(done[k] != selected[k] for k in identity) or done["rank"] != 0 or ep["world"] < 1
+            or done["tokens"] != tokens or done["world"] != ep["world"]):
+        raise ValueError("评估与完成回执不属于同一进程和端点")
+    tail = done["elapsed_seconds"] - selected["elapsed_seconds"]
+    evaluation = selected["selection"]["seconds"]
+    if not all(math.isfinite(x) and x >= 0 for x in (tail, evaluation, selected["at"], done["at"])):
+        raise ValueError("端点时间无效")
+    # Both clocks above belong to rank 0. Use its training clock for the same
+    # reason. A resumed partial window may include time measured by a predecessor.
+    timing = done.get("efs_timing") or {}
+    train = None
+    if (timing.get("begin") == tokens - 131072 and timing.get("end") == timing.get("measured_to") == tokens
+            and done.get("executed_train_tokens", 0) >= 131072
+            and math.isfinite(timing["seconds"]) and timing["seconds"] > 0):
+        train = timing["seconds"]
+    return dict(at=done["at"], start=selected["at"], tail=tail, evaluation=evaluation, train=train,
+                measured=train is not None, world=ep["world"], model=ep["model"], case=ep["case"],
+                attempt=product["attempt"], parts=ep.get("checkpoints") or [])
+
+
+def prior_window_seconds(checkpoints, receipt):
+    """Estimate the same 128 Ki-token interval for endpoints without a training clock."""
+    product = receipt["product"]
+    ep, attempt = product["endpoint"], product["attempt"]
+    tokens, case = ep["tokens"], ep["case"]
+    _, binding, suffix = receipt["task"].split("/")
+    if (not re.fullmatch(r"[a-f0-9]{64}", binding) or suffix != f"{case}@{tokens}"
+            or not re.fullmatch(r"[A-Za-z0-9_-]+", case)
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+", attempt) or attempt in (".", "..")):
+        return None
+    directory = Path(attempt, "models", binding, "out", case)
+    try:
+        previous = json.loads((checkpoints / "attempts" / directory / "resume-previous.json").read_bytes())
+    except FileNotFoundError:
+        return None
+    rank = previous["ranks"][0]
+    generation = receipt["generation"]
+    # A restored/parent receipt may have the same token count and generation on
+    # another job. Only this worker's own rolling file shares the elapsed clock.
+    rank_file = directory / "checkpoints" / f"g{generation}-t{tokens-131072}-r0.pt"
+    selected = product["records"][f"selection-{tokens}.json"]
+    if (previous["tokens"] != tokens - 131072 or previous["plan"] != selected["plan"]
+            or previous["case"] != case or rank["generation"] != generation
+            or Path(rank["path"]).parts[-len(rank_file.parts):] != rank_file.parts):
+        return None
+    elapsed = selected["elapsed_seconds"] - previous["elapsed_seconds"] - selected["selection"]["seconds"]
+    return elapsed if math.isfinite(elapsed) and elapsed > 0 else None
+
+
+def io_window(label, rows):
+    if not rows:
+        print(f"{label}  没有可用的本站已验收训练端点，无法判断这一时段。")
+        return
+    tails = sorted(r["tail"] for r in rows)
+    print(f"{label}  {len(rows)} 个训练端点 · 评估后收尾中位 {median(tails):.2f} 秒"
+          f" · P90 {tails[math.ceil(0.9 * len(tails)) - 1]:.2f} 秒")
+    comparable = [r for r in rows if r["train"] is not None]
+    if not comparable:
+        print("  本次尝试可核对完整 131,072 token 训练窗的端点为 0，阶段占比未知。")
+        return
+    train, evaluation, tail = (sum(r[key] * r["world"] for r in comparable)
+                               for key in ("train", "evaluation", "tail"))
+    total = train + evaluation + tail
+    measured = sum(r["measured"] for r in comparable)
+    print(f"  可算占比 {len(comparable)} 组（训练段直接计时 {measured}，由相邻保存点估算 {len(comparable)-measured}）"
+          f" · 最后 131,072 token、终点评估和一次收尾，按 rank·秒合计"
+          f" · 训练 {100*train/total:.1f}% · 评估 {100*evaluation/total:.1f}%"
+          f" · 检查点收尾 {100*tail/total:.1f}%")
+
+
+def checkpoint_io(args):
+    run, _ = checkpoint_reader(args)
+    now = time.time()
+    span = 60 * args.minutes
+    earliest = now - 2 * span
+    rows = {}
+    errors = 0
+    first_error = ""
+    for folder in (run.results / "accepted", run.results / "k1-005" / "accepted"):
+        try:
+            entries = os.scandir(folder)
+        except FileNotFoundError:
+            continue
+        with entries:
+            for entry in entries:
+                if not entry.name.endswith(".json"):
+                    continue
+                try:
+                    if entry.stat().st_mtime < earliest:
+                        continue
+                    receipt = json.loads(Path(entry.path).read_bytes())
+                    row = endpoint_io(receipt)
+                    if row and earliest <= row["at"] <= now:
+                        rows[row["attempt"]] = row
+                        if row["train"] is None:
+                            row["train"] = prior_window_seconds(run.cp, receipt)
+                except (OSError, KeyError, IndexError, TypeError, ValueError, AttributeError) as exc:
+                    errors += 1
+                    if not first_error:
+                        first_error = f"{entry.path} · {exc}"
+    current = [r for r in rows.values() if r["at"] >= now - span]
+    earlier = [r for r in rows.values() if r["at"] < now - span]
+    io_window(f"最近 {args.minutes} 分钟", current)
+    io_window(f"此前 {args.minutes} 分钟", earlier)
+    if errors:
+        print(f"回执或相邻保存点读取、匹配异常 {errors} 处 · 首例 {first_error}")
+    detail = sorted(current, key=lambda r: r["tail"], reverse=True)
+    for row in visible(detail, args.limit):
+        start, end = (datetime.fromtimestamp(row[k]).strftime("%H:%M:%S") for k in ("start", "at"))
+        train = "未知" if row["train"] is None else f"{row['train']:.1f} 秒"
+        digests = [p.get("sha256") for p in row["parts"] if isinstance(p, dict)]
+        group_bytes = None
+        if len(digests) == row["world"] and all(isinstance(h, str) and re.fullmatch(r"[a-f0-9]{64}", h) for h in digests):
+            try:
+                group_bytes = sum((run.cp / "objects" / h).stat().st_size for h in digests)
+            except OSError:
+                pass  # The timing receipts also work on mounts without the tensor files.
+        print(f"  {start}–{end} · 收尾 {row['tail']:.2f} 秒 · 训练窗 {train} · 评估 {row['evaluation']:.1f} 秒"
+              f" · {row['world']} rank · 整组 {size(group_bytes)} · {row['model']} {row['case']}")
+    print("训练及评估含数据准备、设备计算和同步。收尾含快照、写入、读回校验和等待其他 rank。")
+    print("采样只含已验收端点；运行中的滚动保存和控制器后续固定对象的耗时缺少独立计时。")
+
+
+def mount_path(value):
+    return Path(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), value))
+
+
+def nfs_snapshot(path):
+    # Match the visible VFS mount, including bind mounts, before reading its
+    # counters; a parent NFS mount may be overlaid by an unrelated filesystem.
+    dev = path.stat().st_dev
+    device = f"{os.major(dev)}:{os.minor(dev)}"
+    matches = []
+    for line in Path("/proc/self/mountinfo").read_text().splitlines():
+        left, right = line.split(" - ", 1)
+        fields = left.split()
+        mount = mount_path(fields[4])
+        if fields[2] == device and (mount == path or mount in path.parents):
+            matches.append((len(mount.parts), int(fields[0]), mount, right.split()[0]))
+    if not matches:
+        raise ValueError(f"本机找不到 {path} 的挂载信息")
+    _, mount_id, mount, fs = max(matches)
+    if fs not in ("nfs", "nfs4"):
+        raise ValueError(f"{mount} 在当前实例显示为 {fs}，请在能看到 NFS 挂载的训练节点采样，或查看整卷监控")
+    active = False
+    counters = {}
+    for line in Path("/proc/self/mountstats").read_text().splitlines():
+        if line.startswith("device "):
+            if active:
+                break
+            match = re.search(r" mounted on (.+) with fstype (nfs4?)(?:\s|$)", line)
+            active = bool(match and mount_path(match[1]) == mount)
+        elif active:
+            key, _, value = line.strip().partition(":")
+            if key in ("bytes", "READ", "WRITE", "COMMIT"):
+                counters[key] = tuple(map(int, value.split()))
+    if (len(counters.get("bytes", ())) < 6
+            or any(len(counters.get(op, ())) < 8 for op in ("READ", "WRITE"))):
+        raise ValueError(f"当前命名空间未提供 {mount} 的完整 NFS 计数器；可在训练宿主机或整卷监控查看")
+    return mount_id, mount, counters
+
+
+def client_io(path, interval=5, count=12):
+    path = path.resolve(strict=True)
+    mount_id, mount, old = nfs_snapshot(path)
+    last = time.monotonic()
+    print(f"{os.uname().nodename} · {datetime.now().astimezone():%Y-%m-%d %H:%M:%S %z} · 挂载 {mount}"
+          f" · 每 {interval} 秒采样一次，共 {count} 次")
+    print("时间      RPC       MiB/s     RPC/s     排队ms      RTTms     总耗时ms", flush=True)
+    for _ in range(count):
+        time.sleep(interval)
+        new_id, _, new = nfs_snapshot(path)
+        tick = time.monotonic()
+        seconds = tick - last
+        if (new_id != mount_id or new.keys() != old.keys()
+                or any(n < o for key in new for n, o in zip(new[key], old[key]))):
+            print("本次挂载或计数器已重置，跳过这一段。", flush=True)
+        else:
+            stamp = datetime.now().strftime("%H:%M:%S")
+            for op, byte_field in (("READ", 4), ("WRITE", 5), ("COMMIT", None)):
+                if len(new.get(op, ())) < 8:
+                    continue
+                calls = new[op][0] - old[op][0]
+                rate = "—" if byte_field is None else f"{(new['bytes'][byte_field]-old['bytes'][byte_field])/seconds/2**20:.2f}"
+                means = [f"{(new[op][k]-old[op][k])/calls:.2f}" if calls else "—" for k in (5, 6, 7)]
+                print(f"{stamp}  {op:<6} {rate:>8} {calls/seconds:9.1f} "
+                      + " ".join(f"{v:>10}" for v in means), flush=True)
+        mount_id, old, last = new_id, new, tick
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
                                      epilog="\n".join(f"  {v:<10} {s}" for v, s in VIEWS.items()), allow_abbrev=False)
@@ -508,16 +711,24 @@ def main(argv=None):
     for opt, label in (("run", "运行"), ("state", "状态"), ("checkpoint", "检查点"), ("results", "结果"), ("object", "冻结对象")):
         parser.add_argument(f"--{opt}-dir", type=Path, help=f"自定义{label}目录")
     parser.add_argument("--generation", type=int, help="task 查看指定代次，默认最近一次")
-    parser.add_argument("--limit", type=int, help="列表最多显示多少项，0 表示全部。errors 默认 10，history 默认 20")
+    parser.add_argument("--limit", type=int, help="列表最多显示多少项，0 表示全部。errors 默认 10，history 默认 20，io 默认 5")
+    parser.add_argument("--minutes", type=int, help="io 对照最近和此前两个等长时段，每段默认 30 分钟")
+    parser.add_argument("--client", action="store_true", help="io 在当前训练实例采样检查点挂载的 NFS 计数器，约 1 分钟后退出")
     args = parser.parse_args(argv)
     if (args.view == "task") != bool(args.task_id):
         parser.error("查看单项请用 task 任务ID")
     if args.generation is not None and (args.view != "task" or args.generation < 1):
         parser.error("--generation 仅用于 task，代次从 1 开始")
-    if args.limit is not None and (args.limit < 0 or args.view not in ("jobs", "running", "errors", "history")):
-        parser.error("--limit 用于 jobs、running、errors、history，需要非负整数")
+    if args.client and args.view != "io":
+        parser.error("--client 仅用于 io")
+    if args.minutes is not None and (args.minutes <= 0 or args.view != "io" or args.client):
+        parser.error("--minutes 用于挂卷机 io 回执视图，需要正整数")
+    if args.limit is not None and (args.limit < 0 or args.client or args.view not in ("jobs", "running", "errors", "history", "io")):
+        parser.error("--limit 用于 jobs、running、errors、history 和 io 回执列表，需要非负整数")
     if args.limit is None:
-        args.limit = {"errors": 10, "history": 20}.get(args.view, 0)
+        args.limit = {"errors": 10, "history": 20, "io": 5}.get(args.view, 0)
+    if args.minutes is None:
+        args.minutes = 30
     if args.root is None:
         if args.run_dir:
             args.root = args.run_dir.resolve().parent.parent
@@ -526,12 +737,17 @@ def main(argv=None):
             args.root = next((p for p in candidates if (p / "job.py").is_file() and (p / RUN / "manifest.json").is_file()), FIELD_ROOT)
     args.root = args.root.resolve()
     args.run_dir = (args.run_dir or args.root / RUN).resolve()
+    if args.client:
+        client_io(args.checkpoint_dir or args.run_dir / "checkpoints")
+        return
     if not (args.root / "job.py").is_file() or not (args.run_dir / "manifest.json").is_file():
         parser.error(f"找不到顶层 job.py 或运行清单，请用 --root 指定已挂载的 Tide 根目录（当前 {args.root}）")
     if args.run_dir.parent.parent != args.root:
         parser.error("--run-dir 与 --root 必须属于同一个 Tide 根目录")
     print("挂卷机查询时间", datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %z"), flush=True)
-    if args.view == "storage":
+    if args.view == "io":
+        checkpoint_io(args)
+    elif args.view == "storage":
         storage(query(args, "--checkpoints", "usage"))
     elif args.view == "history":
         history(args)
