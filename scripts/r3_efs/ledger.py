@@ -169,7 +169,17 @@ class Ledger:
                 owner = None
             if owner and (owner["task"] != name or owner["generation"] != g):
                 raise ValueError("wrong owner record")
-            return g, previous, owner
+            return g, self.reviewed_prior(previous), owner
+
+    def reviewed_prior(self, previous):
+        recovery = (previous or {}).get("recovery") or {}
+        if recovery:
+            proof = self.capacity_failures.get((previous["task"], previous["generation"]))
+            if proof and proof["status"] == "reviewed":
+                timed_start = proof["capacity_oom"]["limit"] - 131072
+                if (recovery.get("record") or {}).get("tokens", 0) > timed_start:
+                    return {**previous, "recovery": None}
+        return previous
 
     def claim(self, name, g):
         c = Claim(name, g, self.owner)
@@ -213,8 +223,19 @@ class Ledger:
         return self.decide(claim, status, recovery=recovery, reason=reason,
                            failures=(previous or {}).get("failures", 0))
 
-    def acquire(self, name, snapshot):
+    def acquire(self, name, snapshot, *, reviewed_generation=None):
         g, prev, owner = self.inspect(name)
+        if prev and prev["status"] == "blocked" and g == reviewed_generation:
+            review = self.capacity_failures.get((name, g))
+            if not review or review["status"] != "reviewed" or review["decision_sha256"] != hashlib.sha256(wire(prev)).hexdigest():
+                return None
+            # Reserve the next owner BEFORE an old reader can see the retry permit.
+            # A competing or restarted reviewer can finish the same permit if the first died.
+            claimed = self.claim(name, g + 1)
+            self.retry_blocked(name, g)
+            if not claimed:
+                return None
+            return claimed, self.reviewed_prior({**prev, "status": "retry", "failures": 0})
         if prev and prev["status"] in ("completed", "blocked"):
             return None
         if owner:

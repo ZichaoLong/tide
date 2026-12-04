@@ -1,0 +1,85 @@
+{
+  "bytes": 349818,
+  "field_pending": [
+    "\u76ee\u6807\u7ad9\u5b89\u88c5 004\u3001\u8fd0\u884c\u767b\u8bb0\u547d\u4ee4\u5e76\u8bfb\u53d6\u771f\u5b9e EFS \u8bc1\u636e",
+    "\u6309\u73b0\u573a\u5728\u9014\u60c5\u51b5\u3001\u786c\u4ef6\u5bb9\u91cf\u53ca\u53cc\u79cd\u5b50\u6821\u51c6\u51b3\u5b9a\u53ef\u884c\u914d\u65b9"
+  ],
+  "field_report": {
+    "batch": 32,
+    "binding": "56e75189464aa936503606775cca97240d56d890abd4e21787923a8309fb13a2",
+    "chip": "910B1",
+    "free_gib": [
+      2.44,
+      2.48
+    ],
+    "model": "low-activity-multiscale_timed-mixed-n16-d128-k1-d8614748b3",
+    "other_seed": "\u7b2c 3 \u4ee3\u5df2\u8ba4\u9886\uff0c\u5f53\u65f6\u5728\u7b49\u672c\u4f5c\u4e1a\u7684\u9884\u7ea6\u5361\u4f4d",
+    "ranks": 4,
+    "request_gib": 6.97,
+    "screen_tokens": 1179648,
+    "source": "\u7528\u6237\u4ece\u76ee\u6807\u7ad9\u6284\u56de\u7684\u9519\u8bef\u4e0e\u4ee3\u6b21\u6458\u8981\uff0c\u76ee\u6807 EFS \u539f\u4ef6\u7559\u7ad9"
+  },
+  "file": "tide-r3-c945-update-004.py",
+  "ledger_format": 1,
+  "local_rehearsal": {
+    "client_uid": 1000,
+    "container_runtime": "runc",
+    "detached_readback": {
+      "archive_sha256": "99022f7c2910df482c7ffc6fab6d62d556cf7621afe8864c083dc328a5cfd94a",
+      "bytes": 5865297,
+      "capacity_ooms": 2,
+      "efs_mounted": false,
+      "site_models": 465,
+      "status": "partial"
+    },
+    "frozen_objects_verified": 476,
+    "full_input_readback_user": "root inside rootless Docker, read-only host inputs",
+    "identical_fresh_ready_order_003_004": 2293,
+    "image": "l00580095-torch2.10-cann9.1-910b-r2-arm64:r2",
+    "installs": [
+      "original -> 004",
+      "original -> 003 -> 004",
+      "004 -> 004 already_installed",
+      "004 -> 003 newer_installed"
+    ],
+    "mixed_versions": "\u53ea\u5728\u6f14\u7ec3\u8d26\u672c\u52a0\u5165\u914d\u5bf9\u6d4b\u8bd5\u6570\u636e\u5e76\u91ca\u653e\u6a21\u62df\u8ba4\u9886\uff0c004 \u6309\u89c4\u5219\u9009\u62e9 8/2\u3002\u5355\u72ec\u8fd0\u884c\u4ece\u53d1\u884c\u5305\u63d0\u53d6\u7684 003 \u5b9e\u73b0\uff0c\u53ef\u63a5\u7eed\u540c\u4e00\u4efd s2-g8r2 \u6b63\u5f0f\u51b3\u5b9a\u3002",
+    "network": "none",
+    "npu_devices": 0,
+    "public_commands": [
+      "--version",
+      "--init",
+      "--list",
+      "--strategy",
+      "--status",
+      "--check-image",
+      "--review-oom",
+      "--results",
+      "--verify-all"
+    ],
+    "synthetic_oom": "\u4e24\u4e2a\u5f00\u53d1\u79cd\u5b50\u7684\u7b2c 2 \u4ee3\u5206\u522b\u4e3a retry \u548c blocked\u3002\u5b8c\u6574 traceback \u4ec5\u5728\u5931\u8d25 JSON \u5185\uff0c\u4e3b\u5931\u8d25 rank \u5206\u522b\u4e3a 1 \u548c 0\u3002\u53e6\u4e00\u679a\u79cd\u5b50\u7684\u7b2c 3 \u4ee3\u4fdd\u6301\u5728\u9014\u3002\u91cd\u590d\u590d\u6838\u672a\u6539\u5199\u539f\u88c1\u51b3\u3002",
+    "target_site_models": 465,
+    "training": false
+  },
+  "program": {
+    "active_generations": "\u4fdd\u7559\u5f53\u524d\u6240\u6709\u8005\u53ca\u5176\u68c0\u67e5\u70b9\u3002\u65b0\u73af\u5883\u5f00\u4e0b\u4e00\u4ee3\u524d\u91cd\u6838\u5bb9\u91cf\u6863\u548c\u8ba1\u65f6\u533a\u95f4\u3002",
+    "historical_evidence": "\u56db\u5361\u51c6\u5165\u3001runq \u5361\u7ec4\u4e0e\u91c7\u6837\u3001\u4e3b\u5931\u8d25 rank \u7684 traceback \u4e0e\u539f\u88c1\u51b3\u7ed1\u5b9a\u540e\u8ffd\u52a0 capacity-review.json",
+    "scope": "\u767b\u8bb0\u6307\u5b9a\u6a21\u578b\u53ca\u914d\u65b9\uff0c\u5206\u522b\u8bfb\u53d6\u4e24\u4e2a\u5f00\u53d1\u79cd\u5b50\u7684\u521d\u7b5b\u548c\u6761\u4ef6\u5ef6\u957f\u3002\u6b63\u5f0f\u914d\u65b9\u51bb\u7ed3\u540e\u7531\u4e24\u4e2a\u7248\u672c\u5171\u540c\u63a5\u7eed\u3002",
+    "unchanged_modules_sha256": {
+      "r3_efs/dispatch.py": "3f220479b4d7bb5e810cfb51fad233a7a1d7a42be2aba91778a0b8a631751487",
+      "r3_efs/hbm.py": "1e25e3dad673d3a845e3ac2ddecada9b9fe739b47d5934b9cd5f84cdd652ee4b",
+      "r3_efs/policy.py": "b51f5e3302e6afc7abffd8af8ea304dcdce3bcc04e2d204e86d805573363026e",
+      "tide_calibration_rules.py": "f4e0d78078ebbfd2ff16edb9291e1af3ff08f149f413e52a904082486f77ea09",
+      "tools/runq/runqlib/cloud_devices.py": "31c4bc337dfb778ac0ca5a4ec3dbc3edc669a9009ce39f53ba7750154e97edc6"
+    }
+  },
+  "program_archive_sha256": "c282d22e57bc62c5fcfd8d3bc4f8328a89b11f82fb13fde68c323d1d189d6a30",
+  "regression": {
+    "command": "env ASCEND_VISIBLE_DEVICES=-1 ASCEND_RT_VISIBLE_DEVICES=-1 CUDA_VISIBLE_DEVICES= TORCH_DEVICE_BACKEND_AUTOLOAD=0 .venv-pilot-r3/bin/python -B -m pytest -q tests/test_r3_{910b_mapping,c945_update,capacity_evidence,device_update,dispatch,efs*,hybrid_policy,split_program,target_hbm,window_fork,window_plan,window_recovery_proof,window_run,window_target,window_worker}.py tests/test_tide_status.py",
+    "passed": 193,
+    "seconds": 104.87
+  },
+  "release": "c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db",
+  "revision": "004",
+  "schema": "tide-r3-c945-update-receipt/v1",
+  "sha256": "841e1468a8268005b18262bb47dc1db583b689d26e775c55024d4131e75b40ac"
+}

@@ -157,6 +157,25 @@ def test_status_reads_individual_session_versions_from_allocation(tmp_path):
         "original": None, "active-one": "001", "active-three": "003"}
 
 
+def test_private_rank_log_keeps_traceback_after_the_worker_replaces_argv(tmp_path):
+    root = tmp_path / "snapshot"
+    root.mkdir()
+    (root / "field-root.json").write_text(json.dumps(dict(root=str(tmp_path), base=str(tmp_path / RELEASE))))
+    spec = dict(files={}, release="c945", base_runq="runq", adapter={}, protocol="independent",
+                local_npu_model="model", target_910b_ops=True, target_hbm=True)
+    index = json.dumps(spec).encode()
+    (root / "runtime.json").write_bytes(index)
+    (root / "job.py").write_bytes((SCRIPTS / "r3_window_plain_job.py").read_bytes().replace(
+        b"@RUNTIME_INDEX_SHA256@", sha(index).encode()))
+    (root / "controller.py").write_text(
+        "import sys\ndef main(**kwargs):\n"
+        "    sys.argv[1:] = ['model-area', 'training-plan']\n"
+        "    raise RuntimeError('rank failed after worker argument parsing')\n")
+    log = command(root / "job.py", "_rank", check=False)
+    assert "Traceback (most recent call last):" in log
+    assert log.rstrip().endswith("RuntimeError: rank failed after worker argument parsing")
+
+
 def test_reject_damaged_package_wrong_root_manifest_and_revision_conflict(tmp_path):
     root = tmp_path / "site"
     release = baseline(root)

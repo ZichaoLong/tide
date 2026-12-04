@@ -5,13 +5,15 @@ from pathlib import Path
 import subprocess
 import sys
 import tarfile
+import time
 
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
-from r3_efs.capacity import FOLLOW, SCREEN, has_target_oom, local_capacity_watch, target_oom, validate_exclusion
-from r3_efs.ledger import Claim, bind, key, wire
+from r3_efs.capacity import FOLLOW, SCREEN, build_target_oom, failure_file, has_target_oom, local_capacity_watch, target_oom, validate_exclusion
+from r3_efs.ledger import Claim, Ledger, bind, key, wire
+from r3_efs.oom_review import OomReviews
 from tide_efs_results import Evidence, NPU_SITE, collect, export, hashed
 from test_r3_efs_exchange import accept, confirm, current_revision, fixture_release, setup_site
 from tide_calibration_plan import FORMAL, MI
@@ -119,7 +121,8 @@ def test_local_hints_preserve_only_observed_exclusive_attempts(tmp_path):
     assert local_capacity_watch(tmp_path, plan) == []
 
 
-def test_return_package_replays_capacity_proof_and_rejects_tampering(tmp_path):
+@pytest.mark.parametrize("retrospective", [False, True])
+def test_return_package_replays_capacity_proof_and_rejects_tampering(tmp_path, retrospective):
     src, owners, manifest = fixture_release(tmp_path, full=True, version="v6")
     # Freeze an actual portable validator into the fixture release.
     catalog = json.loads((src / "release.json").read_bytes())
@@ -140,10 +143,24 @@ def test_return_package_replays_capacity_proof_and_rejects_tampering(tmp_path):
                 name=f"seg/{b}/s0-g4r1@{SCREEN}", backend="npu", chip_mode="exclusive",
                 policy_revision=current_revision(target))
     claim, _ = target.exchange.acquire(work, lambda _: None)
-    _, raw = make_oom(tmp_path / "attempt", work, claim, manifest["release"])
+    folder = tmp_path / "attempt"
+    queue, raw = make_oom(folder, work, claim, manifest["release"])
     decision = dict(**vars(claim), status="retry", recovery=None, product=None, reason="device capacity",
                     failures=0, capacity_oom=raw)
-    bind(target.ledger.files(claim.task, claim.generation) / "decision.json", decision)
+    record = target.ledger.files(claim.task, claim.generation)
+    if retrospective:
+        original = dict(**vars(claim), status="blocked", recovery=None, product=None,
+                        reason="runq rank state ['failed']", failures=2)
+        name = failure_file(b, work["case"], claim.generation, 0)
+        bind(folder / name, {"trace": raw["log"]["text"]})
+        (folder / "rank-0.log").write_text("R3 OutOfMemoryError · " + ERROR)
+        raw = build_target_oom(work, claim, folder, queue, PROFILE, manifest["release"], read_worker=True)
+        assert raw["log"]["file"] == name
+        decision = dict(**vars(claim), status="reviewed", decision_sha256=hashed(original), capacity_oom=raw)
+        bind(record / "decision.json", original)
+        bind(record / "capacity-review.json", decision)
+    else:
+        bind(record / "decision.json", decision)
     bind(target.results / "sessions" / claim.owner / "allocation.json", dict(release=manifest["release"],
          image_digest=PROFILE["image_digest"], runtime=STACK))
     for seed in range(2):
@@ -169,7 +186,8 @@ def test_return_package_replays_capacity_proof_and_rejects_tampering(tmp_path):
     with pytest.raises(ValueError, match="裁决"):
         verify()
     candidate.write_bytes(wire(recipe))
-    decision_file = dest / "state/tasks" / key(claim.task) / "1/decision.json"
+    name = "capacity-review.json" if retrospective else "decision.json"
+    decision_file = dest / "state/tasks" / key(claim.task) / "1" / name
     changed = deepcopy(decision)
     changed["capacity_oom"]["log"]["text"] += "different trace"
     decision_file.write_bytes(wire(changed))
@@ -196,3 +214,72 @@ def test_return_package_replays_capacity_proof_and_rejects_tampering(tmp_path):
     checked = subprocess.run([sys.executable, "-B", "release/results.py", "--check-dir", ".", "--require-final"],
                              cwd=final_return, env={}, capture_output=True, check=True)
     assert json.loads(checked.stdout)["recipes_with_exclusions"] == 1
+
+
+@pytest.mark.parametrize("old_state", ["blocked", "retry"])
+def test_enrolled_review_preserves_live_peer_and_only_reopens_for_untried_hardware(tmp_path, old_state):
+    src, owners, manifest = fixture_release(tmp_path, version="v6")
+    root = tmp_path / "target"
+    target = setup_site(root, src, owners, manifest, NPU_SITE)
+    target.exchange.scope = {"models": list(owners)}
+    target.oom_reviews = manager = OomReviews(target, root / "checkpoints")
+    b = target.models["tide-0"]["binding"]
+    req = manager.enroll("tide-0", "4/1")
+    name = f"seg/{b}/s1-g4r1@{SCREEN}"
+    work = dict(model="tide-0", case="s1-g4r1", kind="segment", name=name, world=1, binding=b, limit=SCREEN,
+                hbm_mib=1, backend="npu", site=NPU_SITE, chip_mode="exclusive")
+    claim, _ = target.exchange.acquire(work, lambda _: None)
+    ledger = target.ledger
+    ledger.decide(claim, old_state, failures=2 if old_state == "blocked" else 1, reason="runq rank state ['failed']",
+                  recovery={"record": {"tokens": SCREEN - 1}})
+    ledger.inspect(name)  # A running controller may already have read the original retry.
+    record = ledger.files(name, 1)
+    original = (record / "decision.json").read_bytes()
+    folder = root / "checkpoints/attempts" / claim.token
+    queue, raw = make_oom(folder, work, claim, manifest["release"])
+    bind(folder / "task.json", work)
+    bind(folder / "runq-receipt.json", queue)
+    bind(folder / failure_file(b, work["case"], 1, 0), {"trace": raw["log"]["text"]})
+    (folder / "rank-0.log").write_text("R3 OutOfMemoryError · " + ERROR)
+    admission = folder / "capacity-rank-0.json"
+    admission.unlink()
+    bind(target.results / "sessions" / claim.owner / "allocation.json", dict(release=manifest["release"],
+         image_digest=PROFILE["image_digest"], runtime=STACK))
+    assert "capacity-rank-0.json" in " ".join(manager.scan(write=True, only=req))
+    assert not (record / "capacity-review.json").exists()
+    bind(admission, raw["rank_starts"][0])
+    target.oom_reviews = manager = OomReviews(target, root / "checkpoints")
+    peer_name = name.replace("/s1-", "/s0-")
+    peer = Ledger(target.directory, "other")
+    for state in ("fenced", "retry"):
+        previous, _ = peer.acquire(peer_name, lambda _: None)
+        peer.decide(previous, state, reason="lost_owner")
+    live, _ = peer.acquire(peer_name, lambda _: None)
+    peer.heartbeat()
+    assert "在途" in " ".join(manager.scan(write=True, only=req))
+    assert (record / "decision.json").read_bytes() == original and not (record / "retry.json").exists()
+    assert (record / "capacity-review.json").is_file()
+    assert ledger.inspect(peer_name)[2] == vars(live)
+    target.refresh()
+    target.capacity_sessions = [[PROFILE]]
+    assert target.capacity_exclusions("tide-0", {}) == []
+    assert target.capacity_placement(work, {"0": PROFILE})[1] == "capacity_exhausted_on_instance"
+    peer.decide(live, "released", reason="allocation stopped")
+    target.refresh()
+    target.capacity_sessions = [[PROFILE]]
+    exclusion, = target.capacity_exclusions("tide-0", {})
+    assert exclusion["proof"] == json.loads((record / "capacity-review.json").read_bytes())
+    assert target.capacity_exclusions("tide-1", {}) == []
+    wider = dict(PROFILE, available_mib=PROFILE["available_mib"] + 1024)
+    target.capacity_sessions.append([wider])
+    assert target.capacity_exclusions("tide-0", {}) == []
+    eligible, reason = target.capacity_placement(work, {"0": wider})
+    assert reason is None
+    if old_state == "blocked":
+        assert eligible["reviewed_generation"] == 1
+        assert peer.acquire(name, lambda _: None) is None
+    ledger.heartbeat()
+    got, prior = target.exchange.acquire(eligible, lambda _: None)
+    assert got.generation == 2 and (record / "decision.json").read_bytes() == original
+    assert prior["recovery"] is None
+    assert peer.acquire(name, lambda _: None) is None and peer.inspect(name)[2] == vars(got)

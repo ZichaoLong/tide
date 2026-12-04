@@ -13,7 +13,7 @@ import tarfile
 import tempfile
 from functools import lru_cache
 
-from r3_efs.capacity import FOLLOW, SCREEN, validate_exclusion, validate_local_watch, validate_target_oom
+from r3_efs.capacity import FOLLOW, SCREEN, validate_exclusion, validate_local_watch, validate_review, validate_target_oom
 from r3_efs.sites import (CPU as CPU_SITE, LOCAL, TARGET as NPU_SITE, SITE_FINAL, SITE_SEAL,
                           assignment as task_assignment, field_transfer, independent_scope)
 
@@ -465,10 +465,17 @@ def accepted_attempts(archive, state, results, states, blocked, snapshot_policy=
             if "capacity_oom" in rec:
                 check(capacity is not None, "容量裁决缺少对应的验证协议")
                 capacity(rec, owner, assignment)
+            supplement = src / "capacity-review.json"
+            if supplement.is_file():
+                check(capacity is not None, "容量复核缺少对应的验证协议")
+                review = archive_json(archive, supplement, dest + supplement.name)
+                validate_review(review, rec)
+                capacity(review, owner, assignment)
             if status == "blocked":
                 permit = src / "retry.json"
                 if not permit.is_file():
-                    blocked[task] = rec["reason"]
+                    if not supplement.is_file():
+                        blocked[task] = rec["reason"]
                     break
                 value = archive_json(archive, permit, dest + "retry.json")
                 check(value == dict(task=task, generation=generation, blocked_sha256=sha(wire(rec))),
@@ -775,7 +782,7 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
         raw = rec["capacity_oom"]
         validate_target_oom(raw)
         mid, binding = raw["model"], raw["binding"]
-        check(proof and source == NPU_SITE and rec["status"] == "retry"
+        check(proof and source == NPU_SITE and rec["status"] in ("retry", "reviewed")
               and all(raw[k] == owner[k] for k in ("task", "owner", "generation"))
               and assignment and all(assignment[k] == owner[k] for k in ("task", "owner", "generation"))
               and assignment["site"] == NPU_SITE and assignment["epoch"] == 0

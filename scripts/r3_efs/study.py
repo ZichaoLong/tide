@@ -50,6 +50,7 @@ class Study:
         self.capacity_watch = {(r["model"], r["batch"], r["ranks"]) for r in self.data.get("capacity_watch", [])}
         self.capacity_by_model = {}
         self.capacity_sessions = []
+        self.oom_reviews = None
         self.frontier_strategy = DEFAULT_STRATEGY
         self.policy = read(release / "policy.json")["models"]
         require(self.policy.keys() == self.models.keys(), "dispatch policy has a different cohort")
@@ -191,6 +192,11 @@ class Study:
             return work, None  # The normal placement path reports an instance width or HBM shortage.
         if covered_capacity(eligible, c["ranks"], work["hbm_mib"], proofs):
             return work, "capacity_exhausted_on_instance"
+        reviewed = [p for p in proofs if p.get("status") == "reviewed" and p["task"] == work["name"]]
+        if reviewed:
+            g, previous, _ = self.ledger.inspect(work["name"])
+            if previous and previous["status"] == "blocked" and any(p["generation"] == g for p in reviewed):
+                work = {**work, "reviewed_generation": g}
         floor = work["hbm_mib"]
         for rec in proofs:
             previous = rec["capacity_oom"]["profile"]
@@ -252,8 +258,8 @@ class Study:
                                 for task in remaining if task in policy.rows]
                     if requests:
                         hbm = min(requests)
-                if proofs and all(covered_capacity(chips, ranks, hbm, proofs)
-                                  for chips in self.capacity_sessions):
+                observed = self.capacity_sessions or any(p.get("status") != "reviewed" for p in proofs)
+                if proofs and observed and all(covered_capacity(chips, ranks, hbm, proofs) for chips in self.capacity_sessions):
                     # Preserve a deterministic, directly auditable generation (including its original limit).
                     evidence = min(proofs, key=lambda p: (p["capacity_oom"]["limit"],
                                                            -p["capacity_oom"]["profile"]["available_mib"],
@@ -308,7 +314,7 @@ class Study:
                         state = "assigned_to_peer"
                     elif limit == FOLLOW and (binding, f"{case}@{SCREEN}") not in self.products:
                         state = "awaiting_screen"
-                    elif seed and stage[0]["state"] != "accepted":
+                    elif seed and (mid, batch, ranks) in self.capacity_watch and stage[0]["state"] != "accepted":
                         state = "waiting_for_first_seed"
                     elif observed_widths and max(observed_widths) < ranks:
                         state = "waiting_for_wider_instance"
@@ -363,7 +369,9 @@ class Study:
             except ValueError as exc:
                 self.review[rec["model"]] = str(exc)
 
-    def refresh(self):
+    def refresh(self, *, review_oom=False):
+        if self.oom_reviews is not None:
+            self.oom_reviews.scan(write=review_oom)
         memory = getattr(self.ledger, "target_memory", None)
         if memory:
             memory.refresh_live(self.directory)
@@ -384,7 +392,8 @@ class Study:
                 continue
             p = d["product"]
             if d["status"] == "blocked":
-                self.blocked[name] = d["reason"]
+                if self.ledger.capacity_failures.get((name, d["generation"]), {}).get("status") != "reviewed":
+                    self.blocked[name] = d["reason"]
                 continue
             self.terminal.add(folder.name)
             self.accepted[name] = dict(task=name, generation=d["generation"], product=p)
@@ -424,7 +433,7 @@ class Study:
         return seal
 
     def ready(self, assigned=None, *, readonly=False, strategy=None, all_sites=False, include_capacity_waits=False):
-        self.refresh()
+        self.refresh(review_oom=not readonly)
         scope = getattr(self.exchange, "scope", None)
         authority = bool(scope) or not self.exchange or self.exchange.site == "target-npu"
         if self.seal and self.exchange and not authority and not readonly:

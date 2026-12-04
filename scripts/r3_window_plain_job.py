@@ -146,9 +146,13 @@ def main():
 
 
 if __name__ == "__main__":
+    rank_invocation = sys.argv[1:2] == ["_rank"]
     try:
         sys.exit(main())
     except PermissionError as error:
         sys.exit(f"R3 PermissionError · {error} (uid={os.geteuid()} gid={os.getegid()})")
     except (OSError, ValueError, RuntimeError) as error:
+        if rank_invocation:
+            # The worker replaces sys.argv before training. Its original invocation owns this rank log.
+            raise
         sys.exit(f"R3 {type(error).__name__} · {error}")

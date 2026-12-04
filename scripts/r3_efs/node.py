@@ -691,8 +691,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                 if got:
                                     c, prev = got
                                     try:
-                                        if prev and prev.get("recovery"):
-                                            settings = policy.work_settings(original_work, role, len(ready), study, prev["recovery"])
+                                        if prev and (prev.get("recovery") or w.get("reviewed_generation")):
+                                            settings = policy.work_settings(original_work, role, len(ready), study, prev.get("recovery"))
                                             original_work = {**original_work, **settings}
                                         checked, wait_reason = site_placement(original_work, after_claim=True)
                                         if not wait_reason and any(checked.get(k) != w.get(k) for k in

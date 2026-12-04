@@ -81,10 +81,12 @@ def _log(folder, rank):
     return dict(rank=rank, file=path.name, offset=offset, text=tail, sha256=_sha(tail.encode()))
 
 
-def _validate_log(log):
+def _validate_log(log, *, worker_file=None):
     rank, tail = log["rank"], log["text"]
-    _require(_int(rank) and log["file"] == f"rank-{rank}.log" and _int(log["offset"])
-             and isinstance(tail, str) and len(tail) <= LOG_TAIL and _sha(tail.encode()) == log["sha256"],
+    expected = worker_file or f"rank-{rank}.log"
+    limit = 8 * LOG_TAIL if worker_file else LOG_TAIL
+    _require(_int(rank) and log["file"] == expected and _int(log["offset"]) and (not worker_file or log["offset"] == 0)
+             and isinstance(tail, str) and len(tail) <= limit and _sha(tail.encode()) == log["sha256"],
              "容量证据的 rank 日志或摘要不符")
     match = _exception(tail, rank)
     _require(match is not None, "容量证据缺少 NPU 分配器异常")
@@ -116,7 +118,8 @@ def validate_target_oom(raw):
     """Recheck the attempt identity, typed daemon/allocator evidence and exclusive observations."""
     b, world = raw["batch"], raw["ranks"]
     case = CASE.fullmatch(raw["case"])
-    _require(raw["schema"] == "tide-r3-target-oom/v1" and raw["site"] == "target-npu"
+    worker_trace = raw["schema"] == "tide-r3-target-worker-oom/v1"
+    _require((worker_trace or raw["schema"] == "tide-r3-target-oom/v1") and raw["site"] == "target-npu"
              and _digest(raw["release"]) and _digest(raw["binding"]) and raw["model"] and case
              and _int(b, 1) and _int(world, 1) and (b, world) == tuple(map(int, case.groups()))
              and _int(raw["generation"], 1) and isinstance(raw["owner"], str) and raw["owner"]
@@ -125,7 +128,8 @@ def validate_target_oom(raw):
              "容量失败的发布、任务或代次身份不符")
     validate_profile(raw["profile"])
     log = raw["log"]
-    total = _validate_log(log)
+    worker_file = failure_file(raw["binding"], raw["case"], raw["generation"], log["rank"]) if worker_trace else None
+    total = _validate_log(log, worker_file=worker_file)
     _require(total <= (raw["profile"]["total_mib"] + 8) * MIB, "NPU 分配器容量与所选硬件不符")
     receipt = raw["runq"]
     reason = re.fullmatch(r"rank (\d+) exited (-?\d+)", receipt["reason"] or "")
@@ -160,30 +164,45 @@ def validate_target_oom(raw):
                  "容量证据有外部占用或缺少独占采样")
 
 
+def failure_file(binding, case, generation, rank):
+    return f"models/{binding}/out/{case}/failure-g{generation}-r{rank}.json"
+
+
+def build_target_oom(work, claim, folder, receipt, profile, release, *, read_worker=False):
+    """Keep the original evidence source when reviewing the primary failed rank."""
+    _require(work.get("chip_mode") == "exclusive" and work.get("backend") == "npu", "此代没有独占 NPU 预约")
+    case = CASE.fullmatch(work.get("case", ""))
+    reason = re.fullmatch(r"rank (\d+) exited (-?\d+)", receipt.get("reason") or "")
+    _require(case and reason and 0 <= int(reason[1]) < work["world"] and int(reason[2]) != 0,
+             "队列没有记录主失败 rank 及非零退出码")
+    rank = int(reason[1])
+    log = _log(folder, rank)
+    schema = "tide-r3-target-oom/v1"
+    if log is None and read_worker:
+        name = failure_file(work["binding"], work["case"], claim.generation, rank)
+        path = folder / name
+        _require(path.is_file(), f"主失败 rank {rank} 缺少当代 {path.name} 和分配器 traceback")
+        _require(path.stat().st_size <= 16 * LOG_TAIL, f"{path.name} 超过容量回执的取证大小")
+        trace = _read(path)["trace"]
+        _require(isinstance(trace, str) and _exception(trace, rank) is not None,
+                 f"主失败 rank {rank} 的 {path.name} 没有可核验的 NPU 分配器 OOM")
+        log = dict(rank=rank, file=name, offset=0, text=trace, sha256=_sha(trace.encode()))
+        schema = "tide-r3-target-worker-oom/v1"
+    _require(log is not None, f"rank {rank} 日志没有 NPU 分配器 traceback")
+    starts = [_read(folder / f"capacity-rank-{i}.json") for i in range(work["world"])]
+    _require(profile, "各 rank 的独占准入、卡号或硬件档不一致")
+    queue = {k: receipt[k] for k in ("key", "state", "backend", "reason", "request", "placements",
+                                      "rank_observations", "id", "generation")}
+    raw = dict(schema=schema, site="target-npu", release=release, binding=work["binding"], model=work["model"],
+               task=work["name"], generation=claim.generation, owner=claim.owner, case=work["case"], limit=work["limit"],
+               batch=int(case[1]), ranks=work["world"], profile=profile, rank_starts=starts, runq=queue, log=log)
+    validate_target_oom(raw)
+    return raw
+
+
 def target_oom(work, claim, folder, receipt, profile, release):
-    """Build a bounded self-contained receipt only for the actual primary rank in an exclusive group."""
-    if work.get("chip_mode") != "exclusive" or work.get("backend") != "npu" or not profile:
-        return None
     try:
-        case = CASE.fullmatch(work.get("case", ""))
-        reason = re.fullmatch(r"rank (\d+) exited (-?\d+)", receipt.get("reason") or "")
-        if case is None or reason is None:
-            return None
-        rank = int(reason[1])
-        if not 0 <= rank < work["world"]:
-            return None
-        log = _log(folder, rank)
-        if log is None:
-            return None
-        queue = {k: receipt[k] for k in ("key", "state", "backend", "reason", "request", "placements",
-                                          "rank_observations", "id", "generation")}
-        starts = [_read(folder / f"capacity-rank-{i}.json") for i in range(work["world"])]
-        raw = dict(schema="tide-r3-target-oom/v1", site="target-npu", release=release,
-                   binding=work["binding"], model=work["model"], task=work["name"],
-                   generation=claim.generation, owner=claim.owner, case=work["case"], limit=work["limit"],
-                   batch=int(case[1]), ranks=work["world"], profile=profile, rank_starts=starts, runq=queue, log=log)
-        validate_target_oom(raw)
-        return raw
+        return build_target_oom(work, claim, folder, receipt, profile, release)
     except (FileNotFoundError, KeyError, TypeError, ValueError):
         return None
 
@@ -201,12 +220,26 @@ def validate_exclusion(row, *, release, binding, model, candidates):
                  and _int(evidence["max_candidate_ranks"], 1) and evidence["max_candidate_ranks"] < world,
                  "未测候选缺少明确的 rank 上限策略")
         return
-    _require(row["kind"] == "capacity_oom" and evidence["status"] == "retry", "候选排除缺少目标容量裁决")
+    _require(row["kind"] == "capacity_oom" and (evidence["status"] == "retry" or
+             evidence["status"] == "reviewed" and _digest(evidence.get("decision_sha256"))), "候选排除缺少目标容量裁决")
     raw = evidence["capacity_oom"]
     validate_target_oom(raw)
     _require(all(raw[k] == evidence[k] for k in ("task", "owner", "generation"))
              and (raw["release"], raw["binding"], raw["model"]) == (release, binding, model)
              and (raw["batch"], raw["ranks"], raw["limit"]) == (b, world, limit), "候选排除与获胜裁决或实现不符")
+
+
+@_checked_schema
+def validate_review(review, decision):
+    """A supplement references the original winning decision without changing it or its retry permit."""
+    canonical = json.dumps(decision, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n"
+    raw = review["capacity_oom"]
+    _require(review["status"] == "reviewed" and decision["status"] in ("retry", "blocked")
+             and review["decision_sha256"] == _sha(canonical.encode()) and "capacity_oom" not in decision
+             and re.fullmatch(r"runq rank state \['failed'(?:, 'failed')*\]", decision.get("reason") or "")
+             and all(review[k] == decision[k] == raw[k] for k in ("task", "owner", "generation")),
+             "容量复核与该代原始失败裁决不符")
+    validate_target_oom(raw)
 
 
 def _local_attempt(folder, job, state, generation):

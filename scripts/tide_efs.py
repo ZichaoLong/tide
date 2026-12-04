@@ -245,6 +245,8 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         op.add_argument("--" + flag, action="store_true", help=help_)
     op.add_argument("--retry-blocked", type=int, metavar="GEN", help="为 --task 指定的阻塞代次登记一次人工重试")
     p.set_defaults(retry_embedding_blocked=False)
+    op.add_argument("--review-oom", nargs=2, metavar=("MODEL", "BATCH/RANKS"),
+                    help="复核一个目标开发候选两个种子的历史失败，登记有独占证据的硬件容量档")
     if runtime_receipt and runtime_receipt.get("target_910b_ops"):
         op.add_argument("--retry-embedding-blocked", action="store_true", help="为目标站退出 rank 已证实缺少 GatherV2 的当前阻塞代次登记重试")
     op.add_argument("--probe-share", metavar="TOKEN", help="多客户机用相同的新名称检查共享卷的可见性和排他发布")
@@ -299,6 +301,8 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         p.error("--resume-from 需要配套 --task")
     if args.retry_blocked is not None and (not args.task or args.retry_blocked < 1 or args.resume_from):
         p.error("--retry-blocked 需要正代次和 --task")
+    if args.review_oom and (args.task or args.resume_from):
+        p.error("--review-oom 已按模型及配方限定范围")
     if args.retry_embedding_blocked and args.task:
         p.error("选定一条代次请用 --retry-blocked GEN --task ID")
     if (args.tasks_csv or args.tasks_json or args.compare_candidates) and not args.plan:
@@ -331,6 +335,7 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         or args.refill_session
         or args.retry_blocked is not None
         or args.retry_embedding_blocked
+        or args.review_oom
         or args.strategy in ("finish", "first-results")
     )
     client = (
@@ -400,6 +405,26 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
     elif role == "local-npu":
         p.error("此账本已启用双站分工，请使用更新入口")
     study.execution_policy = Policy(release, paths["state"])
+    if role == "target-npu" and study.exchange.scope and ledger.target_memory:
+        from r3_efs.oom_review import OomReviews
+        study.oom_reviews = OomReviews(study, paths["checkpoints"])
+    if args.review_oom:
+        if study.oom_reviews is None:
+            p.error("请在已启动独立运行的目标站挂卷机上复核")
+        model, recipe = args.review_oom
+        request = study.oom_reviews.enroll(model, recipe)
+        print(f"已登记 {model} · {recipe} 容量复核")
+        for line in study.oom_reviews.scan(write=True, only=request):
+            print(line)
+        # A mounted CPU client can publish the normal selection if the target
+        # measurements are ready. It never acquires or launches a training job.
+        study.ready({model})
+        choice = study.decisions.get(study.models[model]["binding"])
+        if choice:
+            print(f"正式配方已冻结 {choice['batch']}/{choice['ranks']}，现有实例可接续。")
+        else:
+            print("正式配方待定。正常启动的 004 及后续实例自动复核后续代次、校准和选方。")
+        return
     if args.cpu_candidates:
         from r3_efs.policy import cpu_candidates
 
@@ -563,6 +588,12 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
             identity = claim or decision
             if identity:
                 c = Claim(identity["task"], identity["generation"], identity["owner"])
+                reviewed = ledger.capacity_failures.get((c.task, c.generation), {})
+                if reviewed.get("status") == "reviewed":
+                    info["capacity_review"] = dict(generation=c.generation, log=reviewed["capacity_oom"]["log"]["file"],
+                                                   profile=reviewed["capacity_oom"]["profile"], original=info["decision"])
+                    if info["decision"] == "blocked" and not claim:
+                        info["decision"] = "capacity_reviewed"
                 a = paths["checkpoints"] / "attempts" / c.token
                 for field, file in (("execution", "task.json"), ("runq", "runq-receipt.json")):
                     if (a / file).is_file():

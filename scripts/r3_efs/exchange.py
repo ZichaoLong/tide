@@ -324,7 +324,10 @@ class Exchange:
             # A stale ready list cannot bypass an already-issued withdrawal.
             if w.get("ownership_epoch", epoch) != epoch or self.gate(mid, epoch, "started") != "started":
                 return None
-        got = self.study.ledger.acquire(w["name"], recover)
+        if w.get("reviewed_generation") is not None:
+            got = self.study.ledger.acquire(w["name"], recover, reviewed_generation=w["reviewed_generation"])
+        else:
+            got = self.study.ledger.acquire(w["name"], recover)
         if got:
             claim, _ = got
             site = {
