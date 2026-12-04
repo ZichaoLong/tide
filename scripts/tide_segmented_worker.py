@@ -369,9 +369,10 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
                 timing['seconds']+=time.monotonic()-clock_start
                 clock_start=None
             require(math.isfinite(u['loss']) and math.isfinite(u['grad_norm']), 'nonfinite optimizer update')
-            if account and tokens==start_tokens+large*length:
+            if (account or plan.get('k1_trial') and efs) and tokens==start_tokens+large*length:
                 write(out/f'first-g{args.generation}-r{rank}.json', {**basis,'steps':steps,'tokens':tokens,
                       'from_tokens':start_tokens,'resume_sha256':resumed_sha,
+                      **({'generation':args.generation} if plan.get('k1_trial') else {}),
                       'loss':u['loss'],'grad_norm':u['grad_norm'],'coverage':chain})
             if steps<=prefix_steps+2 or steps%8==0:
                 progress()

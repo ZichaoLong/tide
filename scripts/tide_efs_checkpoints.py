@@ -96,11 +96,11 @@ class Run:
             require(read(p / ".tide-efs-root.json") == expected, "挂载身份不符 " + role)
 
     def attempts(self, task=None, errors=None):
-        root = self.state / "tasks"
+        roots = [self.state / 'tasks', self.state / 'k1-005/tasks']
         if task is None:
-            folders = sorted(root.iterdir()) if root.is_dir() else ()
+            folders = (p for root in roots for p in sorted(root.glob('*')))
         else:
-            folders = [root / hashlib.sha256(task.encode()).hexdigest()]
+            folders = [root / hashlib.sha256(task.encode()).hexdigest() for root in roots]
         for folder in folders:
             try:
                 yield from self.generations(folder, task)
@@ -512,9 +512,13 @@ class HashedReader:
         return data
 
 
-def export_attempt(run, task, generation, point, ranks, output, suspect=None):
-    attempt = next((a for a in run.attempts(task) if a.owner["generation"] == generation), None)
-    require(attempt, "未找到指定任务和代次")
+def export_attempt(run, task, generation, point, ranks, output, suspect=None, *, owner=None):
+    attempts = [a for a in run.attempts(task) if a.owner["generation"] == generation
+                and (owner is None or a.owner["owner"] == owner)]
+    require(attempts, "未找到指定任务、代次或会话")
+    require(len(attempts) == 1, "该任务和代次有多份现场，请用 --owner 选择会话 "
+            + ", ".join(a.owner["owner"] for a in attempts))
+    attempt = attempts[0]
     metadata_error = None
     try:
         w = attempt.work()
@@ -543,7 +547,7 @@ def export_attempt(run, task, generation, point, ranks, output, suspect=None):
         bodies["suspect/" + filename] = path, None
     total = sum(path.stat().st_size for path, _ in bodies.values())
     report = dict(schema="tide-r3-checkpoint-diagnostic/v1", release=run.manifest["release"], task=task, model=w.get("model"),
-                  generation=generation, status=attempt.status, reason=attempt.decision.get("reason"),
+                  generation=generation, owner=attempt.owner["owner"], status=attempt.status, reason=attempt.decision.get("reason"),
                   source=source, tokens=record.get("tokens"), world=len(group), weights=weights,
                   whole_saved_group=bool(group) and len(selected) == len(group), checkpoint_bytes=total)
     if metadata_error:
@@ -684,6 +688,7 @@ def main():
     exp = sub.add_parser("export", help="按任务与代次取证，省略 --output 可预览张量字节数")
     exp.add_argument("--task", required=True)
     exp.add_argument("--generation", type=int, required=True)
+    exp.add_argument("--owner", help="同一任务与代次在旧账本及 005 均有现场时，指定会话 ID")
     exp.add_argument("--point", choices=("auto", "current", "previous", "parent", "none"), default="auto")
     exp.add_argument("--rank", type=int, action="append", help="可重复指定，默认包含所选保存点的所有 rank")
     exp.add_argument("--suspect-file", metavar="NAME.pt", help="另带该尝试检查点目录内的原样故障文件")
@@ -713,7 +718,8 @@ def main():
         elif args.action == "embedding-blocked":
             report = embedding_blocked(run)
         else:
-            report = export_attempt(run, args.task, args.generation, args.point, args.rank, args.output, args.suspect_file)
+            report = export_attempt(run, args.task, args.generation, args.point, args.rank, args.output,
+                                    args.suspect_file, owner=args.owner)
     except (OSError, KeyError, ValueError, ImportError, tarfile.TarError) as error:
         p.exit(1, f"操作失败：{error}\n")
     print(json.dumps(report, ensure_ascii=False, indent=2))

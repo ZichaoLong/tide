@@ -305,13 +305,25 @@ def classify_failure(engine, work, claim, receipt, release, error):
     external = any(r.get("external_seen") or r.get("max_queue_peers") for r in samples)
     folder = engine.folder(claim)
     try:
-        oom = has_target_oom(folder, work["world"])
-    except OSError as log_error:
+        worker = (work['binding'], case, claim.generation) if work.get('k1_probe') else None
+        oom = has_target_oom(folder, work["world"], worker=worker)
+    except (OSError,ValueError) as log_error:
         return "failure", f"{error} (rank log unavailable: {log_error})", None
+    if work.get('k1_probe') and oom and not external and receipt.get('state') == 'failed':
+        from .capacity import build_target_oom
+        try:
+            raw = build_target_oom(work, claim, folder, receipt, group_profile(folder, receipt['placements']),
+                                   release, read_worker=True)
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            return 'contention', f'K1 probe OOM needs a clean placement measurement: {exc}', None
+        else:
+            return 'capacity_oom', 'exclusive NPU capacity exhausted on this hardware', raw
     if shared:
         if oom:
             return "shared_oom", "shared NPU allocation OOM; repeat on an exclusive chip", None
         return "failure", error, None
+    if work.get('k1_probe') and ('probe measurements' in str(error) or 'missing placement samples' in str(error)):
+        return 'contention', error, None
     if not oom:
         if "calibration timing has interference or missing placement samples" in str(error):
             return "contention" if external else "timing_review", error, None
@@ -495,6 +507,20 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                            memory_headroom=report["capacity"].get("memory_headroom"),
                                            free_hbm_bytes_per_chip=sorted(v["total"] - v["used"] for v in chips),
                                            chip_profiles=list(observed_chips.values()))
+                        trial = getattr(study, 'trial', None)
+                        if trial and trial.revised and trial.probe in policy.rows:
+                            probe = dict(name=trial.probe, model=trial.spec['model'], binding=trial.binding, kind='segment',
+                                         case='s0-g32r4', limit=study.spec(trial.binding)['cases']['s0-g32r4']['milestones'][0], backend='npu', world=4)
+                            requested = policy.work_settings(probe, role, 1, study)
+                            shape = memory.plan({**probe, **requested}, instance)
+                            limits = policy.site_config(role)
+                            _, why = offer(shape, report, active, limits)
+                            last_sample['k1_eligible'] = (limits.get('worker_limit') != 0 and why not in
+                                ('instance_chip_count','instance_chip_health_or_hbm','site_thread_capacity','site_ram_capacity'))
+                            last_sample['k1_free_chips'] = [observed_chips[f'{board}/{physical}']
+                                for board, data in report['cards'].items() for physical, chip in data['chips'].items()
+                                if data.get('process_table_observed') and chip.get('processes') == []
+                                and f'{board}/{physical}' in observed_chips]
                         if memory:
                             last_sample["probe_wait_sampling"] = True
                         publish(logdir / "status.json", dict(state="running", at=time.time(), **last_sample), replace=True)
@@ -571,9 +597,12 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                         raise ValueError("calibration timing has interference or missing placement samples")
                                     product["execution"]["capacity_profile"] = group_profile(
                                         engine.folder(c), receipt.get("placements") or [])
+                            if w.get('k1_probe'):
+                                from .k1_trial import verify_probe
+                                verify_probe(product, c, study.trial.spec)
                             if ledger.decide(c, "completed", product=product):
                                 bind(
-                                    study.results / "accepted" / (key(name) + ".json"),
+                                    (study.trial.accepted_dir(name) if getattr(study,"trial",None) else study.results) / "accepted" / (key(name) + ".json"),
                                     dict(task=name, generation=c.generation, product=product),
                                     not ledger.static,
                                 )
@@ -668,8 +697,14 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                         or why == "waiting_for_site_host_budget"
                                         and (w["world"] > 1 or w["chip_mode"] == "exclusive")
                                     )
-                                    if protect_host and not protected and can_wait_for_claim(ledger, w["name"]):
+                                    if protect_host and not w.get("k1_probe") and not protected and can_wait_for_claim(ledger, w["name"]):
                                         protected = (w, cpu_opening(w, report, active, limits))
+                                    continue
+                                if w.get('k1_probe') and why != 'ready':
+                                    waits[w['name']] = {'reason':'waiting_for_four_free_chips'}
+                                    continue
+                                if w.get('k1_probe') and study.trial.prefer_other_host(logdir, observed_chips):
+                                    waits[w['name']] = {'reason':'preferring_available_910b1'}
                                     continue
                                 independent = why == "ready" and (fallback or w.get("hbm_preferred", False))
                                 predecessor = w.get("capacity_predecessor")
@@ -700,6 +735,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                             boards, why = offer(checked, report, active, limits)
                                             if not boards:
                                                 wait_reason = why
+                                            elif checked.get("k1_probe") and why != "ready":
+                                                wait_reason = "waiting_for_four_free_chips"
                                         independent = why == "ready" and (fallback or checked.get("hbm_preferred", False))
                                         if not wait_reason and memory and not memory.probe(checked, ledger, c, independent=independent):
                                             wait_reason = "waiting_for_target_hbm_probe"

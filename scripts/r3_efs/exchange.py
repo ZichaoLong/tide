@@ -305,6 +305,16 @@ class Exchange:
         return owner == self.site and (self.site != CPU_SITE or w["world"] == 1)
 
     def acquire(self, w, recover):
+        trial = getattr(self.study, 'trial', None)
+        if trial and w.get('k1_probe'):
+            from .k1_trial import election_lock
+            with election_lock(self.study.directory):
+                if trial.read_fallback():
+                    return None
+                return self._acquire(w, recover)
+        return self._acquire(w, recover)
+
+    def _acquire(self, w, recover):
         self.writable()
         whole_model = w["model"] == MODEL and self.identity["release"] == field_transfer()["release"]
         if whole_model:
@@ -544,7 +554,7 @@ class Exchange:
         self.load_history()
         s = self.study
         if self.scope:
-            path = s.results / "site-cohort.json"
+            path = (s.trial.final_dir() if getattr(s, "trial", None) else s.results) / "site-cohort.json"
             if not s.seal and path.is_file():
                 expected = s.build_seal()
                 if expected:

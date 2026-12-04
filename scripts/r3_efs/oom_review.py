@@ -18,15 +18,24 @@ class OomReviews:
         self.unavailable = {}
         self.next_scan = {}
 
-    def request(self, model, batch, ranks):
+    def request(self, model, batch, ranks, *, binding=None):
         study = self.study
         if model not in study.exchange.scope["models"]:
             raise ValueError(f"本目标站的模型名单中没有 {model}")
         row = study.models[model]
-        binding = row.get("development_binding", row["binding"])
+        active = row.get("development_binding", row["binding"])
+        trial = getattr(study,'trial',None)
+        if binding is None:
+            binding = active
+        elif binding != active and not (trial and model == trial.spec['model'] and binding in trial.keys):
+            raise ValueError('复核所用的模型绑定不在本批或 K1 登记中')
         if [batch, ranks] not in study.spec(binding)["candidates"]:
             raise ValueError(f"{model} 没有 {batch}/{ranks} 这一开发候选")
         return dict(model=model, binding=binding, batch=batch, ranks=ranks, release=self.release)
+
+    def enroll_legacy(self, trial):
+        request = self.request(trial.spec['model'], 32, 4, binding=trial.enrollment['old'])
+        return bind(self.directory / self.filename(request), request, not self.study.ledger.static)
 
     def enroll(self, model, recipe):
         if not re.fullmatch(r"[1-9]\d*/[1-9]\d*", recipe):
@@ -112,7 +121,7 @@ class OomReviews:
             request = read(path)
             if only is not None and request != only:
                 continue
-            if (request != self.request(request["model"], request["batch"], request["ranks"])
+            if (request != self.request(request["model"], request["batch"], request["ranks"], binding=request["binding"])
                     or path.name != self.filename(request)):
                 raise ValueError(f"登记的容量复核与冻结发布不符 {path}")
             for seed in range(2):

@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import time
 
@@ -189,6 +191,17 @@ def main(distribution, installer):
         if other:
             parser.error("--root 安装只接收一个 EFS 根目录")
         report = install(args.root.resolve(strict=True), body, (distribution / "r3_c945_job.py").read_bytes(), installer)
+        with open_bundle(body) as bundle:
+            k1 = json.loads(bundle.read('runtime.json')).get('k1_trial')
+        if k1 and report['status'] != 'newer_installed':
+            root = args.root.resolve(strict=True)
+            role = root / RUN / 'state/role.json'
+            if not role.is_file() or json.loads(role.read_bytes())['role'] == 'target-npu':
+                result = subprocess.run([sys.executable, '-B', str(root/'job.py'), '--enroll-k1'],
+                                        stdout=subprocess.PIPE, text=True)
+                if result.returncode:
+                    raise ValueError('程序已安装，K1 登记未完成。排除上方错误后重跑同一安装命令。')
+                report['k1_enrollment'] = json.loads(result.stdout)
         print(json.dumps(report, ensure_ascii=False))
     elif ("--merge-results" in other or "--results" in other and "--check-dir" in other
           or other == ["--guide"]):

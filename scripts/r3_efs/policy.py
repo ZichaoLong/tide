@@ -400,6 +400,8 @@ class Policy:
         dev = row["stage"] in ("screen", "follow") or (row["stage"] == "prefix" and "/s2-" not in row["task"])
         needed = {mid, *self.matched.get(mid, ())} if dev else {mid}
         rank = min((preferred.get(m, len(preferred)) for m in needed), default=len(preferred))
+        if row.get('k1_probe'):
+            rank = -1
         weight = (
             min(self.critical[m] for m in needed)
             if mode == "first-results"
@@ -486,7 +488,7 @@ class Policy:
 
         def order(w):
             r = self.rows[w["name"]]
-            return (*self.priority(r, preferred, self.mode), w["order"], -w["world"], w["name"])
+            return (not w.get("k1_probe"), *self.priority(r, preferred, self.mode), w["order"], -w["world"], w["name"])
 
         return sorted(result, key=order)
 
@@ -505,7 +507,11 @@ class Policy:
                     if assignment((owners[mid], 0), name.startswith("s2-"))[0] != role:
                         continue
                     if c.get("parent"):
-                        hashes.add(c["parent"]["sha256"])
+                        h = c["parent"]["sha256"]
+                        # A verified onsite s2 handoff belongs to checkpoint storage.
+                        if not (getattr(study, 'trial', None) and b == study.trial.binding and name.startswith('s2-')
+                                and h not in catalog):
+                            hashes.add(h)
                     point = study.data["paused"].get(b + "/" + name, {})
                     hashes.update(r["sha256"] for r in point.get("ranks", []))
                     anchor = study.data.get("warm_starts", {}).get(b + "/" + name, {})

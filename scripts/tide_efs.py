@@ -283,6 +283,8 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         metavar="SECONDS",
         help="持续无适配任务时自然退出，0 为等到结案、排空或作业停止",
     )
+    op.add_argument('--enroll-k1', action='store_true', help='登记 c945 K1 的一次性正式归属')
+    op.add_argument('--k1', action='store_true', help='在挂卷机查看 K1 首测进展、显存与正式归属')
     args = p.parse_args()
     if args.track_model and not args.plan:
         p.error("--track-model 需要 --plan")
@@ -345,6 +347,7 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         or exchange.requested(args)
         or args.show_policy
         or args.inputs
+        or args.enroll_k1 or args.k1
         or change
         or args.status
         or args.list
@@ -408,6 +411,23 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
     if role == "target-npu" and study.exchange.scope and ledger.target_memory:
         from r3_efs.oom_review import OomReviews
         study.oom_reviews = OomReviews(study, paths["checkpoints"])
+    if role == 'target-npu' and runtime_receipt and runtime_receipt.get('k1_trial'):
+        from r3_efs.k1_trial import SPACE, Trial, enroll
+        marker = paths['state'] / SPACE / 'enrollment.json'
+        if args.enroll_k1 or not client and not marker.exists():
+            enroll(study, paths['checkpoints'])
+        if marker.is_file():
+            study.trial = ledger.trial = Trial(release, paths['state'], paths['results'], study.models)
+            study.trial.apply(study)
+    if args.enroll_k1 or args.k1:
+        if not study.trial:
+            print('本站未登记目标 K1 分块试验。')
+        elif args.enroll_k1:
+            print(json.dumps(study.trial.enrollment, ensure_ascii=False))
+        else:
+            study.refresh()
+            print(study.trial.report(study, paths['checkpoints']))
+        return
     if args.review_oom:
         if study.oom_reviews is None:
             p.error("请在已启动独立运行的目标站挂卷机上复核")
@@ -497,6 +517,8 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         return
     if args.status:
         status = study.status(paths["checkpoints"])
+        if study.trial:
+            status["k1"] = study.trial.summary(study)
         if runtime_receipt and runtime_receipt.get("program_revision"):
             status["program"] = dict(revision=runtime_receipt["program_revision"], release=manifest["release"],
                                      ledger_format=runtime_receipt["ledger_format"])
@@ -551,6 +573,8 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
             from r3_efs.ledger import Claim
 
             row = study.execution_policy.rows.get(args.task)
+            if row is None and study.trial:
+                row = study.trial.budget.get(args.task)
             if row is None:
                 p.error("未知任务 ID")
             mid = row["model"]
@@ -637,7 +661,7 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         print(json.dumps(status, ensure_ascii=False, indent=2))
         return
     if args.list:
-        if (paths["results"] / ("site-final.json" if study.exchange.scope else "final.json")).is_file() or (paths["state"] / "drain").is_file():
+        if (study.final_dir() / ("site-final.json" if study.exchange.scope else "final.json")).is_file() or (paths["state"] / "drain").is_file():
             return
         ready = study.ready(assigned, readonly=True)
         study.execution_policy.refresh_evidence(study)

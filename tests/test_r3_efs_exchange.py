@@ -163,7 +163,7 @@ def current_revision(ctl):
     return policy_revision(read(p)) if p.is_file() else ctl.exchange.proof.default_policy
 
 
-def accept(ctl, mid, case, limit):
+def accept(ctl, mid, case, limit, *, decorate=None):
     ex = ctl.exchange
     b = ctl.models[mid]["binding"]
     spec = ctl.spec(b)
@@ -178,6 +178,7 @@ def accept(ctl, mid, case, limit):
         ownership_epoch=ex.assignments[mid][1],
         policy_revision=current_revision(ctl),
     )
+    work["world"] = c["ranks"]
     claim, _ = ex.acquire(work, lambda _: None)
     seed = spec["tasks"][c["task"]]["seed"]
     backend = "cpu" if ex.site == CPU_SITE else "npu"
@@ -187,10 +188,10 @@ def accept(ctl, mid, case, limit):
         case=case,
         plan=ex.proof.plan(b),
         batch=c["batch"],
-        world=1,
+        world=c["ranks"],
         seed=seed,
         tokens=limit,
-        steps=limit // 256,
+        steps=MI // 512 + (limit - MI) // (128 * c["batch"]) if spec.get("k1_trial") else limit // 256,
         parent=parent,
         allocation="fixture-instance",
     )
@@ -279,9 +280,20 @@ def accept(ctl, mid, case, limit):
             ]
         ),
     )
-    assert ctl.ledger.decide(
-        claim, "completed", product=dict(records=records, endpoint=ep, attempt=claim.token, execution=launch)
-    )
+    for i in range(1,c['ranks']):
+        part = dict(rank, sha256=key(f'{mid}/{case}/{i}'))
+        ep['checkpoints'].append(part)
+        resume['ranks'].append(part)
+        ep['execution_profiles'].append(prof)
+        tag = f'done-{i}.json' if limit == c['target'] else f'done-{limit}-{i}.json'
+        records[tag] = dict(done,rank=i,chip=i)
+        launch['runq']['rank_observations'].append(dict(launch['runq']['rank_observations'][0],rank=i,physical_chip=i))
+        if 'efs_timing' in ep:
+            ep['efs_timing'].append(done['efs_timing'])
+    product = dict(records=records,endpoint=ep,attempt=claim.token,execution=launch)
+    if decorate:
+        decorate(product, claim)
+    assert ctl.ledger.decide(claim, 'completed', product=product)
     return name
 
 

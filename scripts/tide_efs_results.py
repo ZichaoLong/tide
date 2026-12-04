@@ -57,6 +57,7 @@ class Evidence:
         self.release, self.release_hash, self.owners, self.models = release, release_hash, owners, models
         check(owners.keys() == models.keys() and set(owners.values()) <= {CPU_SITE, NPU_SITE}, "跨站初始模型归属不全")
         self.bindings = {b: m for m, row in models.items() for b in (row["binding"], row.get("development_binding", row["binding"]))}
+        self.extra_specs = {}
         self.native = native
         catalog = json.loads((release / "release.json").read_bytes())
         self.require_state_digest = catalog["schema"] == "tide-r3-efs/v6"
@@ -75,6 +76,8 @@ class Evidence:
 
     def _spec(self, binding):
         check(binding in self.bindings, "未知冻结模型绑定")
+        if binding in self.extra_specs:
+            return self.extra_specs[binding]
         data = (self.release / "specs" / (binding + ".json")).read_bytes()
         check(sha(data) == binding, "冻结模型绑定摘要不符")
         return json.loads(data)
@@ -442,12 +445,12 @@ def archive_json(archive, path, name):
     return value
 
 
-def accepted_attempts(archive, state, results, states, blocked, snapshot_policy=None, capacity=None):
-    for folder in sorted((state / "tasks").glob("*")):
+def accepted_attempts(archive, state, results, states, blocked, snapshot_policy=None, capacity=None, trial=None):
+    for folder in sorted(trial.folders() if trial else (state / "tasks").glob("*")):
         generation = 1
         while (folder / str(generation) / "owner.json").is_file():
             src = folder / str(generation)
-            dest = f"state/tasks/{folder.name}/{generation}/"
+            dest = "state/" + src.relative_to(state).as_posix() + "/"
             owner = archive_json(archive, src / "owner.json", dest + "owner.json")
             assignment = archive_json(archive, src / "site.json", dest + "site.json") if (src / "site.json").is_file() else None
             if assignment and snapshot_policy:
@@ -488,12 +491,12 @@ def accepted_attempts(archive, state, results, states, blocked, snapshot_policy=
                 continue
             product = rec["product"]
             receipt = dict(task=task, generation=generation, product=product)
-            cached = results / "accepted" / (folder.name + ".json")
+            cached = (trial.accepted_dir(task) if trial else results) / "accepted" / (folder.name + ".json")
             if archive is None:
                 check(cached.is_file(), "返回包缺少接受回执 " + task)
             if cached.is_file():
                 check(json.loads(cached.read_bytes()) == receipt, "接受回执与裁决不符 " + task)
-            archive_bytes(archive, "results/accepted/" + folder.name + ".json", wire(receipt))
+            archive_bytes(archive, "results/" + cached.relative_to(results).as_posix(), wire(receipt))
             yield task, product, f"{folder.name}-g{generation}-{owner['owner']}", owner, rec, assignment
             break
 
@@ -618,8 +621,21 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
     scope_file = state / "exchange/independent.json"
     scope = archive_json(archive, scope_file, "state/exchange/independent.json") if scope_file.is_file() else None
     final_name, seal_name = ("site-final.json", "site-cohort.json") if scope else ("final.json", "cohort.json")
-    final = archive_json(archive, results / final_name, "results/" + final_name) if (results / final_name).is_file() else None
-    cohort = archive_json(archive, results / seal_name, "results/" + seal_name) if (results / seal_name).is_file() else None
+    trial = None
+    final_root = results
+    if (state / 'k1-005/enrollment.json').is_file() and (not scope or scope['site'] == NPU_SITE):
+        from r3_efs.k1_trial import MODEL as K1, OLD, SPACE, Trial
+        trial = Trial(release, state, results, study['models'])
+        final_root = trial.final_dir()
+        archive_bytes(archive, f'state/{SPACE}/enrollment.json', wire(trial.enrollment))
+        if trial.fallback:
+            archive_bytes(archive, f'state/{SPACE}/fallback.json', wire(trial.fallback))
+        if trial.revised:
+            study['models'][K1] = trial.revised_row
+    def final_record(name):
+        path = final_root / name
+        return archive_json(archive, path, 'results/' + path.relative_to(results).as_posix()) if path.is_file() else None
+    final, cohort = final_record(final_name), final_record(seal_name)
     cohort_digest = sha(wire(cohort)) if cohort else None
     remote = {}
     source = None
@@ -639,6 +655,8 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
 
     if hybrid:
         proof = Evidence(release, manifest["release"], json.loads(frozen("owners.json")), study["models"], study["native"])
+        if trial:
+            proof.extra_specs[trial.binding] = trial.spec
         if fork:
             proof.foundation(fork, frozen, catalog)
         known_policies.add(proof.default_policy)
@@ -722,8 +740,8 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
         archive_json(archive, path, "state/sessions/" + path.name)
 
     recipes = {}
-    for path in sorted((state / "decisions").glob("*.json")):
-        recipe = archive_json(archive, path, "state/decisions/" + path.name)
+    for path in sorted(trial.decisions() if trial else (state / "decisions").glob("*.json")):
+        recipe = archive_json(archive, path, 'state/' + path.relative_to(state).as_posix())
         mid = recipe["model"]
         check(mid not in recipes and path.stem == recipe["model_binding"] == study["models"][mid]["binding"],
               "选方绑定错误 " + path.name)
@@ -778,7 +796,7 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
     execution_sites = {}
     capacity_decisions = {}
 
-    def capacity_decision(rec, owner, assignment):
+    def capacity_decision(rec, owner, assignment, *, archived_probe=False):
         raw = rec["capacity_oom"]
         validate_target_oom(raw)
         mid, binding = raw["model"], raw["binding"]
@@ -787,20 +805,31 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
               and assignment and all(assignment[k] == owner[k] for k in ("task", "owner", "generation"))
               and assignment["site"] == NPU_SITE and assignment["epoch"] == 0
               and assignment["release"] == raw["release"] == manifest["release"]
-              and proof.bindings.get(binding) == mid, "容量回执不属于目标站的开发认领")
+              and (archived_probe or proof.bindings.get(binding) == mid), "容量回执不属于目标站的开发认领")
         model = study["models"][mid]
-        check(binding == model.get("development_binding", model["binding"])
-              and [raw["batch"], raw["ranks"]] in proof.spec(binding)["candidates"],
+        authorized = (trial and trial.fallback and binding == trial.binding and raw['task'] == trial.probe
+                      if archived_probe else binding == model.get("development_binding", model["binding"]))
+        spec = trial.spec if archived_probe else proof.spec(binding)
+        check(authorized and [raw["batch"], raw["ranks"]] in spec["candidates"],
               "容量回执与本批开发配方不符")
         identity = allocation_snapshot(owner["owner"])
         check(identity["release"] == raw["release"] and identity["image_digest"] == raw["profile"]["image_digest"]
               and identity["runtime"] == raw["profile"]["runtime"], "容量裁决与实际运行栈不符")
-        capacity_decisions[owner["task"], owner["generation"]] = rec
+        if archived_probe:
+            check(int((identity.get('device_runtime') or {}).get('program_revision',0)) >= 5,
+                  '回退证据的实例未使用分块程序')
+        else:
+            capacity_decisions[owner["task"], owner["generation"]] = rec
+
+    k1_history = None
+    if trial:
+        from r3_efs.k1_trial import archive_history
+        k1_history = archive_history(trial, archive, archive_json, proof, assignments, scope, capacity_decision, release)
 
     def evidence_rows():
         seen = set()
         for task, p, attempt, owner, dec, assignment in accepted_attempts(
-                archive, state, results, states, blocked, snapshot_policy if proof else None, capacity_decision):
+                archive, state, results, states, blocked, snapshot_policy if proof else None, capacity_decision, trial):
             seen.add(task)
             if proof:
                 mid = native_ids[task] if task in native_ids else (p["model"] if task.startswith("held/") else p["endpoint"]["model"])
@@ -813,6 +842,15 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                 _, epoch = task_assignment(assignments[mid], task.startswith("held/") or "/s2-" in task)
                 proof.event(dict(kind="accepted", model=mid, source=source, id=task, value=value,
                                  epoch=epoch), source, assignments, scope=scope)
+            if trial and task == trial.probe:
+                from r3_efs.k1_trial import verify_probe
+                from r3_efs.ledger import Claim
+                verify_probe(p, Claim(**owner), trial.spec)
+                allocation = allocation_snapshot(owner['owner'])
+                hardware = p['execution']['capacity_profile']
+                check(int((allocation.get('device_runtime') or {}).get('program_revision',0)) >= 5
+                      and allocation['release'] == manifest['release'] and allocation['runtime'] == hardware['runtime']
+                      and allocation['image_digest'] == hardware['image_digest'], 'K1 首测硬件、镜像或会话归属不符')
             yield task, p, attempt, None, source
         for task, row in remote.items():
             if row["kind"] != "accepted" or (task.startswith("held/") and not cohort):
@@ -848,7 +886,7 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
         elif task.startswith("held/"):
             mid = product["model"]
             if cohort is None:
-                cohort = archive_json(archive, results / seal_name, "results/" + seal_name)
+                cohort = final_record(seal_name)
                 cohort_digest = sha(wire(cohort))
             entry = cohort["models"][mid]
             ev = product["confirmation"]
@@ -925,6 +963,13 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                    onsite_accepted=dict(stages), originals=len(originals), recipes=len(recipes), new_b=len(formals),
                    confirmations=len(held), paired=sum(r["delta"] is not None for r in comparisons.values()),
                    generations=dict(states), blocked=blocked)
+    if trial:
+        if trial.revised and (recipes.get(K1) or cohort):
+            check(trial.screens.issubset(dev_endpoints.get(trial.binding, {})), '分块正式链缺少同源六项配对初筛')
+        if trial.fallback and K1 in recipes:
+            check((recipes[K1]['batch'],recipes[K1]['ranks']) in ((4,1),(8,2)), '回退后的正式配方超出 K1 小配方范围')
+        summary['k1_trial'] = dict(enrollment_sha256=hashed(trial.enrollment), authoritative_binding=study['models'][K1]['binding'],
+                                   history=k1_history, fallback_sha256=hashed(trial.fallback) if trial.fallback else None)
     if hybrid:
         if fork:
             restart = fork["restart_proof"]
@@ -985,14 +1030,17 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                        site_scope_sha256=hashed(scope), status="site_final" if final else "partial")
         if merge_data is not None and final:
             merge_data.update(scope=scope, seal=cohort_digest, models={m: comparisons[m] for m in scope["models"]},
-                              endpoints=dev_endpoints, decisions={d["model_binding"]: d for d in recipes.values()})
+                              endpoints=dev_endpoints, decisions={d["model_binding"]: d for d in recipes.values()},
+                              extra_specs={trial.binding:trial.spec} if trial and trial.revised else {})
     archive_bytes(archive, "summary.json", wire(summary))
     if detached is not None:
         stored = json.loads((detached / "summary.json").read_bytes())
         check(all(value == stored[k] for k, value in summary.items() if k not in ("started_utc", "ended_utc")),
               "回传摘要与逐项证据不符")
         check(json.loads((detached / "comparisons.json").read_bytes()) == comparisons, "回传配对表与逐项证据不符")
-        check(sum(1 for _ in (results / "accepted").glob("*.json")) == sum(stages.values()),
+        check(('k1_trial' in stored) == bool(trial), '登记摘要与逐项证据不符')
+        receipt_dirs = {results / 'accepted', final_root / 'accepted'}
+        check(sum(1 for d in receipt_dirs for _ in d.glob('*.json')) == sum(stages.values()),
               "返回包包含缺少裁决的接受回执")
         return stored
     return summary

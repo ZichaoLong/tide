@@ -121,7 +121,8 @@ class TargetMemory:
         key = info["key"]
         number = self.probe_rounds.get(key, 1)
         while True:
-            path = ledger.state / "target-hbm/probes" / key / str(number)
+            root = ledger.trial.task_root(work['name']) if getattr(ledger, 'trial', None) else ledger.state
+            path = root / "target-hbm/probes" / key / str(number)
             try:
                 owner = read(path)
             except FileNotFoundError:

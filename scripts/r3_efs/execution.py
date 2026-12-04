@@ -289,6 +289,8 @@ class Execution:
 
     def segment_resume(self, w, recovery):
         b, case, limit = w["binding"], w["case"], w["limit"]
+        if w.get("k1_probe"):
+            return None  # The first four-rank wall clock and HBM peaks must cover the whole screen.
         if recovery:
             return recovery["record"]
         paused = self.study.initial_resume(b, case, limit)
@@ -407,7 +409,12 @@ class Execution:
             )
             rec = {**rec, "rate": (MI // 8) / max(v["seconds"] for v in sample), "efs_timing": sample}
         self.pin_ranks(area, records["resume.json"])
-        return dict(endpoint=rec, records=records, attempt=claim.token)
+        product = dict(endpoint=rec, records=records, attempt=claim.token)
+        if w.get('k1_probe'):
+            first = [out / f'first-g{claim.generation}-r{i}.json' for i in range(w['world'])]
+            require(all(p.is_file() for p in first), 'missing first-update probe measurements')
+            product['first_updates'] = [read(p) for p in first]
+        return product
 
 
 def run_rank(area, plan, case, rank, generation, limit):

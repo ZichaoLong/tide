@@ -118,6 +118,9 @@ def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destinat
                     if (stage in ("screen", "follow") and case.startswith("s1-g")
                             and (mid, c["batch"], c["ranks"]) in getattr(study, "capacity_watch", ())):
                         dep += f" + seg/{b}/s0{case[2:]}@{limit}"
+                    trial = getattr(study,'trial',None)
+                    if trial and trial.revised and b == trial.binding:
+                        dep = trial.dependency(stage,name,dep)
                     accepted = study.products.get((b, f"{case}@{limit}"))
                     owner = status["claimed"].get(name, {})
                     state = ("accepted" if "attempt" in accepted else "imported") if accepted else (
@@ -289,6 +292,8 @@ def hybrid_plan(study, checkpoints, args):
             saved[w["name"]] = parent
     for row in rows:
         stage = row["stage"]
+        if getattr(study,'trial',None):
+            row['k1_probe'] = study.trial.revised and row['task'] == study.trial.probe
         formal = stage in ("new_b", "confirmation") or (stage == "prefix" and "/s2-" in row["task"])
         owner = assignment((owners[row["model"]], 0), formal)[0]
         placement = policy.resolve(row, owner, backlog[owner], saved.get(row["task"]))

@@ -230,6 +230,16 @@ def test_parent_and_relocated_held_group(shared):
     assert export_attempt(shared, c.task, 1, "current", None, None)["world"] == 2
 
 
+def test_export_requires_owner_when_two_ledgers_have_same_generation(shared):
+    task, _, _, _ = writer(shared, "blocked")
+    other = Ledger(shared.state / "k1-005", "worker2")
+    claim = other.claim(task, 1)
+    other.decide(claim, "blocked", reason="independent site cohort")
+    with pytest.raises(ValueError, match="--owner.*worker1.*worker2"):
+        export_attempt(shared, task, 1, "none", None, None)
+    assert export_attempt(shared, task, 1, "none", None, None, owner="worker2")["owner"] == "worker2"
+
+
 def test_log_only_when_work_record_is_damaged(shared, tmp_path):
     task, _, _, _ = writer(shared, "blocked")
     attempt = next(shared.attempts(task))

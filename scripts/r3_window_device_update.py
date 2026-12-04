@@ -53,7 +53,7 @@ def build_device_update(release, output, *, revision=None):
         raise ValueError("the original job.py differs from the frozen release")
     files["base-job.py"] = original.read_bytes()
     files["public-job.py"] = (HERE / "r3_window_public_job.py").read_bytes()
-    for name in ("node", "execution", "dispatch", "exchange", "planning", "policy", "simulation", "sites", "study", "ledger", "hbm", "probe_wait", "capacity", "oom_review", "offline", "operators"):
+    for name in ("node", "execution", "dispatch", "exchange", "planning", "policy", "simulation", "sites", "study", "ledger", "hbm", "probe_wait", "capacity", "oom_review", "offline", "operators", "assets", "k1_trial"):
         key = f"r3_efs/{name}.py"
         files[key] = (HERE / key).read_bytes()
     guide = "r3-c945-site.md" if revision is not None else "r3-split-site.md"
@@ -65,6 +65,7 @@ def build_device_update(release, output, *, revision=None):
     files["checkpoints.py"] = (HERE / "tide_efs_checkpoints.py").read_bytes()
     files["tide_calibration_rules.py"] = (HERE / "tide_calibration_rules.py").read_bytes()
     files["tide_segmented_worker.py"] = (HERE / "tide_segmented_worker.py").read_bytes()
+    files["tide_worker_profile.py"] = (HERE / "tide_worker_profile.py").read_bytes()
     files["runtime_migration3.py"] = (HERE.parent / "pilotlab/runtime_migration3.py").read_bytes()
     for name in ("tide_calibration_plan.py", "tide_portable.py"):
         source = release / "worker" / name
@@ -89,7 +90,11 @@ def build_device_update(release, output, *, revision=None):
                    target_910b_ops=True, target_hbm=True,
                    files={k: hashlib.sha256(v).hexdigest() for k, v in files.items()})
     if revision is not None:
-        receipt.update(program_revision=revision, ledger_format=1, entry_sha256=receipt["files"]["c945-launcher.py"])
+        receipt.update(k1_trial=revision >= 5, program_revision=revision, ledger_format=1, entry_sha256=receipt["files"]["c945-launcher.py"])
+    if receipt.get('k1_trial'):
+        from r3_efs.k1_trial import WORKERS
+        if any(receipt['files'][name] != h for name,h in WORKERS.items()):
+            raise ValueError('K1 分块方案与实际入包的 worker 身份不符')
     files["runtime.json"] = json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode()
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as temp:

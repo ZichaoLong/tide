@@ -1,0 +1,171 @@
+{
+  "bytes": 377253,
+  "dispatch": {
+    "conditional": "\u72ec\u5360\u4e3b\u5931\u8d25 rank \u7684\u5206\u914d\u5668\u8bc1\u636e\u8986\u76d6\u5f53\u65f6\u6b63\u5728\u63a5\u5355\u7684\u65b0\u7248\u56db\u5361\u5bb9\u91cf\u6863\u3002",
+    "development_seeds": [
+      2026112001,
+      2026112002
+    ],
+    "fallback_recipes": [
+      [
+        4,
+        1
+      ],
+      [
+        8,
+        2
+      ]
+    ],
+    "first_revised_case": "s0-g32r4@1179648",
+    "formal_seed": 2026112011,
+    "global_batch": 32,
+    "optimizer_updates": 32,
+    "original_proxy_chip_hours": 5.30216,
+    "original_proxy_wall_hours": 1.32554,
+    "original_rate_basis": "A3_npu",
+    "ranks": 4,
+    "screen_recipes": [
+      [
+        4,
+        1
+      ],
+      [
+        8,
+        2
+      ],
+      [
+        32,
+        4
+      ]
+    ],
+    "seed": 2026112001,
+    "selection_tokens": 16384,
+    "start_tokens": 1048576,
+    "trained_tokens": 131072
+  },
+  "field_pending": [
+    "\u76ee\u6807\u7ad9\u5b89\u88c5\u65f6\u65e7 K1 \u662f\u5426\u5df2\u6709\u6b63\u5f0f\u51b3\u5b9a\uff0c\u73b0\u573a\u53ef\u7528\u5b9e\u4f8b\u4e0e\u8de8\u5bbf\u4e3b EFS \u9501\u3002",
+    "\u672c\u8f6e K1 \u5728 910B \u4e0a\u7684\u9996\u6b21\u524d\u540e\u5411\u3001\u9010 rank \u771f\u5b9e\u663e\u5b58\u4e0e\u8bad\u7ec3\u901f\u5ea6\u3001selection NLL\u3001\u540e\u7eed\u9009\u65b9\u3002"
+  ],
+  "field_report": {
+    "batch": 32,
+    "binding": "56e75189464aa936503606775cca97240d56d890abd4e21787923a8309fb13a2",
+    "chip": "910B1",
+    "free_gib": [
+      2.44,
+      2.48
+    ],
+    "model": "low-activity-multiscale_timed-mixed-n16-d128-k1-d8614748b3",
+    "other_seed": "\u7b2c 3 \u4ee3\u5df2\u8ba4\u9886\uff0c\u5f53\u65f6\u5728\u7b49\u672c\u4f5c\u4e1a\u7684\u9884\u7ea6\u5361\u4f4d",
+    "ranks": 4,
+    "request_gib": 6.97,
+    "screen_tokens": 1179648,
+    "source": "\u7528\u6237\u4ece\u76ee\u6807\u7ad9\u6284\u56de\u7684\u9519\u8bef\u4e0e\u4ee3\u6b21\u6458\u8981\uff0c\u76ee\u6807 EFS \u539f\u4ef6\u7559\u7ad9"
+  },
+  "file": "tide-r3-c945-update-005.py",
+  "ledger_format": 1,
+  "local_rehearsal": {
+    "container_runtime": "runc",
+    "detached_readback": {
+      "bytes": 5883156,
+      "efs_mounted": false,
+      "k1_trial": {
+        "authoritative_binding": "825427ce568918af9d64592d06672e63070f7d0b6593216b42a05df2267dc7ad",
+        "enrollment_sha256": "517cfd65e75165662271feb55b3d96631c5b6d3e7106328ee3a2c5fb7d239373",
+        "fallback_sha256": null,
+        "history": {
+          "records": 3,
+          "sha256": "bdf0a8a1b403c423bc5c37da3e681acb95b72263fd7e957a4465e86568114118"
+        }
+      },
+      "sha256": "5f8ad47e843017439ef0f669eb966cb7564682fc9ac5bbb4243fcf1ba56c356a",
+      "site_models": 465,
+      "status": "partial"
+    },
+    "fresh_client_uid": 1003,
+    "frozen_objects_verified": 476,
+    "hydrated_plan_sha256": "50b2605ecabf08302d8cdda0c8601894547d54b7e63072eadee65da9f04f9062",
+    "image": "l00580095-torch2.10-cann9.1-910b-r2-arm64:r2",
+    "image_config_digest": "sha256:354a19b4bad2f90c46c9580fd7b0145afbe7ad2f701539a7ee23d4158c0410a3",
+    "installs": [
+      "raw c945 -> 005 -> 005, pre-init status and --k1, independent 465 after --init",
+      "raw c945 -> 003 -> 005 under an existing shared reader lock and two concurrent installers, older 003 returns newer_installed"
+    ],
+    "mixed": "\u540c\u4e00\u6a21\u62df\u6302\u8f7d\u5377\u4e0a\u72ec\u7acb\u6267\u884c 003 \u548c 005 \u4e24\u4efd\u5feb\u7167\uff0c\u7528\u771f\u5b9e\u7684\u51bb\u7ed3\u8f93\u5165\u4ee5\u53ca\u6f14\u7ec3\u8ba4\u9886\uff0c\u590d\u6838\u65e7 K1 \u963b\u585e\u9694\u79bb\u548c\u5176\u4ed6\u6a21\u578b\u5171\u4eab\u8ba4\u9886\u3002",
+    "network": "none",
+    "non_k1_same_order": 2286,
+    "npu_devices": 0,
+    "old_ready": 2293,
+    "predicted_instance_chips": [
+      4,
+      2,
+      1,
+      1
+    ],
+    "recovered_model_and_optimizer": true,
+    "revised_ready": 2287,
+    "torch_cpu": "2.10.0+cpu",
+    "training": false
+  },
+  "model": "low-activity-multiscale_timed-mixed-n16-d128-k1-d8614748b3",
+  "new_binding_without_site_formal_parent": "825427ce568918af9d64592d06672e63070f7d0b6593216b42a05df2267dc7ad",
+  "old_binding": "56e75189464aa936503606775cca97240d56d890abd4e21787923a8309fb13a2",
+  "program_archive_sha256": "cfdddf02aa01d8a158a798ba7aeec58d234d5a18140b46c8ed00b15f8c22c00c",
+  "regression": {
+    "command": "env ASCEND_VISIBLE_DEVICES=-1 ASCEND_RT_VISIBLE_DEVICES=-1 CUDA_VISIBLE_DEVICES= TORCH_DEVICE_BACKEND_AUTOLOAD=0 .venv-pilot-r3/bin/python -B -m pytest -q tests/test_r3_{910b_mapping,c945_update,capacity_evidence,device_update,dispatch,efs*,hybrid_policy,k1_trial,split_program,target_hbm,window_fork,window_plan,window_recovery_proof,window_run,window_target,window_worker}.py tests/test_tide_status.py tests/test_tide_segmented.py",
+    "fixture_tests": [
+      "\u6309 1\u30012\u30014\u30018 \u5361\u51c6\u5165\uff1b\u5916\u90e8\u4e89\u7528\u3001\u7f3a\u91c7\u6837\u3001\u975e OOM \u5f02\u5e38\u53ca\u6062\u590d\u65f6\u91cd\u6d4b\u5b8c\u6574\u533a\u95f4",
+      "\u63a5\u53d7\u5206\u5757\u9996\u6d4b\u540e\u5b8c\u6210\u540c\u6e90\u4e09\u914d\u65b9\u53cc\u79cd\u5b50\u3001\u7ee7\u627f\u5408\u683c\u65e7\u6b63\u5f0f\u524d\u7f00\u6216\u4ece\u72ec\u7acb s2 \u521d\u59cb\u5316",
+      "\u5df2\u51bb\u7ed3\u65e7\u51b3\u5b9a\u3001\u8fdf\u5230\u7684\u65e7\u51b3\u5b9a\u4ee5\u53ca\u4e0d\u540c\u4ee3\u6b21\u4e92\u4e0d\u8986\u76d6\u3002\u5bb9\u91cf\u6863\u6269\u5927\u6216\u5df2\u6709\u5728\u9014\u8ba4\u9886\u65f6\u7b49\u5f85\uff0c\u8bc1\u636e\u8986\u76d6\u540e\u56de\u9000\u65e7\u5c0f\u914d\u65b9",
+      "\u540c\u4e00\u4efb\u52a1\u4e0e\u4ee3\u6b21\u7684\u4e24\u4efd\u6545\u969c\u73b0\u573a\u4ee5\u4f1a\u8bdd ID \u9009\u62e9",
+      "\u76ee\u6807\u7ad9 465 \u9879\u548c\u672c\u673a\u4e00\u9879\uff0c\u4e24\u4e2a\u7ec8\u5305\u6309\u4efb\u4e00\u987a\u5e8f\u5747\u590d\u6838 466 \u4e2a\u6b63\u5f0f\u7ec8\u70b9\u3001466 \u6b21\u786e\u8ba4\u30011,032 \u6761\u5339\u914d\uff0c\u7be1\u6539\u9996\u6d4b\u8bc1\u636e\u4f1a\u62d2\u6536"
+    ],
+    "foundation_cpu": {
+      "passed": 40,
+      "seconds": 1.15,
+      "suites": [
+        "tests/test_stable_reception.py",
+        "tests/test_binary_parts.py"
+      ]
+    },
+    "passed": 206,
+    "seconds": 128.61
+  },
+  "release": "c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db",
+  "revision": "005",
+  "schema": "tide-r3-c945-update-receipt/v1",
+  "sha256": "0491bf046e999aee10635fc82afed9bea1b45d4766bce9f9a2884516055b67fa",
+  "source_handoff": {
+    "development_parents": {
+      "2026112001": {
+        "bytes": 401416095,
+        "producer_backend": "npu",
+        "sha256": "af0e564a989d6f9842757947c728169d651413a154bb8f82ee21f695240f62bf",
+        "state_sha256": "eed1991578e60aa70701589ba6107bfb871a0c47d8a62009790dca807c624cea",
+        "steps": 2048,
+        "task_id": "low-activity-multiscale_timed-mixed-n16-d128-k1-d8614748b3-a2-2026112001-r5",
+        "tokens": 1048576
+      },
+      "2026112002": {
+        "bytes": 401416159,
+        "producer_backend": "npu",
+        "sha256": "f955a3a79b876e095e6d56a949a53b306b4362e028e8582a2585a91a06276207",
+        "state_sha256": "e7adf9dd999bfc7a87902d4de8db64c58fcf28c037f11f7d28c093e06fc12903",
+        "steps": 2048,
+        "task_id": "low-activity-multiscale_timed-mixed-n16-d128-k1-d8614748b3-a2-2026112002-r5",
+        "tokens": 1048576
+      }
+    },
+    "foundation_files": {
+      "foundation/src/tide/scaled_arithmetic.py": "0d6b5e9d28ad96eff53b209966ce65f3fd4d83ad361975c588b4c6208d7965bf",
+      "foundation/src/tide/weighted_mean.py": "be725d0e605bd975971c19c49a28fc495063f76e80f15caaed11a31f7900c453"
+    },
+    "original_foundation_commit": "63377f1500759340d6e067301d543fccebdd8701",
+    "producer": "fb82cd0676f05e2aed1ae54d38aa2c6d3b1f3a70ac3cc508f56f1108641efebb",
+    "revised": "92351d795193d742749568c9958b77fcf1fcf0fdf40d7826ee9dc7f157081560",
+    "workers_sha256": {
+      "tide_segmented_worker.py": "4e9a4bf3fc92ea55edf1fbb4bc8b49535fd16a9ace18457e73a85e7ad7ee0224",
+      "tide_worker_profile.py": "efbcb89d5101e9002696e760463917b15a7dc34a56786457d383fc878713db41"
+    }
+  }
+}

@@ -144,7 +144,7 @@ def admit_restore(
         identity = hashlib.sha256(json.dumps(producer, ensure_ascii=False, sort_keys=True,
                                              separators=(",", ":"), allow_nan=False).encode()).hexdigest()
         require(identity == fork["source"] and cp["state_sha256"] == fork["state_sha256"]
-                and cp["task_id"] == original_task["id"] and cp["tokens"] == fork["tokens"],
+                and cp["task_id"] == fork.get("task_id", original_task["id"]) and cp["tokens"] == fork["tokens"],
                 "different source or state at the foundation fork")
         original_task = {**original_task, "source_identity": producer}
     source, backend = compare_contract(cp, original_task, w, legacy_backend)

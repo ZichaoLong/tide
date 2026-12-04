@@ -95,6 +95,11 @@ def merge_results(archives, output, collect):
                 and not (local["models"].keys() & target["models"].keys()), "两份终包发布或职责冲突")
         models = {**local["models"], **target["models"]}
         roster = read(release / "study.json")["models"]
+        extra = target.get('extra_specs', {})
+        for binding, spec in extra.items():
+            mid = spec['model']
+            require(binding == models[mid]['binding'], '合并时目标站分块身份冲突')
+            roster[mid] = {**roster[mid], 'binding':binding, 'source':spec['source'], 'parents':spec['parents']}
         require(models.keys() == roster.keys(), "合并的模型名单不完整")
         matches, cross = [], []
         for relation in read(release / "campaign/campaign/control-catalog.json")["matches"]:
@@ -112,7 +117,7 @@ def merge_results(archives, output, collect):
         for mid in participants:
             binding = roster[mid].get("development_binding", roster[mid]["binding"])
             points[binding] = data[models[mid]["formal_site"]]["endpoints"].get(binding, {})
-        audit = SimpleNamespace(control=release, spec=lambda b: read(release / "specs" / (b + ".json")),
+        audit = SimpleNamespace(control=release, spec=lambda b: extra[b] if b in extra else read(release / "specs" / (b + ".json")),
                                 state=dict(endpoints=points,
                                            decisions={**target["decisions"], **local["decisions"]}))
         rows = [r for r in control_order(audit, {m: roster[m] for m in participants})["rows"]

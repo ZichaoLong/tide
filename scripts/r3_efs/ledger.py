@@ -96,10 +96,12 @@ class Ledger:
         self.capacity_failures = {}
         self.capacity_reviews = {}
         self.target_memory = None
+        self.trial = None
         self.beats = 0
 
     def files(self, name, g):
-        return self.state / "tasks" / key(name) / str(g)
+        root = self.trial.task_root(name) if self.trial else self.state
+        return root / "tasks" / key(name) / str(g)
 
     def heartbeat(self):
         self.beats += 1
@@ -174,6 +176,10 @@ class Ledger:
     def reviewed_prior(self, previous):
         recovery = (previous or {}).get("recovery") or {}
         if recovery:
+            if self.trial and previous["task"] == self.trial.probe:
+                # Preserve the interrupted interval in its receipt. Input checks, reservations
+                # and the next rank group all start this measurement at the frozen parent.
+                return {**previous, "recovery": None}
             proof = self.capacity_failures.get((previous["task"], previous["generation"]))
             if proof and proof["status"] == "reviewed":
                 timed_start = proof["capacity_oom"]["limit"] - 131072

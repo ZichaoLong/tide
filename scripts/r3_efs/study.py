@@ -114,6 +114,19 @@ class Study:
         self.exchange = Exchange(self, role, owners, initialize=initialize)
         return self.exchange
 
+    trial = None
+
+    def decision_file(self, binding):
+        if self.trial:
+            return self.trial.decision_file(binding)
+        return self.directory / "decisions" / (binding + ".json")
+
+    def final_dir(self):
+        return self.trial.final_dir() if self.trial else self.results
+
+    def accepted_dir(self, name):
+        return self.trial.accepted_dir(name) if self.trial else self.results
+
     def spec(self, b):
         if b not in self.specs:
             p = self.release / "specs" / (b + ".json")
@@ -177,11 +190,11 @@ class Study:
         if work["case"].startswith(("s0-", "s1-")):
             formal = self.models[work["model"]]["binding"]
             frozen = formal in self.decisions or (
-                after_claim and (self.directory / "decisions" / (formal + ".json")).is_file())
+                after_claim and self.decision_file(formal).is_file())
             if frozen:
                 return work, "formal_recipe_frozen"
             policy = self.strategy() if after_claim else self.frontier_strategy
-            if work["world"] > policy.get("max_candidate_ranks", work["world"]):
+            if not work.get("k1_probe") and work["world"] > policy.get("max_candidate_ranks", work["world"]):
                 return work, "candidate_deferred_by_policy"
         if not self.ledger.capacity_failures:
             return work, None
@@ -342,6 +355,8 @@ class Study:
         if name.startswith("held/") and name[5:] in self.models:
             return name[5:]
         parts = name.split("/")
+        if self.trial and len(parts) == 3 and parts[0] == 'seg' and any(key(name) in h for h in self.trial.keys.values()):
+            return self.trial.spec['model']
         if len(parts) == 3 and parts[0] == "seg":
             binding, point = parts[1:]
             case, _, limit = point.rpartition("@")
@@ -370,13 +385,20 @@ class Study:
                 self.review[rec["model"]] = str(exc)
 
     def refresh(self, *, review_oom=False):
+        trial = self.trial
+        if trial:
+            trial.read_fallback()
+            trial.apply(self)
+            if trial.private and review_oom and self.oom_reviews and not getattr(trial, 'enrolled_review', False):
+                self.oom_reviews.enroll_legacy(trial)
+                trial.enrolled_review = True
         if self.oom_reviews is not None:
             self.oom_reviews.scan(write=review_oom)
         memory = getattr(self.ledger, "target_memory", None)
         if memory:
             memory.refresh_live(self.directory)
         directory = self.directory / "tasks"
-        for folder in directory.iterdir() if directory.is_dir() else ():
+        for folder in (trial.folders() if trial else directory.glob("*")):
             if folder.name in self.terminal:
                 continue
             if folder.name not in self.seen:
@@ -404,7 +426,7 @@ class Study:
             else:
                 _, b, n = name.split("/")
                 self.add_segment(b, n, p)
-        for file in (self.directory / "decisions").glob("*.json"):
+        for file in (trial.decisions() if trial else (self.directory / "decisions").glob("*.json")):
             if file.stem not in self.decisions:
                 self.decisions[file.stem] = read(file)
         if not self.exchange and self.seal is None and (self.results / "cohort.json").is_file():
@@ -412,6 +434,10 @@ class Study:
         if self.exchange:
             self.exchange.refresh()
         self.refresh_capacity()
+        if trial and review_oom and trial.revised:
+            trial.consider_fallback(self)
+            if trial.fallback:
+                self.refresh(review_oom=True)
 
     def build_seal(self):
         scope = getattr(self.exchange, "scope", None)
@@ -443,7 +469,7 @@ class Study:
         self.frontier_strategy = strategy
         if not readonly:
             for name, accepted in self.accepted.items():
-                dest = self.results / "accepted" / (key(name) + ".json")
+                dest = self.accepted_dir(name) / "accepted" / (key(name) + ".json")
                 if not dest.exists():
                     bind(dest, accepted, not self.ledger.static)
             self.accepted.clear()
@@ -472,15 +498,31 @@ class Study:
                 continue
             row = self.models[m]
             f = row["binding"]
+            probe_only = (self.trial and self.trial.revised and m == self.trial.spec['model']
+                          and (f, self.trial.probe.rsplit('/',1)[1]) not in self.products)
             choices = dict(self.decisions)
             omissions = self.decisions.get(f, {}).get("capacity_exclusions")
             if omissions is None:
                 omissions = self.capacity_exclusions(m, strategy) if f not in self.decisions else []
+            waiting_screens = (self.trial and self.trial.revised and f == self.trial.binding and
+                               not self.trial.screens.issubset(self.endpoints.get(f, {})))
+            if waiting_screens:
+                omissions = []
+            elif self.trial and self.trial.fallback and m == self.trial.spec['model'] and f not in self.decisions:
+                # Explicit model-scoped deferral when the old 32/4 cannot be certified retrospectively.
+                # The optional target-wide cap never changes for other models.
+                omissions = self.trial.small_recipe_exclusions(omissions, strategy, readonly)
             self.capacity_by_model[m] = omissions
             needed = frontier(self, m, row, self.endpoints, choices, m in self.representatives, ranking=ranking,
                               capacity_exclusions=omissions)
+            if probe_only:
+                needed = {(0, 's0-g32r4', SCREEN)}
+                choices.pop(f, None)
+            elif waiting_screens:
+                needed = {entry for entry in needed if entry[2] == SCREEN}
+                choices.pop(f, None)
             if f in choices and f not in self.decisions:
-                path = self.directory / "decisions" / (f + ".json")
+                path = self.decision_file(f)
                 if not authority or (readonly and not path.is_file()):
                     needed = {entry for entry in needed if entry[2] != FORMAL}
                 else:
@@ -514,6 +556,7 @@ class Study:
                         world=c["ranks"],
                         order=order,
                         backend="npu",
+                        **({"k1_probe": True} if probe_only else {}),
                         capacity_watch=watched,
                         capacity_predecessor=first_seed,
                         **{k: c[k] for k in ("ram_mib", "hbm_mib", "threads")},
@@ -522,7 +565,7 @@ class Study:
         if not readonly and authority and not self.seal:
             seal = self.build_seal()
             if seal:
-                self.seal = bind(self.results / ("site-cohort.json" if scope else "cohort.json"), seal, not self.ledger.static)
+                self.seal = bind(self.final_dir() / ("site-cohort.json" if scope else "cohort.json"), seal, not self.ledger.static)
         if self.seal:
             for m in assigned - self.confirmed.keys():
                 name = "held/" + m
@@ -566,7 +609,7 @@ class Study:
                 w["backend"] = "cpu" if w["site_role"] == "local-cpu" else "npu"
             if not all_sites:
                 work = [w for w in work if self.exchange.permits(w)]
-        return sorted(work, key=priority)
+        return sorted(work, key=lambda w: (not w.get("k1_probe"), priority(w)))
 
     def status(self, checkpoints=None):
         self.refresh()
@@ -637,7 +680,7 @@ class Study:
             confirmations=len(self.confirmed),
             draining=(self.directory / "drain").is_file(),
             strategy=self.strategy(),
-            final_published=(self.results / ("site-final.json" if getattr(self.exchange, "scope", None) else "final.json")).is_file(),
+            final_published=(self.final_dir() / ("site-final.json" if getattr(self.exchange, "scope", None) else "final.json")).is_file(),
             blocked=self.blocked,
             models_requiring_review=self.review,
             deadline=self.data["deadline"],
@@ -669,7 +712,7 @@ class Study:
                 confirmation=self.confirmed[m]["confirmation"]["nll"],
             )
         bind(
-            self.results / ("site-final.json" if scope else "final.json"),
+            self.final_dir() / ("site-final.json" if scope else "final.json"),
             dict(
                 schema=SITE_FINAL if scope else self.manifest["schema"].replace("efs/", "efs-final/") if getattr(self, "exchange", None) else "tide-r3-efs-final/v4",
                 cohort=digest(self.seal),

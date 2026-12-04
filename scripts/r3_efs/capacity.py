@@ -97,9 +97,19 @@ def _validate_log(log, *, worker_file=None):
     return total
 
 
-def has_target_oom(folder, world):
-    """Distinguish a real but unattributed device OOM from a generic failure."""
-    return any(_log(folder, rank) is not None for rank in range(world))
+def has_target_oom(folder, world, *, worker=None):
+    """Distinguish an allocator exception from a host kill or another worker error."""
+    if any(_log(folder, rank) is not None for rank in range(world)):
+        return True
+    if worker:
+        binding, case, generation = worker
+        for rank in range(world):
+            path = folder / failure_file(binding, case, generation, rank)
+            if path.is_file() and path.stat().st_size <= 8 * LOG_TAIL:
+                trace = _read(path).get("trace")
+                if isinstance(trace, str) and _exception(trace, rank) is not None:
+                    return True
+    return False
 
 
 def validate_profile(profile):
