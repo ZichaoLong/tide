@@ -19,7 +19,7 @@ from r3_window_plan import freeze, immutable, wire
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 DEVICE_UPDATE_TOOLS = ("r3_window_device_update.py", "r3_window_device_entry.py",
-                       "vendor/runq-910b1/cloud_devices.py")
+                       "vendor/runq-910b/cloud_devices.py")
 
 
 def freeze_copy(source, dest, digest):

@@ -1,4 +1,4 @@
-"""Replay allocated 910B1 device namespaces without loading the local accelerator driver."""
+"""Replay Ascend 910B SKU, topology and namespace reports without a real driver."""
 import ctypes
 import importlib.util
 from pathlib import Path
@@ -7,7 +7,7 @@ import types
 
 import pytest
 
-ADAPTER = Path(__file__).resolve().parents[1] / "scripts/vendor/runq-910b1/cloud_devices.py"
+ADAPTER = Path(__file__).resolve().parents[1] / "scripts/vendor/runq-910b/cloud_devices.py"
 HEADER = "NPU ID Chip ID Chip Logic ID Chip Name"
 BOARDS = ((7,), (6, 3), (6, 1, 7, 3), (7, 2, 5, 0, 6, 1, 4, 3))
 
@@ -30,16 +30,17 @@ def devices(monkeypatch):
     return module
 
 
-def smi_mapping(boards):
+def smi_mapping(boards, model="Ascend 910B1"):
     # SMI row order need not match runtime order or the physical grant string.
     rows = sorted((board, logic) for logic, board in enumerate(boards))
-    return HEADER + "\n" + "\n".join(f"{board} 0 {logic} Ascend 910B1\n{board} 1 - Mcu" for board, logic in rows)
+    return HEADER + "\n" + "\n".join(f"{board} 0 {logic} {model}\n{board} 1 - Mcu" for board, logic in rows)
 
 
 @pytest.mark.parametrize("boards", BOARDS)
 @pytest.mark.parametrize("logical_nodes", (False, True))
-def test_complete_allocations_and_rank_masks(devices, monkeypatch, boards, logical_nodes):
-    mapping = smi_mapping(boards)
+@pytest.mark.parametrize("model", ("Ascend 910B1", "Ascend 910B2"))
+def test_complete_allocations_and_rank_masks(devices, monkeypatch, boards, logical_nodes, model):
+    mapping = smi_mapping(boards, model)
     nodes = set(range(len(boards))) if logical_nodes else set(boards)
     expected = sorted((board, 0, logic, board) for logic, board in enumerate(boards))
     assert devices.mapping(mapping, device_nodes=nodes) == expected
@@ -108,7 +109,8 @@ def test_ambiguous_mcu_unknown_and_explicit_physical_tables(devices):
     for lines in ("7 0 0 Ascend 910B1\n6 0 0 Ascend 910B1", "7 0 0 Ascend 910B1\n7 0 1 Ascend 910B1"):
         with pytest.raises(ValueError, match="ambiguous"):
             devices.mapping(HEADER + "\n" + lines, device_nodes={6, 7})
-    for row in ("7 1 0 Ascend 910B1", "7 0 0 Other"):
+    for row in ("7 1 0 Ascend 910B1", "7 0 0 Other", "7 0 0 Ascend 910B", "7 0 0 Ascend 910B20",
+                "7 0 0 Ascend 910_93"):
         with pytest.raises(ValueError, match="no explicit physical"):
             devices.mapping(HEADER + "\n" + row, device_nodes={7})
     with pytest.raises(ValueError, match="no granted"):
@@ -116,6 +118,34 @@ def test_ambiguous_mcu_unknown_and_explicit_physical_tables(devices):
     explicit = "NPU ID Chip ID Chip Logic ID Chip Phy-ID Chip Name\n7 0 0 42 Ascend 910B1"
     assert devices.mapping(explicit, device_nodes=set(), physical_id=lambda _: pytest.fail("explicit ID")) == [
         (7, 0, 0, 42)]
+
+
+@pytest.mark.parametrize("model", ("910B1", "Ascend 910B2", "910B2C", "Ascend910B3", "910B4", "910B4-1"))
+@pytest.mark.parametrize("board_line, chip_line", (
+    ("| 0 {model} | OK | 90 45 0 / 0 |", "| 0 | 0000:c1:00.0 | 19 0 / 0 725 / 32768 |"),
+    ("| 0 | {model} | OK | 90 45 0 / 0 |", "| 0 | 0000:c1:00.0 | 19 0 / 0 725 / 32768 |"),
+    ("0 {model} OK 90 45 0 / 0", "0 0000:c1:00.0 19 0 / 0 725 / 32768"),
+))
+def test_single_compute_chip_reports_sku_and_measured_hbm(devices, model, board_line, chip_line):
+    rows = devices.mapping(smi_mapping((0,), model), device_nodes={0})
+    assert rows == [(0, 0, 0, 0)]
+    table = "\n".join(("| Chip | Bus-Id | AICore(%) Memory Usage(MB) HBM Usage(MB) |",
+                       board_line.format(model=model), chip_line,
+                       "| NPU Chip | Process id | Process name | Process memory(MB) |"))
+    card = devices.sample(table, rows)["cards"]["0"]
+    chip = card["chips"]["0"]
+    assert card["chip_model"] == model and card["process_table_observed"]
+    assert (chip["used"], chip["total"], chip["core"]) == (725 * devices.MIB, 32768 * devices.MIB, 19)
+
+
+def test_multi_chip_short_table_needs_driver_ids_for_each_compute_chip(devices):
+    table = HEADER + "\n7 0 0 Ascend 910B2\n7 1 1 Ascend 910B2\n7 2 - Mcu"
+    ids = {0: 41, 1: 27}
+    assert devices.mapping(table, device_nodes={41, 27}, physical_id=ids.get) == [
+        (7, 0, 0, 41), (7, 1, 1, 27)]
+    for incomplete in ({0: 41}, {1: 27}, {}):
+        with pytest.raises(ValueError, match="needs a physical-ID column or DSMI"):
+            devices.mapping(table, device_nodes={7, 27, 41}, physical_id=incomplete.get)
 
 
 def test_driver_query_reads_the_unsigned_output_only_on_success(devices, monkeypatch):

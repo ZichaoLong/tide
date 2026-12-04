@@ -12,6 +12,8 @@ from .container import process_unit
 from .host import boot_id, resident_identity
 
 MIB = 2**20
+# CANN 9.1 platform_config entries whose Short_SoC_version is Ascend910B.
+MODEL_910B = r"(?:Ascend\s*)?910B(?:1|2C?|3|4(?:-1)?)"
 
 
 def smi(*args):
@@ -54,14 +56,18 @@ def driver_physical_id(logic):
     return None
 
 
-def single_chip_rows(chips, nodes, assigned, physical_id):
+def short_chip_rows(chips, nodes, assigned, physical_id):
     # npu-smi addresses a board/chip pair. CANN indexes it by the logic ID in
     # that same row, which can start at zero even if only board 7 is granted.
     candidates = []
+    multi_chip_boards = {board for board, chip, _ in chips if chip != 0}
     for board, chip, logic in chips:
         physical = physical_id(logic)
         if physical is None:
-            physical = board  # Each supported 910B1 board has one compute chip.
+            if board in multi_chip_boards:
+                raise ValueError(f"no explicit physical ID for NPU {board} chip {chip} logic {logic}: "
+                                 "a board with a nonzero compute chip needs a physical-ID column or DSMI mapping")
+            physical = board  # The only compute chip reported on this 910B board is chip 0.
         if assigned is None or physical in assigned:
             candidates.append((board, chip, logic, physical))
 
@@ -81,7 +87,7 @@ def mapping(text, *, device_nodes=None, physical_id=driver_physical_id):
     short_header = False
     header = ""
     rows = []
-    single_chip = []
+    short_chips = []
     for line in text.splitlines():
         fields = line.replace("|", " ").split()
         if fields and fields[0].casefold() == "npu":
@@ -94,21 +100,22 @@ def mapping(text, *, device_nodes=None, physical_id=driver_physical_id):
         if not short_header and fields[3].isdigit():
             physical = int(fields[3])
         elif short_header:
-            model = "".join(fields[3:]).casefold()
-            if model not in ("ascend910b1", "910b1") or chip != 0:
-                raise ValueError(f"no explicit physical ID for NPU {board} chip {chip} logic {logic} ({' '.join(fields[3:])})")
-            single_chip.append((board, chip, logic))
+            model = " ".join(fields[3:])
+            if not re.fullmatch(MODEL_910B, model, re.I):
+                raise ValueError(f"no explicit physical ID for NPU {board} chip {chip} logic {logic} ({model}): "
+                                 "unrecognized model in the short npu-smi mapping table")
+            short_chips.append((board, chip, logic))
             continue
         else:
             continue
         if assigned is None or physical in assigned:
             rows.append((board, chip, logic, physical))
-    if single_chip:
+    if short_chips:
         if device_nodes is None:
             device_nodes = {int(p.name[7:]) for p in Path("/dev").glob("davinci[0-9]*") if p.name[7:].isdigit()}
-        rows.extend(single_chip_rows(single_chip, device_nodes, assigned, physical_id))
+        rows.extend(short_chip_rows(short_chips, device_nodes, assigned, physical_id))
     context = (f"header={header!r}, ASCEND_VISIBLE_DEVICES={assigned}, ASCEND_RT_VISIBLE_DEVICES={runtime}, "
-               f"davinci_nodes={device_nodes}, board_chip_logic={single_chip}")
+               f"davinci_nodes={device_nodes}, board_chip_logic={short_chips}")
     if (len({(b, c) for b, c, _, _ in rows}) != len(rows)
             or len({logic for _, _, logic, _ in rows}) != len(rows)
             or len({physical for _, _, _, physical in rows}) != len(rows)):
@@ -140,11 +147,11 @@ def metric_layout(header):
 def status_columns(line):
     if "|" in line:
         cols = [s.strip() for s in line.strip().strip("|").split("|")]
-        if len(cols) >= 4 and cols[0].isdigit() and re.fullmatch(r"(?:Ascend\s*)?910B1", cols[1], re.I):
+        if len(cols) >= 4 and cols[0].isdigit() and re.fullmatch(MODEL_910B, cols[1], re.I):
             return [" ".join(cols[:2]), *cols[2:]]
         return cols
     # Some CLI/log renderings preserve the two data lines but lose their vertical rules.
-    board = re.fullmatch(r"\s*(\d+\s+(?:Ascend\s*)?910B1)\s+(\S+)\s+(.+?)\s*", line, re.I)
+    board = re.fullmatch(rf"\s*(\d+\s+{MODEL_910B})\s+(\S+)\s+(.+?)\s*", line, re.I)
     if board:
         return board.groups()
     chip = re.fullmatch(r"\s*(\d+(?:\s+\d+)?)\s+([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.\d)\s+(.+?)\s*", line, re.I)

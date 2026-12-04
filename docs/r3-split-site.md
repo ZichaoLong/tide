@@ -46,7 +46,7 @@ job --status
 
 完成程序安装后在一个选择 r2 的获配容器内，可先执行 `python3 -B /efs-mi-east4-4/l00580095/tide/job.py --check-embedding`。它只选一张获配卡，将包含重复索引的前向输出及反向梯度与 CPU 期望值核对，打印卡型、物理 ID 和两项 `passed` 后退出。整站排空期间也可使用。正式实例在首次认领前会自行核验 910B 索引及其引用的内核文件。
 
-001 的单卡探针曾在选卡时报 `no explicit physical ID for NPU 7 chip 0 logic 0`。这次调用已经通过镜像文件核验，尚未执行 Embedding。挂载机安装 002 后，在下个 r2 实例用同一命令复测即可。探针在导入 PyTorch 前会把板号、物理号、逻辑号和健康卡数写入作业日志。要列出本实例获配的全部 1、2、4 或 8 张卡，可用 `job --devices`。[累计包和安装命令](r3-c945-site.md)
+若日志形如 `no explicit physical ID for NPU … chip … logic …`，先在挂载机查询 `job --version`。001 曾拒绝板号 7、逻辑号 0 的 B1，002 的短表解析只识别 B1，遇到 B2 的 `0 0 0` 也会报同一错误。挂载机直接安装 003，故障作业用原 r2 镜像重新启动。可先在获配容器用 `job --devices` 核对全组卡型、逻辑号和 HBM，再用 `job --check-embedding` 在其中一张健康卡上验证算子。设备发现阶段即可复现上述错误，算子的前后向要看后续探针结果。[累计包和安装命令](r3-c945-site.md)
 
 若选择接续旧账本，可在挂卷机列出退出 rank 日志能确认为同一错误的阻塞代次。回执缺失、日志截断或其他原因可用 `rank-failures`、`failures` 以及原始 rank 日志单独定位。
 
@@ -85,7 +85,7 @@ job --results --require-site-final --output "$PWD/target-final.tar.gz"
 
 ```bash
 sha256sum -c target-final.tar.gz.sha256
-python3 "$HOME/Downloads/tide-r3-c945-update-002.py" --merge-results \
+python3 "$HOME/Downloads/tide-r3-c945-update-003.py" --merge-results \
   "$HOME/Downloads/tide-r3-local-final.tar.gz" target-final.tar.gz --output merged.json
 ```
 

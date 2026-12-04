@@ -1,0 +1,299 @@
+{
+  "schema": "tide-r3-c945-update-receipt/v1",
+  "revision": "003",
+  "ledger_format": 1,
+  "file": "tide-r3-c945-update-003.py",
+  "bytes": 342271,
+  "sha256": "f37a765bac2b6b0c0fd09e17c9eac8604bbe1d8a18b81f1f3b61d17011134872",
+  "release": "c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db",
+  "reported": {
+    "source": "user report from a subset of target jobs; their full inventory, driver version and running program revision were not available",
+    "model": "Ascend 910B2",
+    "board": 0,
+    "chip": 0,
+    "logic": 0,
+    "reproduced_using_installed_002": "R3 ValueError · no explicit physical ID for NPU 0 chip 0 logic 0 (Ascend 910B2)",
+    "cause": "The short SMI mapping whitelist in 002 rejects B2 even for these identical board and logic numbers. Its split-column and plain-text status matchers also name B1 only."
+  },
+  "adapter": {
+    "frozen_runq": "623eda3ab281c00758e20f9cca7d356912487626",
+    "before_sha256": "f268a801757e38552991e9bef560d2fcb1d8b6e8e801adcbc1c5f80900f5bd97",
+    "commit": "b9fc0e83a795f5d855e2f5596420cec9d71c6b25",
+    "path": "runqlib/cloud_devices.py",
+    "sha256": "31c4bc337dfb778ac0ca5a4ec3dbc3edc669a9009ce39f53ba7750154e97edc6",
+    "upstream": "ZichaoLong/runq",
+    "upstream_sha256": "be9758fa605a7df99d9bca4590617b042e44c5cca4807b2de036a9e4176dc136",
+    "module": "tools/runq/runqlib/cloud_devices.py",
+    "short_mapping": "Use r2 SKUs with Short_SoC_version=Ascend910B, DSMI IDs if available, or chip-zero single-compute-board fallback checked against the grant and device namespace. A board reporting a nonzero compute chip needs all its physical IDs from DSMI or an explicit SMI column."
+  },
+  "baseline": {
+    "file": "tide-r3-efs-v6-c9456142f2f5.tar",
+    "bytes": 41963448320,
+    "sha256": "e52534d61d85b7d6e0f7369edbe98525a35768dd4e6fd26dcfcb36b52be15ae5",
+    "tar_sha256_verified": true
+  },
+  "deployment": {
+    "origins": [
+      "original",
+      "001",
+      "002"
+    ],
+    "from_002": "installed",
+    "repeat": "already_installed",
+    "old_package": "newer_installed",
+    "ready_revision": "003",
+    "ledger_files_preserved": 9,
+    "frozen_file_hashes": {
+      "releases/r3-efs-v6/release.json": "c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db",
+      "releases/r3-efs-v6/job.py": "29ce7b4dfb39e9c22717b628bf19779f2c9a6087c94934230a8c225a0aec708d",
+      "runs/r3-ab-v6/manifest.json": "02cd319c1319ffc0ec6ec78836d61285e4fbf2ec5e706d082a4d4de0777a40b2"
+    },
+    "program_zip_sha256": "1cbae6f7c44de5b910fd365e7a84b7c9051c2d3e4d3292a084771a23852a955b",
+    "launcher_sha256": "9fbcb6be791534f0640e6974ded083044dacf4f899372e2c7f26d59777032f93",
+    "objects_verified": 476,
+    "object_bytes": 41495008272,
+    "owned_models": 465
+  },
+  "image": {
+    "image": "l00580095-torch2.10-cann9.1-910b-r2-arm64:r2",
+    "image_digest": "sha256:10c9ecfc7d35eaefc474c26d3239c6e7e931813d219066b8f3065e5b04ea99d4",
+    "image_config_digest": "sha256:354a19b4bad2f90c46c9580fd7b0145afbe7ad2f701539a7ee23d4158c0410a3",
+    "image_digest_source": "release_manifest_and_installed_910b_ops",
+    "cann_ops": {
+      "installer_sha256": "f57d48539e4b33033b81396478ffb757a373e9aa0addc4b99f150d477c14e6aa",
+      "gather_v2_catalog_sha256": "ab92bbc18059bfba004b608f9eabe946ae96ae1630fdff19a1e146547de58a38",
+      "verified_binaries": 96
+    }
+  },
+  "installed_cann_configs": {
+    "Ascend910B.ini": {
+      "soc": "Ascend910B",
+      "short_soc": "Ascend910",
+      "sha256": "cc6e7e8acbae558783122b07aceb2a39bc24cfff3e7dc93ea2e65ad2176f5669"
+    },
+    "Ascend910B1.ini": {
+      "soc": "Ascend910B1",
+      "short_soc": "Ascend910B",
+      "sha256": "c526edbdda810f4c117303a127728d26a1c8a49246b7d57d09a96a233a99bdfb"
+    },
+    "Ascend910B2.ini": {
+      "soc": "Ascend910B2",
+      "short_soc": "Ascend910B",
+      "sha256": "307315c7d531f2ed86549a095d525592a641f4e81c2d3404541f6400e9d2471e"
+    },
+    "Ascend910B2C.ini": {
+      "soc": "Ascend910B2C",
+      "short_soc": "Ascend910B",
+      "sha256": "98ca0e91492d376889ae5b821f2e38e30ef16b65ba47b1bff95fcf836091b1a2"
+    },
+    "Ascend910B3.ini": {
+      "soc": "Ascend910B3",
+      "short_soc": "Ascend910B",
+      "sha256": "80e84c675e9ac7c189042c0862aa81e3a43b041686ceae09cbc97ec11f683a49"
+    },
+    "Ascend910B4-1.ini": {
+      "soc": "Ascend910B4-1",
+      "short_soc": "Ascend910B",
+      "sha256": "91f063a34a536aafdcece7d891c5b96e8b8ff02f1c8a16ddce7d4b509cbccd6c"
+    },
+    "Ascend910B4.ini": {
+      "soc": "Ascend910B4",
+      "short_soc": "Ascend910B",
+      "sha256": "314c14eefb53807216db8ed5486367e7ad615079d613423aa66ce2a0d22c74e1"
+    }
+  },
+  "local_rehearsal": {
+    "user": "ma-user",
+    "uid": 1000,
+    "runtime": "runc",
+    "network": "none",
+    "real_npu_devices": 0,
+    "training": false,
+    "root": "/efs-mi-east4-4/l00580095/tide",
+    "public_commands": [
+      "job.py --devices",
+      "job.py --check-embedding",
+      "job.py --check-image",
+      "job.py --verify-all",
+      "job.py --status"
+    ],
+    "method": "Synthetic npu-smi with MCU and ordinary files mounted as device nodes. Each test uses the installed 003 bundle and real runq cluster serve/submit/finish. Each Python rank re-reads devices under its assigned runtime mask and checks SKU, HBM and rank identity. The real Embedding entry logs its selected SKU and chip before an import sentinel checks the logical mask. The fixture HBM sizes are not hardware specifications.",
+    "cases": [
+      {
+        "sku": "910B1",
+        "width": 1,
+        "physical_by_logic": "7",
+        "parent_physical_grant": "7",
+        "dev_node_suffixes": "7",
+        "fixture_hbm_mib": 65536,
+        "smi_status_layout": "pipe",
+        "selected_probe_physical_logic": "7/0",
+        "child_physical_logic_in_rank_order": [
+          "7/0"
+        ],
+        "runq_state": "completed"
+      },
+      {
+        "sku": "910B1",
+        "width": 2,
+        "physical_by_logic": "6,3",
+        "parent_physical_grant": "3,6",
+        "dev_node_suffixes": "0,1",
+        "fixture_hbm_mib": 65536,
+        "smi_status_layout": "split",
+        "selected_probe_physical_logic": "3/1",
+        "child_physical_logic_in_rank_order": [
+          "3/1",
+          "6/0"
+        ],
+        "runq_state": "completed"
+      },
+      {
+        "sku": "910B1",
+        "width": 4,
+        "physical_by_logic": "6,1,7,3",
+        "parent_physical_grant": "3,7,1,6",
+        "dev_node_suffixes": "1,3,6,7",
+        "fixture_hbm_mib": 65536,
+        "smi_status_layout": "plain",
+        "selected_probe_physical_logic": "1/1",
+        "child_physical_logic_in_rank_order": [
+          "1/1",
+          "3/3",
+          "6/0",
+          "7/2"
+        ],
+        "runq_state": "completed"
+      },
+      {
+        "sku": "910B1",
+        "width": 8,
+        "physical_by_logic": "7,2,5,0,6,1,4,3",
+        "parent_physical_grant": "3,4,1,6,0,5,2,7",
+        "dev_node_suffixes": "0,1,2,3,4,5,6,7",
+        "fixture_hbm_mib": 65536,
+        "smi_status_layout": "pipe",
+        "selected_probe_physical_logic": "0/3",
+        "child_physical_logic_in_rank_order": [
+          "0/3",
+          "1/5",
+          "2/1",
+          "3/7",
+          "4/6",
+          "5/2",
+          "6/4",
+          "7/0"
+        ],
+        "runq_state": "completed"
+      },
+      {
+        "sku": "910B2",
+        "width": 1,
+        "physical_by_logic": "0",
+        "parent_physical_grant": "0",
+        "dev_node_suffixes": "0",
+        "fixture_hbm_mib": 32768,
+        "smi_status_layout": "split",
+        "selected_probe_physical_logic": "0/0",
+        "child_physical_logic_in_rank_order": [
+          "0/0"
+        ],
+        "runq_state": "completed"
+      },
+      {
+        "sku": "910B2",
+        "width": 1,
+        "physical_by_logic": "7",
+        "parent_physical_grant": "7",
+        "dev_node_suffixes": "0",
+        "fixture_hbm_mib": 49152,
+        "smi_status_layout": "plain",
+        "selected_probe_physical_logic": "7/0",
+        "child_physical_logic_in_rank_order": [
+          "7/0"
+        ],
+        "runq_state": "completed"
+      },
+      {
+        "sku": "910B2",
+        "width": 2,
+        "physical_by_logic": "6,3",
+        "parent_physical_grant": "3,6",
+        "dev_node_suffixes": "0,1",
+        "fixture_hbm_mib": 65536,
+        "smi_status_layout": "pipe",
+        "selected_probe_physical_logic": "3/1",
+        "child_physical_logic_in_rank_order": [
+          "3/1",
+          "6/0"
+        ],
+        "runq_state": "completed"
+      },
+      {
+        "sku": "910B2",
+        "width": 4,
+        "physical_by_logic": "6,1,7,3",
+        "parent_physical_grant": "3,7,1,6",
+        "dev_node_suffixes": "1,3,6,7",
+        "fixture_hbm_mib": 49152,
+        "smi_status_layout": "split",
+        "selected_probe_physical_logic": "1/1",
+        "child_physical_logic_in_rank_order": [
+          "1/1",
+          "3/3",
+          "6/0",
+          "7/2"
+        ],
+        "runq_state": "completed"
+      },
+      {
+        "sku": "910B2",
+        "width": 8,
+        "physical_by_logic": "7,2,5,0,6,1,4,3",
+        "parent_physical_grant": "3,4,1,6,0,5,2,7",
+        "dev_node_suffixes": "0,1,2,3,4,5,6,7",
+        "fixture_hbm_mib": 32768,
+        "smi_status_layout": "plain",
+        "selected_probe_physical_logic": "0/3",
+        "child_physical_logic_in_rank_order": [
+          "0/3",
+          "1/5",
+          "2/1",
+          "3/7",
+          "4/6",
+          "5/2",
+          "6/4",
+          "7/0"
+        ],
+        "runq_state": "completed"
+      }
+    ]
+  },
+  "portable_results": {
+    "archive": {
+      "status": "partial",
+      "sha256": "fb1b3c402275fe4d6ff15fdd2d20e88398fd1c3e3a6e3ea5af561677dc85807f",
+      "bytes": 5856984,
+      "release": "c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db",
+      "site_models": 465
+    },
+    "isolated_readback": {
+      "site_models": 465,
+      "status": "partial",
+      "release": "c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db",
+      "new_b": 0,
+      "confirmed_relations": 0,
+      "premature_final": "结果导出失败：尚未取得独立站点终态"
+    }
+  },
+  "regression": {
+    "passed": 185,
+    "seconds": 135.88,
+    "mapping_cases": 43,
+    "command": "env ASCEND_VISIBLE_DEVICES=-1 ASCEND_RT_VISIBLE_DEVICES=-1 CUDA_VISIBLE_DEVICES= TORCH_DEVICE_BACKEND_AUTOLOAD=0 .venv-pilot-r3/bin/python -B -m pytest -q tests/test_r3_{910b_mapping,c945_update,capacity_evidence,device_update,dispatch,efs*,hybrid_policy,split_program,target_hbm,window_fork,window_plan,window_recovery_proof,window_run,window_target,window_worker}.py"
+  },
+  "field_pending": [
+    "B2 Embedding forward and backward under the actual node driver in r2",
+    "multi-rank HCCL, real training and HBM on target hardware"
+  ]
+}

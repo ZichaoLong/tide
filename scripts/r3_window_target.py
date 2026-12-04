@@ -738,7 +738,7 @@ def main():
     base.add_argument("--archive", type=Path, required=True)
     v = ops.add_parser("verify", help="从解包根回读程序与全部目标对象")
     v.add_argument("--root", type=Path, required=True)
-    u = ops.add_parser("device-update", help="为已移交的 c9456142f2f5 制作 910B1 和本机四卡分工入口")
+    u = ops.add_parser("device-update", help="为已移交的 c9456142f2f5 制作 910B 系列和本机四卡分工入口")
     u.add_argument("--root", type=Path, required=True)
     u.add_argument("--output", type=Path, required=True, help="小包输出目录")
     u.add_argument("--archive", type=Path, help="供已解包站点直接下载的 .tar.gz 更新包")

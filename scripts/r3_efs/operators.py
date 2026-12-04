@@ -52,13 +52,15 @@ def check_embedding(programs):
     """Run on one granted chip in this short-lived process, without opening the task ledger."""
     sys.path.insert(0, str(programs / "tools/runq"))
     from runqlib.cloud_devices import observe
-    chips = [chip for board in observe()["cards"].values() if board["health"] == "OK"
+    cards = observe()["cards"]
+    chips = [chip for board in cards.values() if board["health"] == "OK"
              for chip in board["chips"].values() if chip["health"] == "OK"]
     if not chips:
         raise ValueError("容器内没有可用的授权芯片")
     chip = max(chips, key=lambda item: item["total"] - item["used"])
     os.environ["ASCEND_RT_VISIBLE_DEVICES"] = str(chip["logic"])
     placement = {k: chip[k] for k in ("board", "chip", "physical", "logic")}
+    placement["chip_model"] = cards[str(chip["board"])].get("chip_model")
     print("R3 Embedding " + json.dumps(dict(healthy_chips=len(chips), **placement)), file=sys.stderr, flush=True)
     import torch
     import torch_npu  # registers the Ascend backend
