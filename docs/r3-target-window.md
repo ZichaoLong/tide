@@ -6,6 +6,8 @@
 
 现场底包为原始 `tide-r3-efs-v6-c9456142f2f5.tar`。目标站已解到 `/efs-mi-east4-4/l00580095/tide`。用单文件累计包在挂载机安装，作业前台运行 `exec python3 -u /efs-mi-east4-4/l00580095/tide/job.py`。每次新发布都可直接从原包或同系列较早修订安装。核对安装版本、查询正在使用的修订、上传平台入口以及导出结果的命令见[目标站一页操作卡](r3-c945-site.md)。
 
+同一启动命令适用于 1、2、4、8 卡实例。作业内的 `job.py --devices` 按本次授权列出每颗芯片的板号、物理号、运行时逻辑号和 HBM。即使获配板号不连续或容器从逻辑号 0 重新编号，也使用这张映射表为各 rank 选卡。
+
 r2 从 r1 的 ARM64 镜像构建，新增官方 `Ascend-cann-910b-ops_9.1.0_linux-aarch64.run`。重建时将安装包放入 Docker 构建上下文，使用登记的 r1 和安装包摘要。镜像默认用户为 `ma-user`。[镜像配方](../images/cann-910b/Dockerfile) · [华为 CANN 9.1.0 安装包](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/910/softwareinst/instg/instg_0003.html)
 
 本机在未挂载任何 NPU 的 r2 容器内以 UID 1000 核对了 910B 的 GatherV2 动态索引、注册表、96 份内核元数据及对应 `.o` 的 SHA-256。安装记录为 `Ascend-cann-910b-ops 9.1.0 / V100R001C11SPC001B243`，Python 3.12.3、PyTorch 2.10.0、torch-npu 2.10.0.post4，独立 LibTorch 的 CMake 配置可读。目标机上同一算子的前后向和实际训练，在该机执行后另记。
@@ -75,7 +77,7 @@ job --plan --instances 4 --assume-recipe "$model=64/4"
 job --plan --instances 4 --assume-recipe "$model=16/2"
 ```
 
-从目标站 465 个模型的空账本，比较同配方串行首测与不同空卡可独立首测。001 沿用独立首测。表中是先前对这两种策略的预演，每行固定同一批实例并假设持续可用，速率取冻结估计，未选方模型沿用原 batch 做正式后段，只计已知必要的延长，假设没有新增 OOM。
+从目标站 465 个模型的空账本，比较同配方串行首测与不同空卡可独立首测。当前策略采用独立首测。表中是先前对这两种策略的预演，每行固定同一批实例并假设持续可用，速率取冻结估计，未选方模型沿用原 batch 做正式后段，只计已知必要的延长，假设没有新增 OOM。
 
 | 实例组合 | 串行首测完工天数 | 独立首测完工天数 | 独立首测工期变化 |
 |---|---:|---:|---|

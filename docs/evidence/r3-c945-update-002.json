@@ -1,0 +1,232 @@
+{
+  "schema": "tide-r3-c945-update-receipt/v1",
+  "revision": "002",
+  "ledger_format": 1,
+  "file": "tide-r3-c945-update-002.py",
+  "bytes": 341718,
+  "sha256": "c3bc69bed7b3de94f0a53a1f9e7bbf7218be5a6c16da26d6b261bf9f9dea7786",
+  "release": "c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db",
+  "baseline": {
+    "file": "tide-r3-efs-v6-c9456142f2f5.tar",
+    "bytes": 41963448320,
+    "sha256": "e52534d61d85b7d6e0f7369edbe98525a35768dd4e6fd26dcfcb36b52be15ae5",
+    "archive_sha256_verified_locally": true
+  },
+  "field_observation": {
+    "source": "user report from a 1-card job which has since exited",
+    "installed_revision": "001",
+    "command": "job.py --check-embedding",
+    "chip_model": "Ascend 910B1",
+    "board": 7,
+    "chip": 0,
+    "logic": 0,
+    "stage": "after target_image(), before torch import",
+    "error": "no explicit physical ID for NPU 7 chip 0 logic 0 (Ascend 910B1)",
+    "container_masks_and_device_files_observed": false
+  },
+  "adapter": {
+    "base_runq": "623eda3ab281c00758e20f9cca7d356912487626",
+    "before_sha256": "f268a801757e38552991e9bef560d2fcb1d8b6e8e801adcbc1c5f80900f5bd97",
+    "commit": "b9fc0e83a795f5d855e2f5596420cec9d71c6b25",
+    "path": "runqlib/cloud_devices.py",
+    "sha256": "56d5f1ebdd2db8be73ce094efccb4168bab23656f3642c706019728b190cc4d2",
+    "upstream": "ZichaoLong/runq",
+    "upstream_sha256": "be9758fa605a7df99d9bca4590617b042e44c5cca4807b2de036a9e4176dc136",
+    "target_module": "tools/runq/runqlib/cloud_devices.py",
+    "driver_api": "dsmi_get_phyid_from_logicid(unsigned int logicid, unsigned int *phyid)",
+    "short_header": "NPU ID Chip ID Chip Logic ID Chip Name",
+    "supported_short_table": "Ascend 910B1, one compute chip (chip 0) per board; explicit physical-column tables are also supported"
+  },
+  "deployment": {
+    "field_root": "/efs-mi-east4-4/l00580095/tide",
+    "top_level_job_sha256": "9fbcb6be791534f0640e6974ded083044dacf4f899372e2c7f26d59777032f93",
+    "program_bundle_zip_sha256": "c3c4daddbb37ad353bad54614078cb0ee457539c76d6952d438d6ab4e6e65523",
+    "direct_from_original": "installed",
+    "after_001": "installed",
+    "repeat": "already_installed",
+    "run_001_after_002": "newer_installed",
+    "platform_launcher_copy": {
+      "revision": "002",
+      "release": "c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db",
+      "ledger_format": 1,
+      "root": "/efs-mi-east4-4/l00580095/tide"
+    },
+    "preserved": {
+      "ledger_files": 9,
+      "frozen_files": {
+        "releases/r3-efs-v6/release.json": "c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db",
+        "releases/r3-efs-v6/job.py": "29ce7b4dfb39e9c22717b628bf19779f2c9a6087c94934230a8c225a0aec708d",
+        "runs/r3-ab-v6/manifest.json": "02cd319c1319ffc0ec6ec78836d61285e4fbf2ec5e706d082a4d4de0777a40b2"
+      }
+    },
+    "before_init_planned_models": 465,
+    "after_init_target_models": 465,
+    "objects_verified": 476,
+    "object_bytes": 41495008272
+  },
+  "local_rehearsal": {
+    "runtime": "runc",
+    "network": "none",
+    "user": "ma-user",
+    "uid": 1000,
+    "real_npu_devices": 0,
+    "real_training": false,
+    "image_check": {
+      "image": "l00580095-torch2.10-cann9.1-910b-r2-arm64:r2",
+      "image_digest": "sha256:10c9ecfc7d35eaefc474c26d3239c6e7e931813d219066b8f3065e5b04ea99d4",
+      "image_config_digest": "sha256:354a19b4bad2f90c46c9580fd7b0145afbe7ad2f701539a7ee23d4158c0410a3",
+      "image_digest_source": "release_manifest_and_installed_910b_ops",
+      "cann_ops": {
+        "installer_sha256": "f57d48539e4b33033b81396478ffb757a373e9aa0addc4b99f150d477c14e6aa",
+        "gather_v2_catalog_sha256": "ab92bbc18059bfba004b608f9eabe946ae96ae1630fdff19a1e146547de58a38",
+        "verified_binaries": 96
+      }
+    },
+    "reproduction_001": {
+      "code": 1,
+      "error": "R3 ValueError · no explicit physical ID for NPU 7 chip 0 logic 0 (Ascend 910B1)"
+    },
+    "simulation": "Four separate r2 containers with synthetic npu-smi output, MCU rows and regular files bound to /dev/davinciN. Each child reran the packaged device observer under its own runtime mask. HBM readings are fixture values.",
+    "probe_boundary": "The real --check-embedding entry logged its selection. A Python import sentinel checked the inherited logic ID and stopped at import torch.",
+    "device_command": "python3 /efs-mi-east4-4/l00580095/tide/job.py --devices",
+    "probe_command": "python3 /efs-mi-east4-4/l00580095/tide/job.py --check-embedding",
+    "runq_commands": [
+      "python3 -B -I <installed snapshot>/tools/runq/launcher.py --root <private> --json cluster serve --shared <shared> --worker 0 --workers 1",
+      "python3 -B -I <installed snapshot>/tools/runq/launcher.py --root <private> --json cluster submit --shared <shared> --worker 0 --key dispatch-N --backend npu --chips N --chip-mode exclusive --threads 1 --ram-mib 48 --hbm-mib 16 -- python3 -c <write rank environment and observe its chip>",
+      "python3 -B -I <installed snapshot>/tools/runq/launcher.py --root <private> --json cluster finish --shared <shared>"
+    ],
+    "allocations": [
+      {
+        "width": 1,
+        "physical_grant": "7",
+        "node_suffixes": "7",
+        "physical_in_smi_logic_order": "7",
+        "embedding_before_torch": {
+          "healthy_chips": 1,
+          "board": 7,
+          "chip": 0,
+          "physical": 7,
+          "logic": 0
+        },
+        "devices_listed": 1,
+        "physical_logic_pairs_in_dispatched_rank_order": [
+          "7/0"
+        ],
+        "distinct_child_processes": 1,
+        "ranks_that_observed_only_their_assigned_chip": 1,
+        "runq_receipt": "completed",
+        "rc": 0
+      },
+      {
+        "width": 2,
+        "physical_grant": "3,6",
+        "node_suffixes": "0,1",
+        "physical_in_smi_logic_order": "6,3",
+        "embedding_before_torch": {
+          "healthy_chips": 2,
+          "board": 3,
+          "chip": 0,
+          "physical": 3,
+          "logic": 1
+        },
+        "devices_listed": 2,
+        "physical_logic_pairs_in_dispatched_rank_order": [
+          "3/1",
+          "6/0"
+        ],
+        "distinct_child_processes": 2,
+        "ranks_that_observed_only_their_assigned_chip": 2,
+        "runq_receipt": "completed",
+        "rc": 0
+      },
+      {
+        "width": 4,
+        "physical_grant": "3,7,1,6",
+        "node_suffixes": "1,3,6,7",
+        "physical_in_smi_logic_order": "6,1,7,3",
+        "embedding_before_torch": {
+          "healthy_chips": 4,
+          "board": 1,
+          "chip": 0,
+          "physical": 1,
+          "logic": 1
+        },
+        "devices_listed": 4,
+        "physical_logic_pairs_in_dispatched_rank_order": [
+          "1/1",
+          "3/3",
+          "6/0",
+          "7/2"
+        ],
+        "distinct_child_processes": 4,
+        "ranks_that_observed_only_their_assigned_chip": 4,
+        "runq_receipt": "completed",
+        "rc": 0
+      },
+      {
+        "width": 8,
+        "physical_grant": "3,4,1,6,0,5,2,7",
+        "node_suffixes": "0,1,2,3,4,5,6,7",
+        "physical_in_smi_logic_order": "7,2,5,0,6,1,4,3",
+        "embedding_before_torch": {
+          "healthy_chips": 8,
+          "board": 0,
+          "chip": 0,
+          "physical": 0,
+          "logic": 3
+        },
+        "devices_listed": 8,
+        "physical_logic_pairs_in_dispatched_rank_order": [
+          "0/3",
+          "1/5",
+          "2/1",
+          "3/7",
+          "4/6",
+          "5/2",
+          "6/4",
+          "7/0"
+        ],
+        "distinct_child_processes": 8,
+        "ranks_that_observed_only_their_assigned_chip": 8,
+        "runq_receipt": "completed",
+        "rc": 0
+      }
+    ]
+  },
+  "result_checks": {
+    "actual_release_detached_partial": {
+      "status": "partial",
+      "site_models": 465,
+      "release": "c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db",
+      "new_b": 0,
+      "confirmed_relations": 0,
+      "archive_sha256": "59cd955444bbadd5a0b17af595d75834c72d2f86447ee6a08b05ac1d733c94ed",
+      "require_final_error": "结果导出失败：尚未取得独立站点终态",
+      "efs_mounted": false
+    },
+    "full_scale_fixture": {
+      "test": "tests/test_r3_efs_exchange.py",
+      "synthetic": true,
+      "formal": 466,
+      "confirmations": 466,
+      "matching_relations": 1032
+    }
+  },
+  "regression": {
+    "passed": 158,
+    "elapsed_seconds": 92.98,
+    "mapping_cases": 16,
+    "command": "env ASCEND_VISIBLE_DEVICES=-1 ASCEND_RT_VISIBLE_DEVICES=-1 CUDA_VISIBLE_DEVICES= TORCH_DEVICE_BACKEND_AUTOLOAD=0 .venv-pilot-r3/bin/python -B -m pytest -q tests/test_r3_{910b1_mapping,c945_update,capacity_evidence,device_update,dispatch,efs*,hybrid_policy,split_program,target_hbm,window_fork,window_plan,window_recovery_proof,window_run,window_target,window_worker}.py",
+    "device_cases": [
+      "renumbered or host-global logic IDs, 1/2/4/8-card grants, full host table or allocation-only table",
+      "physical device nodes, complete logical node namespace, physical grant and per-rank runtime masks",
+      "separate board, physical and logic IDs, DSMI C ABI, explicit physical columns and board-specific HBM",
+      "unallocated chips, empty masks, duplicate IDs, unrecognized short tables and MCU-only rows"
+    ]
+  },
+  "field_pending": [
+    "910B1 Embedding forward and backward in an allocated r2 job",
+    "multi-card HCCL, first real target training update, checkpoint and actual HBM",
+    "cross-host EFS semantics and lock behavior at the target"
+  ]
+}

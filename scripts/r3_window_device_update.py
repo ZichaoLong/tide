@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import tarfile
 import tempfile
 import zipfile
@@ -23,7 +24,8 @@ PIN = {
     "commit": "b9fc0e83a795f5d855e2f5596420cec9d71c6b25",
     "path": "runqlib/cloud_devices.py",
     "before_sha256": "f268a801757e38552991e9bef560d2fcb1d8b6e8e801adcbc1c5f80900f5bd97",
-    "sha256": "be9758fa605a7df99d9bca4590617b042e44c5cca4807b2de036a9e4176dc136",
+    "upstream_sha256": "be9758fa605a7df99d9bca4590617b042e44c5cca4807b2de036a9e4176dc136",
+    "sha256": "56d5f1ebdd2db8be73ce094efccb4168bab23656f3642c706019728b190cc4d2",
 }
 
 
@@ -57,8 +59,8 @@ def build_device_update(release, output, *, revision=None):
     guide = "r3-c945-site.md" if revision is not None else "r3-split-site.md"
     files["FIELD-GUIDE.md"] = (HERE.parent / "docs" / guide).read_bytes()
     if revision is not None:
-        files["FIELD-GUIDE.md"] = files["FIELD-GUIDE.md"].replace(
-            b"tide-r3-c945-update-001.py", f"tide-r3-c945-update-{revision:03d}.py".encode())
+        files["FIELD-GUIDE.md"] = re.sub(rb"tide-r3-c945-update-[0-9]+\.py",
+                                         f"tide-r3-c945-update-{revision:03d}.py".encode(), files["FIELD-GUIDE.md"])
     files["results.py"] = (HERE / "tide_efs_results.py").read_bytes()
     files["checkpoints.py"] = (HERE / "tide_efs_checkpoints.py").read_bytes()
     files["tide_calibration_rules.py"] = (HERE / "tide_calibration_rules.py").read_bytes()

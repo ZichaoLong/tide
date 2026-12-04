@@ -58,6 +58,8 @@ def check_embedding(programs):
         raise ValueError("容器内没有可用的授权芯片")
     chip = max(chips, key=lambda item: item["total"] - item["used"])
     os.environ["ASCEND_RT_VISIBLE_DEVICES"] = str(chip["logic"])
+    placement = {k: chip[k] for k in ("board", "chip", "physical", "logic")}
+    print("R3 Embedding " + json.dumps(dict(healthy_chips=len(chips), **placement)), file=sys.stderr, flush=True)
     import torch
     import torch_npu  # registers the Ascend backend
     ids = torch.tensor([[2, 0, 2], [1, 0, 3]], dtype=torch.long)
@@ -69,5 +71,5 @@ def check_embedding(programs):
     counts = torch.bincount(ids.flatten(), minlength=5).to(weights.dtype)
     if not torch.equal(result.detach().cpu(), weights[ids]) or not torch.equal(weight.grad.cpu(), counts[:, None].expand_as(weights)):
         raise ValueError("910B Embedding 输出或重复索引梯度与 CPU 期望值不符")
-    return dict(physical=chip["physical"], logic=chip["logic"], device=torch.npu.get_device_name(0),
+    return dict(**placement, healthy_chips=len(chips), device=torch.npu.get_device_name(0),
                 forward="passed", backward="passed")

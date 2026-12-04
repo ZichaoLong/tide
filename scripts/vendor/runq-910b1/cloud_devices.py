@@ -1,4 +1,6 @@
 """Ascend device observations in the namespace granted to a ModelArts worker."""
+import ctypes
+from functools import lru_cache
 import os
 from pathlib import Path
 import re
@@ -30,18 +32,61 @@ def mask(name):
     return set(map(int,tokens))
 
 
-def mapping(text, *, device_nodes=None):
+@lru_cache(maxsize=1)
+def _dsmi_lookup():
+    # The driver is mounted by the platform. Only cache the function, never an allocation.
+    for lib in ("libdrvdsmi_host.so", "/usr/local/Ascend/driver/lib64/driver/libdrvdsmi_host.so"):
+        try:
+            fn = ctypes.CDLL(lib).dsmi_get_phyid_from_logicid
+        except (OSError, AttributeError):
+            continue
+        fn.argtypes = [ctypes.c_uint, ctypes.POINTER(ctypes.c_uint)]
+        fn.restype = ctypes.c_int
+        return fn
+    return None
+
+
+def driver_physical_id(logic):
+    fn = _dsmi_lookup()
+    physical = ctypes.c_uint(-1)
+    if fn is not None and fn(logic, ctypes.byref(physical)) == 0 and physical.value != ctypes.c_uint(-1).value:
+        return physical.value
+    return None
+
+
+def single_chip_rows(chips, nodes, assigned, physical_id):
+    # npu-smi addresses a board/chip pair. CANN indexes it by the logic ID in
+    # that same row, which can start at zero even if only board 7 is granted.
+    candidates = []
+    for board, chip, logic in chips:
+        physical = physical_id(logic)
+        if physical is None:
+            physical = board  # Each supported 910B1 board has one compute chip.
+        if assigned is None or physical in assigned:
+            candidates.append((board, chip, logic, physical))
+
+    # Some allocations expose /dev/davinci<logic> instead of physical suffixes.
+    # Accept that layout only for a complete one-to-one view of the allocation.
+    # Choosing either namespace independently per row can admit extra chips.
+    logical_ids = {logic for _, _, logic, _ in candidates}
+    logical_view = bool(candidates) and len(nodes) == len(candidates) and nodes == logical_ids
+    if logical_view:
+        return candidates
+    return [row for row in candidates if row[3] in nodes]
+
+
+def mapping(text, *, device_nodes=None, physical_id=driver_physical_id):
     assigned = mask("ASCEND_VISIBLE_DEVICES")
     runtime = mask("ASCEND_RT_VISIBLE_DEVICES")
     short_header = False
     header = ""
     rows = []
+    single_chip = []
     for line in text.splitlines():
         fields = line.replace("|", " ").split()
         if fields and fields[0].casefold() == "npu":
             header = " ".join(fields)
-        if " ".join(fields).casefold() == "npu id chip id chip logic id chip name":
-            short_header = True
+            short_header = header.casefold() == "npu id chip id chip logic id chip name"
             continue
         if len(fields) < 4 or not all(v.isdigit() for v in fields[:3]):
             continue  # Headers and MCU rows have no numeric compute logic ID.
@@ -50,28 +95,28 @@ def mapping(text, *, device_nodes=None):
             physical = int(fields[3])
         elif short_header:
             model = "".join(fields[3:]).casefold()
-            if model not in ("ascend910b1", "910b1") or chip != 0 or board != logic:
+            if model not in ("ascend910b1", "910b1") or chip != 0:
                 raise ValueError(f"no explicit physical ID for NPU {board} chip {chip} logic {logic} ({' '.join(fields[3:])})")
-            # This single-chip layout has no physical-ID column. Confirm the
-            # identity mapping against the device files granted to the container.
-            if device_nodes is None:
-                device_nodes = {int(p.name[7:]) for p in Path("/dev").glob("davinci[0-9]*")
-                                if p.name[7:].isdigit()}
-            physical = board
-            if physical not in device_nodes:
-                continue
+            single_chip.append((board, chip, logic))
+            continue
         else:
             continue
-        if (assigned is None or physical in assigned) and (runtime is None or logic in runtime):
+        if assigned is None or physical in assigned:
             rows.append((board, chip, logic, physical))
-    if not rows:
-        raise ValueError("npu-smi info -m returned no granted accelerator chips "
-                         f"(header={header!r}, ASCEND_VISIBLE_DEVICES={assigned}, "
-                         f"ASCEND_RT_VISIBLE_DEVICES={runtime})")
+    if single_chip:
+        if device_nodes is None:
+            device_nodes = {int(p.name[7:]) for p in Path("/dev").glob("davinci[0-9]*") if p.name[7:].isdigit()}
+        rows.extend(single_chip_rows(single_chip, device_nodes, assigned, physical_id))
+    context = (f"header={header!r}, ASCEND_VISIBLE_DEVICES={assigned}, ASCEND_RT_VISIBLE_DEVICES={runtime}, "
+               f"davinci_nodes={device_nodes}, board_chip_logic={single_chip}")
     if (len({(b, c) for b, c, _, _ in rows}) != len(rows)
             or len({logic for _, _, logic, _ in rows}) != len(rows)
             or len({physical for _, _, _, physical in rows}) != len(rows)):
-        raise ValueError("ambiguous accelerator IDs in npu-smi info -m")
+        raise ValueError(f"ambiguous accelerator IDs in npu-smi info -m ({context})")
+    if runtime is not None:
+        rows = [row for row in rows if row[2] in runtime]
+    if not rows:
+        raise ValueError(f"npu-smi info -m returned no granted accelerator chips ({context})")
     return rows
 
 
