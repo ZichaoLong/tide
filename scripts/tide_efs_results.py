@@ -302,7 +302,7 @@ class Evidence:
         check(endpoint["parent"] == parent, "正式端点不来自冻结的前缀权重")
         return True
 
-    def event(self, event, source, assignments, *, scope=None):
+    def event(self, event, source, assignments, *, scope=None, confirmation_attempt=None):
         kind, mid, name, value = (event[k] for k in ("kind", "model", "id", "value"))
         check(event["source"] == source and source in SITES, "记录来源与站点不符")
         if kind == "seal":
@@ -356,7 +356,7 @@ class Evidence:
             return
         if name == "held/" + mid:
             ev = product["confirmation"]
-            check((source, event["epoch"]) == assignments[mid] and product["queue_key"] == attempt
+            check((source, event["epoch"]) == assignments[mid] and product["queue_key"] == (confirmation_attempt or attempt)
                   and product["model"] == mid and product["binding"] == row["binding"]
                   and product["execution_profile"]["backend"] == ("cpu" if source == CPU_SITE else "npu")
                   and product["execution_profile"]["threads"] == launch["threads"]
@@ -497,7 +497,16 @@ def accepted_attempts(archive, state, results, states, blocked, snapshot_policy=
             if cached.is_file():
                 check(json.loads(cached.read_bytes()) == receipt, "接受回执与裁决不符 " + task)
             archive_bytes(archive, "results/" + cached.relative_to(results).as_posix(), wire(receipt))
-            yield task, product, f"{folder.name}-g{generation}-{owner['owner']}", owner, rec, assignment
+            attempt = f"{folder.name}-g{generation}-{owner['owner']}"
+            if "confirmation_review" in rec:
+                from r3_efs.confirmations import reviewed_attempt
+                check(generation > 1 and task.startswith("held/"), "复核缺少原始确认代次")
+                prior = folder / str(generation - 1)
+                previous = json.loads((prior / "decision.json").read_bytes())
+                site = json.loads((prior / "site.json").read_bytes())
+                allocation = json.loads((results / "sessions" / previous["owner"] / "allocation.json").read_bytes())
+                attempt = reviewed_attempt(owner, rec, assignment, previous, site, allocation)
+            yield task, product, attempt, owner, rec, assignment
             break
 
 
@@ -840,8 +849,17 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                     value.update(native_result=(folder / "result.json").read_bytes().decode(),
                                  native_verdict=(folder / "project-verdict.json").read_bytes().decode())
                 _, epoch = task_assignment(assignments[mid], task.startswith("held/") or "/s2-" in task)
+                reviewed = "confirmation_review" in dec
+                if reviewed:
+                    check(scope, "退出码复核需要独立站点封存")
+                    sealed = (cohort or final_record(seal_name))["models"][mid]
+                    work = dec["confirmation_review"]["work"]
+                    check(work["case"] == sealed["case"] and work["limit"] == sealed["tokens"]
+                          and p["formal"] == sealed["old_formal_sha256"]
+                          and p["confirmation"]["requested_tokens"] == 131072, "退出码复核与封存配方不符")
                 proof.event(dict(kind="accepted", model=mid, source=source, id=task, value=value,
-                                 epoch=epoch), source, assignments, scope=scope)
+                                 epoch=epoch), source, assignments, scope=scope,
+                            confirmation_attempt=attempt if reviewed else None)
             if trial and task == trial.probe:
                 from r3_efs.k1_trial import verify_probe
                 from r3_efs.ledger import Claim

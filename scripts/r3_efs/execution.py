@@ -12,6 +12,7 @@ import sys
 import time
 
 from .assets import read, sha
+from .confirmations import confirmation_product
 from .ledger import bind, preserve, wire
 import runtime_migration3 as migration
 from tide_calibration_node import endpoint, prepare
@@ -342,27 +343,7 @@ class Execution:
             )
         b, case, limit = w["binding"], w["case"], w["limit"]
         if w["kind"] == "held":
-            h = digest(self.study.seal)
-            rec = read(a / "confirmation" / h / "results" / (w["model"] + ".json"))
-            ev = rec["confirmation"]
-            formal = self.study.products[b, case + "@" + str(FORMAL)]["endpoint"]
-            require(
-                rec["seal"] == h
-                and rec["model"] == w["model"]
-                and rec["binding"] == b
-                and rec["seed"] == 2026112011
-                and rec["parent"] == formal["checkpoints"][0]["sha256"]
-                and rec["coverage"] == formal["coverage"]
-                and rec["training_tokens"] == 0
-                and ev["split"] == "confirmation"
-                and ev["status"] == "completed"
-                and ev["tokens"] == 131072
-                and math.isfinite(ev["nll"])
-                and rec["finite_parameters"]
-                and rec["causality"]["within_tolerance"],
-                "invalid independent confirmation",
-            )
-            return rec
+            return confirmation_product(self.study, a, w)
         area = a / "models" / b
         out = area / "out" / case
         c = self.study.spec(b)["cases"][case]

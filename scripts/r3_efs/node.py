@@ -30,7 +30,7 @@ from .dispatch import (
 from .policy import CPU, NPU
 from .sites import LOCAL
 from .execution import Execution
-from .ledger import Claim, bind, key, preserve, publish
+from .ledger import Claim, bind, execution_receipt, key, preserve, publish
 from tide_portable import require, observed_runtime
 import runtime_migration3 as migration
 
@@ -554,34 +554,7 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                             product = engine.product(w, c)
                             if policy:
                                 receipt = x.get("receipt", {})
-                                product["execution"] = {
-                                    k: w.get(k)
-                                    for k in (
-                                        "site",
-                                        "threads",
-                                        "thread_source",
-                                        "chip_mode",
-                                        "share_width",
-                                        "policy_revision",
-                                        "ownership_epoch",
-                                    )
-                                }
-                                product["execution"]["runq"] = {
-                                    k: v
-                                    for k, v in receipt.items()
-                                    if k
-                                    in (
-                                        "key",
-                                        "id",
-                                        "state",
-                                        "chip",
-                                        "placements",
-                                        "rank_observations",
-                                        "usage",
-                                        "started",
-                                        "finished",
-                                    )
-                                }
+                                product["execution"] = execution_receipt(w, receipt)
                                 if memory:
                                     measurement = sample(w, c, receipt, observed_chips, folder=engine.folder(c), product=product)
                                     if measurement:

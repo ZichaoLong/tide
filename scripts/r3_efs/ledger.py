@@ -59,6 +59,14 @@ def key(name):
     return hashlib.sha256(name.encode()).hexdigest()
 
 
+def execution_receipt(work, runq):
+    profile = {k: work.get(k) for k in ("site", "threads", "thread_source", "chip_mode", "share_width",
+                                         "policy_revision", "ownership_epoch")}
+    fields = ("key", "id", "state", "chip", "placements", "rank_observations", "usage", "started", "finished")
+    profile["runq"] = {k: runq[k] for k in fields if k in runq}
+    return profile
+
+
 def retry_authorization(decision):
     return {"task": decision["task"], "generation": decision["generation"],
             "blocked_sha256": hashlib.sha256(wire(decision)).hexdigest()}
@@ -195,7 +203,7 @@ class Ledger:
         return None
 
     def decide(self, c, status, *, recovery=None, product=None, reason=None, failures=0, capacity_oom=None,
-               capacity_review_count=None, target_hbm=None, hbm_retry_exclusive=False):
+               capacity_review_count=None, target_hbm=None, hbm_retry_exclusive=False, confirmation_review=None):
         folder = self.files(c.task, c.generation)
         if read(folder / "owner.json") != vars(c):
             raise ValueError("decision belongs to another owner")
@@ -217,6 +225,8 @@ class Ledger:
             rec["target_hbm"] = target_hbm
         if hbm_retry_exclusive:
             rec["hbm_retry_exclusive"] = True
+        if confirmation_review is not None:
+            rec["confirmation_review"] = confirmation_review
         return publish(folder / "decision.json", rec, exclusive=not self.static)
 
     def close_with_snapshot(self, claim, status, snapshot, previous, reason):

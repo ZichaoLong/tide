@@ -71,7 +71,7 @@ job --plan --instances 4 2 1 1
 
 `exchange.owned_models` 为本站范围，`onsite_endpoints`、`decisions`、`confirmations` 和 `blocked` 分别给出本站端点、配方、独立确认及阻塞。`site_capacity` 和 `sessions` 展示本站实际获配资源。查具体任务用 `job --status --task 任务ID`。`--plan` 用当前站的真实进度预演；另一站的进度在断联期间未知。查询与取回部分故障代次仍可按原 `CHECKPOINTS.md` 在 EFS 就地进行。
 
-本机使用 `~/r3-window-v6/local-npu/job.py` 和同目录 `runs/r3-ab-v6` 查询。本机有一个持久接续服务，等待原四卡会话自然结束，随后用同一账本启用本站独立选方，按任务宽度重新申请 0–3 范围内的物理卡，完成后导出 `~/Downloads/tide-r3-local-final.tar.gz`。查服务用 `systemctl --user status tide-r3-local-offline-handoff.service`；查运行及接续日志用 `tail -n 40 ~/r3-window-v6/local-npu/{controller,handoff}.log`。
+本机正式结果与确认已验收。可用 `python3 ~/r3-window-v6/local-npu/job.py --status` 查询原账本。本站终包及校验文件在 `~/Downloads/tide-r3-local-final.tar.gz`、`~/Downloads/tide-r3-local-final.tar.gz.sha256`。确认复核机制与原始退出回执见 [006 验收记录](evidence/r3-c945-update-006.json)。
 
 ## 目标站完成后带回一次
 
@@ -81,11 +81,11 @@ job --plan --instances 4 2 1 1
 job --results --require-site-final --output "$PWD/target-final.tar.gz"
 ```
 
-本机终包由接续服务生成。将目标两文件放到本机当前目录。下载目标累计安装包后，可直接用它验收两站结果。
+将目标两文件放到本机当前目录。带有确认复核证据的终包用累计版本 006 或更新版本验收。
 
 ```bash
 sha256sum -c target-final.tar.gz.sha256
-python3 "$HOME/Downloads/tide-r3-c945-update-003.py" --merge-results \
+python3 "$HOME/Downloads/tide-r3-c945-update-006.py" --merge-results \
   "$HOME/Downloads/tide-r3-local-final.tar.gz" target-final.tar.gz --output merged.json
 ```
 

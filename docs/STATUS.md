@@ -16,7 +16,7 @@ D256-K 的四 rank 工程测量在同组共用一个容器后通过了 HCCL 初�
 
 此前 r1 的训练 rank 在 `aclnnEmbedding` 返回 561103，日志显示缺少 910B 的 GatherV2 动态内核。当前 B2 报错发生在设备发现阶段，已在无 NPU 的 r2 容器用 002 复现相同的短表错误。r2 中 B1 和 B2 的 CANN 平台配置均声明 `Short_SoC_version=Ascend910B`，镜像核验覆盖 96 个 GatherV2 动态内核。目标节点上的真机前后向、HCCL 和实测 HBM 需要现场回执。[故障与验证命令](r3-split-site.md#处理已经出现的-embedding-失败)
 
-本机正式运行根为 `~/r3-window-v6/local-npu`。12 月 3 日 19:50 北京时间，原四卡会话 `tide-r3-local-npu-03` 正在运行 D256-X_reverse mixed9，六项初筛已接受三项，暂无阻塞。两枚 `64/4` 的实测纯训练速度为 138.62、137.95 token/s，selection NLL 为 5.48516、5.40420；首枚 `16/2` 为 86.79 token/s、5.43143。`s2-prefix` 已认领。独立接续服务 `tide-r3-local-offline-handoff` 已在 `background.slice` 启动，等待原实例自然退出后使用同一账本，接续选方、正式 B、本站封存和确认，再导出 `~/Downloads/tide-r3-local-final.tar.gz`。用 `python3 ~/r3-window-v6/local-npu/job.py --run-dir … --status` 查现场，接续日志见运行根 `handoff.log`。
+本机 D256-X_reverse mixed9 已结案。六项初筛、六项条件延长后选定正式配方 `16/2`。12 月 6 日 04:21（北京时间）封存 12,582,912 token 的正式端点，selection NLL 为 4.16126807。原确认入口两次都算完 131,072 个保留 token 后以 1 退出。006 从第二代回执复核得到 NLL 4.26091654，保留原进程证据，在第三代登记完成。本机 `job.py --status` 为正式 1、确认 1、阻塞 0。15:05 已导出 `~/Downloads/tide-r3-local-final.tar.gz`。目标站可现在安装 006，按现场进展分批让新实例承担最终确认。[006 验收和终包摘要](evidence/r3-c945-update-006.json) · [现场操作卡](r3-c945-site.md)
 
 005 已用真实 c945 开发父权重核对源码交接与状态摘要，并在本机用模拟训练回执验证新旧实例并行、独占 OOM 回退和两站终包合并。910B 的实际显存、速度与质量由现场首测回执提供。现场 `entry/share/handover` 初看可行，跨宿主回执与文件锁语义尚待核实。[005 验收](evidence/r3-c945-update-005.json) · [设备回归](evidence/r3-c945-update-003.json)
 

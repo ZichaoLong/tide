@@ -297,7 +297,7 @@ def accept(ctl, mid, case, limit, *, decorate=None):
     return name
 
 
-def confirm(ctl, mid):
+def confirm(ctl, mid, *, legacy_exit=False):
     row = ctl.seal["models"][mid]
     name = "held/" + mid
     revision = current_revision(ctl)
@@ -320,6 +320,23 @@ def confirm(ctl, mid):
         confirmation=dict(nll=2.91, tokens=MI // 8, split="confirmation", status="completed"),
         execution_profile=ep["execution_profiles"][0],
     )
+    if legacy_exit:
+        assert ctl.ledger.decide(claim, "retry", failures=1, reason="runq rank state ['failed']")
+        claim, _ = ctl.exchange.acquire(dict(kind="held", world=1, name=name, model=mid, policy_revision=revision),
+                                        lambda _: None)
+        p.update(job="fixture-" + claim.owner, runq="17", queue_key=claim.token, formal=row["old_formal_sha256"])
+        p["confirmation"]["requested_tokens"] = MI // 8
+        folder = ctl.directory.parent / "checkpoints/attempts" / claim.token
+        bind(folder / "task.json", dict(kind="held", name=name, model=mid, binding=row["binding"], case=row["case"],
+             world=1, limit=FORMAL, site=ctl.exchange.site, ownership_epoch=ctl.exchange.assignments[mid][1],
+             backend="npu", threads=3, policy_revision=revision))
+        bind(folder / "runq-receipt.json", dict(state="failed", reason="rank 0 exited 1", rc=1, key=claim.token, id=17))
+        bind(folder / "confirmation" / p["seal"] / "results" / (mid + ".json"), p)
+        bind(ctl.results / "sessions" / claim.owner / "allocation.json", dict(name=p["job"], backend=ctl.exchange.site,
+             release=ctl.exchange.scope["release"], device_runtime=dict(protocol=sites.INDEPENDENT, program_revision="005")))
+        (folder / "rank-0.log").write_text(repr(p) + "\n")
+        assert ctl.ledger.decide(claim, "blocked", failures=2, reason="runq rank state ['failed']")
+        return folder
     p["execution"] = dict(
         site=ctl.exchange.site,
         ownership_epoch=ctl.exchange.assignments[mid][1],
@@ -760,8 +777,9 @@ def test_independent_sites_finish_without_exchange_and_merge_only_final_returns(
     bind(attempt / "task.json", dict(kind="held", name="held/" + model, binding=binding,
                                      case="s2-g4r1", site=sites.LOCAL))
     with monkeypatch.context() as patch:
-        evaluator = SimpleNamespace(__file__=src / "worker/tide_calibration_products.py",
-                                    confirm_endpoint=lambda *args, **kwargs: (args, kwargs))
+        from unittest.mock import Mock
+        evaluate = Mock(return_value={"confirmation": {"status": "completed"}})
+        evaluator = SimpleNamespace(__file__=src / "worker/tide_calibration_products.py", confirm_endpoint=evaluate)
         patch.setitem(sys.modules, "tide_calibration_products", evaluator)
         patch.setattr(sys, "argv", ["job.py", "_held", str(area), seal_hash, model, attempt.name])
         receipt = {"protocol": sites.INDEPENDENT}
@@ -769,7 +787,8 @@ def test_independent_sites_finish_without_exchange_and_merge_only_final_returns(
         with pytest.raises(ValueError, match="本站确认"):
             tide_efs.main(release=src, runtime_receipt=receipt)
         patch.setenv("TIDE_R3_SITE", sites.LOCAL)
-        args, kwargs = tide_efs.main(release=src, runtime_receipt=receipt)
+        assert tide_efs.main(release=src, runtime_receipt=receipt) == 0
+        args, kwargs = evaluate.call_args
         assert args[:5] == (area, local.seal["models"][model], model, seal_hash, attempt.name)
         assert kwargs["evaluation_tokens"] == 131072 and kwargs["formal_tokens"] == FORMAL
     confirm(local, model)
@@ -791,10 +810,20 @@ def test_independent_sites_finish_without_exchange_and_merge_only_final_returns(
             accept(target, mid, "s2-prefix", MI)
         accept(target, mid, "s2-g2r1", FORMAL)
     assert len(target.ready()) == 465
-    for mid in sorted(set(owners) - {model}):
+    from r3_efs.confirmations import recover_confirmations
+    for mid in sorted(set(owners) - {model, "tide-1"}):
         confirm(target, mid)
+    held = confirm(target, "tide-1", legacy_exit=True)
     target.ready()
-    assert target.finish()
+    assert not target.finish()
+    genuine = (held / "rank-0.log").read_bytes()
+    (held / "rank-0.log").write_text("RuntimeError: unexpected failure\n")
+    rejected = recover_confirmations(target, held.parents[1])
+    assert rejected["recovered"] == [] and list(rejected["skipped"]) == ["held/tide-1"] and not rejected["site_final"]
+    (held / "rank-0.log").write_bytes(genuine)
+    restored = recover_confirmations(target, held.parents[1])
+    assert restored == dict(recovered=["held/tide-1"], skipped={}, confirmations=465, site_final=True)
+    assert recover_confirmations(target, held.parents[1])["recovered"] == []
     target_file = returned(target, "target-results")
     result = tmp_path/"merged.json"
     with pytest.raises(ValueError, match="重复"):

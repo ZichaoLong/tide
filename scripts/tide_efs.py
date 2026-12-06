@@ -197,13 +197,16 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         if runtime_receipt and runtime_receipt.get("protocol") == INDEPENDENT:
             from r3_efs.offline import site_confirmation
             try:
-                return site_confirmation(release, Path(area), h, mid, k)
+                site_confirmation(release, Path(area), h, mid, k)
             finally:
                 if os.environ.get("TIDE_R3_TARGET_HBM") == "1":
                     from r3_efs.hbm import save_allocator_peak
                     save_allocator_peak(Path(area), 0)
-        from tide_calibration_products import run_confirmation
-        return run_confirmation(Path(area), h, mid, k, deadline=math.inf)
+        else:
+            from tide_calibration_products import run_confirmation
+            run_confirmation(Path(area), h, mid, k, deadline=math.inf)
+        # The evaluator has already published its result. Only the process status goes to sys.exit.
+        return 0
     image_help = None
     if runtime_receipt and runtime_receipt.get("target_910b_ops") and runtime_receipt.get("runtime_index_sha256"):
         image_help = ("目标容器内可用 --check-image 核对 910B 镜像，--check-embedding 在一张授权卡上验证"
@@ -244,6 +247,8 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
     ):
         op.add_argument("--" + flag, action="store_true", help=help_)
     op.add_argument("--retry-blocked", type=int, metavar="GEN", help="为 --task 指定的阻塞代次登记一次人工重试")
+    op.add_argument("--recover-confirmations", action="store_true",
+                    help="在挂卷机复核因旧入口退出码 1 而阻塞的完整保留集回执，满足条件时生成本站终态")
     p.set_defaults(retry_embedding_blocked=False)
     op.add_argument("--review-oom", nargs=2, metavar=("MODEL", "BATCH/RANKS"),
                     help="复核一个目标开发候选两个种子的历史失败，登记有独占证据的硬件容量档")
@@ -337,6 +342,7 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         or args.refill_session
         or args.retry_blocked is not None
         or args.retry_embedding_blocked
+        or args.recover_confirmations
         or args.review_oom
         or args.strategy in ("finish", "first-results")
     )
@@ -427,6 +433,10 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         else:
             study.refresh()
             print(study.trial.report(study, paths['checkpoints']))
+        return
+    if args.recover_confirmations:
+        from r3_efs.confirmations import recover_confirmations
+        print(json.dumps(recover_confirmations(study, paths["checkpoints"], args.task), ensure_ascii=False, indent=2))
         return
     if args.review_oom:
         if study.oom_reviews is None:

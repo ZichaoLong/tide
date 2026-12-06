@@ -5,7 +5,7 @@
 **挂载机安装。** 下载当次累计更新的单个 Python 文件。在下载目录执行第一条命令，第二条可核对生效的修订。以后只换安装包文件名，可以直接跳版。
 
 ```bash
-python3 tide-r3-c945-update-005.py --root /efs-mi-east4-4/l00580095/tide
+python3 tide-r3-c945-update-006.py --root /efs-mi-east4-4/l00580095/tide
 python3 /efs-mi-east4-4/l00580095/tide/job.py --version
 ```
 
@@ -24,7 +24,15 @@ job --checkpoints rank-failures
 job --checkpoints usage
 ```
 
-**K1 分块试验。** 安装 005 的第一条命令同时完成一次登记。可由 003 直接安装，重复安装会读回相同登记。沿用原运行目录和 r2 镜像，保留所有在途作业和检查点。新启动或自然重启的作业使用 005。挂卷机随时可查看人类可读的摘要。
+**最终保留集确认。** 006 修复了评估成功并写盘后进程仍以 1 退出的问题。目标站完成并封存 465 个正式 B 后，才开始这一批独立确认。现在即可安装。已有 003、005 实例可继续校准和训练，新启动或自然重启的实例会用 006。进入确认阶段时，优先把新开的作业交给 006，每个确认任务只需一张卡。若要分批换掉旧实例，`job --drain-session 会话ID` 会让该实例在途任务跑完再退出。
+
+若旧实例已经把确认任务记作阻塞，在挂卷机执行以下命令。它使用 CPU 复核当前封存名单、正式权重身份、评估覆盖、原进程日志和队列回执。通过的项在下一代登记为完成，原始评估数值、认领身份和退出码一并保留。005 已登记 K1 新链时，应由 005 或 006 完成对应封存名单上的评估。命令可重复执行。有在途任务时可等其结束后再执行一次。`skipped` 列出仍需排查的任务和原因。`site_final: true` 表示可以导出本站终包。含复核记录的终包用 006 或更高版本在接收端校验、合并。
+
+```bash
+job --recover-confirmations
+```
+
+**K1 分块试验。** 首次安装 005 或更高版本时会登记一次。可由 003 直接安装，重复安装会读回相同登记。沿用原运行目录和 r2 镜像。挂卷机随时可查看人类可读的摘要。
 
 ```bash
 job --k1
@@ -51,7 +59,7 @@ python3 /efs-mi-east4-4/l00580095/tide/job.py --check-embedding
 **收尾。** 在挂载机执行 `job --results --require-site-final --output target-final.tar.gz`，带回此文件及其 `.sha256`。在有两份终包的客户机用累计更新文件离线合并。
 
 ```bash
-python3 tide-r3-c945-update-005.py --merge-results tide-r3-local-final.tar.gz target-final.tar.gz --output merged.json
+python3 tide-r3-c945-update-006.py --merge-results tide-r3-local-final.tar.gz target-final.tar.gz --output merged.json
 ```
 
 途中若需排查，可用 `job --results --output target-partial.tar.gz`。在另一台机器解包后，用同一安装文件加 `--results --check-dir 解包目录` 即可核验。训练权重按需单独取回。

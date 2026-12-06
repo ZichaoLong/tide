@@ -1,0 +1,103 @@
+{
+  "bytes": 382885,
+  "field_pending": [
+    "Install revision 006 on the target EFS.",
+    "Recover any matching old held-out attempts using the target authoritative seal.",
+    "Verify the target site_final and merge it with the local site_final after return."
+  ],
+  "file": "tide-r3-c945-update-006.py",
+  "incident": {
+    "affected_command": "_held",
+    "calibration_or_formal_training_changed": false,
+    "new_worker_exit_code": 0,
+    "old_worker_exit_code": 1,
+    "old_worker_output": "completed held-out measurement returned as a Python dict to sys.exit",
+    "phase": "site-sealed held-out confirmation"
+  },
+  "ledger_format": 1,
+  "local_final": {
+    "actual_queue_key": "28d058ef579aabb4f6b38822ba25c9eb0dbb2cf0d3fea42f724b2f60347f2956-g2-f66d97a85f94436fbcd75c76ac418d2b",
+    "additional_evaluation_tokens": 0,
+    "additional_training_tokens": 0,
+    "archive": "tide-r3-local-final.tar.gz",
+    "blocked": 0,
+    "bytes": 5910197,
+    "confirmation_nll": 4.260916541330516,
+    "confirmation_tokens": 131072,
+    "confirmations": 1,
+    "formal_tokens": 12582912,
+    "historical_queue_exit": 1,
+    "model": "multiscale_timed-d256-x_reverse-mixed9-e7d7132220",
+    "models": 1,
+    "rank_checkpoint_sha256": [
+      "55ac34c606762096b3d6f3f412154aedad34d307c37ecace089fea4623245946",
+      "24e1cb7f91ec344d7f22a3a8751079a750b8fa85ddfb4753770f7396b564ddd1"
+    ],
+    "recipe": "s2-g16r2",
+    "review_generation": 3,
+    "seal": "ddb996d1d4a9a94465775618c252bc2e5786c3aef350d619a32c3ca037c1e35b",
+    "seed": 2026112011,
+    "selection_nll": 4.1612680703401566,
+    "sha256": "8e4929fdb79dd9cfe5d9b306abf0fed6cc0174f65d7de7333e1193a17fb80d50",
+    "source_blocked_generation": 2,
+    "status": "site_final"
+  },
+  "release": "c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db",
+  "revision": "006",
+  "schema": "tide-r3-c945-update-receipt/v1",
+  "sha256": "7cc5de7177225458c492ce8338b8842ea93ee241059f768194ea26e26841ad20",
+  "verification": {
+    "installer": [
+      "original c945 tar to 006",
+      "003 to 006",
+      "005 to 006",
+      "reinstall 006",
+      "003 and 005 after 006 retain newer revision"
+    ],
+    "offline_r2": {
+      "entry": "EFS path and separate upload copy",
+      "image": "l00580095-torch2.10-cann9.1-910b-r2-arm64:r2",
+      "image_check": true,
+      "local_final_detached_verification": "site_final",
+      "network": "none",
+      "npu_devices": 0,
+      "object_bytes": 41495008272,
+      "objects_verified": 476,
+      "scope": 465,
+      "tampered_review_exit_code": "rejected on detached client",
+      "target_partial_export_and_detached_verification": true,
+      "unsealed_recovery": "waiting_for_site_seal"
+    },
+    "process_boundary": {
+      "evaluator": "stand-in that writes a measurement and returns a dict through the distributed rank entry",
+      "injected_exception_006": {
+        "exit_code": 1,
+        "measurement_written": false
+      },
+      "packaged_revisions": {
+        "003": 1,
+        "005": 1,
+        "006": 0
+      }
+    },
+    "pytest": {
+      "additional_passed": 42,
+      "core_passed": 127,
+      "full_scale_fixture_merge": {
+        "confirmations": 466,
+        "cross_site_relations": 3,
+        "models": 466,
+        "relations": 1032
+      },
+      "optional_skipped": 1,
+      "skip_reason": "optional bounded integration with an installed account runq and an unpacked release"
+    },
+    "recovery": {
+      "repeat_on_real_ledger": "zero further recoveries",
+      "selection": "current blocked generation and current site seal",
+      "source": "both original local attempts contain full 131072-token measurements",
+      "source_runq_receipt": "failed, rank 0 exited 1; retained in return archive",
+      "three_concurrent_clients_on_copy": "one verification generation and one accepted product"
+    }
+  }
+}
