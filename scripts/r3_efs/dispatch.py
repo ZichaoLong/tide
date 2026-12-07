@@ -19,6 +19,7 @@ import time
 from .assets import read
 from .ledger import bind, key
 from .policy import CPU, NPU
+from .target_placement import PREFER_IDLE_SECONDS
 
 END = {"completed", "failed", "blocked", "cancelled", "unconfirmed"}
 
@@ -158,7 +159,7 @@ def rank_command(folder):
     os.execv(commands[rank][0], commands[rank])
 
 
-def submission(release, w, claim, commands, active, folder, env):
+def submission(release, w, claim, commands, active, folder, env, *, boards=()):
     if len(commands) != w["world"]:
         raise ValueError("incorrect group size")
     bind(folder / "commands.json", commands, env.get("TIDE_EFS_STATIC") != "1")
@@ -206,7 +207,12 @@ def submission(release, w, claim, commands, active, folder, env):
                 str(w["hbm_mib"]),
             ]
         )
-        if w["chip_mode"] == "exclusive" or w["world"] > 1:
+        if w.get("claim_mode") == "ready":
+            if len(boards) != w["world"]:
+                raise ValueError("ready admission requires the offered physical chip group")
+            args.extend(["--metadata", json.dumps(dict(tide_claim="ready", slots=boards,
+                                                       start_empty=w.get("start_empty", False)))])
+        elif w["chip_mode"] == "exclusive" or w["world"] > 1:
             args.append("--reserve-chip")
         if w["world"] > 1:
             variables.update(
@@ -409,7 +415,7 @@ def _host(report, active, limits, when=None):
     return max_t, max_r, max_t - used_t, max_r - used_r, free_t, free_r, slots, account_slots
 
 
-def _chip_choices(work, report, active, *, after=False):
+def _chip_choices(work, report, active, *, after=False, avoid=()):
     """Use physical rank identities and subtract only outstanding HBM per worker."""
     status = report.get("runq_status", {})
     limits = status.get("limits", report.get("limits", {}))
@@ -469,7 +475,7 @@ def _chip_choices(work, report, active, *, after=False):
         choices = []
         for physical, chip in board["chips"].items():
             phy = int(physical)
-            if chip["health"] != "OK" or chip["total"] < wanted:
+            if chip["health"] != "OK" or chip["total"] < wanted or (int(board_id), phy) in avoid:
                 continue
             peers = residents[board_id, phy]
             ledger = card_ledger.get("chip_capacity", {}).get(str(phy), {})
@@ -537,7 +543,7 @@ def _chip_choices(work, report, active, *, after=False):
     return [dict(card=int(b), physical=p) for _, _, b, p in sorted(options)[: work["world"]]]
 
 
-def offer(work, report, active, site_limits):
+def offer(work, report, active, site_limits, *, avoid=()):
     """Claim only work this instance can fit or a single viable, protected future group."""
     n = work["world"]
     cpu = work["backend"] == "cpu"
@@ -576,11 +582,12 @@ def offer(work, report, active, site_limits):
         if not held and t > 1 and not hold:
             return ["cpu"], "waiting_group"
         return None, "waiting_for_cpu_or_ram"
-    choices = _chip_choices(work, report, active)
+    choices = _chip_choices(work, report, active, avoid=avoid)
     if free and len(choices) == n:
         return choices, "ready"
     if (
-        not held
+        work.get("claim_mode") != "ready"
+        and not held
         and active
         and (n > 1 or work["chip_mode"] == "exclusive")
         and all(_state(x) == "running" for x in active.values())
@@ -589,6 +596,73 @@ def offer(work, report, active, site_limits):
         if len(later) == n:
             return later, "waiting_group"
     return None, "waiting_for_chip_group_hbm_or_host"
+
+
+def _group_host_fits(tasks, report, active, limits, when):
+    _, _, site_t, site_r, free_t, free_r, slots, _ = _host(report, active, limits, when)
+    threads = sum(w["world"] * w["threads"] for w in tasks)
+    ram = sum(w["world"] * w["ram_mib"] * MIB for w in tasks)
+    return len(tasks) <= slots and threads <= min(site_t, free_t) and ram <= min(site_r, free_r)
+
+
+def local_group_opening(work, report, active, limits):
+    """Estimate a local opening without acquiring a task or creating a runq reservation."""
+    if work["world"] <= 1 or not active or any(_state(item) != "running" for item in active.values()):
+        return None
+    if not _chip_choices(work, report, active):
+        return None  # No eligible idle chip on which a filler could delay this group yet.
+    status = report.get("runq_status", {})
+    jobs = {row["job_key"]: row for row in status.get("jobs", []) if row["state"] in GRANTED}
+    for item in active.values():
+        jobs.setdefault(item["keys"][0], item.get("receipt", {}))
+    now = time.time()
+    board_ends = {}
+    for row in jobs.values():
+        if not row.get("placements") or row.get("state") != "running":
+            return None
+        end = _finish(row, now)
+        for place in row["placements"]:
+            board = int(place["card"])
+            board_ends[board] = max(board_ends.get(board, 0), end)
+    for when in sorted(set(board_ends.values()) - {inf}):
+        if not _group_host_fits([work], report, active, limits, when):
+            continue
+        # Forecast only boards whose current host, board and chip reservations will
+        # all be free. Boards still partly occupied can be admitted on live readings.
+        avoid = {(int(b), int(p)) for b, card in report["cards"].items()
+                 if board_ends.get(int(b), 0) > when for p in card["chips"]}
+        group = _chip_choices(work, report, active, after=True, avoid=avoid)
+        if len(group) == work["world"]:
+            return dict(work=work, when=when, boards={p["card"] for p in group})
+    return None
+
+
+def target_offer(work, report, active, limits, opening, share_waits):
+    """Admit now, while giving an idle peer and a higher-priority local gang first use."""
+    avoid = set()
+    if opening and time.time() + duration(work) > opening["when"]:
+        # Keep the protected boards' aggregate limits as well as their chips
+        # available. Other boards may start long jobs on the same host.
+        if not _group_host_fits([opening["work"], work], report, active, limits, opening["when"]):
+            return work, None, "protecting_local_group"
+        avoid = {(int(b), int(p)) for b, card in report["cards"].items()
+                 if int(b) in opening["boards"] for p in card["chips"]}
+    boards, why = offer(work, report, active, limits, avoid=avoid)
+    if not boards or work["chip_mode"] != "shared":
+        share_waits.pop(work["name"], None)
+        if not boards and avoid and offer(work, report, active, limits)[0]:
+            why = "protecting_local_group"
+        return work, boards, why
+    # Keep a shareable request shareable after grant, even when starting alone.
+    empty, _ = offer({**work, "chip_mode": "exclusive"}, report, active, limits, avoid=avoid)
+    if empty:
+        share_waits.pop(work["name"], None)
+        return {**work, "start_empty": True}, empty, "ready"
+    if work.get("sharing_mode") == "auto":
+        now = time.monotonic()
+        if now - share_waits.setdefault(work["name"], now) < PREFER_IDLE_SECONDS:
+            return work, None, "preferring_idle_chips"
+    return work, boards, why
 
 
 @lru_cache(maxsize=2048)

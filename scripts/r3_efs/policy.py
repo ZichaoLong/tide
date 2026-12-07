@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .assets import read
 from .ledger import bind, key, publish
+from . import target_placement
 from tide_worker_profile import qualified_thread_change
 
 from .sites import CPU, LOCAL, MODEL, TARGET as NPU, assignment
@@ -174,8 +175,12 @@ def initial_owners(study, rates, profiles):
 
 
 class Policy:
-    def __init__(self, release, state):
+    placement = None
+
+    def __init__(self, release, state, *, manage_target_placement=False):
         self.release, self.state = Path(release), Path(state)
+        if manage_target_placement:
+            self.placement = target_placement.DEFAULT.copy()
         with (self.release / "baseline-tasks.csv").open(newline="", encoding="utf-8-sig") as f:
             self.rows = {r["task"]: r for r in csv.DictReader(f)}
         self.models = {r["model"] for r in self.rows.values()}
@@ -197,6 +202,8 @@ class Policy:
         self.config = self.reload()
 
     def reload(self):
+        if self.placement is not None:
+            self.placement = target_placement.settings(self.state)
         path = self.state / "execution-policy.json"
         value = read(path) if path.exists() else read(self.release / "execution-policy.json")
         if value != getattr(self, "config", None):
@@ -358,8 +365,10 @@ class Policy:
                 + int(row["eval_tokens"]) / self.rates[row["model"]]["eval_tps"]
             ) / 3600
             timing = "accepted_matching_site_rate"
+        placement = self.placement if role == NPU else None
         shared = (
             role != CPU
+            and (placement is None or placement["sharing"] != "exclusive")
             and int(row["ranks"] or 1) == 1
             and row["stage"] in ("prefix", "new_b", "original_b")
             and 0 < hours <= self.config["short_hours"]
@@ -387,6 +396,7 @@ class Policy:
             hbm_mib=hbm,
             site=role,
             chip_mode="shared" if shared else "exclusive",
+            **({"claim_mode": placement["claim"], "sharing_mode": placement["sharing"]} if placement else {}),
             share_width=width,
             estimated_seconds=seconds,
             reservation_seconds=math.ceil(seconds * slowdown),

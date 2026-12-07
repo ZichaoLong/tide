@@ -35,6 +35,38 @@ def adapter(catalog):
     return ADAPTER
 
 
+def ready_placement(source):
+    """Adapt only the pinned private runq; resolve queued admission inside its placement transaction."""
+    from r3_efs.target_placement import QUEUE_GRACE_SECONDS, RETURN_REASON
+
+    plan = b"        group = self.backfill.plan(job, boards, new_boards)"
+    expiry = b'            if spec.get("deadline") and self.now >= spec["deadline"]:'
+    if source.count(plan) != 1 or source.count(expiry) != 1:
+        raise ValueError("unexpected frozen runq admission code")
+    current_group = '''        meta = spec.get("metadata") or {}
+        if meta.get("tide_claim") == "ready":
+            if host_wait:
+                return host_wait
+            slots = {(p["card"], p["physical"]) for p in meta["slots"]}
+            for board in boards:
+                board.chips = [slot for slot in board.chips if (board.id, slot[0]) in slots
+                               and (not meta.get("start_empty") or
+                                    not (slot[2].residents_at(self.now) or slot[2].external))]
+            group = self.backfill.choose(job, boards, new_boards, self.now)
+        else:
+            group = self.backfill.plan(job, boards, new_boards)'''
+    # A rejected pre-launch grant can return to queued. Nothing in starting
+    # or running can expire via this transaction.
+    expire_queued = f'''            if ((spec.get("metadata") or {{}}).get("tide_claim") == "ready"
+                    and row["started"] is None and self.now - row["requested"] >= {QUEUE_GRACE_SECONDS}):
+                self.db.execute("UPDATE jobs SET state='cancelled',finished=?,reason=? WHERE id=? AND state='queued' AND started IS NULL",
+                                (self.now, {RETURN_REASON!r}, job["id"]))
+                event(self.db, job["id"], "admission_expired", row["reason"])
+                continue
+'''
+    return source.replace(plan, current_group.encode()).replace(expiry, expire_queued.encode() + expiry)
+
+
 def build_device_update(release, output, *, revision=None):
     if sha(release / "release.json") != BASE:
         raise ValueError("this device update requires the c9456142f2f5 field release")
@@ -53,7 +85,7 @@ def build_device_update(release, output, *, revision=None):
         raise ValueError("the original job.py differs from the frozen release")
     files["base-job.py"] = original.read_bytes()
     files["public-job.py"] = (HERE / "r3_window_public_job.py").read_bytes()
-    for name in ("node", "execution", "dispatch", "exchange", "planning", "policy", "simulation", "sites", "study", "ledger", "hbm", "probe_wait", "capacity", "oom_review", "offline", "operators", "assets", "k1_trial", "confirmations"):
+    for name in ("node", "execution", "dispatch", "exchange", "planning", "policy", "simulation", "sites", "study", "ledger", "hbm", "probe_wait", "capacity", "oom_review", "offline", "operators", "assets", "k1_trial", "confirmations", "target_placement"):
         key = f"r3_efs/{name}.py"
         files[key] = (HERE / key).read_bytes()
     guide = "r3-c945-site.md" if revision is not None else "r3-split-site.md"
@@ -82,6 +114,8 @@ def build_device_update(release, output, *, revision=None):
     order_ranks = (b'        if placements and json.loads(job["command"])["env"].get("TIDE_R3_SITE") == "local-npu":\n'
                    b'            placements = sorted(placements, key=lambda slot: slot["physical"])\n')
     files[PLACEMENT] = source.replace(before, order_ranks + before)
+    if revision is not None and revision >= 7:
+        files[PLACEMENT] = ready_placement(files[PLACEMENT])
     files["__main__.py"] = (HERE / "r3_window_device_entry.py").read_bytes()
     if revision is not None:
         files["c945-launcher.py"] = (HERE / "r3_c945_job.py").read_bytes()

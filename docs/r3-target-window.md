@@ -54,6 +54,8 @@ job --checkpoints usage
 
 按需给每条命令传 `--state-dir`、`--checkpoint-dir`、`--results-dir`、`--object-dir`。`job --results` 使用原状态、检查点与结果目录。查看项目优先级用 `--strategy`，按 `--strategy finish --prefer-model 模型 … --fillers off` 热调。导出资源策略用 `--show-policy`，发布修改用 `--set-policy 文件.json`。进程继续完成既有认领。
 
+目标站从累计版 007 起，到场实例有现成空位才全站争领。多个繁忙实例可为同一多卡任务推选一个负责腾位的实例，任何空闲实例仍可先开工。默认先用空卡，合格的短任务在只能共享时给空闲实例 30 秒接单。挂载机用 `job --placement` 查实测，`job --placement exclusive` 可热调为各项独占。[现场操作卡](r3-c945-site.md)
+
 `--status` 的 `target_capacity` 列出最近报告的实例各自有多少健康卡、最大单实例卡数、各 rank 数的就绪未认领任务数。比如 `ready_beyond_observed_width_by_ranks` 中的 `"4": 12` 表示已有 12 项可做，但最近观测到的每个接单实例都不足四卡。无新鲜实例采样时该字段为 `null`。卡数足够后仍须逐项满足独占、HBM、主存、线程条件。用 `--status --task "$task"` 的 `waits_by_session` 看各实例最近的等待原因。
 
 各实例退出后，仍可在挂卷客户机查询进度。全部 465 项确认完成后执行上面的终包导出，带回此包及其 `.sha256`，本机用 `--merge-results` 重算 466 条正式轨迹、466 次确认和 1,032 项匹配。如需就地查看故障，按底包中的 `CHECKPOINTS.md` 用 `job --checkpoints` 定位任务、代次与 rank。

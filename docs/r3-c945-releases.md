@@ -8,7 +8,7 @@
 
 挂卷机运行安装文件加 `--root`。安装器先自检、核验运行程序清单、冻结发布摘要、冻结入口和运行清单，再切换版本。普通更新只读这些小文件。要逐一回读 476 个输入时可单独调用 `job.py --verify-all`。安装回执的 `revision` 是实际生效版本，旧包遇到新版会同时报告 `requested`。与已安装修订同号但运行内容不同、根目录属于别的批次、顶层 `job.py` 被其他程序占用时，报错给出原因。
 
-所有实例调用同一个顶层 `job.py`。已经上传到平台代码目录的入口副本转到 EFS 的当前入口，后续只更新 EFS。临时目录由实例的 `TMPDIR` 或系统默认值提供，应在控制器的生命周期内可用。`job.py --version` 读当前修订，`--status` 的 `sessions.<会话>.program_revision` 读各实例的启动回执。001 至 006 均使用账本格式 1。004 在原裁决旁追加引用其摘要的 `capacity-review.json`。科研归属为目标站 465 项、本机一项，结果按两站断联协议合并。[独立运行与合并](r3-split-site.md)
+所有实例调用同一个顶层 `job.py`。已经上传到平台代码目录的入口副本转到 EFS 的当前入口，后续只更新 EFS。临时目录由实例的 `TMPDIR` 或系统默认值提供，应在控制器的生命周期内可用。`job.py --version` 读当前修订，`--status` 的 `sessions.<会话>.program_revision` 读各实例的启动回执。001 至 007 均使用账本格式 1。004 在原裁决旁追加引用其摘要的 `capacity-review.json`。科研归属为目标站 465 项、本机一项，结果按两站断联协议合并。[独立运行与合并](r3-split-site.md)
 
 ## 发布、并发与中断
 
@@ -21,6 +21,8 @@
 
 006 修复确认入口的进程退出码。挂卷机的 `--recover-confirmations` 按当前权威封存名单检查原评估 JSON、当代认领、原进程以字典退出的日志和 runq 的失败回执。它先在下一代写入可重复验证的复核裁决，再发布原阻塞代次的标准重试许可。新旧控制器都能读取完成决定，实际评估的 `queue_key` 和非零退出码随原始来源保留。接收端用 006 或更高版本独立验证回传包内的原代次与复核证据。以后更改内部 rank 命令时，须穿过真实子进程入口检查成功和异常的退出码。[006 发布回执](evidence/r3-c945-update-006.json)
 
+007 将能立即执行的正式认领与逐步腾卡的意向分开。一个全站任务一次只有一份有效腾位登记。它使用独立目录、按轮次原子创建文件、可过期心跳，训练提交仍由原代次账本验收。验收时将 `TIDE_TEST_C945_BUNDLE` 指向本次安装的 `.tide-program/current.bundle`，运行 `tests/test_r3_target_placement.py`。覆盖并发竞选、显著更早的开工机会、失联与迟到释放、忙实例补位、空闲实例直接认领、实际入包 runq 的物理卡约束与授予前竞态。[007 发布回执](evidence/r3-c945-update-007.json)
+
 ## 如何产生下一版
 
 1. 在本维护分支修改程序和现场操作卡。控制器、任务规则和入包模块从 `r3_window_device_update.py` 构建。现场程序通过 `field-root.json` 引用原发布，发布过程读取冻结的 runq 及配方依赖。若程序改变账本的写入或解释方式，显式升级 `ledger_format`，并在 `r3_c945_install.py` 保留从格式 1 起的每一步迁移。若实验需要另一套冻结输入，应另行标识那一批次。
@@ -28,7 +30,7 @@
 
    ```bash
    original="$HOME/r3-window-v6/exports/c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db"
-   revision=6
+   revision=7
    python3 -B scripts/r3_window_target.py cumulative-update \
      --root "$original" --revision "$revision" --output "$HOME/Downloads"
    ```

@@ -579,7 +579,7 @@ def build(args):
     overlays = {
         f"r3_efs/{name}.py": HERE / "r3_efs" / f"{name}.py"
         for name in ("study", "execution", "dispatch", "node", "policy", "planning", "simulation",
-                     "ledger", "exchange", "capacity", "hbm", "assets", "sites", "confirmations")
+                     "ledger", "exchange", "capacity", "hbm", "assets", "sites", "confirmations", "target_placement")
     }
     overlays.update(
         {

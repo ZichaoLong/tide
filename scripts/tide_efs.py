@@ -229,6 +229,8 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
     )
     op.add_argument("--set-policy", type=Path, help="读取完整 JSON 策略，对后续认领生效")
     op.add_argument("--show-policy", action="store_true", help="显示各站预算、线程规则及预测假设")
+    op.add_argument("--placement", nargs="?", const="show", choices=("show", "auto", "exclusive", "share-short"),
+                    help="目标站有位才领。无参数显示策略及采样；auto 优先空卡，exclusive 独占，share-short 允许短任务直接共享")
     op.add_argument("--verify-all", action="store_true", help="离线核验发布清单声明的全部对象及程序")
     op.add_argument("--cpu-candidates", action="store_true", help="列出可审阅并移交的单 rank、CPU 来源模型")
     op.add_argument("--inputs", action="store_true", help="列出本站所需初始对象、大小及缺件")
@@ -291,6 +293,10 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
     op.add_argument('--enroll-k1', action='store_true', help='登记 c945 K1 的一次性正式归属')
     op.add_argument('--k1', action='store_true', help='在挂卷机查看 K1 首测进展、显存与正式归属')
     args = p.parse_args()
+    placement_supported = int((runtime_receipt or {}).get("program_revision") or 0) >= 7
+    if args.placement is not None:
+        if not placement_supported:
+            p.error("--placement 需要 c945 累计更新 007 或更高版本")
     if args.track_model and not args.plan:
         p.error("--track-model 需要 --plan")
     if args.assume_recipe and (not args.plan or len(dict(args.assume_recipe)) != len(args.assume_recipe)):
@@ -352,6 +358,7 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         or args.verify_all
         or exchange.requested(args)
         or args.show_policy
+        or args.placement is not None
         or args.inputs
         or args.enroll_k1 or args.k1
         or change
@@ -392,6 +399,8 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         ledger.static = bool(read(run / "locations.json")["shards"])
     role_file = paths["state"] / "role.json"
     role = (read(role_file)["role"] if role_file.is_file() else "target-npu") if not args.role else args.role
+    if args.placement is not None and role != "target-npu":
+        p.error("--placement 管理目标站的卡位和同卡共享，请指定目标站运行目录")
     if role == LOCAL and args.max_candidate_ranks and not args.plan:
         p.error("本机按完整四卡候选做同站比较，目标实例的宽度上限请在目标账本设置")
     if role_file.is_file() and role != read(role_file)["role"]:
@@ -413,7 +422,7 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
                 p.error("独立分工尚未启用，启动首个作业后即可查询")
     elif role == "local-npu":
         p.error("此账本已启用双站分工，请使用更新入口")
-    study.execution_policy = Policy(release, paths["state"])
+    study.execution_policy = Policy(release, paths["state"], manage_target_placement=placement_supported and role == "target-npu")
     if role == "target-npu" and study.exchange.scope and ledger.target_memory:
         from r3_efs.oom_review import OomReviews
         study.oom_reviews = OomReviews(study, paths["checkpoints"])
@@ -433,6 +442,20 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         else:
             study.refresh()
             print(study.trial.report(study, paths['checkpoints']))
+        return
+    if args.placement is not None:
+        from r3_efs.target_placement import PREFER_IDLE_SECONDS, QUEUE_GRACE_SECONDS, claimed_report, reported_guards, settings
+        if args.placement != "show":
+            value = settings(paths["state"], dict(claim="ready", sharing=args.placement))
+        else:
+            policy = study.execution_policy
+            status = study.status()
+            value = dict(**policy.placement, prefer_idle_seconds=PREFER_IDLE_SECONDS,
+                         queued_grace_seconds=QUEUE_GRACE_SECONDS, short_hours=policy.config["short_hours"],
+                         workers_per_chip=policy.config["workers_per_chip"],
+                         group_guards=reported_guards(paths["state"], paths["results"], status["sessions"], time.time()),
+                         in_flight=claimed_report(status["claimed"], paths["checkpoints"]))
+        print(json.dumps(value, ensure_ascii=False, indent=2))
         return
     if args.recover_confirmations:
         from r3_efs.confirmations import recover_confirmations
@@ -527,6 +550,8 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         return
     if args.status:
         status = study.status(paths["checkpoints"])
+        if study.execution_policy.placement:
+            status["target_placement"] = study.execution_policy.placement
         if study.trial:
             status["k1"] = study.trial.summary(study)
         if runtime_receipt and runtime_receipt.get("program_revision"):

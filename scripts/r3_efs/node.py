@@ -19,6 +19,7 @@ from .dispatch import (
     cpu_backfill,
     cpu_opening,
     group_profile,
+    local_group_opening,
     missing_inputs,
     offer,
     retire_workspace,
@@ -26,8 +27,10 @@ from .dispatch import (
     smi_driver,
     smi_models,
     submission,
+    target_offer,
 )
 from .policy import CPU, NPU
+from .target_placement import GroupGuards, QUEUE_GRACE_SECONDS, RETURN_REASON
 from .sites import LOCAL
 from .execution import Execution
 from .ledger import Claim, bind, execution_receipt, key, preserve, publish
@@ -196,7 +199,7 @@ class Queue:
                 "driver_version": self.driver_version}
 
     def submit(self, w, claim, commands, boards, active, folder):
-        args, port = submission(self.release, w, claim, commands, active, folder, self.env)
+        args, port = submission(self.release, w, claim, commands, active, folder, self.env, boards=boards)
         try:
             self.call("submit", "--worker", "0", "--cwd", str(folder), *args)
         except Exception:
@@ -483,6 +486,9 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
             queue_class = AccountQueue if role == CPU else Queue
             q = queue_class(programs, local, env, log)
             waits = {}
+            retry_after = {}
+            share_waits = {}
+            guards = GroupGuards(ledger.state, ledger.owner)
             last_work = time.monotonic()
             next_frontier = 0.0
             next_status = 0.0
@@ -523,6 +529,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                 and f'{board}/{physical}' in observed_chips]
                         if memory:
                             last_sample["probe_wait_sampling"] = True
+                        if getattr(policy, "placement", None):
+                            last_sample["target_placement"] = policy.placement
                         publish(logdir / "status.json", dict(state="running", at=time.time(), **last_sample), replace=True)
                         next_status = time.monotonic() + 60
                     completed = []
@@ -541,6 +549,15 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                             for k, st in zip(x["keys"], states):
                                 if st not in END:
                                     q.call("cancel", k)
+                            completed.append(name)
+                            continue
+                        receipt = x.get("receipt", {})
+                        if (w.get("claim_mode") == "ready" and receipt.get("key") == c.token
+                                and receipt.get("state") == "cancelled" and receipt.get("reason") == RETURN_REASON):
+                            # runq returned the group before launching any rank. Keep the incoming
+                            # recovery and failure count; give another instance the next claim.
+                            ledger.decide(c, "released", reason=RETURN_REASON, recovery=x["recovery"], failures=x["failures"])
+                            retry_after[name] = time.monotonic() + QUEUE_GRACE_SECONDS
                             completed.append(name)
                             continue
                         if any(v in END - {"completed"} for v in states):
@@ -611,6 +628,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                 else:
                                     candidates_present.append(w)
                             candidates=candidates_present
+                            names = {w["name"] for w in candidates}
+                            share_waits = {n: t for n, t in share_waits.items() if n in names}
                         next_frontier = time.monotonic() + 10
                     ready = list(candidates)
                     if args.task:
@@ -632,6 +651,7 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                         if policy:
                             chosen = None
                             protected = None
+                            chip_opening = None
                             deferred = []
                             possible = None
                             passes = (chain(((False, w) for w in ready), ((True, w) for w in deferred))
@@ -639,6 +659,11 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                             for fallback, w in passes:
                                 if w["name"] in active:
                                     continue
+                                if w["name"] in retry_after:
+                                    if time.monotonic() < retry_after[w["name"]]:
+                                        waits[w["name"]] = {"reason": "recent_admission_return"}
+                                        continue
+                                    del retry_after[w["name"]]
                                 if role == CPU and adopt_account_generation(study, engine, q, w, checkpoints):
                                     waits[w["name"]] = {"reason": "existing_account_generation"}
                                     continue
@@ -656,7 +681,11 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                             "task": large["name"],
                                         }
                                         continue
-                                boards, why = offer(w, report, active, limits)
+                                ready_claim = w.get("claim_mode") == "ready"
+                                if ready_claim:
+                                    w, boards, why = target_offer(w, report, active, limits, chip_opening, share_waits)
+                                else:
+                                    boards, why = offer(w, report, active, limits)
                                 if not boards:
                                     waits[w["name"]] = {"reason": why}
                                     if memory and w.get("target_memory"):
@@ -664,6 +693,26 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                                                  hbm_source=w["target_memory"]["source"])
                                     if w.get("capacity_hbm_floor_mib"):
                                         waits[w["name"]]["capacity_hbm_floor_mib"] = w["capacity_hbm_floor_mib"]
+                                    if ready_claim:
+                                        if chip_opening and why == "protecting_local_group":
+                                            waits[w["name"]]["local_group"] = chip_opening["work"]["name"]
+                                        if (chip_opening is None and w["world"] > 1 and active
+                                                and why in ("waiting_for_chip_group_hbm_or_host",
+                                                            "waiting_for_site_host_budget", "site_worker_limit")
+                                                and not w.get("capacity_predecessor")
+                                                and can_wait_for_claim(ledger, w["name"])
+                                                and (not memory or memory.probe(w, ledger, independent=True))):
+                                            opening = local_group_opening(w, report, active, limits)
+                                            if opening:
+                                                turn = guards.volunteer(w["name"], max(0, opening["when"] - time.time()))
+                                                if turn is not None:
+                                                    chip_opening = opening
+                                                    waits[w["name"]].update(local_group_turn=turn,
+                                                                            local_group_boards=sorted(opening["boards"]),
+                                                                            opening_unix=opening["when"])
+                                                elif guards.error:
+                                                    waits[w["name"]]["group_guard_error"] = guards.error
+                                        continue
                                     protect_host = (
                                         why == "waiting_for_cpu_or_ram"
                                         and w["threads"] > 1
@@ -703,7 +752,12 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                             settings = policy.work_settings(original_work, role, len(ready), study, prev.get("recovery"))
                                             original_work = {**original_work, **settings}
                                         checked, wait_reason = site_placement(original_work, after_claim=True)
-                                        if not wait_reason and any(checked.get(k) != w.get(k) for k in
+                                        if ready_claim and not wait_reason:
+                                            checked, boards, why = target_offer(checked, report, active, limits,
+                                                                                chip_opening, share_waits)
+                                            if not boards:
+                                                wait_reason = why
+                                        elif not wait_reason and any(checked.get(k) != w.get(k) for k in
                                                                   ("hbm_mib", "chip_mode", "share_width", "threads", "ram_mib", "reservation_seconds")):
                                             boards, why = offer(checked, report, active, limits)
                                             if not boards:
@@ -734,6 +788,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                     break
                             if probe_intervals:
                                 probe_intervals.observe(None if chosen else possible)
+                            if chip_opening is None:
+                                guards.release()
                             if time.monotonic() >= getattr(q, "next_wait_report", 0):
                                 publish(
                                     logdir / "waiting.json", dict(at=time.time(), items=waits), replace=True
@@ -764,6 +820,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                                 json.dumps(dict(claim=name, generation=c.generation, boards=boards)), flush=True
                             )
                             last_work = time.monotonic()
+                    if draining:
+                        guards.release()
                     if active or (role==CPU and any(reason.get("reason")=="existing_account_generation" for reason in waits.values())):
                         last_work = time.monotonic()
                     if not active and args.idle_exit and time.monotonic() - last_work >= args.idle_exit:
@@ -771,6 +829,7 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                         break
                     stopping.wait(1 if active or ready else 5)
             finally:
+                guards.release()
                 if probe_intervals:
                     probe_intervals.observe(None)
                 q.close()

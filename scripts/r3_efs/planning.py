@@ -350,10 +350,20 @@ def hybrid_plan(study, checkpoints, args):
             comparison="Same remaining work and instance layout; 06 serialized vs 07 independent exclusive trials.",
             assumptions="One homogeneous target hardware class. Unambiguous site peaks are used. Missing peaks use the frozen HBM reservation as a proxy; a successful full sample is assumed at the end of real training or evaluation. No new OOM or external contention is predicted.",
             attribution="Probe idle chip-hours are lower bounds from immediately placeable waiting groups; model day deltas include the effects of reordered work.")
+    placement = getattr(policy, "placement", None)
+    if placement:
+        # Keep the explicitly named sharing scenario as a counterfactual.
+        forecast_policy = copy(forecast_policy)
+        forecast_policy.placement = {**placement, "sharing": "share-short"}
+        report["target_placement"] = placement
+        report["placement_forecast_note"] = "回放比较独占和合格短任务共享；线上空卡优先等待和实例间争领的秒级开销未建模。"
     report["scenarios"] = scenarios(
         target_rows, owners, forecast_policy, args.chips, strategy["prefer_models"], saved=saved, track_models=tracked
     )
     primary = "cpu+npu+sharing" if CPU in owners.values() else "npu+sharing"
+    if placement and placement["sharing"] == "exclusive":
+        primary = primary.removesuffix("+sharing")
+    report["primary_scenario"] = primary
     report["full_batch_days"] = {n: v["days"] for n, v in report["scenarios"][primary].items()}
     if local_models:
         # Ranks must be allocated on a single instance at a single site.

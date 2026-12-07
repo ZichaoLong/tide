@@ -1,0 +1,69 @@
+{
+  "admission": {
+    "empty_chip_opportunity_s": 30,
+    "manual_modes": [
+      "exclusive",
+      "share-short"
+    ],
+    "original_owner_yield_after_return_s": 60,
+    "queued_only_grace_s": 60,
+    "sharing_default": "auto",
+    "short_hours_default": 2,
+    "training_claim": "ready group on one instance, local HBM and host budget verified",
+    "workers_per_chip_default": 2
+  },
+  "bytes": 392747,
+  "field_pending": [
+    "Target operator installs 007 and restarts the two old allocations when ready.",
+    "Observe live 910B placement, NFS cross-host visibility and checkpoint resumption on target site."
+  ],
+  "file": "tide-r3-c945-update-007.py",
+  "ledger_format": 1,
+  "local_group_protection": {
+    "early_transfer_gain_exceeds_fraction_of_current_eta": 0.2,
+    "early_transfer_gain_exceeds_seconds": 60,
+    "path": "state/group-openings",
+    "record": "single-winner hard link per immutable turn; separate per-turn heartbeat",
+    "renew_s": 15,
+    "stale_unchanged_s": 60,
+    "training_claim_required": false
+  },
+  "release": "c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db",
+  "revision": "007",
+  "schema": "tide-r3-c945-update-receipt/v1",
+  "scope": "c945 target controllers and their private runq, with original training and recovery inputs",
+  "sha256": "0c1a7b6870fc2259b4daf40697a387591b157ba1f1334ac60da936fb9f8bb254",
+  "verification": {
+    "controller_loop": "winning volunteer held the boards against a long filler; losing instance started that filler",
+    "guard_recovery": "faster volunteer superseded incumbent; delayed release preserved new turn; unchanged pulse could be taken over",
+    "local_install": [
+      "fresh extracted c945 layout to 007",
+      "001,002,003,004,005,006 individually to 007 with initialized runs",
+      "repeat 007",
+      "each earlier installer after 007 kept 007"
+    ],
+    "offline_r2": {
+      "field_entry_and_uploaded_copy": true,
+      "hot_modes": [
+        "exclusive",
+        "share-short",
+        "auto"
+      ],
+      "image": "l00580095-torch2.10-cann9.1-910b-r2-arm64:r2",
+      "image_config": "sha256:354a19b4bad2f90c46c9580fd7b0145afbe7ad2f701539a7ee23d4158c0410a3",
+      "init_status_image_check": true,
+      "network": "none",
+      "npu_devices": 0,
+      "object_bytes": 41495008272,
+      "objects_verified": 476,
+      "separate_container_without_efs": {
+        "local_archive": "site_final",
+        "target_archive": "partial"
+      }
+    },
+    "packaged_runq": "real placement transactions and submitted requests on a temporary SQLite database with synthetic chip samples; exact offered group, optional sharing, queued-only expiry, live and reserved jobs preserved",
+    "pytest_passed": 148,
+    "test_path": "tests/test_r3_target_placement.py",
+    "two_controller_race": "one guard won, a free peer could still claim the task on the training ledger"
+  }
+}
