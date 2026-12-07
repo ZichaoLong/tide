@@ -237,6 +237,7 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
     p.add_argument(
         "--compare-candidates", action="store_true", help="在 --plan 附加全部可移交 CPU 候选的条件工期"
     )
+    p.add_argument("--runq-frontier", type=Path, help="随 --plan 导出当前就绪配方，供 runq simulate 比较容量")
     p.add_argument("--tasks-json",type=Path,help="配合 --plan 导出 JSON 任务表")
     for flag, help_ in (
         ("verify", "离线逐件回读发布文件、检查点与数据"),
@@ -318,8 +319,8 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         p.error("--review-oom 已按模型及配方限定范围")
     if args.retry_embedding_blocked and args.task:
         p.error("选定一条代次请用 --retry-blocked GEN --task ID")
-    if (args.tasks_csv or args.tasks_json or args.compare_candidates) and not args.plan:
-        p.error("--tasks-csv 需要 --plan")
+    if (args.tasks_csv or args.tasks_json or args.compare_candidates or args.runq_frontier) and not args.plan:
+        p.error("--tasks-csv、--tasks-json、--compare-candidates 和 --runq-frontier 需要 --plan")
     if (args.prefer_model or args.fillers) and args.strategy not in ("finish", "first-results"):
         p.error("--prefer-model 和 --fillers 需要 --strategy finish 或 first-results")
     if args.max_candidate_ranks and not args.plan and args.strategy not in ("finish", "first-results"):

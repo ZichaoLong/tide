@@ -22,6 +22,19 @@ def test_smi_version_is_read_per_instance():
     assert smi_driver("0 910B1 ok 92.8 46 0 /0") is None
 
 
+def test_runq_manifest_must_match_archive_commit(tmp_path):
+    commit = "1" * 40
+    archive = tmp_path / f"runq-{commit}.tar.gz"
+    with tarfile.open(archive, "w:gz", pax_headers={"comment": "2" * 40}) as tar:
+        member = tarfile.TarInfo("runq")
+        member.type = tarfile.DIRTYPE
+        tar.addfile(member)
+    manifest = tmp_path / "release.json"
+    put(manifest, dict(commit=commit, file=archive.name, bytes=archive.stat().st_size, sha256=sha(archive)))
+    with pytest.raises(ValueError, match="archive commit"):
+        update.packaged_runq(manifest)
+
+
 def test_910b_image_requires_installed_dynamic_kernel_and_binary(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "pilotlab"))
     from r3_efs.operators import target_image

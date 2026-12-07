@@ -72,14 +72,14 @@ def installer_bytes(bundle, *, sources=None):
     return template.replace("@STAMP@", checksum).encode()
 
 
-def build(root, destination, revision):
+def build(root, destination, revision, runq_manifest=None):
     if revision < 1:
         raise ValueError("累计修订号从 001 开始")
     filename = f"tide-r3-c945-update-{revision:03d}.py"
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination) as tmp:
         folder = Path(tmp)
-        program = build_device_update(root / "releases/r3-efs-v6", folder, revision=revision)
+        program = build_device_update(root / "releases/r3-efs-v6", folder, revision=revision, runq_manifest=runq_manifest)
         bundle, _ = runtime_bundle(Path(program["file"]))
         file = folder / filename
         file.write_bytes(installer_bytes(bundle))

@@ -146,3 +146,13 @@ job --checkpoints rank-failures
 ```
 
 报告按会话统计上述错误的代次数，按任务去重，给出最近三个不同任务的原始异常链、各 rank 日志尾及 runq 的退出码和原因。分开查看 `failed_attempts` 和 `distinct_tasks` 可以识别同一任务的重试。挂载路径与作业不同时，用客户机的路径；分盘使用原目录参数。只用现场已有文件时，运行上面的 `checkpoints.py … failures`，进入一条记录的 `attempt_dir`。训练端异常在 `models/*/out/*/failure-g*-r*.json`，每个 rank 的输出在 `rank-*.log`。队列在 rank 写日志之前就失败时，先查 `runq-receipt.json` 的 `reason`、`rc`。其中的 `log` 若指向容器内的临时路径，需要在原会话退出前查看。
+
+## 后续使用 runq 资源协议 3
+
+已发布的 007 按其冻结程序执行。新周期或新修订可用 `r3_window_target.py cumulative-update --root 原始解包目录 --output 新目录 --revision 新编号 --runq-manifest 发行目录/release.json` 选入 maflow 导出的完整运行包。构建校验提交、归档名、长度和 SHA-256。现场控制器读取正在服务节点报告的协议与能力，把本次可用物理芯片、rank 顺序、空卡及进程表条件、仅排队的退回时间交给 runq 复核。开工前退回保留原检查点和失败次数。选方、任务身份、检查点语义、结果接受仍由 Tide 账本负责。[打包入口](../scripts/r3_window_target.py) · [放置回归](../tests/test_r3_target_placement.py)
+
+新程序的 `job.py --plan --runq-frontier /path/to/ready.json` 导出当时实际就绪且未认领的配方供 `runq simulate` 预演。节点标签 `site` 使用导出中各方案的值，按项目输入给出实例大小、线程、主存、HBM 和空闲时间变化。每个种子、配方和阶段都有独立任务键，导出保留输入及性能估计的适用范围。后来才被选中的正式配方随下一次快照出现。整轮工期仍可使用项目原有的 `--plan`。
+
+在空白验收副本中，先运行 `python3 job.py --init` 登记该副本的站点分工，即可在挂载机导出首批就绪项。此初始化只准备账本。有运行记录的站点直接读取自己的账本。模拟结果取决于导出时的就绪项和提供的节点组合。
+
+本机从原始 c945 建立临时验收副本，初始化后导出 2,287 项，含 2,153 个单卡、68 个双卡和 66 个四卡方案。给回放器一个 `target-npu` 节点，配置 8 颗各 65,536 MiB 的模拟芯片、128 线程和 1 TiB 主存，所有导出项均能获得资源并完成。此读数描述该副本初始化时的任务集合。线上剩余工作从现场账本读取。

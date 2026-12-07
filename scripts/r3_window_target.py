@@ -747,11 +747,12 @@ def main():
     cumulative = ops.add_parser("cumulative-update", help="从原始 c945 直接发布单个可跳版安装的 Python 文件")
     cumulative.add_argument("--root", type=Path, required=True, help="原始 c945 解包根目录")
     cumulative.add_argument("--output", type=Path, required=True, help="交付目录")
+    cumulative.add_argument("--runq-manifest", type=Path, help="新版冻结作业采用的 maflow runq 发行清单")
     cumulative.add_argument("--revision", type=int, required=True, help="累计修订号，例如 1")
     args = p.parse_args()
     if args.op == "cumulative-update":
         from r3_c945_package import build as build_update
-        print(json.dumps(build_update(args.root, args.output, args.revision), indent=2))
+        print(json.dumps(build_update(args.root, args.output, args.revision, args.runq_manifest), indent=2))
         return
     if args.op == "pack-base":
         from r3_window_split import base_package

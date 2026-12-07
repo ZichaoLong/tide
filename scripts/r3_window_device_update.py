@@ -67,18 +67,52 @@ def ready_placement(source):
     return source.replace(plan, current_group.encode()).replace(expiry, expire_queued.encode() + expiry)
 
 
-def build_device_update(release, output, *, revision=None):
+def packaged_runq(manifest):
+    """Import the verified maflow export into the next immutable program."""
+    info = read(manifest)
+    commit = info["commit"]
+    name = f"runq-{commit}.tar.gz"
+    if not isinstance(commit, str) or not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", commit) or info["file"] != name:
+        raise ValueError("invalid runq release identity")
+    archive = manifest.parent / name
+    body = archive.read_bytes()
+    if len(body) != info["bytes"] or hashlib.sha256(body).hexdigest() != info["sha256"]:
+        raise ValueError("runq release checksum or size mismatch")
+    files = {}
+    with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as stream:
+        if stream.pax_headers.get("comment") != commit:
+            raise ValueError("runq archive commit differs from the release manifest")
+        for member in stream:
+            path = Path(member.name)
+            if path.parts[:1] != ("runq",) or ".." in path.parts or not (member.isdir() or member.isfile()):
+                raise ValueError("unexpected runq package member")
+            if member.isfile():
+                files["tools/" + path.as_posix()] = stream.extractfile(member).read()
+    required = ("launcher.py", "runq", "runqlib/admission.py", "runqlib/cloud_devices.py", "runqlib/work_controller.py")
+    if any("tools/runq/" + name not in files for name in required):
+        raise ValueError("expected a complete physical-admission and workload runtime")
+    identity = {k: info[k] for k in ("commit", "sha256", "bytes")}
+    files["tools/runq/.maflow-release.json"] = (json.dumps(identity, sort_keys=True) + "\n").encode()
+    return info, files
+
+
+def build_device_update(release, output, *, revision=None, runq_manifest=None):
     if sha(release / "release.json") != BASE:
         raise ValueError("this device update requires the c9456142f2f5 field release")
     catalog = read(release / "release.json")
     files = {}
-    for name, rec in catalog["files"].items():
-        if name.startswith("tools/runq/"):
-            path = release / name
-            if sha(path) != rec["sha256"]:
-                raise ValueError("changed frozen tool: " + name)
-            files[name] = path.read_bytes()
-    files[MODULE] = adapter(catalog).read_bytes()
+    if runq_manifest is not None:
+        if revision is None or revision <= 7:
+            raise ValueError("select a new cumulative revision for a new runq")
+        package, files = packaged_runq(Path(runq_manifest))
+    else:
+        for name, rec in catalog["files"].items():
+            if name.startswith("tools/runq/"):
+                path = release / name
+                if sha(path) != rec["sha256"]:
+                    raise ValueError("changed frozen tool: " + name)
+                files[name] = path.read_bytes()
+        files[MODULE] = adapter(catalog).read_bytes()
     files["controller.py"] = (HERE / "tide_efs.py").read_bytes()
     original = release / "job.py"
     if sha(original) != catalog["files"]["job.py"]["sha256"]:
@@ -107,15 +141,16 @@ def build_device_update(release, output, *, revision=None):
     files["r3_window_recovery_proof.py"] = (HERE / "r3_window_recovery_proof.py").read_bytes()
     # Sort only after runq admits the whole group. Its rank receipts and actual devices
     # then use the same order as the local per-rank capacity measurements.
-    source = files[PLACEMENT]
-    before = b'        lease = placements[0]["lease"] if placements else None'
-    if hashlib.sha256(source).hexdigest() != PLACEMENT_SHA or source.count(before) != 1:
-        raise ValueError("unexpected frozen placement code")
-    order_ranks = (b'        if placements and json.loads(job["command"])["env"].get("TIDE_R3_SITE") == "local-npu":\n'
-                   b'            placements = sorted(placements, key=lambda slot: slot["physical"])\n')
-    files[PLACEMENT] = source.replace(before, order_ranks + before)
-    if revision is not None and revision >= 7:
-        files[PLACEMENT] = ready_placement(files[PLACEMENT])
+    if runq_manifest is None:
+        source = files[PLACEMENT]
+        before = b'        lease = placements[0]["lease"] if placements else None'
+        if hashlib.sha256(source).hexdigest() != PLACEMENT_SHA or source.count(before) != 1:
+            raise ValueError("unexpected frozen placement code")
+        order_ranks = (b'        if placements and json.loads(job["command"])["env"].get("TIDE_R3_SITE") == "local-npu":\n'
+                       b'            placements = sorted(placements, key=lambda slot: slot["physical"])\n')
+        files[PLACEMENT] = source.replace(before, order_ranks + before)
+        if revision is not None and revision >= 7:
+            files[PLACEMENT] = ready_placement(files[PLACEMENT])
     files["__main__.py"] = (HERE / "r3_window_device_entry.py").read_bytes()
     if revision is not None:
         files["c945-launcher.py"] = (HERE / "r3_c945_job.py").read_bytes()
@@ -123,6 +158,8 @@ def build_device_update(release, output, *, revision=None):
                    base_runq=catalog["runq"]["commit"], adapter=PIN, local_npu_model=MODEL, protocol=INDEPENDENT,
                    target_910b_ops=True, target_hbm=True,
                    files={k: hashlib.sha256(v).hexdigest() for k, v in files.items()})
+    if runq_manifest is not None:
+        receipt.update(base_runq=package["commit"], adapter={"upstream":"ZichaoLong/runq",**package})
     if revision is not None:
         receipt.update(k1_trial=revision >= 5, program_revision=revision, ledger_format=1, entry_sha256=receipt["files"]["c945-launcher.py"])
     if receipt.get('k1_trial'):

@@ -241,6 +241,9 @@ def test_packaged_runq_only_grants_offered_chips_and_expires_before_launch(tmp_p
     monkeypatch.syspath_prepend(str(tmp_path / "tools/runq"))
     from runqlib import cli, placement, store
     from r3_efs.target_placement import RETURN_REASON
+    public = (tmp_path/"tools/runq/runqlib/admission.py").is_file()
+    if public:
+        from runqlib.admission import RETURN_REASON
 
     root = tmp_path / "queue"
     db = store.connect(root)
@@ -249,14 +252,23 @@ def test_packaged_runq_only_grants_offered_chips_and_expires_before_launch(tmp_p
     cards = {}
     for i in range(4):
         chip = dict(board=i, physical=i, chip=0, logic=i, health="OK", core=0, used=0, total=64*2**20, processes=[])
-        cards[str(i)] = dict(chip, card=i, scope="allocation", chips={str(i): chip})
+        cards[str(i)] = dict(chip, card=i, scope="allocation", chips={str(i): chip},process_table_observed=True)
     samples = [dict(cards=cards, at=now, boot="test")]
     def submit(name, slots, mode="exclusive", empty=False):
         meta = dict(tide_claim="ready", slots=[dict(card=i, physical=i) for i in slots], start_empty=empty)
+        options = ["--metadata",json.dumps(meta)]
+        if public:
+            from runqlib.admission import CAPABILITIES
+            work = {**npu(len(slots),mode,share=2 if mode=="shared" else 1),"order":0,
+                    "claim_mode":"ready","start_empty":empty}
+            env = dict(MAFLOW_WORK=".",MAFLOW_RUN="fixture",TIDE_EFS_ALLOCATION="one",TIDE_EFS_STATIC="0")
+            actual,_ = submission(tmp_path,work,Claim(name,1,"fixture"),[["true"]]*len(slots),[],tmp_path/name,
+                                  env,boards=meta["slots"],resource_protocol=3,capabilities=CAPABILITIES)
+            options = ["--admission",actual[actual.index("--admission")+1]]
         args = parser.parse_args(["submit", "--key", name, "--backend", "npu", "--threads", "1",
                                   "--ram-mib", "1", "--hbm-mib", "4", "--chips", str(len(slots)),
                                   "--chip-mode", mode, "--max-chip-workers", "2" if mode == "shared" else "1",
-                                  "--metadata", json.dumps(meta), "--", "/bin/true"])
+                                  *options, "--", "/bin/true"])
         return cli.submit_args(db, root, args)
     def get(job):
         return store.lookup(db, job)
@@ -318,3 +330,26 @@ def test_ungranted_attempt_returns_to_peer_with_original_recovery(tmp_path, monk
     next_claim, previous = Ledger(ledger.state, "free-peer").acquire("cal", lambda _: None)
     assert (next_claim.generation, previous["status"], previous["recovery"], previous["failures"]) == (3, "released", prior, 1)
     assert ledger.inspect("other-formal")[2] == vars(formal)
+
+def test_resource_protocol_three_carries_actual_offered_slots(tmp_path):
+    env = dict(MAFLOW_WORK=".",MAFLOW_RUN="fixture",TIDE_EFS_ALLOCATION="one",TIDE_EFS_STATIC="0")
+    job = {**npu(2),"order":0,"claim_mode":"ready","start_empty":True}
+    caps = ["physical_slots","rank_order","queue_seconds","start_empty","observed_process_table"]
+    group = [dict(card=5,physical=20),dict(card=1,physical=12)]
+    args,_ = submission(tmp_path,job,Claim("cal",2,"test"),[["true"]]*2,[],tmp_path/"v3",env,
+                        boards=group,resource_protocol=3,capabilities=caps)
+    rule = json.loads(args[args.index("--admission")+1])
+    assert rule == dict(slots=[[5,20],[1,12]],rank_order="slots",queue_seconds=60,
+                        start_empty=True,observed_process_table=True)
+    with pytest.raises(ValueError,match="准入能力"):
+        submission(tmp_path,job,Claim("cal",2,"test"),[["true"]]*2,[],tmp_path/"v3",env,
+                   boards=group,resource_protocol=3,capabilities=["physical_slots"])
+
+def test_only_project_ready_recipes_enter_the_replay():
+    from r3_efs.planning import runq_frontier
+    item = dict(task="seg/a",model="model",family="mixed",stage="screen",seed=3,batch=32,target_tokens=900,
+                state="ready",assigned_site="target",request_threads=4,request_ram_mib=1024,request_hbm_mib=4000,
+                ranks=4,chip_mode="exclusive",expected_seconds=80)
+    result = runq_frontier([item,dict(item,task="waiting",state="waiting")],1.5)
+    assert result["simulation_only"] and [t["id"] for t in result["tasks"]]==["seg/a"]
+    assert result["tasks"][0]["variants"][0]["chips"]==4

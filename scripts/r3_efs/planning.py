@@ -254,6 +254,30 @@ def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destinat
                 deadline=None)
 
 
+def runq_frontier(rows, slowdown):
+    """Project-approved ready recipes, for capacity replay at this instant."""
+    from .sites import CPU
+
+    tasks = []
+    for row in rows:
+        if row["state"] != "ready" or not row["assigned_site"]:
+            continue
+        cpu = row["assigned_site"] == CPU
+        variant = dict(id="recipe", backend="cpu" if cpu else "npu", threads=row["request_threads"],
+                       ram_mib=row["request_ram_mib"], labels=dict(site=row["assigned_site"]))
+        if row["expected_seconds"] > 0:
+            variant["seconds"] = row["expected_seconds"]
+        if not cpu:
+            variant.update(chips=row["ranks"], hbm_mib=row["request_hbm_mib"], max_workers=1)
+            if row["chip_mode"] == "shared":
+                variant.update(max_workers=row["share_width"], shared_fraction=1 / slowdown)
+            else:
+                variant["admission"] = dict(observed_process_table=True)
+        scope = {k: row[k] for k in ("model", "stage", "seed", "batch", "target_tokens")}
+        tasks.append(dict(id=row["task"], family=row["family"], scope=scope, variants=[variant]))
+    return dict(schema="runq.workload.v1", id="tide-ready", simulation_only=True, tasks=tasks)
+
+
 def hybrid_plan(study, checkpoints, args):
     import json
     from copy import copy
@@ -314,6 +338,10 @@ def hybrid_plan(study, checkpoints, args):
             else 0,
             policy_revision=policy.revision,
         )
+    if getattr(args, "runq_frontier", None):
+        snapshot = runq_frontier(rows, config["forecast"]["shared_slowdown"])
+        with args.runq_frontier.open("x", encoding="utf-8") as file:
+            json.dump(snapshot, file, ensure_ascii=False, allow_nan=False)
     if args.tasks_csv:
         with args.tasks_csv.open("x", encoding="utf-8-sig", newline="") as stream:
             out = csv.DictWriter(stream, fieldnames=rows[0])

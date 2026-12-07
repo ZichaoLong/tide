@@ -19,7 +19,7 @@ import time
 from .assets import read
 from .ledger import bind, key
 from .policy import CPU, NPU
-from .target_placement import PREFER_IDLE_SECONDS
+from .target_placement import PREFER_IDLE_SECONDS, QUEUE_GRACE_SECONDS
 
 END = {"completed", "failed", "blocked", "cancelled", "unconfirmed"}
 
@@ -159,7 +159,7 @@ def rank_command(folder):
     os.execv(commands[rank][0], commands[rank])
 
 
-def submission(release, w, claim, commands, active, folder, env, *, boards=()):
+def submission(release, w, claim, commands, active, folder, env, *, boards=(), resource_protocol=1, capabilities=()):
     if len(commands) != w["world"]:
         raise ValueError("incorrect group size")
     bind(folder / "commands.json", commands, env.get("TIDE_EFS_STATIC") != "1")
@@ -210,10 +210,26 @@ def submission(release, w, claim, commands, active, folder, env, *, boards=()):
         if w.get("claim_mode") == "ready":
             if len(boards) != w["world"]:
                 raise ValueError("ready admission requires the offered physical chip group")
-            args.extend(["--metadata", json.dumps(dict(tide_claim="ready", slots=boards,
-                                                       start_empty=w.get("start_empty", False)))])
+            if resource_protocol >= 3:
+                needed = {"physical_slots","rank_order","queue_seconds","start_empty","observed_process_table"}
+                if not needed <= set(capabilities):
+                    raise ValueError("队列缺少目标站准入能力 " + str(sorted(needed-set(capabilities))))
+                slots = [[int(p["card"]),int(p["physical"])] for p in boards]
+                if role == "local-npu":
+                    slots.sort(key=lambda slot: slot[1])
+                rule = dict(slots=slots,rank_order="slots",queue_seconds=QUEUE_GRACE_SECONDS,
+                            start_empty=w.get("start_empty",False),
+                            observed_process_table=w["chip_mode"] == "exclusive" or w.get("start_empty",False))
+                args.extend(["--admission", json.dumps(rule)])
+            else:
+                args.extend(["--metadata", json.dumps(dict(tide_claim="ready", slots=boards,
+                                                           start_empty=w.get("start_empty",False)))])
         elif w["chip_mode"] == "exclusive" or w["world"] > 1:
             args.append("--reserve-chip")
+            if role == "local-npu" and resource_protocol >= 3 and w["world"] > 1:
+                if "rank_order" not in capabilities:
+                    raise ValueError("队列未报告本机多 rank 的物理排序能力")
+                args.extend(["--admission",json.dumps(dict(rank_order="physical"))])
         if w["world"] > 1:
             variables.update(
                 HCCL_NPU_SOCKET_PORT_RANGE=f"{port}-{port + 23}",

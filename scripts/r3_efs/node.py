@@ -119,6 +119,10 @@ class Queue:
             "RUNQ_HOME": str(self.root),
             "PYTHONDONTWRITEBYTECODE": "1",
         }
+        self.public_admission = (release/"tools/runq/runqlib/admission.py").is_file()
+        self.startup_time = time.monotonic()
+        self.resource_protocol = 1
+        self.capabilities = ()
         self.next_sample = 0.0
         self.observed_cards = {}
         self.chip_models = {}
@@ -162,6 +166,12 @@ class Queue:
         if not p.exists():
             return None
         r = read(p)
+        self.resource_protocol = r.get("resource_protocol", 1)
+        self.capabilities = r.get("capabilities", ())
+        if self.public_admission and self.resource_protocol < 3:
+            if time.monotonic()-self.startup_time < 60:
+                return None
+            raise RuntimeError("冻结运行包的节点未确认 runq 物理资源准入协议 3")
         if time.time() - r["at"] > 60:
             raise RuntimeError("private runq is unresponsive")
         # The frozen dispatcher starts its sampler only after the first NPU submission.
@@ -199,7 +209,8 @@ class Queue:
                 "driver_version": self.driver_version}
 
     def submit(self, w, claim, commands, boards, active, folder):
-        args, port = submission(self.release, w, claim, commands, active, folder, self.env, boards=boards)
+        args, port = submission(self.release, w, claim, commands, active, folder, self.env, boards=boards,
+                                resource_protocol=self.resource_protocol, capabilities=self.capabilities)
         try:
             self.call("submit", "--worker", "0", "--cwd", str(folder), *args)
         except Exception:
@@ -553,10 +564,10 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                             continue
                         receipt = x.get("receipt", {})
                         if (w.get("claim_mode") == "ready" and receipt.get("key") == c.token
-                                and receipt.get("state") == "cancelled" and receipt.get("reason") == RETURN_REASON):
+                                and receipt.get("state") == "cancelled" and receipt.get("reason") in (RETURN_REASON, "admission_expired_before_launch")):
                             # runq returned the group before launching any rank. Keep the incoming
                             # recovery and failure count; give another instance the next claim.
-                            ledger.decide(c, "released", reason=RETURN_REASON, recovery=x["recovery"], failures=x["failures"])
+                            ledger.decide(c, "released", reason=receipt["reason"], recovery=x["recovery"], failures=x["failures"])
                             retry_after[name] = time.monotonic() + QUEUE_GRACE_SECONDS
                             completed.append(name)
                             continue
