@@ -4,6 +4,7 @@
 import argparse
 from collections import Counter
 import csv
+from dataclasses import dataclass
 from datetime import datetime
 import json
 import math
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import Optional
 
 
 FIELD_ROOT = Path("/efs-mi-east4-4/l00580095/tide")
@@ -26,7 +28,7 @@ LIVE = "近期执行中"
 VIEWS = {
     "overview": "全局进度、可接单资源、就绪任务和等待原因（默认）",
     "jobs": "各作业会话的心跳、卡数、认领数和最近一次显存余量",
-    "running": "近期回报执行中的任务，--all 查看全部账本认领、持有会话和最后回执",
+    "running": "近期回报执行中的任务，--all 查全部认领，--observe 比较两次心跳、队列回执和训练进度",
     "errors": "当前阻塞任务的原因和 rank 证据，另列模型复核及异常退出的会话",
     "history": "历次重试、释放、失联接管和阻塞，按裁决时间从新到旧",
     "task": "指定任务 ID，查看依赖、进度、历次尝试和选定代次的现场",
@@ -100,7 +102,7 @@ def age(stamp, now):
     seconds = round(now - stamp)
     if seconds < 0:
         return f"比本机快 {-seconds} 秒"
-    return f"{seconds} 秒前" if seconds < 120 else f"{seconds // 60} 分钟前"
+    return f"{seconds} 秒前" if seconds < 600 else f"{seconds // 60} 分钟前"
 
 
 def counts(values, unit):
@@ -176,9 +178,14 @@ def overview(data):
     print(f"派发  {dispatch} · 在途认领 {len(data['claimed'])} 项 · 当前阻塞 {len(data['blocked'])} 项 · "
           f"待复核模型 {len(data['models_requiring_review'])} 个")
     cap = data.get("site_capacity") or data.get("target_capacity") or {}
-    print(f"可接单实例（近期上报）  {counts(cap.get('observed_instances_by_healthy_chips'), '个')} · "
-          f"共 {cap.get('total_observed_healthy_chips', UNKNOWN)} 张健康卡 · "
-          f"缺近期采样 {cap.get('unobserved_instances', UNKNOWN)} 个")
+    widths = cap.get("observed_instances_by_healthy_chips")
+    if widths:
+        print(f"可接单实例（近期上报）  {counts(widths, '个')} · "
+              f"已观测 {cap.get('total_observed_healthy_chips', UNKNOWN)} 张健康卡 · "
+              f"缺近期采样 {cap.get('unobserved_instances', UNKNOWN)} 个")
+    else:
+        print("可接单实例  本次无有效容量样本 · 平台实际分配卡数未知 · "
+              f"缺近期采样 {cap.get('unobserved_instances', UNKNOWN)} 个")
     if not (pending or data["draining"] or data["final_published"]):
         print("已就绪且未认领（按每项所需卡数）  " + counts(cap.get("unclaimed_ready_by_ranks"), "项"))
         beyond = cap.get("ready_beyond_observed_width_by_ranks")
@@ -262,24 +269,27 @@ def latest_session(run, owner, sessions):
     # A full site query may take longer than a heartbeat lease. Refresh this owner on the mount.
     sample = optional_record(run.results / "sessions" / owner / "status.json")
     beat = optional_record(run.state / "sessions" / (owner + ".json"))
-    return {**sessions.get(owner, {}), "at": None, **sample, "last_heartbeat": beat.get("at")}
+    if beat.get("owner", owner) != owner:
+        beat = {}
+    return {**sessions.get(owner, {}), "at": None, **sample, "last_heartbeat": beat.get("at"),
+            "heartbeat_seq": beat.get("seq") if beat.get("owner") == owner else None}
 
 
-def claim_activity(attempt, session, receipt, now):
+def claim_activity(attempt, session, receipt, now, *, heartbeat_advanced=False, receipt_advanced=False):
     if attempt is None:
         return "未找到快照中的代次"
     if attempt.status != "claimed":
         return "查询期间该代已裁决 · " + state(attempt.status, attempt.decision.get("reason"))
     if session.get("state") == "stopped":
         return "持有会话已退出"
-    if not recent(session.get("last_heartbeat"), now):
+    if not (heartbeat_advanced or recent(session.get("last_heartbeat"), now)):
         return "缺少近期会话心跳"
     if not receipt:
         return "等待本代队列回执"
     if (receipt.get("key") or receipt.get("job_key")) != attempt.directory.name:
         return "队列回执身份待核对"
     if receipt.get("state") == "running":
-        return LIVE if recent(receipt.get("at"), now) else "缺少近期执行回执"
+        return LIVE if receipt_advanced or recent(receipt.get("at"), now) else "缺少近期执行回执"
     return "最后回执" + state(receipt.get("state"))
 
 
@@ -309,31 +319,103 @@ def frozen_calibrations(root, run, names, k1):
     return {n: choices[b] for n, b in bindings.items() if b in choices}
 
 
-def running(data, args):
-    claims = data["claimed"]
-    if not claims:
-        print("近期执行中 0 项 · 账本认领 0 项。")
-        return
-    run, _ = checkpoint_reader(args)
-    observations, activity = {}, {}
+@dataclass
+class ClaimSample:
+    attempt: object
+    session: dict
+    receipt: dict
+    at: float
+    tokens: Optional[int]
+    error: str
+
+
+def sample_claims(run, claims, sessions, work_dirs, with_progress):
+    observations = {}
     for name, row in claims.items():
-        error = None
+        error = ""
         try:
             attempt = matching_attempt(run.attempts(name), row)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             error = f"代次读取不全 · {exc}"
             attempt = None
-        session = latest_session(run, row["owner"], data["sessions"])
+        session = latest_session(run, row["owner"], sessions)
         receipt = optional_record(attempt.directory / "runq-receipt.json") if attempt else {}
-        sampled_at = time.time()
-        observations[name] = (session, receipt, sampled_at)
-        activity[name] = error or claim_activity(attempt, session, receipt, sampled_at)
+        tokens = None
+        if with_progress and attempt and attempt.status == "claimed" and name.startswith("seg/"):
+            try:
+                work = attempt.work()
+                if work.get("kind") == "segment":
+                    _, output = work_dirs(attempt, work)
+                    progress = optional_record(output / "progress-0.json")
+                    if (progress.get("rank") == 0 and progress.get("case") == work["case"]
+                            and type(progress.get("tokens")) is int):
+                        tokens = progress["tokens"]
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                print(f"  训练进度读取不全  {name} · {exc}")
+        observations[name] = ClaimSample(attempt, session, receipt, time.time(), tokens, error)
+    return observations
+
+
+def increased(old, new):
+    return all(type(v) in (int, float) and math.isfinite(v) for v in (old, new)) and new > old
+
+
+def advancing_receipt(old, new):
+    # Only the very same Tide generation and holder can corroborate an offset writer clock.
+    if not (old.attempt and new.attempt and new.attempt.status == "claimed" and new.receipt.get("state") == "running"):
+        return False
+    token = new.attempt.directory.name
+    return (old.attempt.directory.name == token
+            and all((s.receipt.get("key") or s.receipt.get("job_key")) == token for s in (old, new))
+            and increased(old.receipt.get("at"), new.receipt.get("at")))
+
+
+def observed_pair(old, new):
+    if old is None and new is None:
+        return UNKNOWN
+    return f"{old if old is not None else UNKNOWN} → {new if new is not None else UNKNOWN}"
+
+
+def running(data, args):
+    claims = data["claimed"]
+    if not claims:
+        print("近期执行中 0 项 · 账本认领 0 项。")
+        return
+    run, work_dirs = checkpoint_reader(args)
+    seconds = args.observe
+    list_all = args.all_claims or bool(seconds)
+    previous = {}
+    if seconds:
+        previous = sample_claims(run, claims, data["sessions"], work_dirs, True)
+        print(f"已读取首轮 {len(claims)} 项认领，{seconds} 秒后复读同一代次。", flush=True)
+        time.sleep(seconds)
+    observations = sample_claims(run, claims, data["sessions"], work_dirs, bool(seconds))
+    activity, evidence = {}, {}
+    for name, sample in observations.items():
+        beat_tick = receipt_tick = token_tick = False
+        if seconds:
+            old = previous[name]
+            old_seq, seq = old.session["heartbeat_seq"], sample.session["heartbeat_seq"]
+            beat_tick = increased(old_seq, seq)
+            receipt_tick = advancing_receipt(old, sample)
+            receipt_label = "同代执行回执有更新" if receipt_tick else "未见同代执行回执更新"
+            progress = observed_pair(old.tokens, sample.tokens)
+            token_tick = increased(old.tokens, sample.tokens)
+            if token_tick:
+                progress += f"（推进 {sample.tokens - old.tokens:,}）"
+            evidence[name] = f"心跳序号 {observed_pair(old_seq, seq)} · {receipt_label} · rank 0 进度 token {progress}"
+        activity[name] = sample.error or claim_activity(sample.attempt, sample.session, sample.receipt, sample.at,
+                                                        heartbeat_advanced=beat_tick, receipt_advanced=receipt_tick)
+        if token_tick and activity[name] != LIVE:
+            activity[name] = "观察期内训练有进展 · " + activity[name]
     counts_by_state = Counter(activity.values())
-    print(f"近期执行中 {counts_by_state[LIVE]} 项 · 账本认领 {len(claims)} 项。")
+    print(f"已核实近期执行中 {counts_by_state[LIVE]} 项 · 账本认领 {len(claims)} 项。")
     other = "、".join(f"{label} {count} 项" for label, count in counts_by_state.items() if label != LIVE)
     if other:
-        print(f"其他认领  {other}" + ("" if args.all_claims else "。用 running --all 查看其代次和会话。"))
-    rows = sorted((n for n in claims if args.all_claims or activity[n] == LIVE),
+        print(f"其他认领  {other}" + ("" if list_all else "。用 running --all 查看其代次和会话。"))
+    if not counts_by_state[LIVE] and not seconds:
+        print("本次快照中可核实执行的任务为零。用 running --observe 比较心跳序号及同代回执。")
+    rows = sorted((n for n in claims if list_all or activity[n] == LIVE),
                   key=lambda n: (activity[n] != LIVE, claims[n]["owner"], n))
     rows = visible(rows, args.limit)
     labels = task_labels(args.root, rows)
@@ -341,11 +423,16 @@ def running(data, args):
     for name in rows:
         row = claims[name]
         owner = row["owner"]
-        session, receipt, sampled_at = observations[name]
+        sample = observations[name]
+        session, receipt, sampled_at = sample.session, sample.receipt, sample.at
+        if sample.tokens is not None:
+            row = {**row, "observed_tokens": max(row.get("observed_tokens") or 0, sample.tokens)}
         print(f"{activity[name]} · {labels.get(name, '任务')} · 第 {row['generation']} 代 · {token_progress(row)}"
               f"\n  {name}\n  {platform(session, owner)} · 会话 {owner} · 修订 {session.get('program_revision') or UNKNOWN}"
               f" · 心跳 {age(session.get('last_heartbeat'), sampled_at)}"
               f" · 最后队列回执 {state(receipt.get('state'))}（{age(receipt.get('at'), sampled_at)}）")
+        if name in evidence:
+            print("  " + evidence[name])
         if name in choices:
             print("  " + choices[name])
 
@@ -855,12 +942,16 @@ def main(argv=None):
         parser.add_argument(f"--{opt}-dir", type=Path, help=f"自定义{label}目录")
     parser.add_argument("--generation", type=int, help="task 查看指定代次，默认最近一次")
     parser.add_argument("--all", action="store_true", dest="all_claims", help="running 列出全部账本认领及其执行证据")
+    parser.add_argument("--observe", type=int, nargs="?", const=30, metavar="秒",
+                        help="running 间隔指定秒数复读同一批认领一次，默认 30 秒，显示全部认领")
     parser.add_argument("--limit", type=int, help="列表最多显示多少项，0 表示全部。errors 默认 10，history 默认 20，io 默认 5")
     parser.add_argument("--minutes", type=int, help="io 对照最近和此前两个等长时段，每段默认 30 分钟")
     parser.add_argument("--client", action="store_true", help="io 在当前训练实例采样检查点挂载的 NFS 计数器，约 1 分钟后退出")
     args = parser.parse_args(argv)
     if args.all_claims and args.view != "running":
         parser.error("--all 仅用于 running")
+    if args.observe is not None and (args.view != "running" or args.observe < 1):
+        parser.error("--observe 仅用于 running，观察间隔须为正整数秒")
     if (args.view == "task") != bool(args.task_id):
         parser.error("查看单项请用 task 任务ID")
     if args.generation is not None and (args.view != "task" or args.generation < 1):

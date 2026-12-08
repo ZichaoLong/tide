@@ -22,6 +22,7 @@ python3 tide_status.py                 # 本站进度、可接单卡数、就绪
 python3 tide_status.py jobs            # 哪些会话在接单，哪些在线但零认领，心跳与卡上余量
 python3 tide_status.py running         # 近期有执行回执的任务与 token 进度
 python3 tide_status.py running --all   # 全部账本认领，包括排队、缺少近期回执和旧会话遗留项
+python3 tide_status.py running --observe 30  # 间隔 30 秒复读同一批认领，两次采样后退出
 python3 tide_status.py errors          # 自动定位当前阻塞的代次和 rank，另列会话异常退出记录
 python3 tide_status.py history         # 查看历次重试、释放、失联接管和当时的阻塞
 python3 tide_status.py task "$task"    # task 变量填上面输出的完整任务 ID
@@ -29,7 +30,11 @@ python3 tide_status.py storage         # 按需扫描，统计检查点等文件
 python3 tide_status.py io              # 从已验收端点估算训练、评估和检查点收尾的时间占比
 ```
 
-`running` 核对账本代次、持有会话和 runq 回执。会话仍有 120 秒内的心跳，且同一任务、代次和持有者的队列在 120 秒内回报执行中，才计入近期执行数。仍在排空的会话也可继续执行。排队回执通常只在状态变化时更新。`running --all` 可用代次和完整会话 ID 核对是否重新认领。`task` 显示最后回执的年龄、已验收端点和落盘选方。延长校准从 1,179,648 token 初筛端点接续时，起点已经占 2,097,152 token 目标的 56.2%。累计进度包括这段继承的训练。查看器使用已安装修订中的账本读取器，覆盖主账本与 005 引入的 K1 记录。以上查询只读 EFS。
+`running` 单次查询按查询机时钟核对持有会话的心跳，以及同一任务、代次和持有者的执行回执，两者在 120 秒内才计入近期执行数。排队回执通常只在状态变化时更新。仍在排空的会话也可继续执行。总览的健康卡数只统计近期上报且可接单的实例，平台分配数量可从作业页面查询。
+
+平台有作业但 EFS 读数偏旧时，用 `running --observe 30`。它只做一次全站查询，间隔 30 秒复读相同认领的小文件。控制器约每 10 秒递增心跳序号，runq 会更新执行中任务的回执。即使查询机与作业机时钟有偏差，这两项在观察期间都前进也能核实该代近期执行。另列 rank 0 两次上报的 token，增长说明这段时间训练取得进展。正式训练通常每八个优化步写一次进度，短窗内两次相同可以稍后复查。若需核对占卡进程，可在该作业 CloudShell 用 `ps -ww -p PID1,PID2 -o pid,etime,args`。分段训练的 `_rank` 命令包含尝试目录、配方、rank、代次和目标 token，可与查看器对照。
+
+`running --all` 可用代次和完整会话 ID 核对是否重新认领。`task` 显示最后回执的年龄、已验收端点和落盘选方。延长校准从 1,179,648 token 初筛端点接续时，起点已经占 2,097,152 token 目标的 56.2%。累计进度包括这段继承的训练。查看器使用已安装修订中的账本读取器，覆盖主账本与 005 引入的 K1 记录。以上查询只读 EFS。
 
 `errors` 默认展示前十个阻塞任务，`--limit 0` 可看全部。`task "$task" --generation 2` 可查看某项任务第二次尝试的现场。要持续看总览可用 `watch -n 60 python3 tide_status.py`。平台排队中和登记前退出的作业可在 ModelArts 页面查询。
 

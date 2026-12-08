@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import tide_status as view
-from r3_efs.ledger import Ledger, bind
+from r3_efs.ledger import Ledger, bind, publish
 from test_r3_efs_checkpoints import shared, writer  # noqa: F401 — shared pytest fixture
 from tide_efs_checkpoints import work_dirs
 
@@ -104,7 +104,7 @@ def test_running_and_task_distinguish_ledger_claims_from_live_receipts(shared, m
     monkeypatch.setattr(view.time, "time", lambda: 1000)
     monkeypatch.setattr(view, "checkpoint_reader", lambda _: (shared, work_dirs))
     monkeypatch.setattr(view, "task_labels", lambda *_: {})
-    args = SimpleNamespace(root=root, all_claims=False, limit=0, generation=None)
+    args = SimpleNamespace(root=root, all_claims=False, limit=0, generation=None, observe=None)
     view.running(data, args)
     report = capsys.readouterr().out
     assert "近期执行中 2 项 · 账本认领 7 项" in report and live in report and finishing in report
@@ -131,6 +131,49 @@ def test_running_and_task_distinguish_ledger_claims_from_live_receipts(shared, m
     report = capsys.readouterr().out
     assert "1 已关闭（配方已冻结）" in report and "此校准不再派发" in report
     assert "下一认领代次" not in report and "已就绪" not in report and "等待单个实例" not in report
+
+
+@pytest.mark.parametrize("event,label", [
+    ("both", view.LIVE), ("heartbeat", "缺少近期执行回执"), ("receipt", "缺少近期会话心跳"),
+    ("progress", "观察期内训练有进展 · 缺少近期会话心跳"), ("other-key", "队列回执身份待核对"),
+    ("handover", "查询期间该代已裁决"),
+])
+def test_observe_compares_same_generation_despite_clock_offset(shared, monkeypatch, capsys, event, label):
+    task, folder, _, _ = writer(shared, "claimed")
+    ledger = Ledger(shared.state, "worker1")
+    claim = ledger.claim(task, 1)
+    beat = shared.state / "sessions/worker1.json"
+    receipt = shared.cp / "attempts" / claim.token / "runq-receipt.json"
+    progress = folder.parent / "progress-0.json"
+    bind(beat, dict(owner="worker1", seq=30, at=850))
+    bind(receipt, dict(key=claim.token, state="running", at=851))
+    bind(progress, dict(case="s0-g16r2", rank=0, tokens=32))
+    now = [1000]
+    def wait(seconds):
+        assert seconds == 30
+        now[0] += seconds
+        if event in ("both", "heartbeat", "other-key", "handover"):
+            publish(beat, dict(owner="worker1", seq=33, at=880), replace=True)
+        if event in ("both", "receipt", "other-key", "handover"):
+            key = "another-rank-group" if event == "other-key" else claim.token
+            publish(receipt, dict(key=key, state="running", at=881), replace=True)
+        if event == "handover":
+            ledger.decide(claim, "fenced", reason="lost_owner")
+            Ledger(shared.state, "worker2").claim(task, 2)
+        if event in ("both", "progress", "handover"):
+            publish(progress, dict(case="s0-g16r2", rank=0, tokens=48), replace=True)
+    monkeypatch.setattr(view.time, "sleep", wait)
+    monkeypatch.setattr(view.time, "time", lambda: now[0])
+    monkeypatch.setattr(view, "checkpoint_reader", lambda _: (shared, work_dirs))
+    monkeypatch.setattr(view, "task_labels", lambda *_: {})
+    data = dict(claimed={task: dict(owner="worker1", generation=1, target_tokens=128)}, sessions={})
+    args = SimpleNamespace(root=shared.root, all_claims=False, observe=30, limit=0)
+    view.running(data, args)
+    text = capsys.readouterr().out
+    assert f"已核实近期执行中 {int(event == 'both')} 项" in text and label + " ·" in text
+    assert ("推进 16" in text) == (event in ("both", "progress"))
+    if event == "both":
+        assert "心跳序号 30 → 33" in text and "同代执行回执有更新" in text and "心跳 150 秒前" in text
 
 
 def test_current_errors_and_historical_generation_use_the_right_rank(shared, monkeypatch, capsys):
@@ -206,6 +249,13 @@ def test_waiting_and_stale_sessions_are_not_runtime_failures(monkeypatch, capsys
     view.overview(data)
     summary = capsys.readouterr().out
     assert "当前阻塞 0 项" in summary and "等待派发  7 项" in summary and "显存分配失败" not in summary
+    data["site_capacity"] = dict(observed_instances_by_healthy_chips={}, total_observed_healthy_chips=0, unobserved_instances=1)
+    view.overview(data)
+    summary = capsys.readouterr().out
+    assert "本次无有效容量样本" in summary and "0 张健康卡" not in summary
+    data["site_capacity"]["observed_instances_by_healthy_chips"] = {"0": 1}
+    view.overview(data)
+    assert "已观测 0 张健康卡" in capsys.readouterr().out
 
 
 def test_query_uses_read_only_actions_and_supports_relocated_directories(tmp_path, capsys):
