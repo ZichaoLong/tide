@@ -14,6 +14,7 @@ import runpy
 from statistics import median
 import subprocess
 import sys
+import tempfile
 import time
 
 
@@ -21,10 +22,11 @@ FIELD_ROOT = Path("/efs-mi-east4-4/l00580095/tide")
 RUN = Path("runs/r3-ab-v6")
 RELEASE = Path("releases/r3-efs-v6")
 UNKNOWN = "未知"
+LIVE = "近期执行中"
 VIEWS = {
     "overview": "全局进度、可接单资源、就绪任务和等待原因（默认）",
     "jobs": "各作业会话的心跳、卡数、认领数和最近一次显存余量",
-    "running": "逐项查看在途认领、所属作业和已记录的 token 进度",
+    "running": "近期回报执行中的任务，--all 查看全部账本认领、持有会话和最后回执",
     "errors": "当前阻塞任务的原因和 rank 证据，另列模型复核及异常退出的会话",
     "history": "历次重试、释放、失联接管和阻塞，按裁决时间从新到旧",
     "task": "指定任务 ID，查看依赖、进度、历次尝试和选定代次的现场",
@@ -73,7 +75,9 @@ def reason(value):
     return REASONS.get(value, value)
 
 
-def state(value):
+def state(value, decision_reason=None):
+    if value == "released" and decision_reason == "formal_recipe_frozen":
+        return "已关闭（配方已冻结）"
     return STATES.get(value, value or UNKNOWN)
 
 
@@ -91,7 +95,7 @@ def size(value):
 
 
 def age(stamp, now):
-    if stamp is None:
+    if type(stamp) not in (int, float) or not math.isfinite(stamp):
         return UNKNOWN
     seconds = round(now - stamp)
     if seconds < 0:
@@ -126,9 +130,14 @@ def query(args, *flags):
 
 
 def checkpoint_reader(args):
-    # The frozen v6 reader validates mount identity, attempt owners and retry permits.
-    # Load it only for the views that need individual generations.
-    module = runpy.run_path(str(args.root / RELEASE / "checkpoints.py"))
+    # Cumulative releases can add ledgers (e.g. k1-005) to the original c945 layout.
+    bundle = args.root / ".tide-program/current.bundle"
+    if bundle.is_file():
+        open_bundle = runpy.run_path(str(args.root / "job.py"))["open_bundle"]
+        with open_bundle(bundle.read_bytes()) as archive, tempfile.TemporaryDirectory() as tmp:
+            module = runpy.run_path(archive.extract("checkpoints.py", tmp))
+    else:
+        module = runpy.run_path(str(args.root / RELEASE / "checkpoints.py"))
     return module["Run"](args), module["work_dirs"]
 
 
@@ -197,14 +206,16 @@ def failed_session(row):
 def session_state(row, now):
     if row.get("state") == "stopped":
         return "已退出"
-    if row.get("drain_requested"):
-        return "已请求排空"
     if row.get("state") != "running" or row.get("at") is None or row.get("last_heartbeat") is None:
         return "待上报"
     # R3 v6 uses a 120-second lease for both the sample and the heartbeat.
-    if any(abs(now - row[key]) > 120 for key in ("at", "last_heartbeat")):
+    if not all(recent(row[key], now) for key in ("at", "last_heartbeat")):
         return "读数过期"
-    return "近期在线"
+    return "已请求排空" if row.get("drain_requested") else "近期在线"
+
+
+def recent(stamp, now):
+    return type(stamp) in (float, int) and abs(now - stamp) <= 120
 
 
 def jobs(data, limit):
@@ -242,15 +253,101 @@ def token_progress(row):
     return "尚无 token 读数"
 
 
+def matching_attempt(attempts, claim):
+    return next((a for a in attempts if (a.owner["owner"], a.owner["generation"]) ==
+                 (claim["owner"], claim["generation"])), None)
+
+
+def latest_session(run, owner, sessions):
+    # A full site query may take longer than a heartbeat lease. Refresh this owner on the mount.
+    sample = optional_record(run.results / "sessions" / owner / "status.json")
+    beat = optional_record(run.state / "sessions" / (owner + ".json"))
+    return {**sessions.get(owner, {}), "at": None, **sample, "last_heartbeat": beat.get("at")}
+
+
+def claim_activity(attempt, session, receipt, now):
+    if attempt is None:
+        return "未找到快照中的代次"
+    if attempt.status != "claimed":
+        return "查询期间该代已裁决 · " + state(attempt.status, attempt.decision.get("reason"))
+    if session.get("state") == "stopped":
+        return "持有会话已退出"
+    if not recent(session.get("last_heartbeat"), now):
+        return "缺少近期会话心跳"
+    if not receipt:
+        return "等待本代队列回执"
+    if (receipt.get("key") or receipt.get("job_key")) != attempt.directory.name:
+        return "队列回执身份待核对"
+    if receipt.get("state") == "running":
+        return LIVE if recent(receipt.get("at"), now) else "缺少近期执行回执"
+    return "最后回执" + state(receipt.get("state"))
+
+
+def frozen_calibrations(root, run, names, k1):
+    bindings = {}
+    for name in names:
+        match = re.fullmatch(r"seg/([a-f0-9]{64})/s[01]-g\d+r\d+@\d+", name)
+        if match:
+            bindings[name] = match[1]
+    if not bindings:
+        return {}
+    wanted = set(bindings.values())
+    choices = {}
+    for model, spec in optional_record(root / RELEASE / "study.json").get("models", {}).items():
+        formal, folder = spec["binding"], run.state
+        if model == k1.get("model"):
+            formal = k1["binding"]
+            if k1["enrollment"]["existing_recipe"] is None:
+                folder = folder / "k1-005"
+        dev = spec.get("development_binding") or formal
+        if dev not in wanted:
+            continue
+        decision = optional_record(folder / "decisions" / (formal + ".json"))
+        if ((decision.get("model"), decision.get("model_binding"), decision.get("development_binding")) ==
+                (model, formal, dev)):
+            choices[dev] = f"正式配方已冻结 {decision['batch']}/{decision['ranks']}，此校准不再派发"
+    return {n: choices[b] for n, b in bindings.items() if b in choices}
+
+
 def running(data, args):
-    print(f"账本在途认领 {len(data['claimed'])} 项，含正在准备和排队的任务。")
-    rows = visible(sorted(data["claimed"].items(), key=lambda p: (p[1]["owner"], p[0])), args.limit)
-    labels = task_labels(args.root, (name for name, _ in rows))
-    for name, row in rows:
+    claims = data["claimed"]
+    if not claims:
+        print("近期执行中 0 项 · 账本认领 0 项。")
+        return
+    run, _ = checkpoint_reader(args)
+    observations, activity = {}, {}
+    for name, row in claims.items():
+        error = None
+        try:
+            attempt = matching_attempt(run.attempts(name), row)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            error = f"代次读取不全 · {exc}"
+            attempt = None
+        session = latest_session(run, row["owner"], data["sessions"])
+        receipt = optional_record(attempt.directory / "runq-receipt.json") if attempt else {}
+        sampled_at = time.time()
+        observations[name] = (session, receipt, sampled_at)
+        activity[name] = error or claim_activity(attempt, session, receipt, sampled_at)
+    counts_by_state = Counter(activity.values())
+    print(f"近期执行中 {counts_by_state[LIVE]} 项 · 账本认领 {len(claims)} 项。")
+    other = "、".join(f"{label} {count} 项" for label, count in counts_by_state.items() if label != LIVE)
+    if other:
+        print(f"其他认领  {other}" + ("" if args.all_claims else "。用 running --all 查看其代次和会话。"))
+    rows = sorted((n for n in claims if args.all_claims or activity[n] == LIVE),
+                  key=lambda n: (activity[n] != LIVE, claims[n]["owner"], n))
+    rows = visible(rows, args.limit)
+    labels = task_labels(args.root, rows)
+    choices = frozen_calibrations(args.root, run, rows, data.get("k1") or {})
+    for name in rows:
+        row = claims[name]
         owner = row["owner"]
-        session = data["sessions"].get(owner, {})
-        print(f"{labels.get(name, '任务')} · 第 {row['generation']} 代 · {platform(session, owner)} · {token_progress(row)}"
-              f"\n  {name}")
+        session, receipt, sampled_at = observations[name]
+        print(f"{activity[name]} · {labels.get(name, '任务')} · 第 {row['generation']} 代 · {token_progress(row)}"
+              f"\n  {name}\n  {platform(session, owner)} · 会话 {owner} · 修订 {session.get('program_revision') or UNKNOWN}"
+              f" · 心跳 {age(session.get('last_heartbeat'), sampled_at)}"
+              f" · 最后队列回执 {state(receipt.get('state'))}（{age(receipt.get('at'), sampled_at)}）")
+        if name in choices:
+            print("  " + choices[name])
 
 
 EXCEPTION = re.compile(r"^(?:\[rank\d+\]:\s*)?(?:[\w.]+(?:Error|Exception)|Exception|KeyboardInterrupt|SystemExit)\b")
@@ -360,9 +457,9 @@ def rank_readings(receipt, folder):
               f" · 已保留 {size(sample.get('reserved_bytes'))}")
 
 
-def attempt_details(attempt, work_dirs):
+def attempt_details(attempt, work_dirs, session=None):
     decision = attempt.decision
-    print(f"  第 {attempt.owner['generation']} 代 · {state(attempt.status)} · 会话 {attempt.owner['owner']}")
+    print(f"  第 {attempt.owner['generation']} 代 · {state(attempt.status, decision.get('reason'))} · 会话 {attempt.owner['owner']}")
     if attempt.status == "completed" and attempt.owner["task"].startswith("seg/"):
         endpoint = (decision.get("product") or {}).get("endpoint") or {}
         tokens = endpoint.get("tokens")
@@ -395,10 +492,16 @@ def attempt_details(attempt, work_dirs):
             print(f"  每卡预约 {gib(work.get('hbm_mib'), 2**20)} · {state(work.get('chip_mode'))} · "
                   f"卡型 {hw.get('chip_model') or UNKNOWN} · 单卡容量 {gib(hw.get('total_mib'), 2**20)}")
     receipt = optional_record(attempt.directory / "runq-receipt.json")
+    now = time.time()
+    if session is not None:
+        print(f"  执行状态  {claim_activity(attempt, session, receipt, now)} · "
+              f"修订 {session.get('program_revision') or UNKNOWN} · 心跳 {age(session.get('last_heartbeat'), now)}")
     if receipt:
         code = f" · 退出码 {receipt['rc']}" if receipt.get("rc") is not None else ""
-        print(f"  队列 {state(receipt.get('state'))}{code}" + (" · " + str(receipt["reason"]) if receipt.get("reason") else ""))
-    if attempt.status in ("blocked", "retry", "fenced", "released") or receipt.get("state") == "failed":
+        print(f"  最后队列回执  {state(receipt.get('state'))} · {age(receipt.get('at'), now)}{code}"
+              + (" · " + str(receipt["reason"]) if receipt.get("reason") else ""))
+    if (attempt.status in ("blocked", "retry", "fenced", "released") and decision.get("reason") != "formal_recipe_frozen"
+            or receipt.get("state") == "failed"):
         _, output = work_dirs(attempt, work)
         show_logs(attempt, output)
     if work.get("backend") == "npu" or receipt.get("backend") == "npu" or receipt.get("rank_observations"):
@@ -447,10 +550,14 @@ def history(args):
                 continue
             records.append((stamp, attempt.owner, attempt.status, attempt.decision.get("reason")))
     task_count = len({row[1]["task"] for row in records})
-    print(f"历史异常与中断 {len(records)} 次，涉及 {task_count} 项任务。当前阻塞用 errors 查看。")
+    closed = sum(row[3] == "formal_recipe_frozen" for row in records)
+    if closed:
+        print(f"历次重试、释放、失联与阻塞 {len(records)} 次，涉及 {task_count} 项任务。其中 {closed} 次为选方后正常关闭。")
+    else:
+        print(f"历史异常与中断 {len(records)} 次，涉及 {task_count} 项任务。当前阻塞用 errors 查看。")
     for stamp, owner, status, detail in visible(sorted(records, key=lambda r: -r[0]), args.limit):
         when = datetime.fromtimestamp(stamp).strftime("%m-%d %H:%M")
-        print(f"{when} · 第 {owner['generation']} 代 · 当时{state(status)} · {owner['task']}\n  {reason(detail)}")
+        print(f"{when} · 第 {owner['generation']} 代 · 当时{state(status, detail)} · {owner['task']}\n  {reason(detail)}")
     for row in unreadable:
         print(f"读取不全  {row['record']} · {row['reason']}")
 
@@ -460,6 +567,8 @@ def task(data, args):
     name = info["task"]
     dep = info.get("dependency")
     labels = task_labels(args.root, [name, dep])
+    run, work_dirs = checkpoint_reader(args)
+    choices = frozen_calibrations(args.root, run, [name], data.get("k1") or {})
     print(f"{labels.get(name, info['model'])} · {info['ranks']} 个 rank · 执行站点 {info.get('assigned_site', UNKNOWN)}\n{name}")
     if dep:
         if dep == "cohort/all-formals":
@@ -471,22 +580,48 @@ def task(data, args):
         print("前置条件  " + dep)
     observed = info.get("observed") or {}
     if info.get("claim"):
-        print(f"当前第 {info['generation']} 代已认领 · {token_progress(observed)}")
+        print(f"账本认领  第 {info['generation']} 代 · 会话 {info['claim']['owner']} · {token_progress(observed)}")
     elif name in data["blocked"] or info["decision"] in ("completed", "imported"):
         print("当前状态  " + state(info["decision"]))
+    elif name in choices:
+        print("当前无认领")
     else:
         print(f"当前未认领 · 下一认领代次 {info['generation']}")
-    if info.get("waiting"):
-        print("调度记录  " + reason(info["waiting"].get("reason")))
-    for owner, wait in sorted(info.get("waits_by_session", {}).items()):
-        request = wait.get("request_hbm_mib")
-        print(f"  会话 {owner} · {reason(wait.get('reason'))}"
-              + (f" · 每卡预约 {gib(request, 2**20)}" if request is not None else ""))
-    run, work_dirs = checkpoint_reader(args)
+    if name in choices:
+        print("后续派发  " + choices[name])
+    else:
+        if info.get("waiting"):
+            print("调度记录  " + reason(info["waiting"].get("reason")))
+        for owner, wait in sorted(info.get("waits_by_session", {}).items()):
+            request = wait.get("request_hbm_mib")
+            print(f"  会话 {owner} · {reason(wait.get('reason'))}"
+                  + (f" · 每卡预约 {gib(request, 2**20)}" if request is not None else ""))
     attempts = list(run.attempts(name))
+    current = matching_attempt(attempts, info["claim"]) if info.get("claim") else None
+    queue_key = (info.get("runq") or {}).get("key")
+    head = current or next((a for a in attempts if a.directory.name == queue_key), None)
+    if head is not None:
+        # A K1 private ledger and the original ledger can have independent generation numbers for the same task.
+        attempts = [a for a in attempts if a.record_dir.parent == head.record_dir.parent]
+    elif len({a.record_dir.parent for a in attempts}) > 1:
+        print("主账本与 K1 账本均有此任务，当前回执未指明所属账本。")
+        for a in attempts:
+            if args.generation is None or a.owner["generation"] == args.generation:
+                scope = "主账本" if a.record_dir.parents[2] == run.state else "K1 账本"
+                print(f"{scope} · 第 {a.owner['generation']} 代 · {state(a.status, a.decision.get('reason'))} · 会话 {a.owner['owner']}")
+                if args.generation is not None:
+                    attempt_details(a, work_dirs)
+        if args.generation is not None and not any(a.owner["generation"] == args.generation for a in attempts):
+            raise ValueError(f"此任务没有第 {args.generation} 代尝试记录")
+        return
     if attempts:
-        print("历次尝试  " + " → ".join(f"{a.owner['generation']} {state(a.status)}" for a in attempts))
-    if args.generation is not None:
+        print("历次尝试  " + " → ".join(f"{a.owner['generation']} {state(a.status, a.decision.get('reason'))}" for a in attempts))
+    if info.get("claim") and args.generation in (None, info["generation"]):
+        if current is None:
+            print("执行状态  未找到快照中该会话和代次的认领记录，可重新查询。")
+            return
+        chosen = current
+    elif args.generation is not None:
         chosen = next((a for a in attempts if a.owner["generation"] == args.generation), None)
         if chosen is None:
             raise ValueError(f"此任务没有第 {args.generation} 代尝试记录")
@@ -495,7 +630,8 @@ def task(data, args):
     else:
         print("尚无本站尝试记录。")
         return
-    attempt_details(chosen, work_dirs)
+    session = latest_session(run, current.owner["owner"], data["sessions"]) if current and chosen is current else None
+    attempt_details(chosen, work_dirs, session)
 
 
 def storage(data):
@@ -718,10 +854,13 @@ def main(argv=None):
     for opt, label in (("run", "运行"), ("state", "状态"), ("checkpoint", "检查点"), ("results", "结果"), ("object", "冻结对象")):
         parser.add_argument(f"--{opt}-dir", type=Path, help=f"自定义{label}目录")
     parser.add_argument("--generation", type=int, help="task 查看指定代次，默认最近一次")
+    parser.add_argument("--all", action="store_true", dest="all_claims", help="running 列出全部账本认领及其执行证据")
     parser.add_argument("--limit", type=int, help="列表最多显示多少项，0 表示全部。errors 默认 10，history 默认 20，io 默认 5")
     parser.add_argument("--minutes", type=int, help="io 对照最近和此前两个等长时段，每段默认 30 分钟")
     parser.add_argument("--client", action="store_true", help="io 在当前训练实例采样检查点挂载的 NFS 计数器，约 1 分钟后退出")
     args = parser.parse_args(argv)
+    if args.all_claims and args.view != "running":
+        parser.error("--all 仅用于 running")
     if (args.view == "task") != bool(args.task_id):
         parser.error("查看单项请用 task 任务ID")
     if args.generation is not None and (args.view != "task" or args.generation < 1):

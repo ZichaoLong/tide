@@ -1,9 +1,11 @@
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import re
 import sys
+import zipfile
 from textwrap import dedent
 from types import SimpleNamespace
 
@@ -34,6 +36,101 @@ def test_task_reads_training_endpoint_from_the_completed_generation(shared, monk
     args.generation = 1
     view.task(data, args)
     assert "训练终点" not in capsys.readouterr().out
+
+
+def test_task_uses_the_installed_checkpoint_reader_for_private_generations(shared, monkeypatch, capsys):
+    root = shared.root.parent.parent
+    scripts = Path(view.__file__).parent
+    (root / "job.py").write_bytes((scripts / "r3_c945_job.py").read_bytes())
+    store = root / ".tide-program"
+    store.mkdir()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.write(scripts / "tide_efs_checkpoints.py", "checkpoints.py")
+    body = buf.getvalue()
+    (store / "current.bundle").write_bytes(hashlib.sha256(body).hexdigest().encode() + b"\n" + body)
+    task = f"seg/{'b' * 64}/s2-g8r2@12582912"
+    original = Ledger(shared.state, "legacy-worker")
+    original.decide(original.claim(task, 1), "released", reason="allocation stopped")
+    private = Ledger(shared.state / "k1-005", "private-worker")
+    current = private.claim(task, 1)
+    private.decide(current, "completed", product={"endpoint": {"tokens": 12582912}})
+    monkeypatch.setattr(view, "task_labels", lambda *_: {})
+    args = SimpleNamespace(root=root, generation=None, run_dir=shared.root, state_dir=shared.state,
+                           checkpoint_dir=shared.cp, results_dir=shared.results, object_dir=None)
+    data = {"blocked": {}, "task": dict(task=task, model="k1", ranks=2, decision="completed", runq={"key": current.token})}
+    view.task(data, args)
+    report = capsys.readouterr().out
+    assert "private-worker" in report and "已验收训练终点  12,582,912 token" in report
+    assert "legacy-worker" not in report
+    args.generation = 1
+    view.task(data, args)
+    assert "已验收训练终点  12,582,912 token" in capsys.readouterr().out
+    del data["task"]["runq"]
+    view.task(data, args)
+    report = capsys.readouterr().out
+    assert "主账本 · 第 1 代 · 已释放" in report and "K1 账本 · 第 1 代 · 完成" in report
+
+
+def test_running_and_task_distinguish_ledger_claims_from_live_receipts(shared, monkeypatch, capsys):
+    root = shared.root.parent.parent
+    binding = "b" * 64
+    model = "checkerboard"
+    bind(root / view.RELEASE / "study.json", {"models": {model: {"binding": binding}}})
+    bind(shared.state / "decisions" / (binding + ".json"),
+         dict(model=model, model_binding=binding, development_binding=binding, batch=32, ranks=4))
+    data = {"claimed": {}, "sessions": {}, "blocked": {}}
+    def claim(case, owner, session, heartbeat, queued, stamp, *, wrong_key=False, generation=1):
+        name = f"seg/{binding}/{case}"
+        ledger = Ledger(shared.state, owner)
+        if generation == 2:
+            old = Ledger(shared.state, "initial")
+            old.decide(old.claim(name, 1), "fenced", reason="lost_owner")
+        c = ledger.claim(name, generation)
+        data["claimed"][name] = dict(owner=owner, generation=generation)
+        data["sessions"][owner] = dict(allocation=f"job-{owner}", program_revision="007", drain_requested=True)
+        bind(shared.state / "sessions" / (owner + ".json"), dict(owner=owner, seq=1, at=heartbeat))
+        bind(shared.results / "sessions" / owner / "status.json", dict(state=session, at=heartbeat))
+        bind(shared.cp / "attempts" / c.token / "runq-receipt.json",
+             dict(key="earlier-generation" if wrong_key else c.token, state=queued, at=stamp))
+        return name
+    stopped = claim("s1-g8r2@2097152", "stopped", "stopped", 995, "queued", 400)
+    stale = claim("s0-g8r2@2097152", "stale", "running", 400, "running", 405)
+    old_receipt = claim("s1-g4r1@2097152", "oldreceipt", "running", 999, "running", 500)
+    queued = claim("s2-prefix@1048576", "queued", "running", 999, "queued", 405)
+    wrong = claim("s0-prefix@1048576", "wrong", "running", 990, "running", 999, wrong_key=True)
+    live = claim("s2-g32r4@12582912", "live", "running", 995, "running", 990, generation=2)
+    finishing = claim("s0-g4r1@2097152", "finishing", "running", 995, "running", 990)
+    monkeypatch.setattr(view.time, "time", lambda: 1000)
+    monkeypatch.setattr(view, "checkpoint_reader", lambda _: (shared, work_dirs))
+    monkeypatch.setattr(view, "task_labels", lambda *_: {})
+    args = SimpleNamespace(root=root, all_claims=False, limit=0, generation=None)
+    view.running(data, args)
+    report = capsys.readouterr().out
+    assert "近期执行中 2 项 · 账本认领 7 项" in report and live in report and finishing in report
+    assert all(n not in report for n in (stopped, stale, old_receipt, queued, wrong))
+    args.all_claims = True
+    view.running(data, args)
+    report = capsys.readouterr().out
+    assert all(n in report for n in data["claimed"])
+    assert "持有会话已退出" in report and "缺少近期会话心跳" in report and "队列回执身份待核对" in report
+    assert "缺少近期执行回执" in report and report.count("正式配方已冻结 32/4") == 4
+    for name, label in ((stopped, "持有会话已退出"), (live, view.LIVE)):
+        holder = data["claimed"][name]
+        data["task"] = dict(task=name, model=model, ranks=2, claim=holder, generation=holder["generation"])
+        view.task(data, args)
+        report = capsys.readouterr().out
+        assert f"执行状态  {label}" in report and f"会话 {holder['owner']}" in report
+        assert ("此校准不再派发" in report) == (name == stopped)
+    assert all(not attempt.decision for attempt in shared.attempts(stopped))
+    dead_owner = Ledger(shared.state, "stopped")
+    dead_owner.decide(dead_owner.claim(stopped, 1), "released", reason="formal_recipe_frozen")
+    data["task"] = dict(task=stopped, model=model, ranks=2, generation=2, claim=None, decision="released",
+                        waiting={"reason": "ready"}, waits_by_session={"old": {"reason": "waiting_for_wider_instance"}})
+    view.task(data, args)
+    report = capsys.readouterr().out
+    assert "1 已关闭（配方已冻结）" in report and "此校准不再派发" in report
+    assert "下一认领代次" not in report and "已就绪" not in report and "等待单个实例" not in report
 
 
 def test_current_errors_and_historical_generation_use_the_right_rank(shared, monkeypatch, capsys):

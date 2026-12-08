@@ -18,6 +18,201 @@ from test_r3_dispatch import inventory, local, npu, queue_job
 from test_r3_hybrid_policy import policy, row
 
 
+@pytest.fixture
+def calibration_study(tmp_path):
+    from r3_efs.study import Study
+
+    study = Study.__new__(Study)
+    study.directory, study.results = tmp_path / "state", tmp_path / "results"
+    study.ledger = Ledger(study.directory, "here")
+    formal, dev = "a" * 64, "b" * 64
+    recipe = dict(model="m", model_binding=formal, development_binding=dev, batch=32, ranks=4)
+    study.models = {"m": dict(binding=formal, development_binding=dev)}
+    study.decisions = {formal: recipe}
+    study.exchange = SimpleNamespace(site=TARGET, assignments={"m": (TARGET, 0)})
+    study.terminal, study.seen = set(), {}
+    return study, formal, dev, recipe
+
+
+def test_frozen_recipe_retires_only_abandoned_development_generations(calibration_study):
+    from r3_efs.ledger import key
+
+    study, formal, dev, recipe = calibration_study
+    now = [0]
+    study.ledger.clock = lambda: now[0]
+    def claim(binding, point, owner):
+        name = f"seg/{binding}/{point}"
+        study.seen[key(name)] = name
+        return Ledger(study.directory, owner).claim(name, 1)
+    dead = claim(dev, "s0-g8r2@2097152", "lost")
+    stopped = claim(dev, "s1-g8r2@2097152", "stopped")
+    live = claim(dev, "s1-g4r1@2097152", "alive")
+    own = claim(dev, "s0-g4r1@2097152", "here")
+    production = claim(formal, "s2-g32r4@12582912", "lost")
+    prefix = claim(dev, "s1-prefix@1048576", "lost")
+    other = claim("c"*64, "s0-g8r2@2097152", "lost")
+    put(study.results / "sessions/stopped/status.json", dict(state="stopped"))
+    # A proposal in memory, or a decision owned by another shard, cannot release any claim.
+    assert study.retire_frozen_calibrations(None) == (set(), {})
+    put(study.decision_file(formal), recipe)
+    assert study.retire_frozen_calibrations({"other"}) == (set(), {})
+    assert study.retire_frozen_calibrations(None) == ({own.token}, {"lost": None, "alive": None})
+    assert study.ledger.inspect(stopped.task)[1]["reason"] == "formal_recipe_frozen"
+    assert not Ledger(study.directory, "stopped").decide(stopped, "completed", product={"late": True})
+    assert study.ledger.inspect(dead.task)[2] == vars(dead)
+    now[0] = 119
+    assert study.retire_frozen_calibrations(None)[0] == {own.token}
+    Ledger(study.directory, "alive").heartbeat()
+    now[0] = 120
+    for _ in range(2):
+        assert study.retire_frozen_calibrations(None) == ({own.token}, {"alive": 1})
+        g, record, owner = study.ledger.inspect(dead.task)
+        assert g == 2 and owner is None and record["status"] == "released" and record["product"] is None
+        assert not (study.ledger.files(dead.task, 2) / "owner.json").exists()
+    for c in (live, own, production, prefix, other):
+        assert study.ledger.inspect(c.task)[2] == vars(c)
+
+
+@pytest.mark.parametrize("renews, expected_wait", [(True, 5), (False, 12)])
+def test_natural_exit_gives_lost_owner_one_observation_window(calibration_study, monkeypatch, renews, expected_wait):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "pilotlab"))
+    from r3_efs import node
+    from r3_efs.ledger import key
+
+    now = [0]
+    study, formal, dev, recipe = calibration_study
+    put(study.decision_file(formal), recipe)
+    study.ledger.lease = 12
+    study.ledger.clock = lambda: now[0]
+    old = Ledger(study.directory, "old")
+    task = f"seg/{dev}/s0-g8r2@2097152"
+    c = old.claim(task, 1)
+    study.seen[key(task)] = task
+    old.heartbeat()
+    _, observing = study.retire_frozen_calibrations(None)
+
+    def wait(seconds):
+        now[0] += seconds
+        if renews:
+            old.heartbeat()
+        return False
+
+    monkeypatch.setattr(node, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    node.finish_retirements(study, None, observing, SimpleNamespace(wait=wait))
+    assert now[0] == expected_wait
+    _, decision, owner = study.ledger.inspect(task)
+    if renews:
+        assert owner == vars(c) and decision is None
+    else:
+        assert owner is None and (decision["status"], decision["reason"]) == ("released", "formal_recipe_frozen")
+
+
+def test_static_retirement_stays_within_restarted_writers_shard(calibration_study):
+    from r3_efs.ledger import key
+
+    study, formal, dev, recipe = calibration_study
+    study.ledger.static = True
+    put(study.decision_file(formal), recipe)
+    task = f"seg/{dev}/s0-g8r2@2097152"
+    old = Ledger(study.directory, "old", static=True).claim(task, 1)
+    study.seen[key(task)] = task
+    for selected in (None, {"other"}):
+        study.retire_frozen_calibrations(selected)
+        assert study.ledger.inspect(task)[2] == vars(old)
+    study.retire_frozen_calibrations({"m"})
+    assert study.ledger.inspect(task)[1]["reason"] == "formal_recipe_frozen"
+
+
+def test_frozen_frontier_closes_leftover_follow_without_advancing_its_generation(tmp_path):
+    from test_r3_efs_capacity import clients
+    from test_r3_efs_exchange import accept
+    from tide_calibration_plan import FOLLOW, SCREEN
+
+    writer, peer, _ = clients(tmp_path, smaller=False)
+    peer.set_strategy("finish", False, [], 2)
+    binding = writer.models["tide-0"]["binding"]
+    for seed in (0, 1):
+        accept(writer, "tide-0", f"s{seed}-g2r1", SCREEN)
+    name = f"seg/{binding}/s0-g2r1@{FOLLOW}"
+    old = Ledger(writer.directory, "interrupted")
+    claim = old.claim(name, 1)
+    put(writer.results / "sessions/interrupted/status.json", dict(state="stopped"))
+    selected = {"tide-0"}
+    ready = {w["name"] for w in writer.ready(selected)}
+    assert writer.decisions[binding]["calibration_endpoint"] is None
+    assert ready and all(n.startswith(f"seg/{binding}/s2-") for n in ready)
+    assert {w["name"] for w in peer.ready(selected, readonly=True)} == ready
+    assert peer.ledger.inspect(name)[2] == vars(claim)
+    peer.retire_frozen_calibrations(selected)
+    assert not old.decide(claim, "completed", product={"late": True})
+    assert {w["name"] for w in writer.ready(selected)} == ready
+    assert writer.ledger.inspect(name)[1]["reason"] == "formal_recipe_frozen"
+    assert not (writer.ledger.files(name, 2) / "owner.json").exists()
+
+
+@pytest.mark.parametrize("initial,outcome,transient", [
+    ("queued", "cancelled", False), ("running", "completed", False), ("running", "failed", True),
+])
+def test_owner_waits_for_queue_acknowledgement_after_selection(tmp_path, monkeypatch, initial, outcome, transient):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "pilotlab"))
+    from r3_efs import node
+
+    ledger = Ledger(tmp_path / "state", "worker")
+    work = dict(npu(2), name="seg/b/s1-g8r2@2097152", kind="segment", case="s1-g8r2",
+                limit=2097152, order=0, claim_mode="ready")
+    formal = ledger.claim("other-formal", 1)
+    policy_mock = SimpleNamespace(config={"sites": {TARGET: {}}}, refresh_evidence=lambda _: None,
+                                  work=lambda tasks, *_: tasks)
+    queue_state = {"claim": None, "poll": 0, "cancel_at": None, "transient": transient}
+    def report():
+        queue_state["poll"] += 1
+        return inventory()
+    def submit(w, c, _commands, boards, *_):
+        queue_state["claim"] = c
+        return dict(work=w, claim=c, keys=[c.token], port=4000, boards=boards)
+    def state():
+        sent = queue_state["cancel_at"]
+        if sent is not None and queue_state["poll"] >= sent + 2:
+            return outcome
+        assert ledger.inspect(work["name"])[2] is not None
+        return initial
+    def cancel(op, token):
+        assert op == "cancel" and token == queue_state["claim"].token and queue_state["cancel_at"] is None
+        if queue_state["transient"]:
+            queue_state["transient"] = False
+            raise RuntimeError("cancel not yet acknowledged")
+        queue_state["cancel_at"] = queue_state["poll"]
+    samples = [dict(rank=r, external_seen=False, max_queue_peers=0, samples=2, missing_process_samples=0)
+               for r in range(work["world"])]
+    queue = SimpleNamespace(report=report, submit=submit, call=cancel, close=lambda: None,
+                            states=lambda _: [state()], receipt=lambda x: dict(state=state(), key=x["claim"].token,
+                                                                               rank_observations=samples))
+    engine = SimpleNamespace(folder=lambda c: tmp_path / "attempts" / c.token, recovery=lambda _: None,
+                             commands=lambda *_: [["true"]]*2, product=lambda *_: {"verified": True})
+    study = SimpleNamespace(ledger=ledger, release=tmp_path, results=tmp_path / "results",
+                            ready=lambda _: [] if queue_state["claim"] else [work], strategy=lambda: {},
+                            execution_policy=policy_mock, capacity_placement=lambda w, *a, **k: (w, None),
+                            exchange=SimpleNamespace(site=TARGET, acquire=lambda w, r: ledger.acquire(w["name"], r)),
+                            retire_frozen_calibrations=lambda _: ({queue_state["claim"].token} if queue_state["claim"] else set(), {}),
+                            finish=lambda: ledger.inspect(work["name"])[1] is not None)
+    put(tmp_path / "objects.json", {})
+    monkeypatch.setattr(node, "observed_runtime", lambda: node.migration.TARGET)
+    monkeypatch.setattr(node, "missing_inputs", lambda *_: [])
+    monkeypatch.setattr(node, "Execution", lambda *_, **kw: engine)
+    monkeypatch.setattr(node, "Queue", lambda *_: queue)
+    monkeypatch.setattr(node, "time", SimpleNamespace(time=time.time, monotonic=lambda: 20 * queue_state["poll"]))
+    node.serve(SimpleNamespace(site=TARGET, task=None, idle_exit=1, resume_from=None),
+               study, tmp_path, tmp_path, {"release": "e"*64}, None)
+    decision = ledger.inspect(work["name"])[1]
+    assert queue_state["cancel_at"] is not None
+    if outcome == "completed":
+        assert decision["status"] == "completed" and decision["product"]["verified"]
+    else:
+        assert decision["status"] == "released" and decision["reason"] == "formal_recipe_frozen"
+        assert decision["product"] is None and not decision["failures"]
+    assert ledger.inspect("other-formal")[2] == vars(formal)
+
+
 def test_busy_instance_leaves_wide_claim_for_free_peer(tmp_path):
     busy, idle = Ledger(tmp_path, "busy"), Ledger(tmp_path, "idle")
     current = npu(1)

@@ -6,7 +6,7 @@ import time
 from .sites import LOCAL, SITE_FINAL, assignment
 from .assets import read, sha
 from .dispatch import hardware_class
-from .ledger import bind, key, publish
+from .ledger import Claim, bind, key, publish
 from tide_calibration_plan import M388, M475, MI, SCREEN, FOLLOW, FORMAL, digest, pairs
 from tide_calibration_rules import control_order, frontier, persistent_reversals, seal_cohort
 from tide_portable import require
@@ -371,6 +371,60 @@ class Study:
     def save(self):
         # frontier() proposes a decision. ready() publishes the single shared choice.
         pass
+
+    def retire_frozen_calibrations(self, assigned):
+        """Release abandoned development claims; the live owner drains its own exact queue key."""
+        choices = {}
+        for formal, decision in self.decisions.items():
+            model = decision["model"]
+            row = self.models[model]
+            dev = row.get("development_binding") or row["binding"]
+            if (formal == row["binding"] == decision.get("model_binding") and dev == decision.get("development_binding")
+                    and (assigned is None or model in assigned)
+                    and assignment(self.exchange.assignments[model], False)[0] == self.exchange.site):
+                choices[dev] = decision
+        own, observing, verified = set(), {}, set()
+        for folder, name in self.seen.items():
+            if folder in self.terminal or not name.startswith("seg/"):
+                continue
+            _, dev, point = name.split("/")
+            decision = choices.get(dev)
+            if not decision or not point.startswith(("s0-g", "s1-g")):
+                continue
+            _, previous, owner = self.ledger.inspect(name)
+            if not owner:
+                continue
+            if dev not in verified:
+                try:
+                    frozen = read(self.decision_file(decision["model_binding"]))
+                except FileNotFoundError:
+                    continue
+                if frozen != decision:
+                    continue
+                verified.add(dev)
+            claim = Claim(**owner)
+            if claim.owner == self.ledger.owner:
+                own.add(claim.token)
+                continue
+            if self.ledger.static:
+                # Only a restarted writer for its explicit, single-writer shard can close a predecessor.
+                if assigned is None:
+                    continue
+            else:
+                if claim.owner in observing:
+                    continue
+                report = self.results / "sessions" / claim.owner / "status.json"
+                try:
+                    stopped = read(report).get("state") == "stopped"
+                except FileNotFoundError:
+                    stopped = False
+                if not stopped and not self.ledger.expired(claim.owner):
+                    observing[claim.owner] = self.ledger.observed[claim.owner][0]
+                    continue
+            prior = previous or {}
+            self.ledger.decide(claim, "released", reason="formal_recipe_frozen",
+                               recovery=prior.get("recovery"), failures=prior.get("failures", 0))
+        return own, observing
 
     def add_segment(self, b, n, p):
         self.endpoints.setdefault(b, {})[n] = p["endpoint"]

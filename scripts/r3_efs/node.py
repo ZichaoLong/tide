@@ -404,6 +404,19 @@ def adopt_account_generation(study, engine, queue, work, checkpoints):
     return True
 
 
+def finish_retirements(study, selected, observing, stopping):
+    """Before natural exit, distinguish an abandoned owner from one still renewing its lease."""
+    deadline = time.monotonic() + study.ledger.lease
+    while observing:
+        remaining = max(0, deadline - time.monotonic())
+        if stopping.wait(min(5, remaining)):
+            return
+        _, refreshed = study.retire_frozen_calibrations(selected)
+        observing = {o: seq for o, seq in observing.items() if o in refreshed and refreshed[o] == seq}
+        if remaining <= 5:
+            return
+
+
 def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=None, runtime_receipt=None):
     programs = programs or study.release
     ledger = study.ledger
@@ -504,6 +517,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
             next_frontier = 0.0
             next_status = 0.0
             candidates = []
+            retiring_calibrations = set()
+            observing_retirements = {}
             try:
                 while not stopping.is_set():
                     report = q.report()
@@ -563,6 +578,22 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                             completed.append(name)
                             continue
                         receipt = x.get("receipt", {})
+                        if c.token in retiring_calibrations:
+                            queue_state = receipt.get("state") if receipt.get("key") == c.token else None
+                            if queue_state in END - {"completed"}:
+                                ledger.decide(c, "released", reason="formal_recipe_frozen",
+                                              recovery=x["recovery"], failures=x["failures"])
+                                completed.append(name)
+                                continue
+                            if queue_state != "completed":
+                                if not x.get("cancel_requested") and time.monotonic() >= x.get("next_cancel_attempt", 0):
+                                    try:
+                                        q.call("cancel", c.token)
+                                        x["cancel_requested"] = True
+                                    except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                                        print(f"retrying calibration cancellation {c.token}: {exc}", file=sys.stderr, flush=True)
+                                        x["next_cancel_attempt"] = time.monotonic() + 10
+                                continue
                         if (w.get("claim_mode") == "ready" and receipt.get("key") == c.token
                                 and receipt.get("state") == "cancelled" and receipt.get("reason") in (RETURN_REASON, "admission_expired_before_launch")):
                             # runq returned the group before launching any rank. Keep the incoming
@@ -625,6 +656,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                         selected = assigned & selected
                     if completed or time.monotonic() >= next_frontier:
                         candidates = study.ready(selected, include_capacity_waits=True) if memory else study.ready(selected)
+                        if policy and role == NPU and getattr(study.exchange, "site", None) == NPU:
+                            retiring_calibrations, observing_retirements = study.retire_frozen_calibrations(selected)
                         if policy:
                             policy.refresh_evidence(study)
                             candidates = policy.work(candidates, role, study.strategy(), study)
@@ -850,6 +883,8 @@ def serve(args, study, objects, checkpoints, manifest, assigned, *, programs=Non
                     c = x["claim"]
                     if not (ledger.files(c.task, c.generation) / "decision.json").exists():
                         ledger.close_with_snapshot(c, "released", engine.recovery, x, "allocation stopped")
+            if observing_retirements and exit_reason in ("final", "idle_no_admissible_task"):
+                finish_retirements(study, selected, observing_retirements, stopping)
             if role == CPU and not active:
                 retire_workspace(checkpoints,ledger.owner,study)
             if args.task and args.task in study.blocked:

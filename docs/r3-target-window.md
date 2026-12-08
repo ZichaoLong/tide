@@ -20,7 +20,8 @@ r2 从 r1 的 ARM64 镜像构建，新增官方 `Ascend-cann-910b-ops_9.1.0_linu
 cd /efs-mi-east4-4/l00580095/tide
 python3 tide_status.py                 # 本站进度、可接单卡数、就绪任务、当前阻塞数
 python3 tide_status.py jobs            # 哪些会话在接单，哪些在线但零认领，心跳与卡上余量
-python3 tide_status.py running         # 按任务查看模型、训练阶段、作业及累计 token
+python3 tide_status.py running         # 近期有执行回执的任务与 token 进度
+python3 tide_status.py running --all   # 全部账本认领，包括排队、缺少近期回执和旧会话遗留项
 python3 tide_status.py errors          # 自动定位当前阻塞的代次和 rank，另列会话异常退出记录
 python3 tide_status.py history         # 查看历次重试、释放、失联接管和当时的阻塞
 python3 tide_status.py task "$task"    # task 变量填上面输出的完整任务 ID
@@ -28,7 +29,9 @@ python3 tide_status.py storage         # 按需扫描，统计检查点等文件
 python3 tide_status.py io              # 从已验收端点估算训练、评估和检查点收尾的时间占比
 ```
 
-`errors` 默认展示前十个阻塞任务，`--limit 0` 可看全部。`task "$task" --generation 2` 可查看某项任务第二次尝试的现场。要持续看总览可用 `watch -n 60 python3 tide_status.py`。会话、卡数和在途认领来自 EFS，平台排队中和登记前退出的作业可在 ModelArts 页面查询。已认领任务包括正在准备或等待本实例资源的任务。
+`running` 核对账本代次、持有会话和 runq 回执。会话仍有 120 秒内的心跳，且同一任务、代次和持有者的队列在 120 秒内回报执行中，才计入近期执行数。仍在排空的会话也可继续执行。排队回执通常只在状态变化时更新。`running --all` 可用代次和完整会话 ID 核对是否重新认领。`task` 显示最后回执的年龄、已验收端点和落盘选方。延长校准从 1,179,648 token 初筛端点接续时，起点已经占 2,097,152 token 目标的 56.2%。累计进度包括这段继承的训练。查看器使用已安装修订中的账本读取器，覆盖主账本与 005 引入的 K1 记录。以上查询只读 EFS。
+
+`errors` 默认展示前十个阻塞任务，`--limit 0` 可看全部。`task "$task" --generation 2` 可查看某项任务第二次尝试的现场。要持续看总览可用 `watch -n 60 python3 tide_status.py`。平台排队中和登记前退出的作业可在 ModelArts 页面查询。
 
 `io` 读取最近 30 分钟与此前 30 分钟的接受回执。用 `io --minutes 120` 可把每段扩大到两小时。报告按 rank 0 同一次尝试的单调时钟，从评估结束算到整组检查点写入、读回校验和同步完成。列表给出本地时区的起止时间、rank 数及整组文件大小。查看器只对列表中的权重读取文件大小。每段的中位数和 P90 纳入所有可匹配的已验收分段训练端点。
 
