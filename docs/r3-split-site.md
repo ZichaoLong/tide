@@ -81,11 +81,11 @@ job --plan --instances 4 2 1 1
 job --results --require-site-final --output "$PWD/target-final.tar.gz"
 ```
 
-将目标两文件放到本机当前目录。带有确认复核证据的终包用累计版本 006 或更新版本验收。
+将目标两文件放到本机当前目录。含逐模型确认的终包用累计版本 008 或更高版本验收，可直接配对本机已导出的 006 终包。
 
 ```bash
 sha256sum -c target-final.tar.gz.sha256
-python3 "$HOME/Downloads/tide-r3-c945-update-006.py" --merge-results \
+python3 "$HOME/Downloads/tide-r3-c945-update-008.py" --merge-results \
   "$HOME/Downloads/tide-r3-local-final.tar.gz" target-final.tar.gz --output merged.json
 ```
 
@@ -93,6 +93,6 @@ python3 "$HOME/Downloads/tide-r3-c945-update-006.py" --merge-results \
 
 ## 科研协议
 
-每站在本站范围内完成同站双种子的质量与速度比较、条件延长、容量裁决和选方。每站冻结自己的全部 12 Mi 正式端点及各 rank 权重摘要之后，使用原冻结评估器，每模型读取 131,072 个保留 token。目标站的 465 个正式端点全部就绪后才开放目标站确认；本机在自己的一个正式端点封存后即可确认。两站均保留封存时的配方。
+每站在本站范围内完成同站双种子的质量与速度比较、条件延长、容量裁决和选方。每模型使用原冻结评估器读取 131,072 个保留 token。007 及以前按本站全部 12 Mi 正式端点封存后派发确认。目标站 008 可按已选配方、12 Mi 正式端点及各 rank 权重逐模型封存并评估。每份提前回执保留当时的封存摘要，整站封存后再公开分数，导出时与最终清单逐项核对。本机既有终包沿用原证据。[目标站混跑步骤](r3-c945-site.md)
 
 D256-X_reverse mixed9 与目标站有三条匹配。`dense_total` 和 `dense_active` 指向同一个 Dense 对照，`moe_joint` 指向一个 MoE 对照。站内可观测的匹配照常参与在线排序判断。三条跨站关系在合并时才用两站实际数据重算正式与保留集差值，并按可配对的双种子比较回顾持续排序反转。合并结果中 `cross_site_development.observations` 列出有可比测量的项目；没有配对观测的阶段记为缺测。历史的全批先封存以及运行中交换回执适用于旧入口。

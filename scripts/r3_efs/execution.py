@@ -252,7 +252,7 @@ class Execution:
             )
             bind(a / "recipe.json", d, not self.static)
         if w["kind"] == "held":
-            seal = self.study.seal
+            seal = w.get("model_seal") or self.study.seal
             h = digest(seal)
             bind(a / "confirmation" / h / "list.json", seal, not self.static)
             self.install_product(area, self.study.products[b, case + "@" + str(FORMAL)])

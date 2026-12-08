@@ -1,0 +1,60 @@
+{
+  "schema": "tide-r3-c945-update-receipt/v1",
+  "revision": "008",
+  "file": "tide-r3-c945-update-008.py",
+  "bytes": 399906,
+  "sha256": "575a5573b7ff0b3666a9ef9df21f5203614fb0abb86f96146a7179e4f2d9d41b",
+  "release": "c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db",
+  "ledger_format": 1,
+  "scope": "Per-model held-out confirmation on the 465-model target partition. Every accepted endpoint and the pinned tensor evaluator come from the frozen study. Original independent-site rosters and held/<model> claim keys remain valid.",
+  "verification": {
+    "local_install": {
+      "starting_revisions": ["original-c945", "001", "002", "003", "004", "005", "006", "007"],
+      "checked": ["direct upgrade", "same-revision reinstall", "older installer retains 008", "prior checkpoint marker retained"],
+      "live_007_shared_posix_lock": "008 installed while a separate process held the shared ledger lock"
+    },
+    "mixed_controllers": {
+      "test": "tests/test_r3_rolling_confirmations.py",
+      "007_bundle_sha256": "179e321a0b8215657b977ca979b2393c5c0282bfb0dff5ddc103107eaef03a55",
+      "008_bundle_sha256": "5fa47632142d2613d8e2df11c5b43c52e7e1a445b331136cc68533d05f16997c",
+      "method": "Separate host processes import the published 007 and release-candidate 008 programs on one POSIX filesystem. Training endpoints, queue allocations, checkpoint tensors and tensor-evaluation measurements are synthetic. Scheduling frontiers, leases, worker command construction, confirmation dispatch and validation, publication, export and offline merge use the actual code.",
+      "cases": [
+        "007 holds the two-rank final training claim while 008 completes 464 one-rank confirmations. After 008 exits, 007 completes the formal endpoint, roster, single remaining confirmation and site final.",
+        "007 publishes the roster and completes the final model while the 464th early evaluation is dispatched. 007 cannot take its live claim. 008 finishes using its original seal and 007 publishes the final.",
+        "The CPU recovery client recreates missing site-cohort.json and site-final.json byte-for-byte from accepted receipts.",
+        "The pre-seal partial archive contains no synthetic held-out score. After the site seal, the verifier rejects a false 007 producer revision and a changed rank-hash list even if its model digest was recomputed."
+      ],
+      "target_confirmations": 465,
+      "model_sealed_confirmations": 464,
+      "site_sealed_confirmations": 1,
+      "merged_formal_endpoints": 466,
+      "merged_confirmations": 466,
+      "merged_relations": 1032,
+      "k1_private_ledger": "The separate full-cardinality K1 regression confirms the revised K1 formal early and verifies its binding in the detached final merge."
+    },
+    "offline_r2": {
+      "image": "l00580095-torch2.10-cann9.1-910b-r2-arm64:r2",
+      "image_config": "sha256:354a19b4bad2f90c46c9580fd7b0145afbe7ad2f701539a7ee23d4158c0410a3",
+      "network": "none",
+      "npu_devices": 0,
+      "field_commands": ["007 to 008 install", "repeat 008", "007 downgrade guard", "top-level and uploaded job.py --version", "--init", "--status", "--check-image", "--verify-all", "--results"],
+      "initialized_target_models": 465,
+      "objects_verified": 476,
+      "object_bytes": 41495008272,
+      "detached_client": {
+        "mounted_inputs": "Only the 008 installer directory and two return archives, without the EFS tree or frozen inputs",
+        "target_archive": "partial",
+        "local_archive": "site_final",
+        "real_006_local_archive_sha256": "8e4929fdb79dd9cfe5d9b306abf0fed6cc0174f65d7de7333e1193a17fb80d50",
+        "local_formal_endpoints": 1,
+        "local_confirmations": 1
+      }
+    },
+    "regression_tests_passed": 196,
+    "regression_groups": {"controllers_results_installation_planning_and_placement": 174, "status_and_target_window": 22}
+  },
+  "field_pending": [
+    "Install 008 on the target mount and submit a new allocation alongside the existing two-card 007 job.",
+    "Observe the first accepted 008 evaluation, live device throughput and eventual 465-confirmation target final on the actual site."
+  ]
+}

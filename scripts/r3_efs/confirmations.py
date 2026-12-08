@@ -19,7 +19,8 @@ def require(value, message):
 
 def confirmation_product(study, folder, work):
     from tide_calibration_plan import FORMAL, digest
-    seal = digest(study.seal)
+    early = work.get("model_seal")
+    seal = digest(early or study.seal)
     record = read(folder / "confirmation" / seal / "results" / (work["model"] + ".json"))
     ev = record["confirmation"]
     formal = study.products[work["binding"], work["case"] + "@" + str(FORMAL)]["endpoint"]
@@ -31,6 +32,17 @@ def confirmation_product(study, folder, work):
         and math.isfinite(ev["nll"]) and record["finite_parameters"] and record["causality"]["within_tolerance"],
         "invalid independent confirmation",
     )
+    if early:
+        from tide_calibration_rules import formal_entry
+        from .sites import model_seal
+        binding, mid = work["binding"], work["model"]
+        entry = formal_entry(mid, binding, study.decisions[binding], formal)
+        require(early == model_seal(study.exchange.scope, study.exchange.proof.seal_hashes, mid, entry)
+                and early == read(folder / "confirmation" / seal / "list.json")
+                and record["formal"] == entry["old_formal_sha256"] and record["plan"] == entry["plan"]
+                and record["queue_key"] == folder.name and ev["requested_tokens"] == 131072 and ev["nll"] >= 0,
+                "逐模型确认与本代原始回执不符")
+        return {**record, "model_seal": early}
     return record
 
 
@@ -134,6 +146,9 @@ def recover_confirmations(study, checkpoints, only=None):
     if only and (not only.startswith("held/") or scope and only[5:] not in scope["models"]):
         raise ValueError("--task 需要本站的 held/模型ID")
     study.refresh()
+    if scope and not study.seal:
+        # A controller can exit after the final training receipt and before publishing the roster.
+        study.ready(set())
     if not scope or not study.seal:
         return dict(status="waiting_for_site_seal", recovered=[], skipped={}, site_final=False)
     recovered, skipped = [], {}

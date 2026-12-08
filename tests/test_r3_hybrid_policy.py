@@ -128,6 +128,20 @@ def test_mixed_instances_do_not_need_a_dedicated_single_card_job():
     assert result["ready_beyond_instance_width_by_ranks"] == {4: 1}
 
 
+def test_rolling_confirmation_can_finish_while_another_formal_waits_for_two_chips():
+    p = policy()
+    p.config["forecast"]["instance_chips"] = [1]
+    ready = {**row("held/finished", "confirmation"), "model": "finished", "dependency": "formal/finished"}
+    pending = row("formal/last", "new_b", 2)
+    last = {**row("held/last", "confirmation"), "dependency": pending["task"]}
+    owners = {"m": NPU, "finished": NPU}
+    p.rates["finished"] = p.rates["m"]
+    work = jobs_for([ready, pending, last], owners, p, False)
+    assert work[ready["task"]]["deps"] == set() and work[last["task"]]["deps"] == {pending["task"]}
+    result = replay(work, p, 1, False, 1.0)
+    assert result["completed_tasks_by_stage"] == {"confirmation": 1} and result["days"] is None
+
+
 def test_tracking_a_formal_endpoint_preserves_the_schedule_and_handles_missing_width():
     from r3_efs.simulation import scenarios
 

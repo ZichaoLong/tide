@@ -8,7 +8,7 @@
 
 挂卷机运行安装文件加 `--root`。安装器先自检、核验运行程序清单、冻结发布摘要、冻结入口和运行清单，再切换版本。普通更新只读这些小文件。要逐一回读 476 个输入时可单独调用 `job.py --verify-all`。安装回执的 `revision` 是实际生效版本，旧包遇到新版会同时报告 `requested`。与已安装修订同号但运行内容不同、根目录属于别的批次、顶层 `job.py` 被其他程序占用时，报错给出原因。
 
-所有实例调用同一个顶层 `job.py`。已经上传到平台代码目录的入口副本转到 EFS 的当前入口，后续只更新 EFS。临时目录由实例的 `TMPDIR` 或系统默认值提供，应在控制器的生命周期内可用。`job.py --version` 读当前修订，`--status` 的 `sessions.<会话>.program_revision` 读各实例的启动回执。001 至 007 均使用账本格式 1。004 在原裁决旁追加引用其摘要的 `capacity-review.json`。科研归属为目标站 465 项、本机一项，结果按两站断联协议合并。[独立运行与合并](r3-split-site.md)
+所有实例调用同一个顶层 `job.py`。已经上传到平台代码目录的入口副本转到 EFS 的当前入口，后续只更新 EFS。临时目录由实例的 `TMPDIR` 或系统默认值提供，应在控制器的生命周期内可用。`job.py --version` 读当前修订，`--status` 的 `sessions.<会话>.program_revision` 读各实例的启动回执。001 至 008 均使用账本格式 1。004 在原裁决旁追加引用其摘要的 `capacity-review.json`。科研归属为目标站 465 项、本机一项，结果按两站断联协议合并。[独立运行与合并](r3-split-site.md)
 
 ## 发布、并发与中断
 
@@ -23,6 +23,8 @@
 
 007 将能立即执行的正式认领与逐步腾卡的意向分开。一个全站任务一次只有一份有效腾位登记。它使用独立目录、按轮次原子创建文件、可过期心跳，训练提交仍由原代次账本验收。验收时将 `TIDE_TEST_C945_BUNDLE` 指向本次安装的 `.tide-program/current.bundle`，运行 `tests/test_r3_target_placement.py`。覆盖并发竞选、显著更早的开工机会、失联与迟到释放、忙实例补位、空闲实例直接认领、实际入包 runq 的物理卡约束与授予前竞态。[007 发布回执](evidence/r3-c945-update-007.json)
 
+008 在目标站接受逐模型确认。它沿用 007 的整站清单、终态文件、认领键、代次和账本格式，在提前计算的确认产物中另存 `model_seal` 及其原始摘要。本站名单到齐后，008 的导出及离线验收重算每一份模型封存，并与整站名单、配方、全部 rank 权重、冻结评估器及执行会话核对。接收端可同时验收本机原终包、007 的站级确认和 008 的逐模型确认。008 也包含已选方后按代次关闭多余开发校准的控制器改动。混跑回归使用 `TIDE_TEST_C945_007_BUNDLE`、`TIDE_TEST_C945_008_BUNDLE` 分别指定两代已安装的 `current.bundle`，运行 `tests/test_r3_rolling_confirmations.py`。[008 验收回执](evidence/r3-c945-update-008.json)
+
 ## 如何产生下一版
 
 1. 在本维护分支修改程序和现场操作卡。控制器、任务规则和入包模块从 `r3_window_device_update.py` 构建。现场程序通过 `field-root.json` 引用原发布，发布过程读取冻结的 runq 及配方依赖。若程序改变账本的写入或解释方式，显式升级 `ledger_format`，并在 `r3_c945_install.py` 保留从格式 1 起的每一步迁移。若实验需要另一套冻结输入，应另行标识那一批次。
@@ -30,7 +32,7 @@
 
    ```bash
    original="$HOME/r3-window-v6/exports/c9456142f2f50e47eeccc690d1ebb91cf1e675abf2b7987ea7234e22a8b476db"
-   revision=7
+   revision=8
    python3 -B scripts/r3_window_target.py cumulative-update \
      --root "$original" --revision "$revision" --output "$HOME/Downloads"
    ```

@@ -10,7 +10,7 @@ import tempfile
 from types import SimpleNamespace
 
 from tide_portable import read, require, sha
-from .sites import INDEPENDENT, LOCAL, SITE_SEAL, TARGET, independent_scope
+from .sites import INDEPENDENT, LOCAL, MODEL_SEAL, SITE_SEAL, TARGET, independent_scope, model_seal, seal_hashes
 
 
 def site_confirmation(release, area, seal_hash, model, key):
@@ -27,15 +27,21 @@ def site_confirmation(release, area, seal_hash, model, key):
     task = read(attempt / "task.json")
     require(task["kind"] == "held" and task["name"] == "held/" + model and task["site"] == scope["site"]
             and task["binding"] == area.name and attempt.name == key, "本站确认任务与本代认领不符")
-    for field, name in (("stage_a_report_sha256", "stage-a-report"), ("model_manifest_sha256", "model-manifest"),
-                        ("control_catalog_sha256", "control-catalog")):
-        require(seal[field] == manifest["files"][f"campaign/campaign/{name}.json"]["sha256"], "本站确认批次来源不符")
-    require(seal["schema"] == SITE_SEAL and seal["scope"] == scope and set(scope["models"]) == seal["models"].keys()
-            and model in scope["models"] and seal["stage_a_status"] == "passed" and seal["relation_count"] == 1032
-            and seal["matched_controls"] == 122 and seal["repeat_status"] == "cancelled"
-            and sha(evaluator.__file__) == seal["confirmation_worker_sha256"]
-            == manifest["files"]["worker/tide_calibration_products.py"]["sha256"], "本站确认范围或评估器不符")
-    entry = seal["models"][model]
+    hashes = seal_hashes(manifest["files"])
+    require(all(seal.get(k) == v for k, v in hashes.items())
+            and sha(evaluator.__file__) == hashes["confirmation_worker_sha256"], "本站确认批次或评估器不符")
+    if seal["schema"] == MODEL_SEAL:
+        from tide_calibration_rules import formal_entry
+        decision = read(attempt / "recipe.json")
+        endpoint = read(area / "out" / task["case"] / "endpoint-12582912.json")
+        entry = formal_entry(model, area.name, decision, endpoint)
+        require(seal == task.get("model_seal") == model_seal(scope, hashes, model, entry),
+                "逐模型封存与正式配方或权重不符")
+    else:
+        require(seal["schema"] == SITE_SEAL and seal["scope"] == scope and set(scope["models"]) == seal["models"].keys()
+                and model in scope["models"] and seal["stage_a_status"] == "passed" and seal["relation_count"] == 1032
+                and seal["matched_controls"] == 122 and seal["repeat_status"] == "cancelled", "本站确认范围不符")
+        entry = seal["models"][model]
     require(entry["binding"] == area.name == sha(area / "spec.json") and entry["case"] == task["case"]
             and entry["seed"] == 2026112011
             and entry["tokens"] == 12 * 2**20, "本站确认权重与种子不符")

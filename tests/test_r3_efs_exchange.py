@@ -21,7 +21,7 @@ from tide_efs import configure
 from tide_efs_results import collect, export, hashed, policy_revision
 
 
-def fixture_release(root, full=False, version="v5"):
+def fixture_release(root, full=False, version="v5", paired_target=False):
     """Only subject-0 has a choice. The three-role control catalog has production cardinality in the full test."""
     src = root / "release"
 
@@ -39,6 +39,8 @@ def fixture_release(root, full=False, version="v5"):
     seeds = [2026112001, 2026112002, 2026112011]
     for num, mid in enumerate(subjects + controls):
         variants = [[4, 1]] if num == 0 else []
+        if paired_target and num == 1:
+            variants = [[4, 2]]
         tasks, cases = {}, {}
         for j, seed in enumerate(seeds):
             t = f"{mid}-s{j}"
@@ -60,6 +62,8 @@ def fixture_release(root, full=False, version="v5"):
                 origin = dict(prefix_case="s2-prefix")
             else:
                 origin = dict(parent={"sha256": key(t)}, start=MI)
+                if paired_target:
+                    origin["parent"]["path"] = f"objects/{key(t)}.pt"
             for batch, world in [[2, 1], *variants]:
                 target = FOLLOW if j < 2 else FORMAL
                 cases[f"s{j}-g{batch}r{world}"] = dict(
@@ -163,7 +167,7 @@ def current_revision(ctl):
     return policy_revision(read(p)) if p.is_file() else ctl.exchange.proof.default_policy
 
 
-def accept(ctl, mid, case, limit, *, decorate=None):
+def accept(ctl, mid, case, limit, *, decorate=None, claim=None):
     ex = ctl.exchange
     b = ctl.models[mid]["binding"]
     spec = ctl.spec(b)
@@ -179,7 +183,9 @@ def accept(ctl, mid, case, limit, *, decorate=None):
         policy_revision=current_revision(ctl),
     )
     work["world"] = c["ranks"]
-    claim, _ = ex.acquire(work, lambda _: None)
+    if claim is None:
+        claim, _ = ex.acquire(work, lambda _: None)
+    assert claim.task == name
     seed = spec["tasks"][c["task"]]["seed"]
     backend = "cpu" if ex.site == CPU_SITE else "npu"
     prof = dict(backend=backend, threads=3, requested_threads=3, intraop=3, interop=1, site=ex.site)

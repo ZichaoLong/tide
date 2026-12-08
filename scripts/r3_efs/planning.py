@@ -62,6 +62,7 @@ def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destinat
     chip_hours = Counter()
     critical = {}
     timing_models = set()
+    rolling = getattr(study, "rolling_confirmations", False)
     for mid, model in study.models.items():
         formal = model["binding"]
         dev = model.get("development_binding", formal)
@@ -192,7 +193,8 @@ def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destinat
         counts["confirmation"][held_state] += 1
         rows.append(dict(model=mid, family=model["family"], stage="confirmation", task=held_name, scope="required", state=held_state,
                          backend="npu", seed=formal_task["seed"],
-                         scenario_selected=1, dependency="cohort/all-formals", target_tokens=FORMAL,
+                         scenario_selected=1, dependency=(f"seg/{formal}/{formal_case}@{FORMAL}" if rolling
+                                                          else "cohort/all-formals"), target_tokens=FORMAL,
                          remaining_train_tokens=0, eval_tokens=MI // 8, batch=c["batch"], ranks=1,
                          threads_per_rank=c["threads"], ram_mib_per_rank=c["ram_mib"], hbm_mib_per_rank=c["hbm_mib"],
                          hours=round(held_hours, 5), train_tps="", eval_tps=round(ref["eval_tps"], 3),
@@ -233,8 +235,12 @@ def forecast(study, checkpoints, chips, speedup, formal_choice, follow, destinat
                          ram_mib_per_rank=old.get("ram_mib", ""), hbm_mib_per_rank=old.get("hbm_mib", ""),
                          hours=round(hours, 5), train_tps="", eval_tps="", rate_basis="frozen_original_forecast"))
     required_hours = sum(v for k, v in chip_hours.items() if k != "original_b_filler")
-    longest = max(critical, key=lambda m: critical[m][0])
-    path_hours = critical[longest][0] + max(v[1] for v in critical.values())
+    if rolling:
+        longest = max(critical, key=lambda m: sum(critical[m]))
+        path_hours = sum(critical[longest])
+    else:
+        longest = max(critical, key=lambda m: critical[m][0])
+        path_hours = critical[longest][0] + max(v[1] for v in critical.values())
     if rows_out is not None:
         rows_out.extend(rows)
     if destination:

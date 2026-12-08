@@ -196,18 +196,25 @@ def test_first_probe_then_six_same_source_and_disconnected_final(tmp_path, monke
     old.ledger.decide(stale, "blocked", reason="simulated failure on the old formal chain")
     target.refresh()
     assert stale.task not in target.blocked
-    for mid in sorted(set(release[1]) - {"tide-0"}):
-        if mid == m:
-            accept(target, m, "s2-prefix", MI)
-            d = target.decisions[tr.binding]
-            accept(target, m, f"s2-g{d['batch']}r{d['ranks']}", FORMAL)
-        else:
-            accept(target, mid, "s2-g2r1", FORMAL)
-    assert len(target.ready()) == 465
+    accept(target, m, "s2-prefix", MI)
+    d = target.decisions[tr.binding]
+    accept(target, m, f"s2-g{d['batch']}r{d['ranks']}", FORMAL)
+    from test_r3_rolling_confirmations import evaluate_one
+    import test_r3_efs_exchange as fixture
+    early = site(tmp_path, release)
+    early.ledger.owner = "k1-confirm-008"
+    early.rolling_confirmations = True
+    activate(early)
+    held, = early.ready({m})
+    assert not early.seal and held["model_seal"]["entry"]["binding"] == tr.binding
+    evaluate_one(fixture, early, held, 8)
+    for mid in sorted(set(release[1]) - {"tide-0", m}):
+        accept(target, mid, "s2-g2r1", FORMAL)
+    assert len(target.ready()) == 464 and m in target.confirmed
     assert (target.results / "k1-005/site-cohort.json").is_file() and not (
         target.results / "site-cohort.json"
     ).exists()
-    for mid in target.exchange.scope["models"]:
+    for mid in set(target.exchange.scope["models"]) - {m}:
         confirm(target, mid)
     target.ready()
     assert target.finish()
@@ -231,6 +238,8 @@ def test_first_probe_then_six_same_source_and_disconnected_final(tmp_path, monke
             run, ctl.release, ctl.directory, run / "checkpoints", ctl.results, path, require_site_final=True
         )
         assert exp["status"] == "site_final"
+        if ctl is target:
+            assert exp["model_sealed_confirmations"] == 1
         files.append(path)
     for order, i in ((files, 1), (files[::-1], 2)):
         out = tmp_path / f"merged-{i}.json"

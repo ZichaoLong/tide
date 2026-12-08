@@ -38,7 +38,7 @@ def jobs_for(rows, owners, policy, with_cpu, saved=None):
         deps = set(r["dependency"].split(" + ")) & chosen.keys()
         if phase == "new_b":
             deps.update(cal[r["model"]])
-        if phase == "confirmation":
+        if phase == "confirmation" and r["dependency"] in ("", SEAL):
             deps = {SEAL}
         probe = getattr(policy, "forecast_probes", {}).get(name) if measured_site == NPU else None
         if probe:

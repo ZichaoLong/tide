@@ -417,6 +417,8 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         study.exchange.activate_field_split(write=not client)
         if runtime_receipt.get("protocol") == INDEPENDENT:
             study.exchange.activate_independent(write=not client)
+            study.rolling_confirmations = bool(role == "target-npu" and study.exchange.scope
+                                               and int(runtime_receipt.get("program_revision") or 0) >= 8)
             if exchanging:
                 p.error("两站独立运行，结案时用 --merge-results 合并两份站点终包")
             if not study.exchange.scope and (args.list or args.plan or args.ownership):
@@ -558,6 +560,9 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
         if runtime_receipt and runtime_receipt.get("program_revision"):
             status["program"] = dict(revision=runtime_receipt["program_revision"], release=manifest["release"],
                                      ledger_format=runtime_receipt["ledger_format"])
+        if study.rolling_confirmations:
+            status["rolling_confirmations"] = dict(accepted=sum("model_seal" in p for p in study.confirmed.values()),
+                                                  site_sealed=bool(study.seal))
         if ledger.target_memory:
             from r3_efs.probe_wait import observed_idle
             row = study.execution_policy.rows.get(args.task, {})
@@ -634,6 +639,11 @@ def main(*, release=HERE, programs=None, runtime_receipt=None):
             formal = row["stage"] in ("new_b", "confirmation") or (row["stage"] == "prefix" and "/s2-" in args.task)
             site, epoch = assignment(study.exchange.assignments[mid], formal)
             info.update(assigned_site=site, ownership_epoch=epoch)
+            if study.rolling_confirmations and row["stage"] == "confirmation":
+                binding = study.models[mid]["binding"]
+                recipe = study.decisions.get(binding)
+                info["dependency"] = (f"seg/{binding}/s2-g{recipe['batch']}r{recipe['ranks']}@12582912"
+                                      if recipe else "recipe/" + binding)
             if row["stage"] in ("screen", "follow"):
                 phase = int(args.task.rsplit("@", 1)[1])
                 info["candidate_exclusion"] = next((r for r in status["candidate_exclusions"].get(mid, [])

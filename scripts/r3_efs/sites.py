@@ -8,7 +8,24 @@ MODEL = "multiscale_timed-d256-x_reverse-mixed9-e7d7132220"
 BINDING = "07bd38c0fe548628ec94fb2bd230f231b7f5825b8d0edcc98e71d8962eaa7720"
 INDEPENDENT = "tide-r3-independent-sites/v1"
 SITE_SEAL = "tide-r3-site-confirmation-list/v1"
+MODEL_SEAL = "tide-r3-model-confirmation/v1"
 SITE_FINAL = "tide-r3-site-final/v1"
+
+
+def seal_hashes(files):
+    return {field: files[path]["sha256"] for field, path in (
+        ("model_manifest_sha256", "campaign/campaign/model-manifest.json"),
+        ("stage_a_report_sha256", "campaign/campaign/stage-a-report.json"),
+        ("control_catalog_sha256", "campaign/campaign/control-catalog.json"),
+        ("confirmation_worker_sha256", "worker/tide_calibration_products.py"))}
+
+
+def model_seal(scope, hashes, model, entry):
+    """Bind the evaluation to the frozen release and the same entry 007 will later seal."""
+    if not scope or scope["schema"] != INDEPENDENT or scope["site"] != TARGET or model not in scope["models"]:
+        raise ValueError("逐模型确认仅适用于目标站冻结名单中的模型")
+    return dict(schema=MODEL_SEAL, release=scope["release"], site=scope["site"], model=model,
+                entry=entry, **hashes)
 
 
 def assignment(owner, formal):

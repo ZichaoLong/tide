@@ -15,7 +15,7 @@ from functools import lru_cache
 
 from r3_efs.capacity import FOLLOW, SCREEN, validate_exclusion, validate_local_watch, validate_review, validate_target_oom
 from r3_efs.sites import (CPU as CPU_SITE, LOCAL, TARGET as NPU_SITE, SITE_FINAL, SITE_SEAL,
-                          assignment as task_assignment, field_transfer, independent_scope)
+                          assignment as task_assignment, field_transfer, independent_scope, model_seal, seal_hashes)
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
@@ -66,11 +66,7 @@ class Evidence:
         default = (release / "execution-policy.json").read_bytes()
         check(sha(default) == files["execution-policy.json"]["sha256"], "发布的默认资源策略摘要不符")
         self.default_policy = policy_revision(json.loads(default))
-        self.seal_hashes = {field: files[path]["sha256"] for field, path in (
-            ("model_manifest_sha256", "campaign/campaign/model-manifest.json"),
-            ("stage_a_report_sha256", "campaign/campaign/stage-a-report.json"),
-            ("control_catalog_sha256", "campaign/campaign/control-catalog.json"),
-            ("confirmation_worker_sha256", "worker/tide_calibration_products.py"))}
+        self.seal_hashes = seal_hashes(files)
         self.spec = lru_cache(maxsize=None)(self._spec)
         self.plan = lru_cache(maxsize=None)(self._plan)
 
@@ -445,8 +441,12 @@ def archive_json(archive, path, name):
     return value
 
 
-def accepted_attempts(archive, state, results, states, blocked, snapshot_policy=None, capacity=None, trial=None):
+def accepted_attempts(archive, state, results, states, blocked, snapshot_policy=None, capacity=None, trial=None,
+                      withheld=()):
     for folder in sorted(trial.folders() if trial else (state / "tasks").glob("*")):
+        # A partial return before the site seal may be shared while training is still in progress.
+        if folder.name in withheld:
+            continue
         generation = 1
         while (folder / str(generation) / "owner.json").is_file():
             src = folder / str(generation)
@@ -800,6 +800,7 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
     native_ids = {row["task"]: mid for mid, row in study["native"].items()}
     stages, states = Counter(), Counter()
     formals, held, blocked, formal_endpoints, held_coverage = {}, {}, {}, {}, {}
+    model_seal_digests = {}
     dev_endpoints = {b: {point: p["endpoint"] for point, p in group.items() if p["endpoint"]["case"].endswith("-prefix")}
                      for b, group in study["endpoints"].items()}
     execution_sites = {}
@@ -837,8 +838,10 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
 
     def evidence_rows():
         seen = set()
+        withheld = {sha(("held/" + m).encode()) for m in scope["models"]} if scope and not cohort else set()
         for task, p, attempt, owner, dec, assignment in accepted_attempts(
-                archive, state, results, states, blocked, snapshot_policy if proof else None, capacity_decision, trial):
+                archive, state, results, states, blocked, snapshot_policy if proof else None, capacity_decision, trial,
+                withheld):
             seen.add(task)
             if proof:
                 mid = native_ids[task] if task in native_ids else (p["model"] if task.startswith("held/") else p["endpoint"]["model"])
@@ -850,6 +853,12 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                                  native_verdict=(folder / "project-verdict.json").read_bytes().decode())
                 _, epoch = task_assignment(assignments[mid], task.startswith("held/") or "/s2-" in task)
                 reviewed = "confirmation_review" in dec
+                if "model_seal" in p:
+                    launch = allocation_snapshot(owner["owner"])
+                    check(task == "held/" + mid and scope and source == NPU_SITE and not reviewed
+                          and int((launch.get("device_runtime") or {}).get("program_revision") or 0) >= 8
+                          and launch["backend"] == NPU_SITE and launch["release"] == manifest["release"]
+                          and launch["name"] == p["job"], "逐模型确认缺少 008 或更高版本目标会话的回执")
                 if reviewed:
                     check(scope, "退出码复核需要独立站点封存")
                     sealed = (cohort or final_record(seal_name))["models"][mid]
@@ -908,8 +917,17 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                 cohort_digest = sha(wire(cohort))
             entry = cohort["models"][mid]
             ev = product["confirmation"]
+            expected_seal = cohort_digest
+            if "model_seal" in product:
+                # Preserve the digest actually passed to the evaluator. Verify all rank identities
+                # against the 007-compatible final site roster, including the selected decision.
+                early = model_seal(scope, proof.seal_hashes, mid, entry)
+                check(early == product["model_seal"] and product["formal"] == entry["old_formal_sha256"]
+                      and ev["requested_tokens"] == 131072, "逐模型封存与整站封存条目不符 " + mid)
+                expected_seal = hashed(early)
+                model_seal_digests[mid] = expected_seal
             check(mid in study["models"] and task == "held/" + mid and cohort
-                  and product["seal"] == cohort_digest and product["queue_key"] == attempt
+                  and product["seal"] == expected_seal and product["queue_key"] == attempt
                   and product["binding"] == entry["binding"] == study["models"][mid]["binding"]
                   and product["plan"] == entry["plan"] and product["seed"] == entry["seed"] == 2026112011
                   and product["parent"] == entry["checkpoint_sha256"][0]
@@ -974,6 +992,8 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                                 confirmation_nll=held.get(mid))
         if hybrid:
             comparisons[mid]["formal_site"] = execution_sites.get(mid)
+        if mid in model_seal_digests:
+            comparisons[mid]["confirmation_model_seal_sha256"] = model_seal_digests[mid]
     archive_bytes(archive, "comparisons.json", wire(comparisons))
     summary = dict(schema="tide-r3-results/v1", status="final" if final is not None else "partial",
                    started_utc=started, ended_utc=now(), release=manifest["release"], models=len(comparisons),
@@ -981,6 +1001,8 @@ def collect(archive, run, release, state, checkpoints, results, *, detached=None
                    onsite_accepted=dict(stages), originals=len(originals), recipes=len(recipes), new_b=len(formals),
                    confirmations=len(held), paired=sum(r["delta"] is not None for r in comparisons.values()),
                    generations=dict(states), blocked=blocked)
+    if model_seal_digests:
+        summary["model_sealed_confirmations"] = len(model_seal_digests)
     if trial:
         if trial.revised and (recipes.get(K1) or cohort):
             check(trial.screens.issubset(dev_endpoints.get(trial.binding, {})), '分块正式链缺少同源六项配对初筛')

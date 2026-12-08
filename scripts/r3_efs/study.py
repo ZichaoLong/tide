@@ -3,12 +3,12 @@
 from collections import Counter
 import time
 
-from .sites import LOCAL, SITE_FINAL, assignment
+from .sites import LOCAL, SITE_FINAL, assignment, model_seal
 from .assets import read, sha
 from .dispatch import hardware_class
 from .ledger import Claim, bind, key, publish
 from tide_calibration_plan import M388, M475, MI, SCREEN, FOLLOW, FORMAL, digest, pairs
-from tide_calibration_rules import control_order, frontier, persistent_reversals, seal_cohort
+from tide_calibration_rules import control_order, formal_entry, frontier, persistent_reversals, seal_cohort
 from tide_portable import require
 
 DEFAULT_STRATEGY = dict(mode="finish", fillers=True, prefer_models=[])
@@ -115,6 +115,7 @@ class Study:
         return self.exchange
 
     trial = None
+    rolling_confirmations = False
 
     def decision_file(self, binding):
         if self.trial:
@@ -620,12 +621,27 @@ class Study:
             seal = self.build_seal()
             if seal:
                 self.seal = bind(self.final_dir() / ("site-cohort.json" if scope else "cohort.json"), seal, not self.ledger.static)
-        if self.seal:
+        if self.seal or self.rolling_confirmations:
             for m in assigned - self.confirmed.keys():
                 name = "held/" + m
                 if name in self.blocked:
                     continue
-                entry = self.seal["models"][m]
+                early = None
+                if self.seal:
+                    entry = self.seal["models"][m]
+                else:
+                    row = self.models[m]
+                    b = row["binding"]
+                    decision = self.decisions.get(b)
+                    if not decision or not row["formal"] or m in self.review:
+                        continue
+                    case = f"s2-g{decision['batch']}r{decision['ranks']}"
+                    group = self.endpoints.get(b, {})
+                    ep = group.get(case + "@" + str(FORMAL))
+                    if not ep or not self.exchange.proof.parent_ready(b, ep, group):
+                        continue
+                    entry = formal_entry(m, b, decision, ep)
+                    early = model_seal(scope, self.exchange.proof.seal_hashes, m, entry)
                 c = self.spec(entry["binding"])["cases"][entry["case"]]
                 work.append(
                     dict(
@@ -638,6 +654,7 @@ class Study:
                         order=-300,
                         world=1,
                         backend="npu",
+                        **({"model_seal": early} if early else {}),
                         **{k: c[k] for k in ("ram_mib", "hbm_mib", "threads")},
                     )
                 )

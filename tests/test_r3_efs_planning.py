@@ -73,8 +73,12 @@ def test_live_forecast_uses_paired_site_rates_and_frozen_choice(tmp_path):
     frozen = forecast(study, None, [4], 1, "original", "necessary", assumed_recipes={"m": (4, 2)})
     assert frozen["scenario"]["assumed_recipes"]["m"] == dict(requested=(4, 2), effective=(8, 4), frozen=True)
     locked = []
+    study.rolling_confirmations = True
     forecast(study, None, [4], 1, "largest", "necessary", rows_out=locked, strategy={**live["strategy"], "max_candidate_ranks": 2})
-    assert [r["ranks"] for r in locked if r["stage"] == "new_b" and r["scenario_selected"]] == [4]
+    formal, = [r for r in locked if r["stage"] == "new_b" and r["scenario_selected"]]
+    assert formal["ranks"] == 4
+    assert next(r["dependency"] for r in locked if r["stage"] == "confirmation") == formal["task"]
+    assert next(r["dependency"] for r in rows if r["stage"] == "confirmation") == "cohort/all-formals"
 
 
 def test_status_counts_fresh_instances_individually_and_allows_missing_observations():

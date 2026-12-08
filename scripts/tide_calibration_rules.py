@@ -153,6 +153,20 @@ def frontier(self, mid, row, end, decisions, representative=False, exhausted=(),
     return set(jobs.values())
 
 
+def formal_entry(mid, binding, decision, rec):
+    """Canonical identity of one accepted formal endpoint, also used in the final roster."""
+    case = f"s2-g{decision['batch']}r{decision['ranks']}"
+    require(rec["model"] == mid and rec.get("case", case) == case and rec["seed"] == 2026112011
+            and rec["tokens"] == FORMAL and rec["selection_tokens"] == 16384
+            and math.isfinite(rec["nll"]) and rec["nll"] >= 0
+            and rec["batch"] == decision["batch"] and rec["world"] == decision["ranks"]
+            and len(rec["checkpoints"]) == decision["ranks"] and decision["model_binding"] == binding,
+            "wrong frozen formal result")
+    return dict(binding=binding, plan=rec["plan"], case=case, seed=rec["seed"], tokens=rec["tokens"],
+                checkpoint_sha256=[r["sha256"] for r in rec["checkpoints"]], selection_nll=rec["nll"],
+                old_formal_sha256=decision["old_formal_sha256"], decision_sha256=digest(decision))
+
+
 def seal_cohort(root, index, decisions, endpoints, manifest_sha, audit_sha, *, scope=None):
     manifest = read(root / "model-manifest.json")
     report = read(root / "stage-a-report.json")
@@ -188,30 +202,7 @@ def seal_cohort(root, index, decisions, endpoints, manifest_sha, audit_sha, *, s
         rec = endpoints.get(h, {}).get(name + "@" + str(FORMAL))
         if not rec:
             return None
-        require(
-            rec["model"] == mid
-            and rec["seed"] == 2026112011
-            and rec["tokens"] == FORMAL
-            and rec["selection_tokens"] == 16384
-            and math.isfinite(rec["nll"])
-            and rec["nll"] >= 0
-            and rec["batch"] == d["batch"]
-            and rec["world"] == d["ranks"]
-            and len(rec["checkpoints"]) == d["ranks"]
-            and d["model_binding"] == h,
-            "wrong frozen formal result",
-        )
-        entries[mid] = dict(
-            binding=h,
-            plan=rec["plan"],
-            case=name,
-            seed=rec["seed"],
-            tokens=rec["tokens"],
-            checkpoint_sha256=[r["sha256"] for r in rec["checkpoints"]],
-            selection_nll=rec["nll"],
-            old_formal_sha256=d["old_formal_sha256"],
-            decision_sha256=digest(d),
-        )
+        entries[mid] = formal_entry(mid, h, d, rec)
     seal = dict(
         schema="tide-segmented-confirmation-list/v1",
         stage_a_status="passed",
