@@ -16,6 +16,26 @@ from test_r3_efs_checkpoints import shared, writer  # noqa: F401 — shared pyte
 from tide_efs_checkpoints import work_dirs
 
 
+@pytest.mark.parametrize("endpoint, expected", [
+    ({"tokens": 12582912}, "已验收训练终点  12,582,912 token"),
+    ({}, "完成裁决未记录有效的训练终点 token 数"),
+])
+def test_task_reads_training_endpoint_from_the_completed_generation(shared, monkeypatch, capsys, endpoint, expected):
+    task = f"seg/{'b' * 64}/s2-g32r4@12582912"
+    ledger = Ledger(shared.state, "worker")
+    ledger.decide(ledger.claim(task, 1), "fenced", reason="lost_owner")
+    ledger.decide(ledger.claim(task, 2), "completed", product={"endpoint": endpoint})
+    monkeypatch.setattr(view, "checkpoint_reader", lambda _: (shared, work_dirs))
+    monkeypatch.setattr(view, "task_labels", lambda *_: {})
+    data = {"blocked": {}, "task": dict(task=task, model="checkerboard", ranks=4, decision="completed")}
+    args = SimpleNamespace(root=shared.root, generation=None)
+    view.task(data, args)
+    assert expected in capsys.readouterr().out
+    args.generation = 1
+    view.task(data, args)
+    assert "训练终点" not in capsys.readouterr().out
+
+
 def test_current_errors_and_historical_generation_use_the_right_rank(shared, monkeypatch, capsys):
     task, _, _, _ = writer(shared, "claimed")
     ledger = Ledger(shared.state, "worker1")

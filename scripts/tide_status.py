@@ -363,6 +363,13 @@ def rank_readings(receipt, folder):
 def attempt_details(attempt, work_dirs):
     decision = attempt.decision
     print(f"  第 {attempt.owner['generation']} 代 · {state(attempt.status)} · 会话 {attempt.owner['owner']}")
+    if attempt.status == "completed" and attempt.owner["task"].startswith("seg/"):
+        endpoint = (decision.get("product") or {}).get("endpoint") or {}
+        tokens = endpoint.get("tokens")
+        if type(tokens) is int and tokens > 0:
+            print(f"  已验收训练终点  {tokens:,} token")
+        else:
+            print("  完成裁决未记录有效的训练终点 token 数")
     if decision.get("reason"):
         print("  账本原因  " + reason(decision["reason"]))
     if decision.get("capacity_review_count"):
