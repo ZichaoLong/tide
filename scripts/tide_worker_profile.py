@@ -32,7 +32,13 @@ def resolve(area, task, *, world, frozen, account=False, cloud=True, cloud_runti
             "runq grant differs from the frozen attempt resource request",
         )
     runtime = observed_runtime()
-    if backend == "cpu":
+    if os.environ.get("TIDE_SITE_STATE"):
+        expected = cloud_runtime or migration.source_runtime(task)
+        require(runtime == expected, "site runtime differs from frozen training plan")
+        site = os.environ["TIDE_SITE_NAME"]
+        allocation = os.environ["RUNQ_JOB_ID"]
+        chip = int(os.environ["RUNQ_PHYSICAL_CHIP"]) if backend == "npu" else None
+    elif backend == "cpu":
         receipt = read(os.environ["TIDE_EFS_ALLOCATION"])
         site = os.environ["TIDE_R3_SITE"]
         require(

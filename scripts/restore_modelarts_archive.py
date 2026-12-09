@@ -1,4 +1,4 @@
-"""从华东归档按原路径查询或恢复 TIDE 实验文件。依赖已配置的 maflow 和 zstd。"""
+"""从华东归档按原路径查询或恢复 TIDE 实验文件。依赖已配置的 modelartsctl 和 zstd。"""
 
 import argparse
 import gzip
@@ -32,8 +32,7 @@ def fetch(ref, cache):
         raise ValueError("无效的华东对象路径")
     target = cache / (expected or hashlib.sha256(key.encode()).hexdigest())
     if not target.exists():
-        cmd = ["maflow", "fs", "cp", "east:/" + key, str(target), "--verify", "sha256",
-               "--via", "direct", "--control", "east", "--no-clobber", "--json"]
+        cmd = ["modelartsctl", "--json", "obs", "get", "east:" + key, str(target)]
         if expected:
             cmd.extend(["--sha256", expected])
         subprocess.run(cmd, stdout=subprocess.DEVNULL, check=True)
@@ -101,11 +100,36 @@ def recover_file(record, name, temp, output, index, cache):
             raise ValueError("归档成员路径无效")
         if manifest["entries"][str(member)]["sha256"] != record["sha256"]:
             raise ValueError("原生包清单中的文件摘要不符")
-        dest = temp / "native"
-        subprocess.run(["maflow", "admin", "archive", "restore", record["archive"],
-                        "--to", str(dest), "--json"], stdout=subprocess.DEVNULL, check=True)
-        with (dest / member).open("rb") as stream:
-            copy_verified(stream, output, record)
+        entry = manifest["entries"][str(member)]
+        if "hardlink" in entry:
+            entry = manifest["entries"][entry["hardlink"]]
+        if (entry["kind"] != "file" or entry.get("hardlink") or entry["size"] != record["size"]
+                or entry["sha256"] != record["sha256"]):
+            raise ValueError("原生包成员身份不符")
+        written = 0
+        with output.open("xb") as out:
+            for part in entry["parts"]:
+                digest, start, count = part["object"], part["offset"], part["length"]
+                size = manifest["objects"][digest]["size"]
+                if min(start, count) < 0 or start + count > size or written + count > entry["size"]:
+                    raise ValueError("归档分片超出范围")
+                obj = fetch(dict(key=manifest["prefix"].rstrip("/") + "/objects/" + digest, sha256=digest), cache)
+                if obj.stat().st_size != size:
+                    raise ValueError("归档对象长度不符")
+                with obj.open("rb") as stream:
+                    stream.seek(start)
+                    left = count
+                    while left:
+                        data = stream.read(min(BLOCK, left))
+                        if not data:
+                            raise ValueError("归档分片提前结束")
+                        out.write(data)
+                        left -= len(data)
+                written += count
+            out.flush()
+            os.fsync(out.fileno())
+        if written != record["size"] or sha256_file(output) != record["sha256"]:
+            raise ValueError("恢复的原生文件长度或摘要不符")
     elif storage in ("legacy-zstd", "tar"):
         ref = record["compressed"] if storage == "legacy-zstd" else index["evidence_packs"][record["group"]]["archive"]
         obj = fetch(ref, cache)

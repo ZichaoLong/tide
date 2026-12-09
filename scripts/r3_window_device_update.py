@@ -68,7 +68,7 @@ def ready_placement(source):
 
 
 def packaged_runq(manifest):
-    """Import the verified maflow export into the next immutable program."""
+    """Import the verified runq export into the next immutable program."""
     info = read(manifest)
     commit = info["commit"]
     name = f"runq-{commit}.tar.gz"

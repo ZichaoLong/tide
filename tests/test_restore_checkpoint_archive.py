@@ -59,9 +59,8 @@ class CheckpointArchiveTests(unittest.TestCase):
                    object_path(base, self.entry["sha256"]): self.blob.read_bytes()}
 
         def fetch(args, **unused):
-            self.assertEqual(args[:3], ["maflow", "fs", "cp"])
-            self.assertEqual(args[args.index("--control") + 1], "east")
-            Path(args[4]).write_bytes(sources[args[3]])
+            self.assertEqual(args[:4], ["modelartsctl", "--json", "obs", "get"])
+            Path(args[5]).write_bytes(sources[args[4]])
 
         argv = ["restore", "--manifest", base + "/recovery-manifest.json",
                 "--manifest-sha256", manifest_sha, "--store", "sfs=" + base,

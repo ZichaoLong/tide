@@ -69,7 +69,7 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
     from benchmark_tide_data_parallel import ParallelTide
 
     if deadline is None:
-        deadline = plan['deadline']
+        deadline = plan.get('deadline', math.inf) if os.environ.get('TIDE_SITE_STATE') else plan['deadline']
     rank, world = args.rank, case['ranks']
     require(0 <= rank < world, 'rank outside declared world')
     key = case['task']
@@ -100,7 +100,15 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
     opt = w.optimizer_for(model, task)
     parent = case.get('parent')
     if case.get('prefix_case'):
-        shared_parent = read(area/'out'/case['prefix_case']/'prefix.json')
+        parent_dir = area/'out'/case['prefix_case']
+        if os.environ.get("TIDE_SITE_STATE"):
+            from runqlib.work_ledger import Journal
+            parent_task=os.environ.get("TIDE_SITE_PREFIX_TASK",case['prefix_case'])
+            journal=Journal.for_rank(os.environ["RUNQ_WORKLOAD"],parent_task)
+            accepted=journal.get(parent_task)
+            require(accepted["state"]=="accepted","prefix task has not been accepted")
+            parent_dir=journal.attempt(accepted)/"native"
+        shared_parent = read(parent_dir/'prefix.json')
         require(shared_parent['plan'] == args.digest and shared_parent['tokens'] == case['start'],
                 'control prefix has not been verified')
         parent = shared_parent['checkpoint']
@@ -255,6 +263,10 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
     milestones = set(case['milestones'])
     limit = args.until or case['target']
     require(limit in milestones and tokens <= limit, 'unregistered training endpoint')
+    site_training = None
+    if os.environ.get("TIDE_SITE_RESULT"):
+        from site_metrics import Training
+        site_training = Training(case["target"])
     def save():
         nonlocal last_saved
         payload = w.checkpoint_payload(model,opt,state,stream,model_task,dev,tokens,steps,init)
@@ -294,6 +306,11 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
                 if prev.parent == checkpoints and prev != Path(new_part['path']):
                     prev.unlink(missing_ok=True)
         barrier()
+        if site_training:
+            from site_metrics import publish_native
+            site_training.save(steps)
+            publish_native(resume_file, dest, steps, rank)
+            barrier()
         last_saved = tokens
     def progress():
         write(out/f'progress-{rank}.json',{**basis,'at':time.time(),'tokens':tokens,'steps':steps,'coverage':chain,
@@ -310,6 +327,7 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
                 if ev['status']=='completed':
                     require(ev['split']=='selection' and ev['tokens']==count and math.isfinite(ev['nll']),
                             'local development selection is incomplete')
+                    if site_training: site_training.evaluated(steps,count,ev['nll'])
                     write(out/f'selection-{tokens}.json',{**basis,'tokens':tokens,'steps':steps,'coverage':chain,
                           'stream_rng':digest_tree(stream.state_dict()['rng']),'selection':ev,
                           'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time()})
@@ -337,6 +355,7 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
             if rank==0:
                 ev=w.evaluate(model,store,task,dev,deadline,tokens=count)
                 require(ev['status']=='completed' and ev['tokens']==count, 'incomplete resumed endpoint evaluation')
+                if site_training: site_training.evaluated(steps,count,ev['nll'])
                 write(out/f'selection-{tokens}.json',{**basis,'tokens':tokens,'steps':steps,'coverage':chain,
                       'stream_rng':digest_tree(stream.state_dict()['rng']),'selection':ev,
                       'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time()})
@@ -353,7 +372,7 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
             if timing and tokens==timing['begin'] and clock_start is None:
                 w.synchronize(dev)
                 clock_start=time.monotonic()
-            step_start=time.monotonic() if window else None
+            step_start=time.monotonic() if window or site_training else None
             x,y,reset = stream.next()
             if reset:
                 chain = block_chain(chain,stream.block)
@@ -365,6 +384,9 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
             tokens += large*length
             steps += 1
             if window:window.add_step(step_start)
+            if site_training:
+                site_training.record(step=steps,end_token=tokens,tokens=local_batch*length,nll=u["loss"],
+                                     batch=large,seconds=time.monotonic()-step_start,context=chain[:12])
             if timing and tokens==timing['end'] and clock_start is not None:
                 timing['seconds']+=time.monotonic()-clock_start
                 clock_start=None
@@ -393,6 +415,7 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
                     evaluation = w.evaluate(model,store,task,dev,deadline,tokens=count)
                     require(evaluation['status']=='completed' and evaluation['tokens']==count
                             and math.isfinite(evaluation['nll']), 'selection endpoint incomplete')
+                    if site_training: site_training.evaluated(steps,count,evaluation['nll'])
                     write(out/f'selection-{tokens}.json',{**basis,'tokens':tokens,'steps':steps,'coverage':chain,
                           'stream_rng':digest_tree(stream.state_dict()['rng']),'selection':evaluation,
                           'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time()})
@@ -404,6 +427,12 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
                 save()
         barrier()
         progress()
+        if site_training:
+            site_training.save()
+            if rank == 0:
+                selected = out/f'selection-{tokens}.json'
+                write(Path(os.environ["TIDE_SITE_RESULT"]),dict(tokens=tokens,steps=steps,
+                      selection=read(selected)["selection"] if selected.is_file() else None))
         name = f'done-{rank}.json' if limit == case['target'] else f'done-{limit}-{rank}.json'
         write(out/name,{**basis,'tokens':tokens,'steps':steps,'memory':w.device_memory(dev),
                                       **({'executed_train_tokens': tokens - start_tokens} if target_hbm else {}),
@@ -419,20 +448,28 @@ def main(*, deadline=None, window=None):
     p.add_argument('area',type=Path)
     p.add_argument('digest')
     p.add_argument('case')
-    p.add_argument('rank',type=int)
-    p.add_argument('generation',type=int)
+    p.add_argument('rank',type=int,nargs='?',default=os.environ.get('RUNQ_RANK'))
+    p.add_argument('generation',type=int,nargs='?',default=os.environ.get('RUNQ_GENERATION'))
     p.add_argument('--until', type=int)
     p.add_argument('--account-claim', type=Path)
     args=p.parse_args()
-    area=args.area.resolve()
+    if args.rank is None or args.generation is None:
+        p.error("需要 rank 和 generation，或使用 runq 站点入口")
+    site = bool(os.environ.get("TIDE_SITE_STATE"))
+    if site and (int(os.environ["RUNQ_RANK"]), int(os.environ["RUNQ_GENERATION"])) != (args.rank,args.generation):
+        raise ValueError("rank or generation differs from runq claim")
+    area = ((Path(os.environ["TIDE_SITE_INPUTS"]) / args.area) if site else args.area).resolve()
     require(sha(area/'plan.json')==args.digest,'segmented plan digest differs')
     plan=read(area/'plan.json')
     if args.account_claim:
         owner=args.account_claim.resolve(strict=True)
         require(owner.parent==area/'claims','local claim belongs to another model')
         args.account_claim=read(owner)
-    out=area/'out'/args.case
+    out=(Path(os.environ["RUNQ_ATTEMPT_DIR"])/"native") if site else area/'out'/args.case
     out.mkdir(parents=True,exist_ok=True)
+    if site:
+        from site_metrics import restore_native
+        restore_native(out, args.digest, args.case)
     limit = args.until or plan['cases'][args.case]['target']
     done = out/(f'done-{args.rank}.json' if limit==plan['cases'][args.case]['target'] else f'done-{limit}-{args.rank}.json')
     if done.exists():

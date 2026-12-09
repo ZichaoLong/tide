@@ -10,7 +10,7 @@ Stage A 已通过。当前可在本机准备 25 个长后段模型的有限校�
 
 | 采样结果 | 可以读出什么 |
 |---|---|
-| `modelarts_snapshot` | 控制器记录的执行地点、原生队列、已选主体和真实首步回执。全批迁回后，快照时间对应本机队列，贵阳各行保留各自的平台终态采样时间。[贵阳作业入口](portable-execution.md#贵阳-r3-正式续跑) |
+| `modelarts_snapshot` | 控制器记录的执行地点、原生队列、已选主体和真实首步回执。全批迁回后，快照时间对应本机队列，贵阳各行保留各自的平台终态采样时间。[贵阳作业入口](../history/connected-r3/docs/portable-execution.md#贵阳-r3-正式续跑) |
 | `live` | 调度控制器的 PID 和启动标识与本机活进程吻合，PID 同时匹配 systemd 主进程并属于其控制组。指针登记了 InvocationID 时也须吻合。runq 作业另外核对独立 worker 服务名、PID 和启动时钟，按物理卡列出与驱动 PID 的交集。 |
 | `snapshot_only` | 有调度记录。服务、进程身份或采样期间的指针变化未能把它绑定到当前作业。查看 systemd 的实际状态、控制组和观测错误。 |
 | `unavailable` | 这份检出缺少可用的启动指针或调度记录。最近一次已审阅的采样在交接中，并附时间与证据。 |
@@ -19,7 +19,7 @@ Stage A 已通过。当前可在本机准备 25 个长后段模型的有限校�
 
 ## 接续同一批
 
-源站旧 R3 批次从本机 CPU/NPU 队列、华东尝试账本和科学快照接续。该批的冻结计划、worker 源码、断点、累计预算和原截止均保存在源站。当前 v6 本机校准默认按所选任务收尾。原本机 `.local/pilot-r3/launch.json` 可定位迁移前使用的计划、预算和审阅记录。在新目录验收实现变更后，将采用记录绑定到后续作业。[贵阳 R3 正式续跑](portable-execution.md#贵阳-r3-正式续跑) · [当前交接](STATUS.md) · [待办](ROADMAP.md)
+源站旧 R3 批次从本机 CPU/NPU 队列、华东尝试账本和科学快照接续。该批的冻结计划、worker 源码、断点、累计预算和原截止均保存在源站。当前 v6 本机校准默认按所选任务收尾。原本机 `.local/pilot-r3/launch.json` 可定位迁移前使用的计划、预算和审阅记录。在新目录验收实现变更后，将采用记录绑定到后续作业。[贵阳 R3 正式续跑](../history/connected-r3/docs/portable-execution.md#贵阳-r3-正式续跑) · [当前交接](STATUS.md) · [待办](ROADMAP.md)
 
 干净检出可以定位当时采用的源码、计划摘要、检查点哈希和首步。r26 正式采样的 `plan` 指向整批调度计划，四项首步核验的 `plan` 指向抽查计划。两份记录通过同一 `launch.sha256` 和 `unit` 对接，再按任务 ID 核对检查点哈希与首个后继步。运行中的账本、数据、完整检查点、冻结安装与日志在原工作树。可按交接给出的路径和哈希找回这些输入，再按当次授权恢复。同一批内保留已消费预算和原截止。[r26 正式采样](evidence/pilot-r3-main-r26-handoff.json) · [四项首步核验](evidence/pilot-r3-r26-resume-first-steps.json)
 
@@ -69,9 +69,9 @@ python -m pilotlab.hbm_profile3 --round "$round" snapshot --output "$snapshot"
 
 2026-11-28 20:53，华东至贵阳的 14 项 OMS 传输全部完成。两地对同一批 210 份续训输入及数据（19,237,056,320 字节）逐件核对了完整 SHA-256。现有贵阳作业就近读取了其中 167 份，另 43 份复用了与当前 ETag 和版本匹配的完整读取回执。对应的两地索引、逐对象回执以及首步验证后释放本机副本的增量记录可一并查询。[双区终验及 OBS 索引](evidence/pilot-r3-modelarts-regional-completion-20261128.json)
 
-同一批需要续验时，可运行 `python scripts/verify_tide_regional_inputs.py --job tide-r3-20261128-1 --workers 2`。每条 SSH 连接按顺序核验一批对象，`--workers` 指定已有贵阳节点上的低优先级读流数。中断后重跑会对齐目标版本并复用已完成的回执。[区域输入校验工具](../scripts/verify_tide_regional_inputs.py)
+原批次按对象版本核对两站回执。[历史区域输入验证](../history/connected-r3/scripts/verify_tide_regional_inputs.py)
 
-华东总索引支持按原路径定位检查点、任务结果、冻结数据、日志及早期私有归档。149,041 个索引项中有 148,745 个可恢复，另 296 个已在原实验中按授权退役，索引记录了它们的原 SHA 和结果来源。用配置好的 `maflow`、Python 3.9+ 和 `zstd` 可在干净客户机上核验、恢复任一存续文件。[华东索引及四类隔离恢复回执](evidence/pilot-r3-modelarts-storage-recovery-20261128.json) · [按原路径恢复](../scripts/restore_modelarts_archive.py)
+华东总索引支持按原路径定位检查点、任务结果、冻结数据、日志及早期私有归档。149,041 个索引项中有 148,745 个可恢复，另 296 个已在原实验中按授权退役，索引记录了它们的原 SHA 和结果来源。用配置好的 `modelartsctl`、Python 3.9+ 和 `zstd` 可在干净客户机上核验、恢复任一存续文件。[华东索引及四类隔离恢复回执](evidence/pilot-r3-modelarts-storage-recovery-20261128.json) · [按原路径恢复](../scripts/restore_modelarts_archive.py)
 
 ```bash
 saved=.local/pilot-r3/risk-screen-r01/frozen/round/tasks/risk-trained-fc-s-npu/attempt-0/checkpoints/step-000008207-d1c2146be6.pt
@@ -80,11 +80,11 @@ python scripts/restore_modelarts_archive.py "$saved" --index-sha256 "$index_sha"
 python scripts/restore_modelarts_archive.py "$saved" --index-sha256 "$index_sha" --to "$PWD/$saved"
 ```
 
-第一条命令查询来源、大小与摘要。第二条恢复文件、权限和修改时间。NPU、CPU 两个续训点以及 2237 的交接副本均已用同一入口从华东恢复至空目录，并核对了内容和文件属性。[隔离恢复回执](evidence/pilot-r3-modelarts-post-first-retirement-20261128.json) · [贵阳 R3 正式续跑](portable-execution.md#贵阳-r3-正式续跑)
+第一条命令查询来源、大小与摘要。第二条恢复文件、权限和修改时间。NPU、CPU 两个续训点以及 2237 的交接副本均已用同一入口从华东恢复至空目录，并核对了内容和文件属性。[隔离恢复回执](evidence/pilot-r3-modelarts-post-first-retirement-20261128.json) · [贵阳 R3 正式续跑](../history/connected-r3/docs/portable-execution.md#贵阳-r3-正式续跑)
 
 2026-11-23 归档的 R1、R2、R3 检查点共有 1,830 个原路径、1,818 份不同内容。华东 OBS 沿用原恢复清单及压缩对象结构。清单按原仓库相对路径记录解压后的字节数、SHA-256、权限和纳秒修改时间。原轮次的全文件审计按路径读取这些文件，可以先恢复所需的轮次或单个检查点。[原归档记录](evidence/pilot-r3-r30-storage-cleanup.json) · [恢复程序](../scripts/restore_checkpoint_archive.py)
 
-配好本账户的 `maflow`、Python 3.9+ 和 `zstd` 后，可从任一客户机恢复下列检查点。用 `--root` 指定空目录可做隔离恢复。
+配好本账户的 `modelartsctl`、Python 3.9+ 和 `zstd` 后，可从任一客户机恢复下列检查点。用 `--root` 指定空目录可做隔离恢复。
 
 ```bash
 archive=east:/tide-learning-lab/production/r3-20261128/legacy/storage-20261123-r30
@@ -104,7 +104,7 @@ python scripts/restore_checkpoint_archive.py \
 | 问题 | 源码和最近的回归入口 |
 |---|---|
 | 调度、进程与现场报告 | [调度器](../pilotlab/scheduler3.py) · [只读审计](../pilotlab/audit3.py) · [报告用例](../tests/test_pilot_report3.py) |
-| 贵阳两节点派发与结果回传 | [控制器](../scripts/tide_cloud_controller.py) · [结果验收与跨区归档](../scripts/tide_cloud_results.py) · [首次自动生成后继的凭据](evidence/pilot-r3-guiyang-first-successors-20261128.json) |
+| 贵阳两节点派发与结果回传 | [控制器](../history/connected-r3/scripts/tide_cloud_controller.py) · [结果验收与跨区归档](../history/connected-r3/scripts/tide_cloud_results.py) · [首次自动生成后继的凭据](evidence/pilot-r3-guiyang-first-successors-20261128.json) |
 | 选方、活动量与门禁 | [选方](../pilotlab/round3.py) · [门禁](../pilotlab/gate3.py) · [零步接续用例](../tests/test_pilot_activity_resume3.py) |
 | 跨源码恢复、首步与训练凭据 | [来源核验](../pilotlab/source_migration3.py) · [恢复适配](../pilotlab/resume_adapter3.py) · [接续审阅](../pilotlab/stage_a_continued3.py) |
 | 算子、梯度、支持集或模型状态 | 从故障样本和独立预期到本批基座的实现、回归、下游验收和新批采用。[r24 完整案例](requests/pilot-r3-r24-quad.md) · [基座数值问题索引](../../graph-execution-foundation/docs/numerical-failure-modes.md) |
@@ -119,4 +119,4 @@ python scripts/restore_checkpoint_archive.py \
 
 ## 跨位置执行
 
-从本机、ModelArts 或两处运行冻结 R3 任务时，用项目脚本生成计划，交给 `maflow project run --plan` 提交。接手已有批次先用 `maflow project list` 找项目和批次，再用 `maflow project show`、`collect`、`resume` 查看进度、收取证据和补跑。项目根据原始结果、检查点及尝试链复核完成项。[冻结、跨作业恢复与汇总](portable-execution.md)
+项目用 `scripts/pack_site.py` 交付镜像之外的固定输入和累计程序。实例和挂卷机共用 `job.py`。可直连平台用 modelartsctl 查询、提交和传输。[远程站点操作卡](remote-site.md)

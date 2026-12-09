@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""Build a project-owned base and independently installable cumulative software update."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+
+from remote_site.task_codes import short_code
+
+HERE = Path(__file__).resolve().parent
+SITE = HERE / "remote_site"
+
+
+def wire(value):
+    return (
+        json.dumps(
+            value,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+        + "\n"
+    ).encode()
+
+
+def files(root):
+    root = root.resolve(strict=True)
+    for folder, dirs, names in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in (".git", "__pycache__"))
+        for d in dirs:
+            if (Path(folder) / d).is_symlink():
+                raise ValueError("select regular project files: " + d)
+        for name in sorted(names):
+            p = Path(folder) / name
+            if p.is_symlink() or not p.is_file():
+                raise ValueError("select regular project files: " + str(p))
+            if p.suffix not in (".pyc", ".pyo"):
+                yield p.relative_to(root).as_posix(), p
+
+
+def archive(dest, details, entries):
+    with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as handle:
+        temp = Path(handle.name)
+    try:
+        manifest = dict(schema="tide.site.package.v1", **details, files={})
+        with zipfile.ZipFile(
+            temp, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True
+        ) as z:
+            if details["kind"] == "program":
+                z.write(SITE / "install.py", "__main__.py")
+            for name, source in entries:
+                if name in manifest["files"]:
+                    raise ValueError("duplicate package path: " + name)
+                sha = hashlib.sha256()
+                mode = 0o644
+                if isinstance(source, bytes):
+                    z.writestr("payload/" + name, source)
+                    sha.update(source)
+                    size = len(source)
+                else:
+                    mode = 0o755 if source.stat().st_mode & 0o111 else 0o644
+                    size = 0
+                    with (
+                        source.open("rb") as src,
+                        z.open("payload/" + name, "w", force_zip64=True) as out,
+                    ):
+                        for chunk in iter(lambda: src.read(1024**2), b""):
+                            size += len(chunk)
+                            sha.update(chunk)
+                            out.write(chunk)
+                manifest["files"][name] = dict(
+                    bytes=size, sha256=sha.hexdigest(), mode=mode
+                )
+            if manifest["kind"] == "program":
+                app_files = {
+                    name[4:]: rec["sha256"]
+                    for name, rec in manifest["files"].items()
+                    if name.startswith("app/")
+                }
+                app_sha = hashlib.sha256(wire(app_files)).hexdigest()
+                manifest["application_sha256"] = app_sha
+                manifest["implementation"] = manifest.get("implementation") or app_sha
+            z.writestr("site-release.json", wire(manifest))
+        if dest.exists():
+            with zipfile.ZipFile(dest) as prior:
+                if prior.read("site-release.json") != wire(manifest):
+                    raise FileExistsError(
+                        "existing filename belongs to another release: " + str(dest)
+                    )
+        else:
+            os.link(temp, dest)
+        return manifest
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def build(args):
+    out = args.output.resolve()
+    src = args.project.resolve(strict=True)
+    if out.is_relative_to(src) or (
+        args.inputs and out.is_relative_to(args.inputs.resolve())
+    ):
+        raise ValueError("请把输出目录放在输入目录之外")
+    out.mkdir(parents=True, exist_ok=True)
+    project = list(files(src))
+    if args.base_manifest:
+        base = json.loads(args.base_manifest.read_bytes())
+        if base.get("kind") != "base" or base.get("schema") != "tide.site.package.v1":
+            raise ValueError("invalid base manifest")
+    else:
+        if not args.spec:
+            raise ValueError("初版需要 --spec")
+        spec = json.loads(args.spec.read_bytes())
+        assignments = (
+            json.loads(args.owners.read_bytes())
+            if args.owners
+            else {t["id"]: "site" for t in spec["tasks"]}
+        )
+        if set(assignments) != {t["id"] for t in spec["tasks"]} or not all(
+            isinstance(v, str) and v for v in assignments.values()
+        ):
+            raise ValueError("每个任务需要一个明确归属")
+        if any(
+            assignments[t["id"]] != assignments[d]
+            for t in spec["tasks"]
+            for d in t.get("after", [])
+        ):
+            raise ValueError("跨站依赖需要先移交为冻结输入")
+    with tempfile.TemporaryDirectory() as work:
+        tmp = Path(work)
+        manifest = args.runq_manifest
+        if not manifest:
+            subprocess.run(
+                ["runq", "--json", "export", str(tmp)],
+                stdout=subprocess.DEVNULL,
+                check=True,
+            )
+            manifest = tmp / "release.json"
+        q = json.loads(manifest.read_bytes())
+        artifact = manifest.parent / q["file"]
+        if (
+            q["file"] != f"runq-{q['commit']}.tar.gz"
+            or artifact.stat().st_size != q["bytes"]
+            or hashlib.sha256(artifact.read_bytes()).hexdigest() != q["sha256"]
+        ):
+            raise ValueError("runq artifact differs from its manifest")
+        entries = [(p.name, p) for p in SITE.glob("*.py") if p.name != "install.py"]
+        entries.append(("SITE.md", HERE.parent / "docs/remote-site.md"))
+        entries.extend(("app/" + k, p) for k, p in project)
+        with tarfile.open(artifact) as t:
+            if t.pax_headers.get("comment") != q["commit"]:
+                raise ValueError("runq commit mismatch")
+            for m in t:
+                path = Path(m.name)
+                if (
+                    path.parts[:1] != ("runq",)
+                    or ".." in path.parts
+                    or not (m.isfile() or m.isdir())
+                ):
+                    raise ValueError("unexpected runtime package member")
+                if m.isfile():
+                    p = tmp / "payload" / path
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    with t.extractfile(m) as source, p.open("xb") as f:
+                        shutil.copyfileobj(source, f)
+                    p.chmod(0o755 if m.mode & 0o111 else 0o644)
+                    entries.append((m.name, p))
+        if not args.base_manifest:
+            parser = "import json,sys; sys.path.append(sys.argv[1]); from runqlib.workload import parse; parse(json.load(sys.stdin))"
+            subprocess.run(
+                [sys.executable, "-I", "-B", "-c", parser, str(tmp / "payload/runq")],
+                input=wire(spec),
+                check=True,
+            )
+            if any(task.get("items") for task in spec["tasks"]):
+                raise ValueError("站点入口支持普通命令；JSONL 工作集可直接使用 runq")
+            base_entries = [
+                ("workload.json", wire(spec)),
+                ("owners.json", wire(assignments)),
+            ]
+            names = set(assignments)
+            mapping = {}
+            for task in spec["tasks"]:
+                name = task["id"]
+                short = short_code(name)
+                if short in mapping or (short != name and short in names):
+                    raise ValueError("short task code collides: " + short)
+                mapping[short] = dict(
+                    task=name,
+                    site=assignments[name],
+                    variants=[v["id"] for v in task["variants"]],
+                )
+                if short != name:
+                    base_entries.append(("aliases/" + short + ".json", wire(name)))
+            base_entries.append(("task-map.json", wire(mapping)))
+            if args.inputs:
+                base_entries.extend(("inputs/" + k, p) for k, p in files(args.inputs))
+            base = archive(
+                out / "site-base.zip", dict(kind="base", batch=spec["id"]), base_entries
+            )
+            (out / "base.json").write_bytes(wire(base))
+            (out / "task-map.json").write_bytes(wire(mapping))
+        details = dict(
+            kind="program",
+            base=hashlib.sha256(wire(base)).hexdigest(),
+            revision=args.revision,
+            implementation=args.implementation,
+            runq=q["commit"],
+        )
+        dest = out / f"site-update-{args.revision:03d}.pyz"
+        m = archive(dest, details, entries)
+    return dict(
+        base=m["base"],
+        update=str(dest),
+        revision=m["revision"],
+        bytes=dest.stat().st_size,
+    )
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--spec", type=Path)
+    p.add_argument("--project", type=Path, required=True, help="选定的小型业务程序目录")
+    p.add_argument("--owners", type=Path, help="可选的全批任务与站点归属 JSON")
+    p.add_argument("--inputs", type=Path, help="首版大输入目录")
+    p.add_argument("--base-manifest", type=Path, help="后续只读取首版 base.json")
+    p.add_argument("--runq-manifest", type=Path)
+    p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--revision", type=int, required=True)
+    p.add_argument("--implementation", help="显式声明科研及恢复兼容的实现身份")
+    a = p.parse_args()
+    if a.revision < 1 or (a.base_manifest and (a.spec or a.inputs or a.owners)):
+        p.error("选择首版输入或已有 base.json，并给正修订号")
+    print(json.dumps(build(a), ensure_ascii=False))

@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
-import threading
+import subprocess
 
 PREFIX = "tide-learning-lab/production/r3-20261128/objects/sha256/"
 IMAGE_NAME = "l00580095-torch2.10-cann9.1-r1-arm64"
@@ -39,7 +39,6 @@ class Objects:
         self.cache = cache
         self.catalog = {}
         self.paths = {}
-        self.thread = threading.local()
 
     def add(self, digest, size, role, source=None):
         if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest) or size <= 0:
@@ -68,11 +67,8 @@ class Objects:
                 finally:
                     tmp.unlink(missing_ok=True)
             else:
-                from ma_obs import Store
-
-                if not hasattr(self.thread, "east"):
-                    self.thread.east = Store.named("east")
-                self.thread.east.download(PREFIX + digest, dest, sha256=digest)
+                subprocess.run(["modelartsctl", "--json", "obs", "get", "east:" + PREFIX + digest,
+                                str(dest), "--sha256", digest], check=True, stdout=subprocess.DEVNULL)
         if dest.stat().st_size != row["size"] or sha(dest) != digest:
             raise ValueError(f"archive object verification failed {digest}")
 

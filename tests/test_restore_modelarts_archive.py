@@ -49,6 +49,27 @@ class ModelArtsArchiveTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             restore(self.row, name, target, self.index, self.cache)
 
+    def test_native_member_spans_verified_objects_and_hardlink(self):
+        chunks = [b"unused" + self.data[:7], self.data[7:] + b"x"]
+        keys = [hashlib.sha256(c).hexdigest() for c in chunks]
+        for k, body in zip(keys, chunks):
+            (self.cache / k).write_bytes(body)
+        member = dict(kind="file", size=len(self.data), sha256=self.sha, parts=[
+            dict(object=keys[0], offset=6, length=7),
+            dict(object=keys[1], offset=0, length=len(self.data)-7)])
+        manifest = dict(prefix="archive/group", entries={"file":member,"alias":dict(member,hardlink="file")},
+                        objects={k:dict(size=len(c)) for k,c in zip(keys,chunks)})
+        data = json.dumps(manifest).encode()
+        digest = hashlib.sha256(data).hexdigest()
+        (self.cache/digest).write_bytes(data)
+        self.index["native_archives"]={"a":dict(manifest=dict(key="archive/manifest",sha256=digest))}
+        row=dict(self.row,storage="archive",archive="a",member="alias")
+        dest=self.root/"one"
+        self.assertEqual(restore(row,self.name,dest,self.index,self.cache),"restored")
+        self.assertEqual(dest.read_bytes(),self.data)
+        (self.cache/keys[1]).write_bytes(b"bad")
+        with self.assertRaises(ValueError): restore(row,self.name,self.root/"two",self.index,self.cache)
+
     def test_symlink_and_missing_bytes_do_not_replace_existing_files(self):
         target = self.root / "link"
         link = {"storage": "symlink", "target": "../target", "mtime_ns": self.row["mtime_ns"]}

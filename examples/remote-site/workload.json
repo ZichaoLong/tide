@@ -1,0 +1,14 @@
+{
+  "schema": "runq.workload.v1",
+  "id": "language-score-example",
+  "tasks": [
+    {
+      "id": "score",
+      "restart": "checkpoint",
+      "allow_from_start": true,
+      "max_attempts": 2,
+      "metadata": {"result_fields": ["tokens", "nll"]},
+      "variants": [{"id":"cpu", "backend":"cpu", "threads":1, "ram_mib":64, "argv":["python3","score.py"]}]
+    }
+  ]
+}

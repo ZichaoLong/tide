@@ -27,7 +27,7 @@ def observe_cloud(root):
     unit = "tide-r3-guiyang-controller-20261128.service"
     controller = systemd_observation(unit)
     result = {"kind":"modelarts_snapshot", "sources":[str(marker), str(directory / "status.json")],
-              "next_check":"maflow job list --target guiyang --json", "controller":controller,
+              "next_check":"modelartsctl --region cn-southwest-2 --json job list", "controller":controller,
               "pointer":pointer, "observation":sample, "records":[],
               "summary":"贵阳作业已登记，等待控制器状态快照"}
     if not spec:
