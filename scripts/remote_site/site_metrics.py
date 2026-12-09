@@ -1,5 +1,6 @@
 """Small training summaries. Call record() on already available scalars and save at a checkpoint."""
 
+import hashlib
 import json
 import math
 import os
@@ -10,6 +11,16 @@ import time
 
 
 def write(path, value):
+    # The frozen executor applies its shared-group policy to marked site volumes.
+    # The metrics module is also available on its own for local application code.
+    try:
+        from runqlib.shared_io import atomic_json
+    except ModuleNotFoundError as error:
+        if error.name not in ("runqlib", "runqlib.shared_io"):
+            raise
+    else:
+        atomic_json(path, value)
+        return
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
@@ -48,6 +59,22 @@ class Training:
         self.scope = None
         self.progress_at = 0.0
         self.limit = int(os.environ.get("TIDE_SITE_DIAGNOSTIC_STEPS", "0"))
+        self.imported = None
+        self.prefix = None
+        self.replicas = None
+
+    def imported_prefix(self, steps, tokens):
+        if steps or tokens:
+            self.imported = dict(steps=steps, tokens=tokens)
+
+    def record_prefix(self, *, replicas, **sample):
+        if self.rank != 0:
+            return
+        if self.prefix is None:
+            self.prefix = Training(self.width * self.windows, self.windows)
+            self.prefix.replicas = replicas
+            self.prefix.imported = self.imported
+        self.prefix.record(scope="global", **sample)
 
     def record(
         self,
@@ -104,7 +131,7 @@ class Training:
                 dict(step=step, tokens=end_token, at=time.time()),
             )
             self.progress_at = time.monotonic()
-        if self.limit and self.steps >= self.limit:
+        if self.limit and self.steps + (self.prefix.steps if self.prefix else 0) >= self.limit:
             self.save()
             raise RuntimeError(
                 f"diagnostic step budget {self.limit} reached; last_step={step} nll={nll}"
@@ -115,8 +142,8 @@ class Training:
             self.selection.append(dict(step=step, tokens=tokens, nll=nll, split=split))
             self.selection = self.selection[-32:]
 
-    def save(self, step=None):
-        data = dict(
+    def snapshot(self):
+        return dict(
             rank=self.rank,
             scope=self.scope,
             window_tokens=self.width,
@@ -127,25 +154,47 @@ class Training:
             seconds=self.seconds,
             selection=self.selection,
             last_step=self.last,
+            imported=self.imported,
+            prefix=self.prefix.snapshot() if self.prefix else None,
+            replicas=self.replicas,
         )
+
+    def save(self, step=None):
         name = "final" if step is None else str(int(step))
-        write(self.area / "metrics" / f"{name}-r{self.rank}.json", data)
+        write(self.area / "metrics" / f"{name}-r{self.rank}.json", self.snapshot())
 
 
-def publish_native(resume_file, state_file, step, rank):
+def publish_native(resume_file, state_file, step, rank, *, yield_requested=False):
     """Persist native metadata before allowing the group of binary shards to commit."""
     area = Path(os.environ["RUNQ_ATTEMPT_DIR"])
     if rank == 0:
-        write(
-            area / "metrics" / f"native-{step}.json",
-            json.loads(resume_file.read_bytes()),
-        )
+        metadata = json.loads(resume_file.read_bytes())
+        selection = resume_file.parent / f"selection-{metadata['tokens']}.json"
+        try:
+            metadata["selection_sha256"] = hashlib.sha256(selection.read_bytes()).hexdigest()
+        except FileNotFoundError:
+            pass
+        write(area / "metrics" / f"native-{step}.json", metadata)
     # Other ranks can publish before rank zero. Their group cannot complete until
     # rank zero has published the metadata above and its own binary state file.
-    subprocess.run(
-        [os.environ["RUNQ_CLI"], "checkpoint", str(state_file), "--step", str(step)],
-        check=True,
-    )
+    command = [os.environ["RUNQ_CLI"], "--json", "checkpoint", str(state_file), "--step", str(step)]
+    if yield_requested:
+        command.append("--yield")
+    response = subprocess.run(command, check=True, stdout=subprocess.PIPE)
+    return json.loads(response.stdout).get("yielded", False)
+
+
+def share_native(path):
+    """Make an atomically saved native shard readable by its configured site group."""
+    if path.parent.stat().st_mode & 0o2000:
+        from runqlib.shared_io import set_file_mode
+        with path.open("rb") as f:
+            set_file_mode(f.fileno(), path.parent)
+
+
+def native_directory(path):
+    from runqlib.shared_io import ensure_directory
+    ensure_directory(path)
 
 
 def restore_native(out, plan, case):
@@ -157,18 +206,16 @@ def restore_native(out, plan, case):
     rec = json.loads(
         (manifest.parents[2] / "metrics" / f"native-{group['step']}.json").read_bytes()
     )
-    if (rec["plan"], rec["case"], len(rec["ranks"]), group["world"]) != (
-        plan,
-        case,
-        len(group["ranks"]),
-        int(os.environ["RUNQ_WORLD_SIZE"]),
-    ):
+    world = int(os.environ["RUNQ_WORLD_SIZE"])
+    if ((rec["plan"], rec["case"]) != (plan, case)
+            or not len(rec["ranks"]) == len(group["ranks"]) == group["world"] == world):
         raise ValueError("different native checkpoint trajectory or rank group")
     for i, (part, blob) in enumerate(zip(rec["ranks"], group["ranks"])):
         if (
             blob["rank"] != i
             or blob["sha256"] != part["sha256"]
             or part["generation"] != group["generation"]
+            or any(blob[k] != group[k] for k in ("generation", "step", "world", "variant"))
         ):
             raise ValueError("native rank metadata differs from complete checkpoint")
         part["path"] = str(manifest.parent / blob["sha256"])

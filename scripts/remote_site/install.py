@@ -7,8 +7,11 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import shutil
+import stat
+import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 
@@ -20,10 +23,107 @@ def sync(path):
         os.close(fd)
 
 
+def load(path):
+    try:
+        return json.loads(path.read_bytes())
+    except FileNotFoundError:
+        return {}
+
+
+def location(root, existing, field, default):
+    """Relative paths follow the mount. Recognize an 001 default-state installation."""
+    stored = Path(existing.get(field, default))
+    if not stored.is_absolute():
+        return Path(os.path.normpath(root / stored))
+    if not stored.is_relative_to(root) and existing.get(field):
+        old_root = load(root / "state/site.json").get("root")
+        if old_root and Path(old_root) != root and stored.is_relative_to(old_root):
+            return root / stored.relative_to(old_root)
+    return stored
+
+
+def group_bits(directory):
+    mode = directory.stat().st_mode
+    return mode & 0o060 if mode & stat.S_ISGID and mode & 0o050 == 0o050 else 0
+
+
+def install_directory(path):
+    if path.is_dir():
+        return
+    install_directory(path.parent)
+    bits = group_bits(path.parent)
+    try:
+        path.mkdir(mode=0o700)
+    except FileExistsError:
+        if not path.is_dir():
+            raise
+    else:
+        if bits:
+            path.chmod(0o2710 | bits)
+
+
+def install_lock(root):
+    lock = root / ".site-install.lock"
+    try:
+        f = lock.open("x")
+    except FileExistsError:
+        f = lock.open("a")
+    else:
+        os.fchmod(f.fileno(), 0o600 | group_bits(root))
+    return f
+
+
+def startup_failure(root, record, state=None):
+    """Also works before the project, runq, or the selected state directory can load."""
+    if state is None:
+        try:
+            state = location(root, load(root / "locations.json"), "state", "state")
+        except (OSError, ValueError):
+            pass
+    candidates = [root / "startup-error.json"]
+    if state:
+        candidates.insert(0, state / "startup/latest-error.json")
+    for path in candidates:
+        try:
+            if not path.parent.is_dir():
+                continue
+            with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
+                tmp = Path(f.name)
+                try:
+                    os.fchmod(f.fileno(), 0o600 | group_bits(path.parent))
+                    json.dump(record, f, ensure_ascii=False)
+                    f.flush()
+                    os.fsync(f.fileno())
+                    os.replace(tmp, path)
+                finally:
+                    tmp.unlink(missing_ok=True)
+            sync(path.parent)
+            return
+        except OSError:
+            continue
+
+
+def check_activation(root, m):
+    current = load(root / "current/site-release.json")
+    if current and current["implementation"] != m["implementation"]:
+        raise ValueError(f"实现身份冲突 current={current['implementation']} incoming={m['implementation']}；"
+                         "兼容维护请从原累计包打包，新的科研批次使用独立目录")
+    locations = load(root / "locations.json")
+    if locations:
+        record = load(location(root, locations, "state", "state") / "site.json")
+        if record and (record["base"], record["implementation"]) != (m["base"], m["implementation"]):
+            raise ValueError(f"运行账本身份冲突 state={record['base']}/{record['implementation']} "
+                             f"incoming={m['base']}/{m['implementation']}")
+        if record and (record["site"], record["batch"], record["owners"]) != (
+            locations["site"], load(root / "base/identity.json")["batch"], load(root / "base/owners.json")
+        ):
+            raise ValueError("运行账本与固定站名、批次或归属不同")
+
+
 def install(archive, root):
     root = root.resolve()
-    root.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(archive) as z, (root / ".site-install.lock").open("a") as lock:
+    install_directory(root)
+    with zipfile.ZipFile(archive) as z, install_lock(root) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         manifest = z.read("site-release.json")
         m = json.loads(manifest)
@@ -42,15 +142,17 @@ def install(archive, root):
             base = (root / "base/site-release.json").read_bytes()
             if hashlib.sha256(base).hexdigest() != m["base"]:
                 raise ValueError("该程序属于另一基线")
+            check_activation(root, m)
             active = root / "current/site-release.json"
             if active.exists():
                 old = active.read_bytes()
                 if json.loads(old)["revision"] >= m["revision"] and old != manifest:
                     raise ValueError("已装修订较新或同号内容冲突")
-        dest.parent.mkdir(exist_ok=True)
-        if dest.exists() and (dest / "site-release.json").read_bytes() != manifest:
+        install_directory(dest.parent)
+        existing = dest.exists()
+        if existing and (dest / "site-release.json").read_bytes() != manifest:
             raise ValueError("目录已属于其他发布")
-        if not dest.exists():
+        if not existing:
             with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
                 stage = Path(tmp) / "tree"
                 stage.mkdir()
@@ -86,11 +188,27 @@ def install(archive, root):
                     f.write(manifest)
                     f.flush()
                     os.fsync(f.fileno())
+                # The staging directory is private while incomplete. Once published,
+                # every authorized reader must be able to traverse the whole program.
+                if group_bits(root):
+                    for metadata in ("identity.json", "site-release.json"):
+                        (stage / metadata).chmod(0o640)
+                    for directory, _, _ in os.walk(stage, topdown=False):
+                        Path(directory).chmod(0o2750)
                 for directory, _, _ in os.walk(stage, topdown=False):
                     sync(directory)
                 stage.rename(dest)
                 sync(dest.parent)
         if not is_base:
+            # Before publishing the pointer, use the incoming program and parser on
+            # the real base and initialized workload. This operation is mount-only.
+            cmd = [sys.executable, "-I", "-B", dest / "site_workload.py", root, m["implementation"]]
+            if existing:
+                cmd.append("--verify-existing")
+            check = subprocess.run(cmd, capture_output=True, text=True)
+            if check.returncode:
+                reason = (check.stderr or check.stdout).strip().splitlines()
+                raise ValueError("工作集无法接续 " + (reason[-1] if reason else str(check.returncode)))
             with tempfile.TemporaryDirectory(dir=root) as tmp:
                 entry = Path(tmp) / "entry"
                 shutil.copyfile(dest / "bootstrap.py", entry)
@@ -100,8 +218,8 @@ def install(archive, root):
                 # The stable loader always resolves precisely one published release.
                 ptr = Path(tmp) / "current"
                 ptr.symlink_to(dest.relative_to(root))
-                os.replace(ptr, root / "current")
                 os.replace(entry, root / "job.py")
+                os.replace(ptr, root / "current")
                 sync(root)
         return dict(kind=kind, id=ident, revision=m.get("revision"), root=str(root))
 
@@ -127,4 +245,10 @@ if __name__ == "__main__":
             install(a.base, a.root)
         print(json.dumps(install(sys.argv[0], a.root), ensure_ascii=False))
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
+        try:
+            with zipfile.ZipFile(sys.argv[0]) as package:
+                rev = json.loads(package.read("site-release.json")).get("revision")
+            startup_failure(a.root, dict(revision=rev, session="install", at=time.time(), reason=f"INSTALL {error}"))
+        except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+            pass
         p.exit(1, f"INSTALL {error}\n")

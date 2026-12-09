@@ -77,6 +77,7 @@ class Field(unittest.TestCase):
         return self.call(PY, (root or self.root) / "job.py", *args, ok=ok)
 
     def test_normal_entries_two_stations_and_bounded_result(self):
+        self.raw["objective"] = dict(mode="first-results", prefer=["score"])
         compiler = shutil.which("c++")
         self.assertIsNotNone(compiler)
         native = self.tmp / "score.cc"
@@ -157,6 +158,91 @@ class Field(unittest.TestCase):
             "merge", *returns, "--output", combined, root=self.tmp / "target", ok=False
         )
 
+    def test_reject_incompatible_update_before_activation_and_accept_explicit_repair(self):
+        self.pack(1)
+        self.install(1)
+        self.job("check")
+        previous = (self.root / "current").resolve()
+        with (self.app / "score.py").open("a") as f:
+            f.write("\n# compatible edit\n")
+        common = [PY, PACK, "--project", self.app, "--output", self.out]
+        self.call(*common, "--revision", 2, "--base-manifest", self.out / "base.json")
+        msg = self.call(PY, self.out / "site-update-002.pyz", "--root", self.root, ok=False)
+        self.assertIn("current=test-trajectory", msg)
+        self.assertIn("incoming=", msg)
+        self.assertEqual((self.root / "current").resolve(), previous)
+        self.assertIn("INSTALL", self.job("startup"))
+        self.call(*common, "--revision", 3, "--compatible-with", self.out / "site-update-001.pyz")
+        self.install(3)
+        self.assertEqual(json.loads(self.job("check", "--json"))["status"], "ready")
+        self.assertEqual(json.loads(self.job("version", "--json"))["implementation"], "test-trajectory")
+        site = self.root / "state/site.json"
+        site.write_text(json.dumps(dict(json.loads(site.read_bytes()), implementation="unexpected")))
+        self.assertIn("unexpected", self.call(PY, self.out / "site-update-003.pyz", "--root", self.root, ok=False))
+        self.job("check", ok=False)
+        self.assertIn("site.json", self.job("startup"))
+
+    def test_resource_grant_and_idle_reasons(self):
+        task = self.raw["tasks"][0]
+        task["variants"].append(dict(task["variants"][0], id="accelerated", backend="npu", hbm_mib=64))
+        mock = self.tmp / "npu-smi"
+        marker = self.tmp / "called"
+        mock.write_text('#!/bin/sh\ntouch "$SITE_TEST_MARKER"\necho "NPU ID Chip ID Chip Logic ID Chip Phy-ID Chip Name"\necho "7 0 0 7 Ascend 910B1"\n')
+        mock.chmod(0o755)
+        self.env.update(PATH=str(self.tmp) + ":" + self.env["PATH"], SITE_TEST_MARKER=str(marker))
+        self.pack(1)
+        self.install(1)
+        self.assertEqual(json.loads(self.job("run", "--json"))["outcome"], "complete")
+        self.assertFalse(marker.exists())
+        self.env.update(ASCEND_VISIBLE_DEVICES="7", ASCEND_RT_VISIBLE_DEVICES="0")
+        data = json.loads(self.job("check", "--json"))
+        self.assertEqual(data["devices"], [[7, 0, 0, 7]])
+        self.assertTrue(marker.exists())
+        self.root, self.out = self.tmp / "wide", self.tmp / "wide-dist"
+        task["variants"].pop()
+        task["variants"][0]["threads"] = 1000000
+        self.pack(1)
+        self.install(1)
+        self.assertEqual(json.loads(self.job("run", "--json", "--idle-seconds", 1))["outcome"], "instance_idle")
+        self.assertIn("host_threads_or_ram", self.job("task", "score"))
+        self.assertIn("decision_at", json.loads(self.job("task", "score", "--json")))
+        task["variants"][0].update(backend="npu", hbm_mib=64)
+        self.root, self.out = self.tmp / "gpu", self.tmp / "gpu-dist"
+        self.pack(1)
+        self.install(1)
+        self.assertIn("DEVICE", self.job("check", "--cpu-only", ok=False))
+        self.assertIn("DEVICE", self.job("startup"))
+
+    def test_group_shared_and_relocated_mount_and_foreign_result(self):
+        self.root.mkdir(mode=0o700)
+        self.root.chmod(0o2770)
+        old_mask = os.umask(0o077)
+        self.addCleanup(os.umask, old_mask)
+        self.pack(1)
+        self.install(1)
+        state = self.root / "state"
+        self.job("run", "--checkpoint-dir", self.root / "weights")
+        for path in (self.root / "locations.json", state / "site.json", state / "view/batch.json",
+                     next((state / "transitions").iterdir())):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o660, path)
+        self.assertEqual((state / "transitions").stat().st_mode & 0o2777, 0o2770)
+        self.assertTrue((self.root / "current/entry.py").stat().st_mode & 0o040)
+        self.assertEqual((self.root / "current").stat().st_mode & 0o050, 0o050)
+        mounted = self.tmp / "other-mount"
+        self.root.rename(mounted)
+        self.assertEqual(json.loads(self.job("status", "--json", root=mounted))["outcome"], "complete")
+        self.assertEqual(json.loads(self.job("task", "score", "--json", root=mounted))["state"], "accepted")
+        out = self.tmp / "original.json"
+        self.job("results", "--output", out, root=mounted)
+        self.raw["id"] = "different-batch"
+        self.out = self.tmp / "foreign-dist"
+        self.pack(1)
+        self.install(1)
+        reason = self.job("merge", out, "--output", self.tmp / "wrong.json", ok=False)
+        self.assertIn("different-batch", reason)
+        self.assertIn("language-score-example", reason)
+        self.assertFalse((self.tmp / "wrong.json").exists())
+
     def test_checkpoint_prefix_and_process_loss(self):
         path = self.app / "score.py"
         code = path.read_text().replace(
@@ -172,6 +258,36 @@ class Field(unittest.TestCase):
         d = json.loads(out.read_bytes())["tasks"]["score"]
         self.assertEqual((d["generation"], d["optimizer_steps"]), (2, 4))
         self.assertEqual(sum(r["tokens"] for r in d["nll"]), 4)
+        # A mount-only client can follow the accepted checkpoint ancestry under a new absolute name.
+        relocated = self.tmp / "second-mount"
+        self.root.rename(relocated)
+        self.job("results", "--output", out, root=relocated)
+        self.assertEqual(json.loads(out.read_bytes())["tasks"]["score"], d)
+
+    def test_scientific_validation_at_start_and_export(self):
+        task = self.raw["tasks"][0]
+        task["metadata"] = dict(result_fields=["tokens", "nll"], result_equals={"tokens": 4})
+        self.pack(1)
+        self.install(1)
+        self.job()
+        product = next((self.root / "state/attempts").glob("*/*/result-r0.json"))
+        for invalid in ({}, {"nll": None, "tokens": 4}, {"nll": float("nan"), "tokens": 4},
+                        {"nll": 1.0, "tokens": 3}):
+            product.write_text(json.dumps(invalid))
+            self.job("results", "--output", self.tmp / "invalid.json", ok=False)
+            self.assertFalse((self.tmp / "invalid.json").exists())
+        self.raw["tasks"] = []
+        for name, metadata in (("prepare", {"result_kind": "execution"}), ("science", task["metadata"])):
+            self.raw["tasks"].append(dict(id=name, metadata=metadata, variants=[
+                dict(id="cpu", backend="cpu", threads=1, ram_mib=16, argv=["true"])]))
+        self.out, self.root = self.tmp / "exec-dist", self.tmp / "exec-site"
+        self.pack(1)
+        self.install(1)
+        done = json.loads(self.job("run", "--json"))
+        self.assertEqual((done["outcome"], done["counts"]), ("blocked", {"accepted": 1, "blocked": 1}))
+        proc = subprocess.run([PY, self.root / "job.py", "--fail-on-blocked"], env=self.env, capture_output=True)
+        self.assertEqual(proc.returncode, 3)
+        self.assertIn("scientific result", self.job("errors"))
 
     def test_only_one_diagnostic_and_startup_evidence(self):
         task = self.raw["tasks"][0]
@@ -189,6 +305,11 @@ class Field(unittest.TestCase):
         row = json.loads(self.job("errors", "--json"))[0]
         self.assertEqual((row["generation"], row["state"]), (2, "blocked"))
         self.assertIn("attention.block3", row["short"])
+        first_event = next((self.root / "state/attempts").glob("*/1/error-r0.json"))
+        self.assertEqual(json.loads(first_event.read_bytes())["scheduler_evidence"], "reported")
+        records = [json.loads(p.read_bytes()) for p in (self.root / "state/transitions").iterdir()]
+        self.assertIn("unobserved_oom", {x.get("observation") for record in records
+                                        for x in record.get("observations", [])})
         self.assertEqual(
             len(list((self.root / "state/debug/signatures").glob("*.json"))), 1
         )
@@ -226,10 +347,82 @@ class Field(unittest.TestCase):
         self.assertEqual(
             json.loads(self.job("task", "score", "--json"))["state"], "pending"
         )
+        self.assertIn("最低程序版=3", self.job("task", "score"))
         self.job()
         self.assertEqual(
             json.loads(self.job("task", "score", "--json"))["state"], "accepted"
         )
+
+    def test_diagnostic_queue_handover_and_manual_retry_race(self):
+        from unittest.mock import patch
+
+        task = self.raw["tasks"][0]
+        task["metadata"]["diagnostic"] = dict(
+            seconds=1, steps=1, argv=[PY, "-u", "-c",
+                "import os,time; print('diagnostic-only',os.environ['TIDE_SITE_DIAGNOSTIC_STEPS']); time.sleep(20)"]
+        )
+        self.pack(1)
+        self.install(1)
+        self.job("check")
+        runtime = self.root / "current"
+        for path in (runtime, runtime / "runq"):
+            sys.path.insert(0, str(path))
+            self.addCleanup(sys.path.remove, str(path))
+        from entry import diagnostic_queue
+        from runqlib.shared_io import atomic_json
+        from runqlib.work_ledger import Journal
+
+        state = self.root / "state"
+        j = Journal(state)
+        def claim(head, name, transfer=False):
+            decision = dict(variant="cpu", start_fence=True, parts=[dict(node=name, labels={"program": "1"})])
+            return j.claim(head, name, decision, transfer=transfer)
+
+        first = claim(j.get("score"), "a")
+        self.assertTrue(j.start_group(first))
+        blocked = j.transition(j.get("score"), "blocked", reason="application_failure")
+        candidate = state / "debug/pending/one.json"
+        atomic_json(candidate, dict(task="score", generation=1, signature="same-family"))
+        authorize = j.inspect
+        def manual_wins(expected, spec, **kwargs):
+            j.retry("score", expected["generation"])
+            return authorize(expected, spec, **kwargs)
+
+        with patch.object(j, "inspect", side_effect=manual_wins):
+            self.assertFalse(diagnostic_queue(j, 1))
+        self.assertFalse(j.get("score").get("inspection"))
+        second = claim(j.get("score"), "a")
+        j.transition(second, "blocked", reason=blocked["reason"])
+        atomic_json(candidate, dict(task="score", generation=2, signature="same-family"))
+        self.assertTrue(diagnostic_queue(j, 1))
+        queued = claim(j.get("score"), "a")
+        new = claim(queued, "b", transfer=True)
+        self.assertTrue(j.start_group(new))
+        area = j.attempt(new)
+        area.mkdir(parents=True, exist_ok=True)
+        env = dict(self.env, RUNQ_TASK="score", RUNQ_GENERATION=str(new["generation"]),
+                   RUNQ_RANK="0", RUNQ_WORLD_SIZE="1", RUNQ_VARIANT="cpu",
+                   RUNQ_ATTEMPT_DIR=str(area), RUNQ_WORKLOAD=str(state))
+        cmd = [PY, runtime / "rank.py", "echo", "formal-command"]
+        rc = subprocess.run(cmd, env=env, capture_output=True, timeout=8)
+        self.assertEqual(rc.returncode, 124)
+        self.assertIn("diagnostic-only 1", (area / "rank-0.log").read_text().splitlines())
+        receipt = (area / "application-r0.json").read_bytes()
+        self.assertTrue(json.loads(receipt)["diagnostic"])
+        self.assertNotEqual(subprocess.run(cmd, env=env, capture_output=True, timeout=8).returncode, 0)
+        self.assertEqual((area / "application-r0.json").read_bytes(), receipt)
+
+        j.transition(j.get("score"), "blocked", reason="inspection_owner_lost")
+        formal = claim(j.retry("score", new["generation"]), "a")
+        self.assertTrue(j.start_group(formal))
+        bad = j.attempt(formal)
+        bad.mkdir(parents=True, exist_ok=True)
+        rc = subprocess.run(cmd, env=dict(env, RUNQ_GENERATION=str(formal["generation"]),
+                            RUNQ_ATTEMPT_DIR=str(bad), RUNQ_INSPECTION="1", RUNQ_INSPECTION_SPEC="null"),
+                            capture_output=True, timeout=8)
+        self.assertNotEqual(rc.returncode, 0)
+        self.assertEqual(json.loads((bad / "error-r0.json").read_bytes())["category"], "DIAGNOSTIC")
+        self.assertNotIn("formal-command", (bad / "rank-0.log").read_text())
 
     def test_zip64_base_with_central_directory_beyond_four_gib(self):
         import zipfile
@@ -300,8 +493,10 @@ class Field(unittest.TestCase):
             self.assertEqual(
                 (ours["status"], json.loads(out)["status"]), ("SAME_HOST", "SAME_HOST")
             )
+        self.assertIn("round", self.job("check-share", "--round", "two", "--wait", "2", ok=False))
         (self.root / "current/app/score.py").write_text("different")
         self.assertIn("differs", self.job("verify", ok=False))
+        self.assertIn("differs", self.call(PY, self.out / "site-update-003.pyz", "--root", self.root, ok=False))
 
     def test_weighted_rank_windows_and_native_manifest(self):
         from unittest.mock import patch

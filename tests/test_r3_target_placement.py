@@ -425,7 +425,8 @@ def test_controller_backfills_when_another_instance_is_gathering_the_group(tmp_p
     assert Ledger(ledger.state, "idle").acquire("wide", lambda _: None)[0].generation == 1
 
 
-def test_packaged_runq_only_grants_offered_chips_and_expires_before_launch(tmp_path, monkeypatch):
+@pytest.fixture
+def packaged_runq(tmp_path, monkeypatch):
     from r3_c945_job import open_bundle
 
     release = os.environ.get("TIDE_TEST_C945_BUNDLE")
@@ -433,8 +434,25 @@ def test_packaged_runq_only_grants_offered_chips_and_expires_before_launch(tmp_p
         pytest.skip("set TIDE_TEST_C945_BUNDLE to an installed 007 current.bundle")
     with open_bundle(Path(release).read_bytes()) as archive:
         archive.extractall(tmp_path, members=[n for n in archive.namelist() if n.startswith("tools/runq/")])
-    monkeypatch.syspath_prepend(str(tmp_path / "tools/runq"))
+    location = tmp_path / "tools/runq"
+    monkeypatch.syspath_prepend(str(location))
+    # Other suites use the independently installed executor in this interpreter.
+    # A sys.path change alone would silently exercise that cached implementation.
+    def loaded():
+        return [k for k in sys.modules if k == "runqlib" or k.startswith("runqlib.")]
+
+    original = {k: sys.modules.pop(k) for k in loaded()}
+    try:
+        yield location
+    finally:
+        for key in loaded():
+            del sys.modules[key]
+        sys.modules.update(original)
+
+
+def test_packaged_runq_only_grants_offered_chips_and_expires_before_launch(tmp_path, packaged_runq):
     from runqlib import cli, placement, store
+    assert Path(cli.__file__).is_relative_to(packaged_runq)
     from r3_efs.target_placement import RETURN_REASON
     public = (tmp_path/"tools/runq/runqlib/admission.py").is_file()
     if public:

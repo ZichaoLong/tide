@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -15,18 +16,20 @@ import uuid
 HERE = Path(__file__).resolve().parent
 sys.path.append(str(HERE / "runq"))
 from rank import classify, key, read
+from install import location, startup_failure
 from site_metrics import write
 from task_codes import short_code
+from site_workload import diagnostic_settings, project
 
 
 def paths(a, root, *, initialize=False):
-    from runqlib.container import locked
+    from runqlib.shared_io import ensure_directory, locked
 
     existing = read(root / "locations.json", {})
-    state = (a.state_dir or Path(existing.get("state", root / "state"))).resolve()
-    checkpoints = (
-        a.checkpoint_dir or Path(existing.get("attempts", state / "attempts"))
-    ).resolve()
+    stored_state = location(root, existing, "state", "state")
+    state = a.state_dir.resolve() if a.state_dir else stored_state
+    stored_attempts = location(root, existing, "attempts", state / "attempts")
+    checkpoints = a.checkpoint_dir.resolve() if a.checkpoint_dir else stored_attempts
     site = a.site or existing.get("site")
     if initialize and not existing:
         owners = set(read(root / "base/owners.json").values())
@@ -37,58 +40,55 @@ def paths(a, root, *, initialize=False):
                 "请用 --site 指定本站归属，可选 " + ", ".join(sorted(owners))
             )
     site = site or "site"
-    locations = dict(state=str(state), attempts=str(checkpoints), site=site)
-    if existing and existing != locations:
+    locations = dict(state=os.path.relpath(state, root), attempts=os.path.relpath(checkpoints, root), site=site)
+    if existing and (site != existing["site"] or
+                     initialize and (state != stored_state or checkpoints != stored_attempts)):
         raise ValueError("当前批次已有不同的状态、检查点目录或站点归属")
+    if not initialize and a.state_dir and existing and state != stored_state:
+        info = read(state / "site.json", {})
+        if (info.get("site"), info.get("base")) != (site, read(HERE / "identity.json")["base"]):
+            raise ValueError("给定的挂载机状态目录不属于本批本站")
     if initialize:
         with locked(root / ".site-run.lock"):
             active = read(root / "locations.json")
-            if active and active != locations:
+            if active and active != (existing or locations):
                 raise ValueError("另一个实例选用了不同目录")
-            state.mkdir(parents=True, exist_ok=True)
-            checkpoints.mkdir(parents=True, exist_ok=True)
+            ensure_directory(state)
+            ensure_directory(checkpoints)
             link = state / "attempts"
             if link.resolve() != checkpoints:
                 if link.exists() or link.is_symlink():
                     raise ValueError("attempts belongs to another location")
-                link.symlink_to(checkpoints)
+                try:
+                    link.symlink_to(os.path.relpath(checkpoints, state))
+                except FileExistsError:
+                    if link.resolve() != checkpoints:
+                        raise
             if not active:
                 write(root / "locations.json", locations)
-    return state, site
+    return state, site, checkpoints
 
 
 def register(root, state, site, program):
-    from runqlib.work_ledger import Journal, bind
+    from runqlib.shared_io import atomic_json
+    from runqlib.work_ledger import Journal
 
     base = root / "base"
-    raw = read(base / "workload.json")
     owners = read(base / "owners.json")
-    if site not in owners.values():
-        raise ValueError("该基线无本站任务 " + site)
-    raw["tasks"] = [t for t in raw["tasks"] if owners[t["id"]] == site]
-    for task in raw["tasks"]:
-        task.setdefault("metadata", {})
-        task.setdefault("checkpoint_keep", 2)
-        if task.get("items"):
-            raise ValueError("站点训练入口支持普通命令，JSONL 工作集可直接使用 runq")
-        task.setdefault("scope", {}).update(implementation=program["implementation"])
-        for v in task["variants"]:
-            v["argv"] = ["python3", "rank.py", *v["argv"]]
-    bind(
-        state / "site.json",
-        dict(
-            root=str(root),
-            site=site,
-            batch=raw["id"],
-            base=program["base"],
-            implementation=program["implementation"],
-            owners=owners,
-        ),
-    )
+    raw = project(read(base / "workload.json"), owners, site, program["implementation"])
+    frozen = dict(site=site, batch=raw["id"], base=program["base"],
+                  implementation=program["implementation"], owners=owners)
+    record = state / "site.json"
+    # Keep the first absolute path as a hint for 001 readers. A mount alias is
+    # independent of the task ownership, scientific implementation and baseline.
+    if not atomic_json(record, dict(frozen, root=str(root)), replace=False):
+        stored = read(record)
+        if any(stored.get(k) != v for k, v in frozen.items()):
+            raise ValueError(f"immutable record differs: {record}")
     return Journal(state, raw)
 
 
-def boot(root, state, site, program, session, npu, probe):
+def boot(root, state, site, program, session, backends, probe, cpu_only=False):
     record = dict(
         revision=program["revision"],
         implementation=program["implementation"],
@@ -121,31 +121,44 @@ def boot(root, state, site, program, session, npu, probe):
         write(state / "startup" / (session + ".json"), record)
 
     save()
-    if npu:
-        record["device_nodes"] = sorted(
-            p.name for p in Path("/dev").glob("davinci[0-9]*")
-        )
-        from runqlib.cloud_devices import mapping
+    if "npu" in backends:
+        from runqlib.cloud_devices import mapping, mask
 
-        try:
-            proc = subprocess.run(
-                ["npu-smi", "info", "-m"], capture_output=True, text=True, timeout=10
-            )
+        has_grant = False
+        if not cpu_only:
+            masks = [mask(name) for name in ("ASCEND_VISIBLE_DEVICES", "ASCEND_RT_VISIBLE_DEVICES")]
+            if set() not in masks:
+                record["device_nodes"] = sorted(
+                    p.name for p in Path("/dev").glob("davinci[0-9]*") if p.name[7:].isdigit()
+                )
+                has_grant = any(masks) or bool(record["device_nodes"])
+        if not has_grant:
+            record["device_status"] = "cpu_only" if cpu_only else "no_grant"
+            save()
+            if "cpu" not in backends:
+                raise ValueError("DEVICE 本站只有 NPU 配方，本实例未获配可见卡")
+        else:
+            try:
+                proc = subprocess.run(
+                    ["npu-smi", "info", "-m"], capture_output=True, text=True, errors="replace", timeout=10
+                )
+            except (OSError, subprocess.SubprocessError) as error:
+                raise ValueError(f"DEVICE npu-smi info -m {error}") from error
             record.update(
                 device_table=(proc.stdout + proc.stderr)[:24000],
                 device_rc=proc.returncode,
             )
             save()
             if proc.returncode:
-                raise ValueError("npu-smi info -m rc=" + str(proc.returncode))
-            rows = mapping(proc.stdout)
-            record["devices"] = rows
+                raise ValueError("DEVICE npu-smi info -m rc=" + str(proc.returncode))
+            try:
+                rows = mapping(proc.stdout)
+            except ValueError as error:
+                raise ValueError("DEVICE " + str(error)) from error
             if not rows:
-                raise ValueError("no granted accelerator chips")
-        except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
-            record["error"] = "DEVICE " + str(exc)
+                raise ValueError("DEVICE no granted accelerator chips")
+            record["devices"] = rows
             save()
-            raise ValueError(record["error"]) from exc
     if probe:
         try:
             p = subprocess.run(
@@ -167,13 +180,13 @@ def boot(root, state, site, program, session, npu, probe):
     save()
     print(
         f"START rev={program['revision']} site={site} session={session[:12]} npu={len(record.get('devices', []))} root={root}",
-        flush=True,
+        file=sys.stderr, flush=True,
     )
     return record
 
 
-def diagnostic_queue(j):
-    from runqlib.container import atomic_json
+def diagnostic_queue(j, revision=None):
+    from runqlib.shared_io import atomic_json, locked
 
     changed = False
     for p in (j.path / "debug/pending").glob("*.json"):
@@ -190,43 +203,37 @@ def diagnostic_queue(j):
             continue
         if state["state"] != "blocked":
             continue
-        cfg = j.config["tasks"][task]["metadata"]["diagnostic"]
-        seconds = int(cfg.get("seconds", 120))
-        steps = int(cfg.get("steps", 2))
-        if not 1 <= seconds <= 3600 or not 1 <= steps <= 10000:
-            raise ValueError("invalid diagnostic budget")
-        owner = j.path / "debug/signatures" / (candidate["signature"] + ".json")
-        atomic_json(owner, candidate, replace=False)
-        if read(owner) == candidate:
-            spec = dict(seconds=seconds, steps=steps, argv=cfg.get("argv"))
-            atomic_json(
-                j.path
-                / "debug/generations"
-                / key(task)
-                / f"{state['generation'] + 1}.json",
-                spec,
-                replace=False,
-            )
-            changed = (
-                bool(
-                    j.transition(
-                        state, "pending", reason="bounded_diagnostic", inspection=True
-                    )
-                )
-                or changed
-            )
+        signature = candidate["signature"]
+        owner = j.path / "debug/signatures" / (signature + ".json")
+        # A family may span several tasks. Serialize the one diagnostic allowance,
+        # then let the task CAS arbitrate with manual retry. A crashed selector
+        # leaves enough information to read or complete that exact CAS.
+        with locked(owner.with_suffix(".lock")):
+            intent = read(owner)
+            if intent and "revision" in intent:
+                original = j.get(intent["task"])
+                if original["revision"] == intent["revision"]:
+                    changed = bool(j.inspect(original, intent["spec"], labels=intent["labels"])) or changed
+                winner = read(j.file(intent["task"], intent["revision"] + 1), {})
+                if winner.get("inspection_spec") != intent["spec"]:
+                    owner.unlink()
+                    intent = None
+            if not intent and j.get(task) == state:
+                if revision is None:
+                    revision = read(HERE / "identity.json")["revision"]
+                cfg = j.config["tasks"][task]["metadata"]["diagnostic"]
+                spec = dict(diagnostic_settings(cfg), signature=signature)
+                labels = dict(program={"min": revision})
+                atomic_json(owner, dict(candidate, revision=state["revision"], spec=spec, labels=labels))
+                changed = bool(j.inspect(state, spec, labels=labels)) or changed
         p.unlink(missing_ok=True)
     return changed
 
 
 def run(a, root):
-    state, site = paths(a, root, initialize=True)
     program = read(HERE / "identity.json")
-    j = register(root, state, site, program)
-    npu = any(
-        v["backend"] == "npu" for t in j.config["tasks"].values() for v in t["variants"]
-    )
     session = uuid.uuid4().hex
+    state, site = None, a.site
 
     def fault(error):
         summary = dict(
@@ -234,22 +241,33 @@ def run(a, root):
             session=session,
             site=site,
             at=time.time(),
-            reason=str(error)[:350],
+            reason=" ".join(str(error).split())[:350],
         )
-        write(state / "startup" / "latest-error.json", summary)
+        if state is not None:
+            path = state / "startup" / (session + ".json")
+            try:
+                write(path, dict(read(path, {}) or summary, error=str(error)[:350]))
+            except OSError:
+                pass
+        startup_failure(root, summary, state)
 
     try:
-        start = boot(root, state, site, program, session, npu, a.probe)
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        state, site, _ = paths(a, root, initialize=True)
+        j = register(root, state, site, program)
+        backends = {v["backend"] for t in j.config["tasks"].values() for v in t["variants"]}
+        cpu_only = a.cpu_only or os.environ.get("RUNQ_DISABLE_NPU") == "1"
+        start = boot(root, state, site, program, session, backends, a.probe, cpu_only)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         fault(error)
         raise
     if a.action == "check":
         return dict(status="ready", session=session, devices=start.get("devices", []))
     from runqlib import container
+    from runqlib.shared_io import set_file_mode
 
     env = dict(os.environ, RUNQ_EXECUTOR="container")
-    if not npu:
-        env.update(ASCEND_VISIBLE_DEVICES="", ASCEND_RT_VISIBLE_DEVICES="-1")
+    if not start.get("devices"):
+        env.update(ASCEND_VISIBLE_DEVICES="", ASCEND_RT_VISIBLE_DEVICES="-1", RUNQ_DISABLE_NPU="1")
     labels = dict(
         program=str(program["revision"]), implementation=program["implementation"]
     )
@@ -275,12 +293,13 @@ def run(a, root):
             while True:
                 added = False
                 with (state / "startup" / (session + ".join.log")).open("ab") as log:
+                    set_file_mode(log.fileno(), state / "startup")
                     p = subprocess.Popen(
                         args, cwd=HERE, env=env, stdout=log, stderr=subprocess.STDOUT
                     )
                     try:
                         while p.poll() is None:
-                            added = diagnostic_queue(j) or added
+                            added = diagnostic_queue(j, program["revision"]) or added
                             try:
                                 p.wait(timeout=1)
                             except subprocess.TimeoutExpired:
@@ -294,7 +313,7 @@ def run(a, root):
                         f"JOIN rc={p.returncode} session={session} 查看 startup/{session}.join.log"
                     )
                 # A final diagnostic may have become eligible after join's last tick.
-                added = diagnostic_queue(j) or added
+                added = diagnostic_queue(j, program["revision"]) or added
                 if added and any(
                     s["state"] == "pending" and s.get("reason") == "bounded_diagnostic"
                     for s in j.refresh().values()
@@ -310,64 +329,106 @@ def run(a, root):
     from runqlib.work_view import overview
 
     counts = overview(state)["counts"]
+    total = len(j.config["tasks"])
     return dict(
         session=session,
         counts=counts,
-        finished=counts == {"accepted": len(j.config["tasks"])},
+        finished=counts.get("accepted", 0) == total,
+        outcome=outcome(counts, total, "instance_idle"),
     )
 
 
-def describe(state, row):
-    if not row.get("owner") or row["state"] not in (
-        "running",
-        "claimed",
-        "handover",
-        "blocked",
-        "opening",
-        "historical",
-    ):
+def outcome(counts, total, unfinished):
+    if counts.get("accepted", 0) == total:
+        return "complete"
+    if counts.get("accepted", 0) + counts.get("blocked", 0) == total:
+        return "blocked"
+    return unfinished
+
+
+def describe(state, attempts, row, nodes, *, detail=False):
+    from runqlib.work_members import node_report
+
+    row = dict(row)
+    owner = row.get("owner")
+    mode = row["state"]
+    if mode == "pending" or mode == "accepted":
         return row
-    area = state / "attempts" / key(row["task"]) / str(row["generation"])
-    heartbeat = read(state / "nodes" / (row["owner"] + ".json"), {})
-    receipt = read(area / "node-0.json") or {}
-    rank = read(area / "application-r0.json") or {}
-    failed = read(state / "errors" / key(row["task"]) / f"{row['generation']}.json")
+    if mode == "opening" and not owner:
+        return row
+    area = attempts / key(row["task"]) / str(row["generation"])
+    if mode in ("blocked", "historical"):
+        failed = read(state / "errors" / key(row["task"]) / f"{row['generation']}.json", {})
+        row.update(label="阻塞" if mode == "blocked" else "历史尝试", short=failed.get("short"))
+        if not detail:
+            return row
+    if owner and owner not in nodes:
+        nodes[owner] = node_report(state, owner) or {}
+    heartbeat = nodes.get(owner, {})
     sampled = heartbeat.get("at")
     age = round(time.time() - sampled) if sampled else None
-    status = receipt.get("state")
-    reason = receipt.get("reason") or row.get("reason")
-    if row["state"] == "blocked":
-        label = "阻塞"
-    elif row["state"] == "historical":
-        label = "历史尝试"
+    status, reason = None, row.get("reason")
+    progress = read(area / "progress-r0.json") if detail or mode == "running" else None
+    rank = {}
+    if detail or mode == "running" and not progress:
+        rank = read(area / "application-r0.json", {})
+    if detail or mode in ("claimed", "handover", "opening"):
+        receipt = read(area / "node-0.json", {})
+        status = receipt.get("state")
+        reason = receipt.get("reason") or reason
+    if mode in ("blocked", "historical"):
+        label = row["label"]
     elif heartbeat.get("stopped"):
         label = "原实例已退出"
     elif age is None:
         label = "缺实例心跳"
     elif age < 0 or age >= heartbeat.get("lease_seconds", 90):
         label = "心跳待核对"
-    elif status == "queued" or row["state"] == "opening":
+    elif status == "queued" or mode == "opening":
         label = "等整组资源"
-    elif rank.get("phase") == "started":
+    elif rank.get("phase") == "started" or progress:
         label = "业务已开工"
-    elif row["state"] == "claimed":
+    elif mode == "claimed":
         label = "已认领，等待开工回执"
     else:
-        label = row["state"]
+        label = mode
     return dict(
-        row,
-        heartbeat_seq=heartbeat.get("seq"),
-        heartbeat_at=sampled,
-        heartbeat_age=age,
-        label=label,
-        session_ended=heartbeat.get("stopped", False),
-        queue_state=status,
-        wait=reason,
-        phase=rank.get("phase"),
-        revision=rank.get("revision"),
-        progress=read(area / "progress-r0.json"),
-        short=failed["short"] if failed else None,
+        row, heartbeat_seq=heartbeat.get("seq"), heartbeat_at=sampled,
+        heartbeat_age=age, label=label, session_ended=heartbeat.get("stopped", False),
+        queue_state=status, wait=reason, phase=rank.get("phase"),
+        program_revision=rank.get("revision") or heartbeat.get("labels", {}).get("program"),
+        progress=progress,
     )
+
+
+def task_line(row):
+    fields = [short_code(row["task"]), f"g{row['generation']}", row["state"]]
+    if row.get("short"):
+        fields.append(row["short"])
+    else:
+        for name in ("label", "wait", "reason"):
+            if row.get(name) and row[name] not in fields:
+                fields.append(row[name])
+        for variant, reason in (row.get("wait_reasons") or {}).items():
+            from runqlib.work_cli import REASONS
+
+            explanation = REASONS.get(reason)
+            fields.append(f"{variant}={explanation} ({reason})" if explanation else f"{variant}={reason}")
+        if row["state"] == "pending" and not row.get("wait_reasons"):
+            fields.append("尚无本次调度读数")
+    required = row.get("required_labels", {}).get("program")
+    if required:
+        fields.append(f"最低程序版={required['min']}" if isinstance(required, dict) else f"程序版={required}")
+    for source, label in (("program_revision", "实例程序版"), ("heartbeat_seq", "心跳序号"),
+                          ("heartbeat_age", "距采样秒")):
+        if row.get(source) is not None:
+            fields.append(f"{label}={row[source]}")
+    if row.get("decision_at") is not None:
+        fields.append("调度采样=" + time.strftime("%F %T", time.localtime(row["decision_at"])))
+    if row.get("progress"):
+        progress = row["progress"]
+        fields += [f"{k}={progress[k]}" for k in ("step", "tokens") if k in progress]
+    return "  ".join(fields)
 
 
 def main():
@@ -400,6 +461,8 @@ def main():
     p.add_argument("--site")
     p.add_argument("--domain")
     p.add_argument("--idle-seconds", type=float, default=300)
+    p.add_argument("--cpu-only", action="store_true", help="本实例只接 CPU 配方，跳过设备探测")
+    p.add_argument("--fail-on-blocked", action="store_true", help="运行结束时若全站只剩阻塞项，以 3 退出")
     p.add_argument("--round", help="两个实例共用的一次卷测试名")
     p.add_argument("--wait", type=int, default=60)
     p.add_argument("--probe", nargs=argparse.REMAINDER)
@@ -410,8 +473,8 @@ def main():
     for flag in ("--data_url", "--train_url", "--ckpt_url"):
         p.add_argument(flag, help=argparse.SUPPRESS)
     a = p.parse_args()
-    if a.idle_seconds < 0:
-        p.error("--idle-seconds 必须大于等于零")
+    if not math.isfinite(a.idle_seconds) or a.idle_seconds <= 0:
+        p.error("--idle-seconds 必须是有限正数")
     root = a.root.resolve()
     program = read(HERE / "identity.json")
     if a.action == "verify":
@@ -434,7 +497,7 @@ def main():
 
         if not a.round or not 1 <= a.wait <= 600:
             p.error("check-share 需要 --round 测试名，可选 --wait 1 至 600 秒")
-        state, _ = paths(a, root, initialize=True)
+        state, _, _ = paths(a, root, initialize=True)
         args = SimpleNamespace(
             directory=state,
             round=a.round,
@@ -456,10 +519,27 @@ def main():
     if a.action == "merge":
         from results import merge
 
-        return printed(a, merge(a.args, a.output))
+        spec = read(root / "base/workload.json")
+        expected = dict(batch=read(root / "base/identity.json")["batch"],
+                        baseline=program["base"], owners=read(root / "base/owners.json"))
+        contracts = {t["id"]: t.get("metadata", {}) for t in spec["tasks"]}
+        return printed(a, merge(a.args, a.output, expected=expected, contracts=contracts))
     if a.action in ("run", "check"):
-        return printed(a, run(a, root))
-    state, _ = paths(a, root)
+        result = run(a, root)
+        printed(a, result)
+        if a.fail_on_blocked and result.get("outcome") == "blocked":
+            raise SystemExit(3)
+        return
+    if a.action == "startup":
+        errors = [read(root / "startup-error.json", {})]
+        try:
+            state, _, _ = paths(a, root)
+            errors.append(read(state / "startup/latest-error.json", {}))
+        except (ValueError, OSError):
+            if not any(errors):
+                raise
+        return printed(a, max(errors, key=lambda e: e.get("at", 0)))
+    state, _, attempts = paths(a, root)
     from runqlib import work_view
 
     if a.action in ("task", "retry") and len(a.args) == 1:
@@ -470,15 +550,15 @@ def main():
             and all(c in "0123456789abcdef" for c in name[2:])
         ):
             a.args[0] = read(root / "base/aliases" / (name + ".json"), name)
-    if a.action == "startup":
-        value = read(state / "startup/latest-error.json", {})
-    elif a.action == "status":
+    if a.action == "status":
         value = work_view.overview(state)
+        value["outcome"] = outcome(value["counts"], value["total"], "unfinished")
     elif a.action in ("running", "errors"):
         rows = work_view.filtered(
             state, "active" if a.action == "running" else "blocked", a.page
         )
-        value = [describe(state, r) for r in rows]
+        nodes = {}
+        value = [describe(state, attempts, r, nodes) for r in rows]
     elif a.action == "retry":
         from runqlib.work_ledger import Journal
 
@@ -500,20 +580,16 @@ def main():
         if a.generation is not None and a.generation != row["generation"]:
             if not 1 <= a.generation <= row["generation"]:
                 p.error("此任务没有这个代次")
-            area = state / "attempts" / key(row["task"]) / str(a.generation)
-            rank = read(area / "application-r0.json", {})
             row = dict(
                 task=row["task"],
                 generation=a.generation,
                 state="historical",
-                owner="historical",
-                revision=rank.get("revision"),
             )
-        value = describe(state, row)
+        value = describe(state, attempts, row, {}, detail=True)
     elif a.action == "results":
         from results import export
 
-        value = export(state, a.output)
+        value = export(state, a.output, attempts=attempts)
     else:
         from runqlib.work_ledger import Journal
 
@@ -522,8 +598,11 @@ def main():
 
 
 def printed(a, value):
+    states = {"complete": "本站全部完成", "blocked": "本站余项均已阻塞", "instance_idle": "本实例空退，本站仍有工作", "unfinished": "本站未完"}
     if a.json:
         print(json.dumps(value, ensure_ascii=False))
+    elif a.action == "run":
+        print(states[value["outcome"]] + "  " + json.dumps(value["counts"], ensure_ascii=False))
     elif a.action == "status":
         names = {
             "pending": "待领",
@@ -535,7 +614,7 @@ def printed(a, value):
             "accepted": "已完成",
         }
         print(
-            f"{value['id']}  共 {value['total']} 项  "
+            f"{value['id']}  {states[value['outcome']]}  共 {value['total']} 项  "
             + "  ".join(f"{names.get(k, k)} {v}" for k, v in value["counts"].items())
         )
         print(
@@ -549,10 +628,7 @@ def printed(a, value):
         )
     elif a.action in ("task", "running", "errors"):
         for r in value if isinstance(value, list) else [value]:
-            print(
-                r.get("short")
-                or f"{short_code(r['task'])}  g{r['generation']}  {r['state']}  {r.get('label', '')}  {r.get('wait') or r.get('reason') or ''}  心跳序号={r.get('heartbeat_seq')} 距采样秒={r.get('heartbeat_age')} 进展={r.get('progress')}"
-            )
+            print(task_line(r))
         if value == []:
             print("本页 0 项")
     else:

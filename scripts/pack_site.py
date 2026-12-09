@@ -14,6 +14,7 @@ import tempfile
 import zipfile
 
 from remote_site.task_codes import short_code
+from remote_site.site_workload import project as for_site
 
 HERE = Path(__file__).resolve().parent
 SITE = HERE / "remote_site"
@@ -112,11 +113,19 @@ def build(args):
         raise ValueError("请把输出目录放在输入目录之外")
     out.mkdir(parents=True, exist_ok=True)
     project = list(files(src))
+    compatible = None
+    if args.compatible_with:
+        with zipfile.ZipFile(args.compatible_with) as old:
+            compatible = json.loads(old.read("site-release.json"))
+        if (compatible.get("schema") != "tide.site.package.v1" or
+                compatible.get("kind") != "program" or
+                not compatible.get("implementation") or compatible["revision"] >= args.revision):
+            raise ValueError("--compatible-with 需要同批较早修订的累计程序包")
     if args.base_manifest:
         base = json.loads(args.base_manifest.read_bytes())
         if base.get("kind") != "base" or base.get("schema") != "tide.site.package.v1":
             raise ValueError("invalid base manifest")
-    else:
+    elif not compatible:
         if not args.spec:
             raise ValueError("初版需要 --spec")
         spec = json.loads(args.spec.read_bytes())
@@ -153,7 +162,7 @@ def build(args):
             or hashlib.sha256(artifact.read_bytes()).hexdigest() != q["sha256"]
         ):
             raise ValueError("runq artifact differs from its manifest")
-        entries = [(p.name, p) for p in SITE.glob("*.py") if p.name != "install.py"]
+        entries = [(p.name, p) for p in sorted(SITE.glob("*.py"))]
         entries.append(("SITE.md", HERE.parent / "docs/remote-site.md"))
         entries.extend(("app/" + k, p) for k, p in project)
         with tarfile.open(artifact) as t:
@@ -174,15 +183,25 @@ def build(args):
                         shutil.copyfileobj(source, f)
                     p.chmod(0o755 if m.mode & 0o111 else 0o644)
                     entries.append((m.name, p))
-        if not args.base_manifest:
+        subprocess.run(
+            [sys.executable, "-I", "-B", SITE / "site_workload.py", "--check-runq", tmp / "payload/runq"],
+            check=True,
+        )
+        if not args.base_manifest and not compatible:
+            from remote_site.result_contract import validate_contract
+
             parser = "import json,sys; sys.path.append(sys.argv[1]); from runqlib.workload import parse; parse(json.load(sys.stdin))"
-            subprocess.run(
-                [sys.executable, "-I", "-B", "-c", parser, str(tmp / "payload/runq")],
-                input=wire(spec),
-                check=True,
-            )
-            if any(task.get("items") for task in spec["tasks"]):
-                raise ValueError("站点入口支持普通命令；JSONL 工作集可直接使用 runq")
+            def validate(workload):
+                subprocess.run(
+                    [sys.executable, "-I", "-B", "-c", parser, str(tmp / "payload/runq")],
+                    input=wire(workload), check=True,
+                )
+
+            validate(spec)
+            for task in spec["tasks"]:
+                validate_contract(task.get("metadata", {}))
+            for site in sorted(set(assignments.values())):
+                validate(for_site(spec, assignments, site, args.implementation or "build"))
             base_entries = [
                 ("workload.json", wire(spec)),
                 ("owners.json", wire(assignments)),
@@ -209,11 +228,14 @@ def build(args):
             )
             (out / "base.json").write_bytes(wire(base))
             (out / "task-map.json").write_bytes(wire(mapping))
+        digest = hashlib.sha256(wire(base)).hexdigest() if args.base_manifest or not compatible else compatible["base"]
+        if compatible and digest != compatible["base"]:
+            raise ValueError("所选维护程序属于另一基线")
         details = dict(
             kind="program",
-            base=hashlib.sha256(wire(base)).hexdigest(),
+            base=digest,
             revision=args.revision,
-            implementation=args.implementation,
+            implementation=compatible["implementation"] if compatible else args.implementation,
             runq=q["commit"],
         )
         dest = out / f"site-update-{args.revision:03d}.pyz"
@@ -236,8 +258,10 @@ if __name__ == "__main__":
     p.add_argument("--runq-manifest", type=Path)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--revision", type=int, required=True)
-    p.add_argument("--implementation", help="显式声明科研及恢复兼容的实现身份")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--implementation", help="显式声明科研及恢复兼容的实现身份")
+    group.add_argument("--compatible-with", type=Path, help="经科研与恢复核对，沿用该累计包的基线和实现身份")
     a = p.parse_args()
-    if a.revision < 1 or (a.base_manifest and (a.spec or a.inputs or a.owners)):
+    if a.revision < 1 or ((a.base_manifest or a.compatible_with) and (a.spec or a.inputs or a.owners)):
         p.error("选择首版输入或已有 base.json，并给正修订号")
     print(json.dumps(build(a), ensure_ascii=False))

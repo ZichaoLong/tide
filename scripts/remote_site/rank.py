@@ -12,6 +12,7 @@ import time
 
 from site_metrics import write
 from task_codes import short_code
+from result_contract import publish_access, read_fields
 
 HERE = Path(__file__).resolve().parent
 sys.path.append(str(HERE / "runq"))
@@ -26,6 +27,36 @@ def read(path, default=None):
 
 def key(text):
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def inspection(env, state, task, generation, area):
+    """Only constraints carried by the winning claim can select the diagnostic payload."""
+    flag = env.get("RUNQ_INSPECTION")
+    if flag is None:
+        from runqlib.work_ledger import Journal
+
+        journal = Journal.for_rank(state, task)
+        claim = journal.get(task)
+        if (claim["generation"] != generation or journal.attempt(claim) != area
+                or not journal.same_claim(claim)):
+            raise ValueError("execution claim was fenced")
+        spec = claim.get("inspection_spec") if claim.get("inspection") else None
+        flag = "1" if claim.get("inspection") else "0"
+    else:
+        spec = json.loads(env.get("RUNQ_INSPECTION_SPEC") or "null")
+    if flag == "0" and spec is None:
+        return None
+    if flag != "1" or not isinstance(spec, dict):
+        raise ValueError("missing authoritative inspection parameters")
+    for k, maximum in (("seconds", 3600), ("steps", 10000)):
+        if type(spec.get(k)) is not int or not 1 <= spec[k] <= maximum:
+            raise ValueError("invalid inspection " + k)
+    argv = spec.get("argv")
+    if argv is not None and (not isinstance(argv, list) or not argv or not all(isinstance(s, str) and s for s in argv)):
+        raise ValueError("invalid inspection argv")
+    if not isinstance(spec.get("signature"), str) or not spec["signature"]:
+        raise ValueError("missing inspection signature")
+    return spec
 
 
 def classify(text):
@@ -114,22 +145,31 @@ def main(argv):
     receipt = area / f"application-r{rank}.json"
     trace = area / f"rank-{rank}.log"
     result = area / f"result-r{rank}.json"
-    diag = read(state / "debug" / "generations" / key(task) / f"{generation}.json")
+    invalid_claim = None
+    try:
+        diag = inspection(env, state, task, generation, area)
+    except (ValueError, KeyError, TypeError) as error:
+        invalid_claim = str(error)
+        diag = None
+    site_root = HERE.parents[1]
     env.update(
-        TIDE_SITE_ROOT=site["root"],
+        TIDE_SITE_ROOT=str(site_root),
         TIDE_SITE_NAME=site["site"],
-        TIDE_SITE_INPUTS=str(Path(site["root"]) / "base/inputs"),
+        TIDE_SITE_INPUTS=str(site_root / "base/inputs"),
         TIDE_SITE_STATE=str(state),
         TIDE_SITE_RESULT=str(result),
         TIDE_SITE_REVISION=str(releases["revision"]),
         TIDE_SITE_CHECKPOINTS=str(area / "checkpoints"),
         TIDE_SITE_DIAGNOSTIC="1" if diag else "0",
+        TIDE_SITE_ALLOW_YIELD=env.get("RUNQ_BORROWED", "1") if config.get("allow_yield") and not diag else "0",
         PYTHONPATH=os.pathsep.join(
             [str(HERE), str(HERE / "runq"), str(app), env.get("PYTHONPATH", "")]
         ),
     )
     if diag:
         env["TIDE_SITE_DIAGNOSTIC_STEPS"] = str(diag["steps"])
+    else:
+        env.pop("TIDE_SITE_DIAGNOSTIC_STEPS", None)
     started = time.monotonic()
     world = int(env["RUNQ_WORLD_SIZE"])
     record = dict(
@@ -144,11 +184,21 @@ def main(argv):
         source_sha256=releases["application_sha256"],
         runq_commit=releases["runq"],
         at=time.time(),
-        diagnostic=bool(diag),
+        diagnostic=bool(diag or invalid_claim),
     )
-    write(receipt, dict(record, phase="started"))
-    with trace.open("wb") as log:
+    try:
+        opened_log = trace.open("xb")
+    except FileExistsError:
+        print(f"rev={record['revision']} {short_code(task)} g{generation} r{rank} 已有开工日志",
+              file=sys.stderr, flush=True)
+        return 1
+    with opened_log as log:
+        from runqlib.shared_io import set_file_mode
+        set_file_mode(log.fileno(), trace.parent)
+        write(receipt, dict(record, phase="started"))
         try:
+            if invalid_claim:
+                raise ValueError(invalid_claim)
             command = (diag.get("argv") or argv) if diag else argv
             proc = subprocess.Popen(
                 command,
@@ -178,27 +228,31 @@ def main(argv):
             finally:
                 if diag:
                     relay(signal.SIGTERM, None)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             log.write(str(exc).encode(errors="replace"))
             rc = 1
     elapsed = time.monotonic() - started
-    if not rc:
+    ack = read(area / "yield-ack.json", {})
+    yielded = ack.get("request", {}).get("borrower_generation") == generation
+    invalid_result = None
+    if not rc and not diag and not yielded:
         try:
-            product = read(result, {})
-            if not isinstance(product, dict) or (
-                rank == 0
-                and any(k not in product for k in meta.get("result_fields", []))
-            ):
-                raise ValueError("missing required scientific result")
-            json.dumps(product, allow_nan=False)
-        except (ValueError, TypeError) as exc:
+            publish_access(result)
+            if rank == 0:
+                read_fields(meta, result)
+        except (ValueError, TypeError, OSError) as exc:
+            invalid_result = str(exc)[:180]
             with trace.open("ab") as f:
-                f.write(str(exc).encode())
+                f.write(("\n" + invalid_result + "\n").encode())
             rc = 1
     if rc or diag:
         with trace.open("rb") as f:
             f.seek(max(0, trace.stat().st_size - 65536))
             category, phase, fact = classify(f.read().decode(errors="replace"))
+        if invalid_claim:
+            category, phase, fact = "DIAGNOSTIC", "admission", invalid_claim
+        elif invalid_result:
+            category, phase, fact = "RESULT", "acceptance", invalid_result
         if diag and not rc:
             category, phase, fact = (
                 "PROBE",
@@ -218,7 +272,17 @@ def main(argv):
             elapsed=elapsed,
             rc=rc,
         )
-        from runqlib.container import atomic_json
+        if category == "OOM" and not diag:
+            try:
+                mark = subprocess.run(
+                    [env["RUNQ_CLI"], "mark", env["RUNQ_JOB_ID"], "phase", "--data",
+                     json.dumps(dict(phase=phase, observation="oom", rank=rank))],
+                    env=env, capture_output=True, timeout=5,
+                )
+                event["scheduler_evidence"] = "reported" if mark.returncode == 0 else "mark_failed"
+            except (OSError, KeyError, subprocess.TimeoutExpired):
+                event["scheduler_evidence"] = "mark_unavailable"
+        from runqlib.shared_io import atomic_json
 
         # The first failing rank may be any member of the group.
         atomic_json(
@@ -226,7 +290,7 @@ def main(argv):
         )
         write(area / f"error-r{rank}.json", event)
         write(state / "errors" / key(task) / f"{generation}-r{rank}.json", event)
-        if not diag and category in ("NUMERIC", "OOM") and meta.get("diagnostic"):
+        if not diag and category in ("NUMERIC", "OOM") and "diagnostic" in meta:
             signature = key(
                 json.dumps(
                     [
@@ -244,7 +308,7 @@ def main(argv):
                 dict(task=task, generation=generation, signature=signature),
             )
         print(msg, flush=True)
-    write(receipt, dict(record, phase="finished", rc=rc, elapsed=elapsed))
+    write(receipt, dict(record, phase="yielded" if yielded else "finished", rc=rc, elapsed=elapsed))
     return (rc or 79) if diag else rc
 
 

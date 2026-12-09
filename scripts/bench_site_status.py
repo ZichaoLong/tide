@@ -14,10 +14,12 @@ import time
 
 
 def fixture(directory, distribution):
+    packages = list(distribution.glob("site-update-*.pyz"))
+    latest = max(packages, key=lambda p: int(p.stem.split("-")[-1]))
     subprocess.run(
         [
             sys.executable,
-            distribution / "site-update-001.pyz",
+            latest,
             "--root",
             directory,
             "--base",
@@ -131,7 +133,8 @@ def main():
         root = base / "mount"
         fixture(root, a.distribution.resolve())
         result = {}
-        for name, args in [("overview", ["status"]), ("task", ["task", "model-001"])]:
+        for name, args in [("overview", ["status"]), ("task", ["task", "model-001"]),
+                           ("running", ["running"]), ("errors", ["errors"])]:
             cmd = [sys.executable, str(root / "job.py"), *args, "--json"]
             readings = []
             counts = trace(cmd, root, base / "trace")
@@ -146,15 +149,18 @@ def main():
                     and sample["recent_nodes"] == 64
                     and sample["visible_chips"] == 384
                 )
-            else:
+            elif name == "task":
                 assert (
                     sample["generation"] == 2 and sample["progress"]["tokens"] == 61440
                 )
+            else:
+                assert len(sample) == 24
             p95 = sorted(readings)[math.ceil(0.95 * len(readings)) - 1]
             # Upper metadata estimates, not actual network timings. Cold charges every
             # traced call; warm caches immutable code and charges all mutable metadata.
             result[name] = dict(
                 counts,
+                rows=sample["total"] if name == "overview" else len(sample) if isinstance(sample, list) else 1,
                 local_p95_s=round(p95, 4),
                 metadata_model={
                     label: {

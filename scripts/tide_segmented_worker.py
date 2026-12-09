@@ -3,6 +3,7 @@ import argparse
 import contextlib
 from datetime import timedelta
 import hashlib
+import json
 import math
 import os
 from pathlib import Path
@@ -11,8 +12,36 @@ import sys
 import time
 import traceback
 
-from tide_portable import Frozen, module_binding, read, require, sha, write
+from tide_portable import Frozen, module_binding, read, require, sha, write as write_local
 from tide_worker_profile import admit_restore, cpu_time, observed_usage, resolve
+
+
+def write(path, value):
+    if os.environ.get("TIDE_SITE_STATE"):
+        from site_metrics import write as publish
+        publish(path, value)
+    else:
+        write_local(path, value)
+
+
+def selection_receipt(source, identity, count, expected_sha):
+    if not source or not expected_sha:
+        return None
+    path = Path(source).parents[2] / "native" / f"selection-{identity['tokens']}.json"
+    try:
+        encoded = path.read_bytes()
+        if hashlib.sha256(encoded).hexdigest() != expected_sha:
+            return None
+        stored = json.loads(encoded)
+    except (FileNotFoundError, ValueError):
+        return None
+    if not isinstance(stored, dict) or any(stored.get(k) != v for k, v in identity.items()):
+        return None
+    value = stored.get("selection")
+    if (isinstance(value, dict) and value.get("split") == "selection" and value.get("status") == "completed"
+            and value.get("tokens") == count and type(value.get("nll")) in (float, int)
+            and math.isfinite(value["nll"])):
+        return value
 
 
 def block_chain(previous, block):
@@ -121,7 +150,11 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
             dist.barrier()
     resume_file = out/'resume.json'
     checkpoints = out/'checkpoints'
-    checkpoints.mkdir(exist_ok=True)
+    if os.environ.get("TIDE_SITE_STATE"):
+        from site_metrics import native_directory
+        native_directory(checkpoints)
+    else:
+        checkpoints.mkdir(exist_ok=True)
     init = {'status':'constructed_single_seed', 'parameter_sha256':digest_tree(model.state_dict()),
             'seed':task['seed'], 'recipe':task.get('init_recipe','default')}
     state, stream = None, StreamBatch(store, task)
@@ -131,6 +164,10 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
     chain = '00' * 32
     prior_wall = 0.
     resumed_sha = None
+    site_training = None
+    if os.environ.get("TIDE_SITE_RESULT"):
+        from site_metrics import Training
+        site_training = Training(case["target"])
     if resume_file.exists():
         rec = read(resume_file)
         require(rec['plan'] == args.digest and rec['case'] == args.case and len(rec['ranks']) == world,
@@ -177,15 +214,22 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
                     'wrong small-batch prefix')
             init, steps, tokens = cp['initialization'], cp['steps'], cp['tokens']
             del cp
+            if site_training:
+                site_training.imported_prefix(steps, tokens)
         # A live formal checkpoint may fall within a document. All ranks reproduce the
         # remaining native small-batch updates before they start partitioning rows.
         share_boundary = case.get('parent_backend')=='cpu' and world>1
         while tokens < prefix and (not share_boundary or rank==0):
+            step_start = time.monotonic() if site_training else None
             x,y,reset = stream.next()
             u = w.train_update(model,opt,x,y,None if reset else state,dev,task,tokens)
             state = u['state']
             tokens += y.numel()
             steps += 1
+            if site_training and rank == 0:
+                site_training.record_prefix(step=steps, end_token=tokens, tokens=y.numel(), nll=u["loss"],
+                    batch=small, seconds=time.monotonic()-step_start, replicas=1 if share_boundary else world,
+                    context="small-batch prefix")
         if share_boundary:
             # All replicas start DDP with one measured small-batch trajectory,
             # including Adam moments and RNG, even when independent replays drift.
@@ -194,6 +238,9 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
                 require(tokens==prefix and stream.cursor==length*chunks,'incomplete small-batch boundary')
                 payload=w.checkpoint_payload(model,opt,state,stream,task,dev,tokens,steps,init)
                 w.atomic_torch_save(file,payload)
+                if site_training:
+                    from site_metrics import share_native
+                    share_native(file)
                 write(out/'small-batch-boundary.json',dict(plan=args.digest,parent=parent['sha256'],
                       tokens=tokens,steps=steps,sha256=sha(file),state_sha256=payload['state_sha256']))
                 del payload
@@ -263,11 +310,10 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
     milestones = set(case['milestones'])
     limit = args.until or case['target']
     require(limit in milestones and tokens <= limit, 'unregistered training endpoint')
-    site_training = None
-    if os.environ.get("TIDE_SITE_RESULT"):
-        from site_metrics import Training
-        site_training = Training(case["target"])
-    def save():
+    yield_file = (Path(os.environ["RUNQ_YIELD_REQUEST"])
+                  if site_training and world == 1 and os.environ.get("TIDE_SITE_ALLOW_YIELD") == "1"
+                  else None)
+    def save(*, yield_requested=False):
         nonlocal last_saved
         payload = w.checkpoint_payload(model,opt,state,stream,model_task,dev,tokens,steps,init)
         payload['execution_profile'] = profile
@@ -276,6 +322,9 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
             payload['engineering_plan'] = args.digest
         dest = checkpoints/f'g{args.generation}-t{tokens}-r{rank}.pt'
         w.atomic_torch_save(dest,payload)
+        if site_training:
+            from site_metrics import share_native
+            share_native(dest)
         part = dict(path=str(dest),sha256=sha(dest),task_id=key,execution_profile=profile)
         if window:part['state_sha256']=payload['state_sha256']
         decoded = w._read_checkpoint(dest,part['sha256'])
@@ -300,36 +349,45 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
             write(resume_file, dict(plan=args.digest,case=args.case,tokens=tokens,ranks=parts,coverage=chain,
                                     elapsed_seconds=prior_wall+time.monotonic()-started,**measured()))
             if case['kind']=='prefix' and tokens==case['target']:
-                write(out/'prefix.json',dict(plan=args.digest,tokens=tokens,checkpoint=part))
+                write(out/'prefix.json',dict(plan=args.digest,tokens=tokens,checkpoint=parts[0]))
             for old_part, new_part in zip(old,parts):
                 prev = Path(old_part['path'])
                 if prev.parent == checkpoints and prev != Path(new_part['path']):
                     prev.unlink(missing_ok=True)
         barrier()
+        yielded = False
         if site_training:
             from site_metrics import publish_native
             site_training.save(steps)
-            publish_native(resume_file, dest, steps, rank)
+            yielded = publish_native(resume_file, dest, steps, rank, yield_requested=yield_requested)
             barrier()
         last_saved = tokens
+        return yielded
     def progress():
         write(out/f'progress-{rank}.json',{**basis,'at':time.time(),'tokens':tokens,'steps':steps,'coverage':chain,
                                            'elapsed_seconds':prior_wall+time.monotonic()-started,
                                            **observed_usage(started,cpu_start)})
         if window and rank==0:window.progress(tokens,steps,limit)
-    def window_selection(count):
+    def restore_prefix_receipt():
+        if rank == 0 and case['kind']=='prefix' and tokens==case['target']:
+            write(out/'prefix.json',dict(plan=args.digest,tokens=tokens,checkpoint=rec['ranks'][0]))
+
+    def window_selection(count, source=None):
         # A long rank-zero evaluation must not spend any peer's HCCL timeout.
         marker=out/f'window-eval-g{args.generation}-t{tokens}.json'
         if rank==0:
             try:
                 if window.stopping():w.STOP=True
-                ev=w.evaluate(model,store,task,dev,window.deadline,tokens=count)
+                identity=dict(plan=args.digest,case=args.case,tokens=tokens,steps=steps,coverage=chain,
+                              stream_rng=digest_tree(stream.state_dict()['rng']))
+                ev=selection_receipt(source,identity,count,rec.get("selection_sha256") if source else None)
+                if ev is None:
+                    ev=w.evaluate(model,store,task,dev,window.deadline,tokens=count)
                 if ev['status']=='completed':
                     require(ev['split']=='selection' and ev['tokens']==count and math.isfinite(ev['nll']),
                             'local development selection is incomplete')
                     if site_training: site_training.evaluated(steps,count,ev['nll'])
-                    write(out/f'selection-{tokens}.json',{**basis,'tokens':tokens,'steps':steps,'coverage':chain,
-                          'stream_rng':digest_tree(stream.state_dict()['rng']),'selection':ev,
+                    write(out/f'selection-{tokens}.json',{**basis,**identity,'selection':ev,
                           'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time()})
                 write(marker,{'status':ev['status']})
             except Exception:
@@ -347,21 +405,35 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
     try:
         if window and tokens==limit:
             # A previously stopped group can finish evaluation under this generation.
-            save()
-            if window.selection:window_selection(window.selection)
-        elif efs and tokens==limit:
+            source = None
+            if site_training and resumed_sha:
+                restore_prefix_receipt()
+                source = os.environ.get("RUNQ_RESUME_MANIFEST")
+            else:
+                save()
+            if window.selection:window_selection(window.selection, source)
+        elif (efs or site_training) and tokens==limit:
             # The prior owner may die between publishing the rank set and its last done receipt.
-            count=case.get('milestone_eval_tokens') or case['eval_tokens']
+            count=case.get('milestone_eval_tokens') or (case['eval_tokens'] if tokens==case['target'] and case['kind']!='short' else 4096)
             if rank==0:
-                ev=w.evaluate(model,store,task,dev,deadline,tokens=count)
-                require(ev['status']=='completed' and ev['tokens']==count, 'incomplete resumed endpoint evaluation')
+                identity=dict(plan=args.digest,case=args.case,tokens=tokens,steps=steps,coverage=chain,
+                              stream_rng=digest_tree(stream.state_dict()['rng']))
+                source=os.environ.get("RUNQ_RESUME_MANIFEST") if site_training else None
+                ev=selection_receipt(source,identity,count,rec.get("selection_sha256") if source else None)
+                if ev is None:
+                    ev=w.evaluate(model,store,task,dev,deadline,tokens=count)
+                require(ev['status']=='completed' and ev['split']=='selection' and ev['tokens']==count
+                        and math.isfinite(ev['nll']), 'incomplete resumed endpoint evaluation')
                 if site_training: site_training.evaluated(steps,count,ev['nll'])
-                write(out/f'selection-{tokens}.json',{**basis,'tokens':tokens,'steps':steps,'coverage':chain,
-                      'stream_rng':digest_tree(stream.state_dict()['rng']),'selection':ev,
+                write(out/f'selection-{tokens}.json',{**basis,**identity,'selection':ev,
                       'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time()})
             if world>1:wait_for_selection(out,args.digest,args.case,args.generation,tokens,rank,deadline)
             barrier()
-            save()
+            if site_training and resumed_sha:
+                # The verified, pinned complete group already owns the endpoint bytes.
+                restore_prefix_receipt()
+            else:
+                save()
         while tokens < limit:
             if window and (tokens==start_tokens or stream.cursor==chunks*length):
                 if window.any_rank(window.stopping()):
@@ -413,17 +485,22 @@ def run(args, area, plan, case, out, *, deadline=None, window=None):
                 count = case.get('milestone_eval_tokens') or (case['eval_tokens'] if tokens==case['target'] and case['kind']!='short' else 4096)
                 if rank == 0:
                     evaluation = w.evaluate(model,store,task,dev,deadline,tokens=count)
-                    require(evaluation['status']=='completed' and evaluation['tokens']==count
+                    require(evaluation['status']=='completed' and evaluation['split']=='selection' and evaluation['tokens']==count
                             and math.isfinite(evaluation['nll']), 'selection endpoint incomplete')
                     if site_training: site_training.evaluated(steps,count,evaluation['nll'])
                     write(out/f'selection-{tokens}.json',{**basis,'tokens':tokens,'steps':steps,'coverage':chain,
                           'stream_rng':digest_tree(stream.state_dict()['rng']),'selection':evaluation,
                           'elapsed_seconds':prior_wall+time.monotonic()-started,'at':time.time()})
-                if world>1 and ('cloud_runtime' in plan or case.get('parent_backend')=='cpu'):
+                if world>1 and (site_training or 'cloud_runtime' in plan or case.get('parent_backend')=='cpu'):
                     wait_for_selection(out,args.digest,args.case,args.generation,tokens,rank,deadline)
                 barrier()
             interval=window.save_interval if window else 131072
-            if stream.cursor==chunks*length and (tokens-last_saved>=interval or tokens==limit and last_saved!=limit):
+            if yield_file and tokens < limit and yield_file.is_file():
+                if save(yield_requested=True):
+                    return
+                # This generation's immutable recall was withdrawn before the save completed.
+                yield_file = None
+            elif stream.cursor==chunks*length and (tokens-last_saved>=interval or tokens==limit and last_saved!=limit):
                 save()
         barrier()
         progress()
@@ -466,10 +543,12 @@ def main(*, deadline=None, window=None):
         require(owner.parent==area/'claims','local claim belongs to another model')
         args.account_claim=read(owner)
     out=(Path(os.environ["RUNQ_ATTEMPT_DIR"])/"native") if site else area/'out'/args.case
-    out.mkdir(parents=True,exist_ok=True)
     if site:
-        from site_metrics import restore_native
+        from site_metrics import native_directory, restore_native
+        native_directory(out)
         restore_native(out, args.digest, args.case)
+    else:
+        out.mkdir(parents=True,exist_ok=True)
     limit = args.until or plan['cases'][args.case]['target']
     done = out/(f'done-{args.rank}.json' if limit==plan['cases'][args.case]['target'] else f'done-{limit}-{args.rank}.json')
     if done.exists():
