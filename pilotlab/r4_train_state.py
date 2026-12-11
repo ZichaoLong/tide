@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from datetime import timedelta
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,10 +14,7 @@ import torch
 import torch.distributed as dist
 
 from .io import sha256
-
-
-def digest(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+from .r4_campaign import digest
 
 
 def read(path):
@@ -37,6 +33,7 @@ class Workers:
         self.area = Path(os.environ["RUNQ_ATTEMPT_DIR"]).resolve()
         self.generation = int(os.environ["RUNQ_GENERATION"])
         self.variant = os.environ["RUNQ_VARIANT"]
+        self.collective_calls = self.collective_bytes = 0
         self.task = os.environ["RUNQ_TASK"]
         tag = os.environ["RUNQ_DEVICE"]
         if tag.startswith("npu"):
@@ -59,6 +56,8 @@ class Workers:
     def reduce(self, tensor, op=dist.ReduceOp.SUM):
         if self.world > 1:
             dist.all_reduce(tensor, op=op)
+            self.collective_calls += 1
+            self.collective_bytes += tensor.numel() * tensor.element_size()
         return tensor
 
     def close(self):

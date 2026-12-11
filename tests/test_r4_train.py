@@ -183,20 +183,31 @@ def test_real_two_rank_yield_resume_and_accepted_parent(tmp_path, monkeypatch):
                  extension=small(dense, start_tokens=19, target_tokens=30, update_tokens=11, parent_task="borrower"))
     s = Station(tmp_path, cases, monkeypatch)
     full = s.launch("uninterrupted", world=2)
+    train_ranks = full["resources"]["ranks"]
+    assert sum(r["train_work"]["physical_input_slots"] for r in train_ranks) >= full["tokens"]
+    for r in train_ranks:
+        work = r["train_work"]
+        assert work["gradient_allreduce_operand_bytes"] > 0 and work["gradient_allreduce_calls"] >= 3
+        assert work["sampled_steps"] == 2 and work["forward_loss_seconds"] > 0 and work["backward_seconds"] > 0
+        assert work["successful_checkpoint_calls"] == 3 and work["checkpoint_blob_bytes"] > 0
     ticket = s.j.transition(s.j.get("wide"), "opening", owner="node", turn=1)
     first = s.launch("borrower", world=2, loan=dict(task="wide", owner="node", turn=1), wide_ticket=ticket)
     assert first["step"] == 1 and len(json.loads(Path(first["manifest"]).read_bytes())["ranks"]) == 2
     resumed = s.launch("borrower", world=2)
     assert resumed["tokens"] == 19 and resumed["steps"] == 3 and resumed["evaluation"] == full["evaluation"]
+    assert all(r["train_work"]["successful_checkpoint_calls"] == 2 for r in resumed["resources"]["ranks"])
     a, b = s.leader("borrower"), s.leader("uninterrupted")
     for name in a["model"]:
         assert torch.equal(a["model"][name], b["model"][name])
     for k in a["optimizer"]["state"]:
         for slot in a["optimizer"]["state"][k]:
             assert torch.equal(a["optimizer"]["state"][k][slot], b["optimizer"]["state"][k][slot])
+    monkeypatch.setenv("R4_MICROBATCH_ROWS", "1")
     confirm = s.launch("confirm")
     assert confirm["segment_steps"] == 0 and confirm["parent"]["generation"] == 2
     assert confirm["evaluation"]["split"] == "confirmation" and confirm["activity"]["active_ratio"] == 1
+    assert confirm["resources"]["microbatch_rows_per_rank"] == 1
+    assert confirm["resources"]["ranks"][0]["train_work"]["physical_input_slots"] == 0
     ext = s.launch("extension")
     assert ext["tokens"] == 30 and ext["steps"] == 4 and ext["segment_steps"] == 1
     assert ext["parent"]["manifest_sha256"] == resumed["checkpoint"]["manifest_sha256"]
@@ -219,3 +230,10 @@ def test_fresh_process_cpu_training_and_hard_recovery(tmp_path, monkeypatch, mod
     if model["family"] == "moe":
         assert sum(result["work"]["router_counts"]["0"]) == 7
         assert result["work"]["router_gate"] == "full-softmax-selected"
+    else:
+        traffic = result["work"]["tide_edge_traffic"]
+        assert sum(b["edges"] for b in traffic["by_layer_and_distance"].values()) == traffic["graph"]["edges"]
+        assert sum(b["positive_messages"] for b in traffic["by_layer_and_distance"].values()) > 0
+        assert all(0 <= b["positive_messages"] <= b["observed_slots"] and b["received_mass"] >= 0
+                   for b in traffic["by_layer_and_distance"].values())
+        assert result["work"]["physical_forward_counts"]["candidate_slots"] > 0

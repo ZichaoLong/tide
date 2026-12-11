@@ -279,7 +279,7 @@ class TideLM(_TideLM):
                 work = dict(result.work or {})
                 work.update(family="tide", readout_policy=self.readout_policy,
                             input_positions=tokens.numel(), output_positions=tokens.numel(),
-                            empty_output_positions=int(empty.sum().item()),
+                            empty_output_positions=int((empty if target_mask is None else empty & target_mask).sum().item()),
                             empty_logical_output_slots=int((strengths <= 0).sum().item()),
                             logical_ticks=int(result.times.numel()), period=int(self.core.graph.period),
                             activity=self._activity_meter.end(target_mask), health={"logits": tensor_health(logits)})
