@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 from contextlib import nullcontext
 import importlib.util
 import math
@@ -34,6 +35,11 @@ def recipe(raw, inputs):
              warmup_tokens=0, precision="fp32", data_seed=611, eval_seed=227, activity_tokens=1024,
              timing_sample_steps=2)
     c.update(raw)
+    # The same task computes the same interval on every rank. Stagger unrelated EFS writers.
+    offset = int.from_bytes(hashlib.sha256(c.get('id', c['model_id']).encode()).digest()[:2], 'big') % 301
+    c.setdefault('checkpoint_interval_seconds', 900 + offset)
+    if type(c['checkpoint_interval_seconds']) not in (int, float) or not math.isfinite(c['checkpoint_interval_seconds']) or c['checkpoint_interval_seconds'] <= 0:
+        raise ValueError('checkpoint_interval_seconds must be finite and positive')
     if type(c["timing_sample_steps"]) is not int or c["timing_sample_steps"] < 0:
         raise ValueError("timing_sample_steps must be a nonnegative integer")
     for k in ("seed", "data_seed", "eval_seed", "start_tokens", "target_tokens", "warmup_tokens", "update_tokens",
@@ -337,6 +343,7 @@ def run(raw, inputs):
             getattr(torch, workers.device.type).reset_peak_memory_stats(workers.device)
         stream = corpus.stream("train", c["data_seed"], c["sequence_length"])
         saved = None
+        last_saved_compute = progress["train_seconds"]
 
         def save(recall):
             begin = time.monotonic()
@@ -370,10 +377,13 @@ def run(raw, inputs):
             metrics.record(step=progress["steps"], end_token=progress["tokens"], tokens=count, nll=step["nll"],
                            batch=step["rows"], seconds=elapsed, scope="global", context=str(cursor))
             endpoint = progress["tokens"] == c["target_tokens"]
-            if step["recall"] or endpoint or progress["steps"] % c["checkpoint_steps"] == 0:
+            # elapsed was reduced with MAX across the group, so all ranks enter this collective together.
+            time_due = progress['train_seconds'] - last_saved_compute >= c['checkpoint_interval_seconds']
+            if step["recall"] or endpoint or time_due or progress["steps"] % c["checkpoint_steps"] == 0:
                 if save(step["recall"] and not endpoint):
                     return
                 saved = progress["steps"]
+                last_saved_compute = progress["train_seconds"]
         if saved != progress["steps"]:
             save(False)
         evaluation, activity, work, ranks = evaluate(model, workers, corpus, c, timing)
@@ -392,7 +402,8 @@ def run(raw, inputs):
                                      update_tokens=c["update_tokens"], microbatch_rows_per_rank=c["microbatch_rows"],
                                      torch_version=str(torch.__version__), model_source_sha256=contract["source"],
                                      model_sha256=contract["model_sha256"], training_stream=contract["stream"],
-                                     data_seed=contract["data_seed"], sequence_length=contract["sequence_length"]))
+                                     data_seed=contract["data_seed"], sequence_length=contract["sequence_length"],
+                                     checkpoint_step_interval=c["checkpoint_steps"], checkpoint_compute_seconds=c["checkpoint_interval_seconds"]))
         write(Path(os.environ["TIDE_SITE_RESULT"]), result)
     finally:
         workers.close()

@@ -18,4 +18,12 @@ python3 scripts/check_r4_release.py --help
 python3 -m pytest -q tests/test_r4_campaign.py tests/test_r4_report.py
 ```
 
+已有本批安装目录时，固定工作集位于 `$R/base/workload.json`，输入位于 `$R/base/inputs`。按发行 `release.json` 选择实验仓、基座和 runq 的提交，完整重建可用下面的入口。后续只改程序时，去掉 `--spec` 与 `--inputs`，改传 `--revision 2 --compatible-with /旧发行/site-update-001.pyz`，使用新的输出目录。
+
+```bash
+python3 scripts/build_r4_site.py --foundation ../graph-execution-foundation \
+  --runq "$RUNQ_REPO" --foundation-commit "$FOUNDATION_SHA" --runq-commit "$RUNQ_SHA" \
+  --project-commit "$LAB_SHA" --inputs "$R/base/inputs" --spec "$R/base/workload.json" --output "$OUT"
+```
+
 真实现场待验包括跨物理机挂载语义与权限，NPU 驱动/CANN 算子、HCCL、多种实际卡型和宽度、动态形状的 HBM、200 卡以上的 EFS 吞吐与真实工期。令各家族的有界探针和恢复段先运行，后续使用现场证据调整。目标站正式训练从零开始。

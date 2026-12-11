@@ -221,7 +221,7 @@ def test_real_two_rank_yield_resume_and_accepted_parent(tmp_path, monkeypatch):
                                                                     hubs=1, timing="timed", partition="singleton"))),
 ])
 def test_fresh_process_cpu_training_and_hard_recovery(tmp_path, monkeypatch, model):
-    c = small(model)
+    c = dict(small(model), checkpoint_steps=500, checkpoint_interval_seconds=0.000001)
     s = Station(tmp_path, dict(train=c), monkeypatch)
     interrupted = s.launch("train", kill_after_save=True)
     assert interrupted["step"] == 1

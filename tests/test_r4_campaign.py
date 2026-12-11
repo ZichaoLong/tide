@@ -258,3 +258,32 @@ def test_rank_receipt_cannot_fabricate_complete_decision_or_use_confirmation():
         decisions.validate_return(
             PLAN, dict(batch=PLAN["batch"], members={}, tasks={}, decisions={"anchor-1.json": missing})
         )
+
+
+def test_scientific_publication_recovery_after_competing_plan(tmp_path, monkeypatch):
+    import shutil
+
+    runq = shutil.which("runq")
+    if not runq:
+        pytest.skip("offline runq runtime needed for the journal integration")
+    monkeypatch.syspath_prepend(str(Path(runq).resolve().parent))
+    from runqlib.work_ledger import Journal
+    from runqlib.shared_io import atomic_json
+
+    j = Journal(tmp_path / "state", dict(id="decisions", rolling=True, schema="runq.workload.v1", tasks=[]))
+    addition = dict(
+        id="follow", variants=[dict(id="cpu", backend="cpu", argv=["true"], threads=1, ram_mib=40)]
+    )
+    change = dict(id="science", base=0, add=[addition])
+    j.revise(change)
+    j.revise(dict(id="manual", base=1, priorities={"follow": 77}))
+    path = j.path / "r4-publishing/intent.json"
+    dest = j.path / "r4-decisions"
+    record = dict(key="anchor-1", tasks=["follow"], evidence={"selection": "accepted g1"})
+    atomic_json(path, dict(base=0, changes=change, outputs=[record]))
+    assert decisions.replay_intent(j, path, dest) == 1
+    assert j.plan()["revision"] == 2 and j.plan()["controls"]["follow"]["priority"] == 77
+    assert json.loads((dest / "anchor-1.json").read_bytes()) == record and not path.exists()
+    stale = dict(id="unpublished", base=1, withdraw=["follow"])
+    atomic_json(path, dict(base=1, changes=stale, outputs=[dict(key="other")]))
+    assert decisions.replay_intent(j, path, dest) == 0 and not (dest / "other.json").exists()
