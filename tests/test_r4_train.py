@@ -183,6 +183,8 @@ def test_real_two_rank_yield_resume_and_accepted_parent(tmp_path, monkeypatch):
                  extension=small(dense, start_tokens=19, target_tokens=30, update_tokens=11, parent_task="borrower"))
     s = Station(tmp_path, cases, monkeypatch)
     full = s.launch("uninterrupted", world=2)
+    from pilotlab.r4_campaign import digest
+    assert full["resources"]["model_sha256"] == digest(dense)
     train_ranks = full["resources"]["ranks"]
     assert sum(r["train_work"]["physical_input_slots"] for r in train_ranks) >= full["tokens"]
     for r in train_ranks:

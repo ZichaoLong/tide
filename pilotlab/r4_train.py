@@ -390,7 +390,9 @@ def run(raw, inputs):
                                      train_seconds=progress["train_seconds"], chip_seconds=progress["chip_seconds"],
                                      effective_train_tokens=progress["tokens"], train_nll_sum=progress["train_nll_sum"],
                                      update_tokens=c["update_tokens"], microbatch_rows_per_rank=c["microbatch_rows"],
-                                     torch_version=str(torch.__version__), model_source_sha256=contract["source"]))
+                                     torch_version=str(torch.__version__), model_source_sha256=contract["source"],
+                                     model_sha256=contract["model_sha256"], training_stream=contract["stream"],
+                                     data_seed=contract["data_seed"], sequence_length=contract["sequence_length"]))
         write(Path(os.environ["TIDE_SITE_RESULT"]), result)
     finally:
         workers.close()
