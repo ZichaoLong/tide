@@ -18,6 +18,8 @@ def test_frozen_plan_budget_and_identity():
     p = PLAN
     tasks = initial_tasks(p)
     design = p["design"]
+    shuffled = dict(p, design=dict(design, bins=dict(reversed(list(design["bins"].items())))))
+    assert tasks == initial_tasks(shuffled)
     counts = Counter(t["metadata"]["r4"]["stage"] for t in tasks)
     assert counts == {
         "probe": 6,
@@ -195,6 +197,7 @@ def test_eligible_field_readings_control_sharing_and_duration():
     state = {"observations": [sample]}
     first = observations(t, state, dict(resources=usage))
     assert first["bound_mib"] == 7274
+    assert observations(t, state, dict(resources=dict(usage, microbatch_rows_per_rank=2))) is None
     for k, v in [("coverage", "mixed_environment"), ("peers", 1), ("process_table_observed", False)]:
         assert observations(t, {"observations": [dict(sample, **{k: v})]}, dict(resources=usage)) is None
     assert not any(v.get("max_workers") == 2 for v in calibrate(t, [first, first])["variants"])

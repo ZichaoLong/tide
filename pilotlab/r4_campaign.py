@@ -247,7 +247,8 @@ def initial_tasks(plan):
         return [gates.get(model, gates[rows[model]["family"]])]
 
     result.extend(task(plan, "exploration24", k, after=gate(k)) for k in sorted(rows))
-    for models in design["bins"].values():
+    for bin_id in sorted(design["bins"]):
+        models = design["bins"][bin_id]
         for model in models:
             for lr in plan["rates"]:
                 for seed in plan["dev_seeds"]:

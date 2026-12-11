@@ -40,6 +40,8 @@ def estimate(snapshot, cards, widths):
         n = c["target_tokens"] - c["start_tokens"]
         if r["generation"] != 1 or usage["backend"] != "npu" or (prev and prev not in accepted):
             continue
+        if usage.get("microbatch_rows_per_rank", c["microbatch_rows"]) != c["microbatch_rows"]:
+            continue
         prefix = accepted[prev]["fields"]["resources"] if prev else {}
         train = usage["train_seconds"] - prefix.get("train_seconds", 0)
         evaluate = max((v.get("eval_seconds") or 0 for v in usage["ranks"]), default=0)

@@ -9,6 +9,8 @@ def observations(descriptor, state, result):
     case = descriptor["metadata"]["r4"]["case"]
     usage = result["resources"]
     samples = state.get("observations", [])
+    if usage.get("microbatch_rows_per_rank", case["microbatch_rows"]) != case["microbatch_rows"]:
+        return None
     observed = [
         o
         for o in samples
