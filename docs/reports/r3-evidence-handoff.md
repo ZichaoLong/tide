@@ -58,7 +58,7 @@ tar -xOzf docs/evidence/r3-c945-frozen-review.tar.gz study.json |
 
 合并原件保存了最终 NLL 和来源摘要。目标站终包继续由现场保管。若要关联长程质量、优化步数与实际成本，可从已封存的 `target-final.tar.gz` 导出逐模型小表。
 
-1. 从 `results/site-cohort.json` 的 `models[id]` 取 `binding`、`case`、`plan`、`decision_sha256`、种子、训练 token 与各 rank 的检查点摘要。用 `state/` 下内容摘要等于 `decision_sha256` 的选方记录取全局 batch、ranks、选方依据和开发端点。双种子短窗读数保留原来的测量窗口。
+1. 在终包中按文件名查找 `site-cohort.json`，核对目标站清单的 SHA-256。从其 `models[id]` 取 `binding`、`case`、`plan`、`decision_sha256`、种子、训练 token 与各 rank 的检查点摘要。用 `state/` 下内容摘要等于 `decision_sha256` 的选方记录取全局 batch、ranks、选方依据和开发端点。双种子短窗读数保留原来的测量窗口。[提取命令与预期摘要](r3-winner-models.md#从目标站取回全部实际选方)
 2. 在 `state/tasks/*/*/decision.json` 中查已完成的正式 `product.endpoint`。用模型、计划、case、种子、token 和**有序的各 rank 检查点摘要**与封存条目核对，再取 `steps`、`loop_seconds`、`world`、`peak_mib`。选方预测字段 `projected_suffix_hours` 单列。缺测字段留空。
 3. `steps` 是正式轨迹的累计优化步数。`loop_seconds` 取该执行段各 rank 的最大累计经过时间，`chip_hours` 对 NPU 取该时间乘 rank 数再换算小时。`peak_mib` 取端点回执中各 rank 的 PyTorch reserved 峰值最大值。纯训练秒数、驱动采样峰值及全实例计费时长需要各自的测量来源。[端点字段定义](../../scripts/tide_calibration_node.py)
 

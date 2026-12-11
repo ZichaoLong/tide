@@ -229,7 +229,7 @@ def compare_sealed(rows):
 def main():
     parser = argparse.ArgumentParser(description="从 R3 冻结原件查询模型、A3 活动和正式配方，空栏保留现场缺测。")
     parser.add_argument("--site-cohort", type=Path, action="append", default=[], metavar="JSON",
-                        help="从终包取出的原字节 results/site-cohort.json，按合并原件的 SHA-256 核验")
+                        help="从终包任意目录取出的 site-cohort.json，可改名，按合并时记录的 SHA-256 核验原始字节")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--winners", action="store_true", help="导出 33 个确认集全胜主体及其用到的对照 CSV")
     group.add_argument("--compare", action="store_true", help="按已封存的实际配方汇总旧新差距与等配方对照")

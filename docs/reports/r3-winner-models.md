@@ -108,20 +108,39 @@ Dense 使用因果注意力和逐层前馈网络，MoE 保留因果注意力并�
 
 ### 从目标站取回全部实际选方
 
-只需从原终包提取一个 JSON。它含 465 项正式模型的绑定、case、种子、token、检查点摘要与选择集分数。目标站运行以下命令，把得到的 `target-site-cohort.json` 带回即可。按原字节保存，校验使用合并时登记的 SHA-256。
+使用当时与本机终包一起生成 `merged.json` 的那份 `target-final.tar.gz`。其中的 `site-cohort.json` 记录目标站全部 465 个正式模型的绑定、case、种子、token、检查点摘要与选择集分数。若 005 登记 K1 分块试验时尚未冻结 K1 正式配方，整站清单位于 `results/k1-005/site-cohort.json`。其余情况使用 `results/site-cohort.json`。008 导出时会保留这个目录结构。
+
+进入解包得到的 `results/` 目录，按文件名查找并计算摘要。
 
 ```bash
-tar -xOzf target-final.tar.gz results/site-cohort.json > target-site-cohort.json
-sha256sum target-site-cohort.json
+find . -type f -name site-cohort.json -exec sha256sum {} +
 ```
 
-目标站清单预期摘要为 `5ea9c5519a333df99afdb3b62e1e1cd22adb88c45d1fe8a9b24df3e1399552b4`。新机在实验仓库根目录运行以下命令即可得到两站全部 466 项的正式后段 batch、ranks 与按封存 case 计算的步数。本机的清单已随仓提供。去掉 `--site-cohort` 也能查询已带回的内容，未取得封存的条目会保留空栏。若要独立检查 worker 实录步数、设备耗时或 HBM，可再导出正式端点。[端点字段与核对办法](r3-evidence-handoff.md#需要进一步解释配方退化时)
+只需带回 SHA-256 为 `5ea9c5519a333df99afdb3b62e1e1cd22adb88c45d1fe8a9b24df3e1399552b4` 的那一个文件。此值取自 `merged.json` 的 `sources.target-npu.site_seal_sha256`。可以把文件改名为 `target-site-cohort.json`，保留原始字节。
+
+如果只有压缩包，或者上面的命令没有输出，在压缩包所在目录按文件名列出包内路径。
+
+```bash
+tar -tzf target-final.tar.gz | grep -E '(^|/)site-cohort[.]json$'
+```
+
+若包内也查不到，用 `sha256sum target-final.tar.gz` 核对整包。本次 `merged.json` 登记的目标站整包 SHA-256 为 `72c94aee5264e8b81a2219e4f926fd348fd7c0cbf4f0563c93718aa42d12a29f`。
+
+查到清单后按列出的实际路径提取。例如显示 `results/k1-005/site-cohort.json` 时，执行以下命令并核对清单的摘要。
+
+```bash
+mkdir -p cohort-review
+tar -xzf target-final.tar.gz -C cohort-review -- results/k1-005/site-cohort.json
+sha256sum cohort-review/results/k1-005/site-cohort.json
+```
+
+新机在实验仓库根目录运行以下命令即可得到两站全部 466 项的正式后段 batch、ranks 与按封存 case 计算的步数。本机的清单已随仓提供。去掉 `--site-cohort` 也能查询已带回的内容，未取得封存的条目会保留空栏。若要独立检查 worker 实录步数、设备耗时或 HBM，可再导出正式端点。[端点字段与核对办法](r3-evidence-handoff.md#需要进一步解释配方退化时)
 
 ```bash
 python3 scripts/r3_model_recipes.py --site-cohort target-site-cohort.json > r3-recipes.csv
 python3 scripts/r3_model_recipes.py --site-cohort target-site-cohort.json --compare
-python3 scripts/r3_model_recipes.py --winners > r3-winners.csv
-python3 scripts/r3_model_recipes.py --model low-activity-multiscale_timed-mixed-n16-d128-k1-d8614748b3
+python3 scripts/r3_model_recipes.py --site-cohort target-site-cohort.json --winners > r3-winners.csv
+python3 scripts/r3_model_recipes.py --site-cohort target-site-cohort.json --model low-activity-multiscale_timed-mixed-n16-d128-k1-d8614748b3
 ```
 
 `--compare` 按实际前后段 batch 统计 186 个旧新配对的选择集差值，并单列 Tide 与三个对照的实选 batch、累计步数与 LR 曲线都相同的正式 B 主体及其胜数。两块输出各自给出覆盖数。只有本机封存时，完整旧新配对和完整对照组的覆盖数都为零。
