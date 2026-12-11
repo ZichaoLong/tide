@@ -247,6 +247,10 @@ def build(args):
             implementation=compatible["implementation"] if compatible else args.implementation,
             runq=q["commit"],
         )
+        if args.coordinated or compatible and compatible.get("coordination") == "mount":
+            if not (tmp / "payload/runq/runqlib/work_authority.py").is_file():
+                raise ValueError("the mount coordinator requires a runq runtime with work_authority")
+            details["coordination"] = "mount"
         dest = out / f"site-update-{args.revision:03d}.pyz"
         m = archive(dest, details, entries)
     return dict(
@@ -269,6 +273,7 @@ if __name__ == "__main__":
     p.add_argument("--base-manifest", type=Path, help="后续只读取首版 base.json")
     p.add_argument("--runq-manifest", type=Path)
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--coordinated", action="store_true", help="只允许由指定挂载机派发")
     p.add_argument("--revision", type=int)
     group = p.add_mutually_exclusive_group()
     group.add_argument("--implementation", help="显式声明科研及恢复兼容的实现身份")

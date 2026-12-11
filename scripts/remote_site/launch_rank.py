@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "runq"))
@@ -24,7 +25,14 @@ def main():
     record = dict(release=incoming.name, implementation=identity["implementation"], revision=identity["revision"],
                   controller_revisions=sorted({str(p["labels"]["program"]) for p in parts}))
     pointer = area / "site-program.json"
-    if not atomic_json(pointer, record, replace=False):
+    if os.environ.get("RUNQ_COORDINATED") == "1" and int(os.environ["RUNQ_RANK"]) != 0:
+        deadline = time.monotonic() + 180
+        while not pointer.exists():
+            if (area / "abort.json").exists() or time.monotonic() >= deadline:
+                raise ValueError("等待 rank 0 发布此代程序超时")
+            time.sleep(.15)
+        record = read_json(pointer)
+    elif not atomic_json(pointer, record, replace=False):
         record = read_json(pointer)
     release = record["release"]
     if not re.fullmatch(r"[a-f0-9]{64}", release):

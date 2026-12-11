@@ -119,6 +119,7 @@ def build(a):
             str(builder / "scripts/pack_site.py"),
             "--project",
             str(app),
+            "--coordinated",
             "--runq-manifest",
             str(bundle / "release.json"),
             "--revision",

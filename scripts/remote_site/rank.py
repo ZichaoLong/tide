@@ -287,12 +287,9 @@ def main(argv):
                 event["scheduler_evidence"] = "mark_unavailable"
         from runqlib.shared_io import atomic_json
 
-        # The first failing rank may be any member of the group.
-        atomic_json(
-            state / "errors" / key(task) / f"{generation}.json", event, replace=False
-        )
         write(area / f"error-r{rank}.json", event)
         write(state / "errors" / key(task) / f"{generation}-r{rank}.json", event)
+        candidate = None
         if not diag and category in ("NUMERIC", "OOM") and "diagnostic" in meta:
             signature = key(
                 json.dumps(
@@ -306,10 +303,14 @@ def main(argv):
                     ensure_ascii=False,
                 )
             )
-            write(
-                state / "debug" / "pending" / f"{key(task)}-{generation}.json",
-                dict(task=task, generation=generation, signature=signature),
-            )
+            candidate = dict(task=task, generation=generation, signature=signature)
+        if env.get("RUNQ_COORDINATED") == "1":
+            write(state / "authority/failures" / f"{key(task)}-{generation}-{rank}.json",
+                  dict(event=event, candidate=candidate))
+        else:
+            atomic_json(state / "errors" / key(task) / f"{generation}.json", event, replace=False)
+            if candidate:
+                write(state / "debug/pending" / f"{key(task)}-{generation}.json", candidate)
         print(msg, flush=True)
     write(receipt, dict(record, phase="yielded" if yielded else "finished", rc=rc, elapsed=elapsed))
     return (rc or 79) if diag else rc

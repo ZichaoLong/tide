@@ -46,7 +46,11 @@ class Workers:
         torch.set_num_threads(int(os.environ.get("RUNQ_THREADS", "1")))
         if self.world > 1:
             backend = {"cpu": "gloo", "npu": "hccl", "cuda": "nccl"}[self.device.type]
-            dist.init_process_group(backend, init_method=(self.area / "r4-rendezvous").as_uri(),
+            store = self.area / "r4-rendezvous"
+            if os.environ.get("RUNQ_COORDINATED") == "1" and len(json.loads(os.environ["RUNQ_PARTICIPANTS"])) == 1:
+                # The ranks of this placement share the node. FileStore takes file locks.
+                store = Path(os.environ["RUNQ_HOME"]) / f"rendezvous-{self.area.parent.name}-{self.generation}"
+            dist.init_process_group(backend, init_method=store.as_uri(),
                                     rank=self.rank, world_size=self.world, timeout=timedelta(minutes=20))
 
     def barrier(self):

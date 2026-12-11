@@ -12,10 +12,46 @@ from task_codes import short_code
 def event(state, **fields):
     from runqlib.shared_io import locked
 
+    if (state / "authority/host.json").exists():
+        import uuid
+        name = uuid.uuid4().hex
+        write(state / "authority/events" / (name + ".json"),
+              dict(id=name, at=time.time(), host=socket.gethostname(), **fields))
+        return
     with locked(state / "site-events.lock"):
         path = state / "site-events.json"
         previous = read(path, [])
         write(path, [dict(at=time.time(), host=socket.gethostname(), **fields), *previous[:15]])
+
+
+def collect_failures(state):
+    from rank import key
+    from runqlib.shared_io import atomic_json
+
+    for path in (state / "authority/failures").glob("*.json"):
+        report = read(path)
+        if report:
+            event = report["event"]
+            task, generation = key(event["task"]), int(event["generation"])
+            atomic_json(state / "errors" / task / f"{generation}.json", event, replace=False)
+            if report["candidate"]:
+                atomic_json(state / "debug/pending" / f"{task}-{generation}.json", report["candidate"], replace=False)
+            path.unlink(missing_ok=True)
+
+
+def collect_events(state):
+    pending = list((state / "authority/events").glob("*.json"))
+    if pending:
+        path = state / "site-events.json"
+        previous = read(path, [])
+        rows = {r.get("id", str(r)): r for r in previous}
+        for item in pending:
+            record = read(item)
+            if record:
+                rows[record["id"]] = record
+        write(path, sorted(rows.values(), key=lambda r: r["at"], reverse=True)[:16])
+        for item in pending:
+            item.unlink(missing_ok=True)
 
 
 def publish(state, journal, plan):
@@ -121,6 +157,8 @@ def brief(state, report):
     field = read(state / "site-brief.json", {})
     recent = read(state / "site-events.json", [])
     out = dict(field, events=recent[:6])
+    if (state / "authority/host.json").exists():
+        out["coordinator"] = read(state / "authority/status.json", {})
     if "sealed" in report and report.get("workload_revision") is not None:
         out["revision"] = report["workload_revision"]
         out["sealed"] = report["sealed"]
@@ -144,8 +182,12 @@ def brief_line(report):
     latest = f"{event.get('action', '—')} {job}".strip()
     active = sum(counts.get(k, 0) for k in ("running", "claimed", "handover"))
     sample = time.strftime("%m-%d %H:%M", time.localtime(field["at"])) if field.get("at") else "—"
+    coord = field.get("coordinator")
+    authority = "" if coord is None else " 协调器=" + (time.strftime("%H:%M:%S", time.localtime(coord["at"])) if coord else "待首报")
+    if coord:
+        authority += f" 派发{coord.get('schedule_seconds', '?')}s 存盘占用{coord.get('io_active', 0)}/{coord.get('io_slots') or '∞'}"
     return (f"{report['id']} 清单r{field.get('revision','?')} 完成{counts.get('accepted',0)}/{report['total']} "
             f"在途{active} 阻塞{counts.get('blocked',0)} 暂缓{counts.get('deferred',0)} 撤{counts.get('withdrawn',0)} "
             f"实例{report['recent_nodes']} 空卡{report['idle_chips']}/{report['visible_chips']} NPU 卡组 {shape} "
             f"待恢复{field.get('recover_count','?')} 交卡已确认{field.get('confirmed_release','?')}/"
-            f"待确认{field.get('awaiting_release','?')} 最近{latest} 采样{sample}")
+            f"待确认{field.get('awaiting_release','?')} 最近{latest} 采样{sample}{authority}")

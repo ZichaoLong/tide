@@ -118,3 +118,7 @@ python3 scripts/pack_site.py --compatible-with export/site-update-001.pyz --proj
 发布完整组用 `runq checkpoint FILE --step N`，恢复读取 RUNQ_RESUME_MANIFEST。站点入口默认每项每代保留最近两个完整组，可在任务中指定 checkpoint_keep。加 --pin 可固定故障或科研里程碑。半写组跳过，硬抢占从上一完整组重算。应用如需响应终止信号，应在安全边界主动保存。声明 allow_yield 的 Tide 单芯片借位任务，在完整优化步保存并收到 runq 对当代让位的确认后释放资源。终点已保存、验证或成功回执尚未发布时，恢复代复用完整评估或补评估，再发布可供下游读取的前缀。历史恢复源及中断残片在结案后随批次回收。
 
 Tide 分段训练入口可将冻结模型目录置于 inputs 下，给 `tide_segmented_worker.py 模型相对目录 PLAN_SHA CASE`，rank 和代次由 runq 传入。程序需要冻结任务声明的基座、数据、运行时和适配模块。各 rank 保存真实步骤的指标与原生分片，整组发布。恢复时逐 rank 核对原生元数据。本次演示包用可单独验算的 CPU 小程序验证现场流程。
+
+## 共享卷由一台挂载机统一派发
+
+用 `--coordinated` 打包时，作业入口要求指定挂载机先运行 `job.py coordinator`。授权组的其他挂载机可以查进度、取累计快照。协调主机使用本地私有身份和本机互斥，所有正式代次、策略、检查点与科研结果仍在共享卷。首次启用时先结束旧模式的控制器。具体安装、服务启动、双宿主验收和短报见 [R4 操作卡](r4-field.md)。

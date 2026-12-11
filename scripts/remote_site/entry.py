@@ -254,8 +254,15 @@ def run(a, root):
         startup_failure(root, summary, state)
 
     try:
-        state, site, _ = paths(a, root, initialize=True)
-        j = register(root, state, site, program)
+        coordinated = program.get("coordination") == "mount"
+        state, site, _ = paths(a, root, initialize=not coordinated)
+        if coordinated:
+            from runqlib.work_ledger import Journal
+            if not read(state / "authority/host.json") or not (state / "view/batch.json").is_file():
+                raise ValueError("COORDINATOR 请先在指定挂载机启动 job.py coordinator，待出现 READY")
+            j = Journal(state)
+        else:
+            j = register(root, state, site, program)
         rolling = bool(j.raw.get("rolling"))
         backends = {v["backend"] for t in j.config["tasks"].values() for v in t["variants"]}
         if rolling and (not backends or backends == {"cpu"}):
@@ -271,6 +278,8 @@ def run(a, root):
     from runqlib.shared_io import set_file_mode
 
     env = dict(os.environ, RUNQ_EXECUTOR="container")
+    if coordinated:
+        env["RUNQ_COORDINATED"] = "1"
     if not start.get("devices"):
         env.update(ASCEND_VISIBLE_DEVICES="", ASCEND_RT_VISIBLE_DEVICES="-1", RUNQ_DISABLE_NPU="1")
     labels = dict(
@@ -311,9 +320,9 @@ def run(a, root):
                     )
                     try:
                         while p.poll() is None:
-                            if not rolling:
+                            if not coordinated and not rolling:
                                 added = diagnostic_queue(j, program["revision"]) or added
-                            if rolling and time.monotonic() >= next_maintenance:
+                            if not coordinated and rolling and time.monotonic() >= next_maintenance:
                                 try:
                                     maintain(root, state, j, diagnostic_queue)
                                     last_error = None
@@ -335,6 +344,8 @@ def run(a, root):
                     raise RuntimeError(
                         f"JOIN rc={p.returncode} session={session} 查看 startup/{session}.join.log"
                     )
+                if coordinated:
+                    break
                 # A final diagnostic may have become eligible after join's last tick.
                 if rolling:
                     if maintain(root, state, j, diagnostic_queue, final=True):
@@ -479,6 +490,7 @@ def main():
             "run",
             "check",
             "check-share",
+            "coordinator",
             "status",
             "brief",
             "apply",
@@ -505,6 +517,7 @@ def main():
     p.add_argument("--idle-seconds", type=float, default=300)
     p.add_argument("--cpu-only", action="store_true", help="本实例只接 CPU 配方，跳过设备探测")
     p.add_argument("--fail-on-blocked", action="store_true", help="运行结束时若全站只剩阻塞项，以 3 退出")
+    p.add_argument("--install-service", action="store_true", help="将协调器登记为本机 systemd 用户服务")
     p.add_argument("--round", help="两个实例共用的一次卷测试名")
     p.add_argument("--wait", type=int, default=60)
     p.add_argument("--probe", nargs=argparse.REMAINDER)
@@ -527,6 +540,54 @@ def main():
         p.error("--stage 仅用于 snapshot")
     if a.output is None:
         a.output = Path("result.json")
+    if a.install_service and a.action != "coordinator":
+        p.error("--install-service 只适用于 coordinator")
+    if a.action == "coordinator":
+        from runqlib.work_authority import Authority, singleton, operator_turn
+        from field_status import collect_events, collect_failures, maintain
+        from mount_check import service
+        if program.get("coordination") != "mount":
+            p.error("此累计版未选择挂载机协调")
+        state, _, _ = paths(a, root)
+        if a.install_service:
+            from coordinator_service import install
+            return install(root, state, a)
+        with singleton(state):
+            with operator_turn(state):
+                state, site, _ = paths(a, root, initialize=True)
+                j = register(root, state, site, program)
+                manager = Authority(j)
+                manager.tick()
+                print(f"READY coordinator rev={program['revision']} site={site} tasks={len(j.config['tasks'])}", flush=True)
+            last_error = None
+            def maintenance():
+                nonlocal last_error
+                collect_events(state)
+                collect_failures(state)
+                try:
+                    if j.control.rolling:
+                        maintain(root, state, j, diagnostic_queue)
+                    else:
+                        diagnostic_queue(j, program["revision"])
+                    last_error = None
+                except (KeyError, OSError, ValueError, subprocess.SubprocessError) as error:
+                    if last_error != str(error):
+                        last_error = str(error)
+                        startup_failure(root, dict(revision=program["revision"], session="coordinator",
+                                        at=time.time(), reason=f"科研维护 {error}"), state)
+                        print(f"SITE coordinator 科研维护 {error}", file=sys.stderr, flush=True)
+            checks = {}
+            manager.serve(maintenance, lambda: service(state, checks))
+        return
+    if program.get("coordination") == "mount" and a.action in {"apply", "retry", "rebuild", "seal"}:
+        from runqlib.work_authority import operator_turn
+        state, _, _ = paths(a, root)
+        with operator_turn(state):
+            return action(a, p, root, program)
+    return action(a, p, root, program)
+
+
+def action(a, p, root, program):
     if a.action == "import":
         from snapshots import ingest
         if not a.args:
@@ -566,8 +627,13 @@ def main():
         from types import SimpleNamespace
         from runqlib.work_cli import fs_check
 
-        if not a.round or not 1 <= a.wait <= 600:
-            p.error("check-share 需要 --round 测试名，可选 --wait 1 至 600 秒")
+        maximum = 86400 if program.get("coordination") == "mount" else 600
+        if not a.round or not 1 <= a.wait <= maximum:
+            p.error(f"check-share 需要 --round 测试名，可选 --wait 1 至 {maximum} 秒")
+        if program.get("coordination") == "mount":
+            from mount_check import participate
+            state, _, _ = paths(a, root)
+            return printed(a, participate(state, a.round, a.wait))
         state, _, _ = paths(a, root, initialize=True)
         args = SimpleNamespace(
             directory=state,
@@ -631,6 +697,8 @@ def main():
     if a.action in ("status", "brief"):
         from field_status import brief
 
+        if program.get("coordination") == "mount" and not (state / "view/batch.json").exists():
+            raise ValueError("COORDINATOR 请在自管挂载机启动 job.py coordinator，待出现 READY 后查看进度")
         value = work_view.overview(state)
         value["field"] = brief(state, value)
         value["outcome"] = outcome(value["counts"], value["total"], "unfinished")

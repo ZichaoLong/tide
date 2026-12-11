@@ -64,12 +64,23 @@ def install_directory(path):
 
 def install_lock(root):
     lock = root / ".site-install.lock"
+    locations = load(root / "locations.json")
+    state = location(root, locations, "state", "state")
+    if (state / "authority/host.json").exists():
+        # A standalone cumulative installer uses the same host binding as job.py apply.
+        runtime = str((root / "current/runq").resolve())
+        sys.path.insert(0, runtime)
+        try:
+            from runqlib.work_authority import authority_files
+            lock = authority_files(state).with_suffix(".install")
+        finally:
+            sys.path.remove(runtime)
     try:
         f = lock.open("x")
     except FileExistsError:
         f = lock.open("a")
     else:
-        os.fchmod(f.fileno(), 0o600 | group_bits(root))
+        os.fchmod(f.fileno(), 0o600 | group_bits(lock.parent))
     return f
 
 

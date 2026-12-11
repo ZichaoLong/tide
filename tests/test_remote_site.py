@@ -42,7 +42,7 @@ class Field(unittest.TestCase):
             self.assertNotEqual(p.returncode, 0, p.stdout)
         return p.stdout if ok else p.stderr
 
-    def pack(self, revision, owners=None):
+    def pack(self, revision, owners=None, *, coordinated=False):
         more = []
         if revision == 1:
             spec = self.tmp / "work.json"
@@ -67,6 +67,7 @@ class Field(unittest.TestCase):
             self.out,
             "--implementation",
             "test-trajectory",
+            *(["--coordinated"] if coordinated else []),
             *more,
         )
 
@@ -708,6 +709,65 @@ class Field(unittest.TestCase):
         del missing["tasks"]["automatic"]
         forged("missing.json", missing)
         self.assertIn("清单", self.job("status", "--brief"))
+
+    def test_coordinator_restart_shared_probe_and_worker_recovery(self):
+        self.raw["rolling"] = True
+        self.raw["io_slots"] = 1
+        self.env["RUNQ_AUTHORITY_HOME"] = str(self.tmp / "local-identity")
+        self.env["RUNQ_DISABLE_NPU"] = "1"
+        app = self.app / "score.py"
+        app.write_text(app.read_text().replace("metrics.save()", """
+if env["RUNQ_GENERATION"] == "1":
+    write(area/"ready-to-interrupt.json", {"ok": True})
+    while not (Path(env["TIDE_SITE_ROOT"])/"interrupt").exists():
+        time.sleep(.05)
+    os._exit(22)
+assert start == 2
+metrics.save()"""))
+        self.pack(1, coordinated=True)
+        self.install(1)
+        self.assertIn("COORDINATOR", self.job("run", "--cpu-only", ok=False))
+        def launch(*args):
+            proc = subprocess.Popen([PY, self.root / "job.py", *args], env=self.env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            def stop():
+                if proc.poll() is None:
+                    proc.terminate()
+                proc.communicate(timeout=10)
+            self.addCleanup(stop)
+            return proc
+        def wait(path, proc):
+            until = time.monotonic() + 55
+            while not list(self.root.glob(path)):
+                if proc.poll() is not None:
+                    self.fail(str(proc.communicate()))
+                if time.monotonic() > until:
+                    self.fail("timed out: " + path)
+                time.sleep(.1)
+        coordinator = launch("coordinator")
+        wait("state/authority/status.json", coordinator)
+        self.assertIn("already running", self.job("coordinator", ok=False))
+        peers = [launch("check-share", "--round", "test", "--wait", "35", "--json") for _ in range(2)]
+        for peer in peers:
+            out, err = peer.communicate(timeout=45)
+            self.assertEqual(peer.returncode, 0, out + err)
+            result = json.loads(out)
+            self.assertEqual((result["status"], result["recovered_step"], result["accepted_generation"]),
+                             ("SAME_HOST", 1, 2))
+        workers = [launch("run", "--cpu-only", "--idle-seconds", "20") for _ in range(2)]
+        wait("state/attempts/*/1/ready-to-interrupt.json", workers[0])
+        coordinator.kill()
+        coordinator.communicate(timeout=5)
+        (self.root / "interrupt").touch()
+        coordinator = launch("coordinator")
+        for worker in workers:
+            out, err = worker.communicate(timeout=65)
+            self.assertEqual(worker.returncode, 0, out + err)
+        row = json.loads(self.job("task", "score", "--json"))
+        self.assertEqual((row["state"], row["generation"]), ("accepted", 2))
+        snap = self.tmp / "final.json"
+        self.job("seal", "--output", snap)
+        self.assertEqual(json.loads(snap.read_bytes())["tasks"]["score"]["fields"]["tokens"], 4)
 
     def test_operator_defers_running_rank_and_resumes_its_checkpoint(self):
         self.raw["rolling"] = True

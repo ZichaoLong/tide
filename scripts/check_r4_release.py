@@ -1,16 +1,36 @@
 #!/usr/bin/env python3
 """Exercise the shipped R4 program on a distinct miniature CPU batch with real optimizer steps."""
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from pilotlab.r4_campaign import task, write, digest
+
+
+@contextmanager
+def coordinator(mount, env, enabled):
+    if not enabled:
+        yield
+        return
+    proc = subprocess.Popen([sys.executable, mount / "job.py", "coordinator"], env=env)
+    try:
+        until = time.monotonic() + 60
+        while not (mount / "state/authority/status.json").exists():
+            if proc.poll() is not None or time.monotonic() >= until:
+                raise RuntimeError("mini batch coordinator did not start")
+            time.sleep(.2)
+        yield
+    finally:
+        proc.terminate()
+        proc.wait(timeout=15)
 
 
 def run(update, runtime, directory):
@@ -119,6 +139,7 @@ def run(update, runtime, directory):
         OPENBLAS_NUM_THREADS="1",
         TORCH_DEVICE_BACKEND_AUTOLOAD="0",
         RUNQ_DISABLE_NPU="1",
+        RUNQ_AUTHORITY_HOME=str(dest / "private-host"),
     )
     sys.path.insert(0, str(ROOT / "scripts/remote_site"))
     from remote_site.snapshots import load_return
@@ -129,6 +150,7 @@ def run(update, runtime, directory):
     cmd(
         sys.executable,
         ROOT / "scripts/pack_site.py",
+        *(["--coordinated"] if release.get("coordination") == "mount" else []),
         "--spec",
         spec,
         "--project",
@@ -143,9 +165,10 @@ def run(update, runtime, directory):
         "1",
     )
     cmd(sys.executable, package / "site-update-001.pyz", "--base", package / "site-base.zip", "--root", mount)
-    cmd(sys.executable, mount / "job.py", "run", "--cpu-only", "--idle-seconds", "12", limit=360)
     snap = dest / "mini.json.gz"
-    cmd(sys.executable, mount / "job.py", "seal", "--output", snap)
+    with coordinator(mount, env, release.get("coordination") == "mount"):
+        cmd(sys.executable, mount / "job.py", "run", "--cpu-only", "--idle-seconds", "12", limit=360)
+        cmd(sys.executable, mount / "job.py", "seal", "--output", snap)
     manifest = load_return(snap)
     assert manifest["final"] and len(manifest["tasks"]) >= 7
     from collections import Counter
