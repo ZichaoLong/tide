@@ -119,7 +119,7 @@ def build(a):
             str(builder / "scripts/pack_site.py"),
             "--project",
             str(app),
-            "--coordinated",
+            *(["--coordinated"] if (builder / "scripts/remote_site/coordinator_service.py").exists() else []),
             "--runq-manifest",
             str(bundle / "release.json"),
             "--revision",

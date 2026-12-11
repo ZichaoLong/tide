@@ -8,6 +8,7 @@ from pathlib import Path
 import random
 import subprocess
 import tempfile
+import time
 
 import numpy as np
 import torch
@@ -107,24 +108,42 @@ class Workers:
     def checkpoint(self, payload, step, metrics, yield_requested):
         from site_metrics import native_directory, share_native
 
-        path = self.area / "staging"
-        native_directory(path)
         metrics.save(step)
-        # runq publishes the hash-verified immutable group after the last rank.
-        # Only the leader stores replicated parameters and Adam moments.
-        with tempfile.NamedTemporaryFile(dir=path, prefix=f"r{self.rank}-", suffix=".pt", delete=False) as f:
-            tmp = Path(f.name)
-        try:
-            torch.save(payload, tmp)
-            share_native(tmp)
-            cli = [os.environ["RUNQ_CLI"], "--json", "checkpoint", str(tmp), "--step", str(step)]
-            response = read_response(cli + (["--yield"] if yield_requested else []))
-        finally:
-            tmp.unlink(missing_ok=True)
+        if os.environ.get("RUNQ_COORDINATED") == "1":
+            from runqlib.work_checkpoint_mail import save
+            j = journal(self.task)
+            claim = j.get(self.task)
+            if (claim["generation"] != self.generation or claim["variant"] != self.variant
+                    or j.attempt(claim) != self.area or not j.same_claim(claim)):
+                raise ValueError("checkpoint belongs to a fenced attempt")
+            # Acquire the global write permit before torch serializes a single byte to the volume.
+            response = save(j, claim, self.rank, self.world, step, writer=lambda out: torch.save(payload, out),
+                            pin=False, yield_back=yield_requested)
+        else:
+            path = self.area / "staging"
+            native_directory(path)
+            with tempfile.NamedTemporaryFile(dir=path, prefix=f"r{self.rank}-", suffix=".pt", delete=False) as f:
+                tmp = Path(f.name)
+            try:
+                torch.save(payload, tmp)
+                share_native(tmp)
+                cli = [os.environ["RUNQ_CLI"], "--json", "checkpoint", str(tmp), "--step", str(step)]
+                response = read_response(cli + (["--yield"] if yield_requested else []))
+            finally:
+                tmp.unlink(missing_ok=True)
         # Only the final publisher can acknowledge a still-live loan. Every
         # rank observes that decision before another collective or termination.
         decision = torch.tensor([int(response.get("yielded", False))], device=self.device, dtype=torch.int32)
-        return bool(self.reduce(decision).item())
+        yielded = bool(self.reduce(decision).item())
+        if os.environ.get("RUNQ_COORDINATED") == "1":
+            # Other clients may observe the final rank acknowledgement before this directory entry.
+            manifest = self.area / "checkpoints" / str(step) / "complete.json"
+            deadline = time.monotonic() + j.config["admission_seconds"]
+            while not manifest.is_file():
+                if time.monotonic() >= deadline or (self.area / "abort.json").exists():
+                    raise RuntimeError(f"checkpoint manifest not visible after complete group at step {step}")
+                time.sleep(.15)
+        return yielded
 
     def restore_group(self, case):
         own = os.environ.get("RUNQ_RESUME_MANIFEST")

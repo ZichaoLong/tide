@@ -47,7 +47,7 @@ def participate(state, round_name, wait):
     if not (state / "authority/host.json").is_file():
         raise ValueError("先在自管挂载机启动 coordinator")
     root = state / "authority/checks" / round_name
-    if (root / "pair.json").exists() or (root / "result.json").exists():
+    if (root / "pair.json").exists() or (root / "result.json").exists() or any((root / "left").glob("*.json")):
         raise ValueError("此轮已有两名参与者，请使用新 round")
     me, nonce = uuid.uuid4().hex, uuid.uuid4().hex
     begin = time.monotonic()
@@ -63,9 +63,9 @@ def participate(state, round_name, wait):
             pair = read_json(root / "pair.json")
             if pair and me not in pair:
                 raise ValueError("此轮已有其他参与者，请使用新 round")
+            if result and result.get("error"):
+                raise ValueError(result["error"])
             if result and pair:
-                if result.get("error"):
-                    raise ValueError(result["error"])
                 return dict(result, round=round_name, seconds=round(time.monotonic() - begin, 1))
             if not pair:
                 time.sleep(.2)
@@ -120,6 +120,8 @@ def advance(root, cache):
         atomic_json(root / "pair.json", pair)
     if any((root / "left" / (k + ".json")).exists() for k in pair):
         raise ValueError("participant exited before both directions completed")
+    if not all(peers.get(k) for k in pair):
+        return
     for a, b in ((pair[0], pair[1]), (pair[1], pair[0])):
         if read_json(root / "echo" / (a + ".json")) != dict(peer=b, nonce=peers[b]["nonce"]):
             return

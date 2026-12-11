@@ -239,3 +239,42 @@ def test_fresh_process_cpu_training_and_hard_recovery(tmp_path, monkeypatch, mod
         assert all(0 <= b["positive_messages"] <= b["observed_slots"] and b["received_mass"] >= 0
                    for b in traffic["by_layer_and_distance"].values())
         assert result["work"]["physical_forward_counts"]["candidate_slots"] > 0
+
+
+def test_mount_two_rank_streamed_checkpoint_and_recovery(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    case = small(dict(family="transformer", d=16, heads=2, layers=1, ffn_width=24, window=8))
+    s = Station(tmp_path, dict(train=case, reference=case), monkeypatch)
+    from runqlib.work_authority import singleton
+    from runqlib.work_checkpoint_mail import service
+    from runqlib.work_ledger import Journal
+
+    local = tmp_path / "node-queue"
+    local.mkdir()
+    monkeypatch.setenv("RUNQ_AUTHORITY_HOME", str(tmp_path / "mount-host"))
+    monkeypatch.setenv("RUNQ_COORDINATED", "1")
+    monkeypatch.setenv("RUNQ_HOME", str(local))
+    s.grant["parts"] = [dict(node="cpu", slots=[[0, 0], [1, 1]])]
+    monkeypatch.setenv("RUNQ_PARTICIPANTS", json.dumps(s.grant["parts"]))
+    stopped = Event()
+    def receipts():
+        reader = Journal(s.root)
+        while not stopped.wait(.03):
+            service(reader)
+    with singleton(s.root), ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(receipts)
+        try:
+            s.launch("reference", world=2)
+            point = s.launch("train", world=2, kill_after_save=True)
+            assert point["step"] == 1
+            result = s.launch("train", world=2)
+            assert result["steps"] == 3 and result["tokens"] == 19
+            assert not list((s.root / "attempts").glob("*/*/staging"))
+            reference = s.leader("reference")["model"]
+            for k, v in s.leader("train")["model"].items():
+                assert torch.equal(v, reference[k])
+        finally:
+            stopped.set()
+            future.result(timeout=5)
