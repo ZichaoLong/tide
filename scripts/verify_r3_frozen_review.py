@@ -57,16 +57,20 @@ def a3_scores(data, files, model_ids):
     audit = data[path]
     require(audit["status"] == "passed" and atlas["auditSHA"] == files[path]["sha256"], "Stage A audit")
     receipts = {(r["task_sha256"], r["result_sha256"]) for r in audit["evidence"]}
-    scores = {}
+    scores, schedules = {}, {}
     for row in atlas["subjects"] + list(atlas["controls"].values()):
         mid, records = row["id"], row["stages"]["a3"]
         require(mid not in scores and sorted(r["seed"] for r in records) == [2026112001, 2026112002], mid)
         for record in records:
             require((record["taskSHA"], record["resultSHA"]) in receipts and record["tokens"] == 2097152
                     and record["evalTokens"] == 16384 and math.isfinite(record["nll"]), mid)
-        scores[mid] = mean(r["nll"] for r in records)
+        scores[mid] = tuple(r["nll"] for r in sorted(records, key=lambda x: x["seed"]))
+        schedules[mid] = tuple(
+            (r["seed"], r["batch"], r["lr"], r["steps"], r["tokens"], r["evalTokens"])
+            for stage in ("a1", "a2", "a3") for r in sorted(row["stages"][stage], key=lambda x: x["seed"])
+        )
     require(scores.keys() == model_ids, "A3 model roster")
-    return scores
+    return scores, schedules
 
 
 def compare_results(merged, data, files):
@@ -76,7 +80,7 @@ def compare_results(merged, data, files):
     controls = {c["id"] for c in catalog["models"]}
     require(merged["status"] == "final" and subjects.isdisjoint(controls)
             and subjects | controls == models.keys() == study["models"].keys(), "model roster")
-    a3 = a3_scores(data, files, models.keys())
+    a3, schedules = a3_scores(data, files, models.keys())
     with (REPORTS / "r3-stage-b-subjects.csv").open(newline="", encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream))
     table = {r["subject"]: r for r in rows}
@@ -109,6 +113,7 @@ def compare_results(merged, data, files):
     require(len(expected) == len(subjects) * len(roles)
             and {(s, k) for s, k, c in expected} == {(s, k) for s in subjects for k in roles}, "control roles")
     a3_wins, selection_wins, formal_wins, site_pairs = Counter(), Counter(), Counter(), Counter()
+    same_schedule, both_seeds_win = Counter(), Counter()
     for r in merged["matches"]:
         sid, role, cid = r["subject"], r["kind"], r["control"]
         expected.remove((sid, role, cid))
@@ -116,7 +121,9 @@ def compare_results(merged, data, files):
         for split, column in (("selection", "selected_nll"), ("confirmation", "confirmation_nll")):
             delta = models[sid][column] - models[cid][column]
             require(r[split + "_delta"] == delta == float(table[sid][role + "_" + split + "_delta"]), sid)
-        a3_wins[sid] += a3[sid] < a3[cid]
+        a3_wins[sid] += mean(a3[sid]) < mean(a3[cid])
+        same_schedule[sid] += schedules[sid] == schedules[cid]
+        both_seeds_win[sid] += all(a < b for a, b in zip(a3[sid], a3[cid]))
         selection_wins[sid] += r["selection_delta"] < 0
         formal_wins[sid] += r["confirmation_delta"] < 0
         site_pairs[models[sid]["formal_site"]] += 1
@@ -130,6 +137,11 @@ def compare_results(merged, data, files):
         print(f"{site}  {len(site_subjects)} 个 Tide，{count} 项匹配，{len(site_subjects & final)} 个确认集三项全胜")
     print(f"A3 有 {len(a3) * 2} 个端点，三项全胜 {len(early)} 个，B 确认集全胜 {len(final)} 个，两阶段均全胜 {len(early & final)} 个")
     print(f"B 选择集三项全胜 {len(selection)} 个，其中 A3 已全胜 {len(early & selection)} 个")
+    matched = {s for s, n in same_schedule.items() if n == len(roles)}
+    both = {s for s, n in both_seeds_win.items() if n == len(roles)}
+    print(f"A1–A3 三项对照的 batch、LR、步数、种子与暴露相同 {len(matched)} 个，"
+          f"A3 均值全胜 {len(early & matched)} 个，两枚种子分别全胜 {len(both & matched)} 个，"
+          f"B 确认集全胜 {len(final & matched)} 个，其中 {len(final & matched & early)} 个在 A3 已全胜")
     print(f"新 B 在选择集落后原配方 {sum(d > 0 for d in original_deltas)}/{len(original_deltas)} 个，"
           f"差值中位数 {median(original_deltas):+.6f}")
 
@@ -138,7 +150,7 @@ def git_blob(repo, revision, path):
     return subprocess.check_output(["git", "-C", str(repo), "cat-file", "blob", f"{revision}:{path}"])
 
 
-def verify_sources(data, foundation, vault):
+def verify_sources(data, foundation, vault, experiment=None):
     fork = data["foundation-fork.json"]
     counts = Counter(r["source"] for r in data["study.json"]["models"].values())
     require(counts.keys() == set(BASE_REVISIONS) | {fork["source"]}, "registered source sets")
@@ -156,6 +168,16 @@ def verify_sources(data, foundation, vault):
                 require(sha256(body).hexdigest() == item["sha256"] and len(body) == item["size"], path)
         print(f"{source[:12]}  登记 {count} 个模型，{len(python_files)} 份基座 Python 文件，"
               f"{revision[:8]}" + (f" 叠加 {fork['revision'][:8]} 的 {len(overrides)} 份文件" if overrides else ""))
+        if experiment:
+            paths = [p for p in base["files"] if p.startswith("source/pilotlab/") and p.endswith(".py")]
+            older = {"models3.py", "resume_adapter3.py", "source_migration3.py", "worker3.py"}
+            for path in paths:
+                commit = "37970fccb34605049a8d28a3e98c25213a4732f6"
+                if source.startswith("add132a5053b") and Path(path).name in older:
+                    commit = "ef414630fa4a8980478f01edbd6f75390731e40c"
+                body = git_blob(experiment, commit, path.removeprefix("source/"))
+                require(sha256(body).hexdigest() == base["files"][path]["sha256"], path)
+            print(f"{source[:12]}  已复核 {len(paths)} 份实验训练、模型封装和配套 Python 文件")
     if foundation:
         commits = [*BASE_REVISIONS.values(), fork["revision"]]
         locks = [json.loads(git_blob(foundation, c, "docs/upstream.json")) for c in commits]
@@ -175,6 +197,7 @@ def verify_sources(data, foundation, vault):
 
 def main():
     parser = argparse.ArgumentParser(description="在 Git 检出中复核 R3 的冻结证据与正式结果")
+    parser.add_argument("--experiment", type=Path, help="实验仓库目录，用固定 Git 对象核对各组 pilotlab 源码")
     parser.add_argument("--foundation", type=Path, help="基座仓库目录，用固定 Git 对象复核登记的 Python 文件与语义快照")
     parser.add_argument("--vault", type=Path, help="Vault 仓库目录，核对固定上游提交中的语义文件")
     args = parser.parse_args()
@@ -185,7 +208,7 @@ def main():
     merged = json.loads(raw)
     data, files = read_bundle(merged)
     compare_results(merged, data, files)
-    verify_sources(data, args.foundation, args.vault)
+    verify_sources(data, args.foundation, args.vault, args.experiment)
     print(f"已复核 10 份冻结记录，发布 {merged['release']}")
 
 

@@ -8,7 +8,7 @@ R3 的正式结果、A3 逐模型观测和冻结清单都可以从 Git 读取。
 
 ```bash
 python3 scripts/verify_r3_frozen_review.py
-python3 scripts/verify_r3_frozen_review.py --foundation ../graph-execution-foundation --vault "$HOME/ObsidianVault"
+python3 scripts/verify_r3_frozen_review.py --experiment . --foundation ../graph-execution-foundation --vault "$HOME/ObsidianVault"
 ```
 
 目标站的 465 个模型含 343 个 Tide、122 个对照，站内共有 1,029 项比较。另 1 个 Tide 在本机完成，三个对照角色均在目标站。确认集三项全胜数分别为目标站 32 个、本机 1 个。两站合计有 186 个可比的旧 B，新 B 有 183 个在选择集更差。校验程序还会将两个划分的 2,064 个配对差与逐模型分数、CSV 交叉核对。所有返回的分数只对应各自正式权重。[复核程序](../../scripts/verify_r3_frozen_review.py)
@@ -18,6 +18,7 @@ python3 scripts/verify_r3_frozen_review.py --foundation ../graph-execution-found
 | 问题 | 入口与连接方式 |
 |---|---|
 | 单个结果、对照身份、两个评估划分、新旧 B | 根目录 `merged.json` 的 `models[模型 ID]` 和 `matches`。以 `formal_site` 区分目标站与本机，以 `subject, kind, control` 定位匹配。CSV 每个 Tide 一行。 |
+| 获胜的 33 个主体、28 个实际对照、精确结构、Full、参数和配方 | [模型与配方表](r3-winner-models.md)逐一连接三个匹配角色。[完整精度 CSV](r3-winner-models.csv) 可直接筛选。用 Python 3.9 或以上运行 `scripts/r3_model_recipes.py --model ID` 可查任一主体或对照。 |
 | 从 A1、A2、A3 追到正式 B | [Stage A 逐主体报告](r3-stage-a-subjects.html)内嵌 `script#subject-data`，含主体和对照逐种子的 NLL、训练与评估暴露、配方、任务与结果摘要。按模型 ID 连接 B。A3 有 466 × 2 个端点。报告数据块的 `auditSHA` 对应附件内的 A 审计。 |
 | 名义预算、哪些参数实际参与、两种 Dense 为何可能指向同一对照 | [A3 资源比较](r3-resource-comparison.html)内嵌 `script#budget-data`。详细匹配目标、容差和 A3 实测参数见附件内的 `control-matching.json` 和 `stage-a-report.json`。 |
 | 早期设备、学习、数值或恢复现象 | [R1 结果](../pilot-round1-results.md)、[R2 审阅](../pilot-round2-assessment.md)、[R3 弱质量配对](../pilot-r3-weak-mass-comparison.md)分别给出对应的曝光、配置与验证范围。[R3 四卡接收回执](../evidence/r3-v6-reception-capacity.json)保留本机独占短窗的 rank 计时和恢复依据。 |
@@ -47,7 +48,11 @@ tar -xOzf docs/evidence/r3-c945-frozen-review.tar.gz study.json |
 | `add132a5053b` | 19 | 29 份对应文件逐字节匹配 [e9bd1483](https://github.com/ZichaoLong/tide/tree/e9bd14834df41ddf16c9e4ac30c1f03bad4db1a4) |
 | `92351d795193` | 1 | 本机 D256-X_reverse mixed9 的 28 份文件中，26 份取自第一组，`scaled_arithmetic.py` 和 `weighted_mean.py` 取自 [63377f15](https://github.com/ZichaoLong/tide/tree/63377f1500759340d6e067301d543fccebdd8701) |
 
-这三次基座提交的 `docs/upstream.json` 完全相同，固定 `tide-core-5` 和 Vault 的 `4f5b9f20`。已将清单中的 108 份文件分别与各提交的 `math/` 快照和 Vault 原提交的文件核对。上表对应 c945 出发时的登记。若要判定目标站 k1 正式后段是否实际使用 005 分块路径，还需用现场正式绑定、选方回执与当代端点对应。[上游语义记录](https://github.com/ZichaoLong/tide/blob/6e14a6cc90e3ea1972611ee98b9de9bfea3b14fe/docs/upstream.json) · [005 实现交接](../evidence/r3-c945-update-005.json)
+这三次基座提交的 `docs/upstream.json` 完全相同，固定 `tide-core-5` 和 Vault 的 `4f5b9f20`。已将清单中的 108 份文件分别与各提交的 `math/` 快照和 Vault 原提交的文件核对。K1 的返回绑定与 c945 原绑定相同，12 月 7 日现场记录显示其 8/2 正式任务已完成。005 的 32/4 开发首测有独立的绑定和记录。[上游语义记录](https://github.com/ZichaoLong/tide/blob/6e14a6cc90e3ea1972611ee98b9de9bfea3b14fe/docs/upstream.json) · [K1 现场摘录与证据等级](r3-winner-models.md#能查到哪一部分正式配方)
+
+实验仓库本身的语言模型封装、对照和训练器也可精确回溯。三个源码集中各有 55 份 `source/pilotlab/*.py`。第一组和本机组的全部 55 份逐字节匹配 [37970fcc](https://github.com/ZichaoLong/tide/tree/37970fccb34605049a8d28a3e98c25213a4732f6/pilotlab)。19 个模型所在的第二组有 51 份匹配同一提交，另外四份 `models3.py`、`worker3.py`、`resume_adapter3.py`、`source_migration3.py` 匹配 [ef414630](https://github.com/ZichaoLong/tide/tree/ef414630fa4a8980478f01edbd6f75390731e40c/pilotlab)。复核命令的 `--experiment .` 会逐一比对。
+
+补充的训练附件保留了 466 份正式分段规格，并按原始 SHA-256 保存 932 个 A3 端点和 186 个旧 B 端点各自的任务与结果。总计 2,702 份 JSON，9,156,350 字节，归档 SHA-256 为 `b67da5224057f38bc2bf8561ebfa68b57a3942890f56ca30e349ea51480c3d21`。查询程序按 `release.json` 校验每一份记录。由正式规格可区分基础 LR、前段 batch 与后段许可集合，由站封存的 `case` 可确定实际采用的后段 batch 及其更新步数。[训练原件](../evidence/r3-c945-training-records.tar.gz) · [整站选方回传方法](r3-winner-models.md#从目标站取回全部实际选方)
 
 ## 需要进一步解释配方退化时
 
