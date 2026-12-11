@@ -770,6 +770,12 @@ metrics.save()"""))
         self.assertEqual(json.loads(snap.read_bytes())["tasks"]["score"]["fields"]["tokens"], 4)
 
     def test_operator_defers_running_rank_and_resumes_its_checkpoint(self):
+        self.exercise_deferral(coordinated=False)
+
+    def test_mount_operator_defers_running_rank_and_resumes_its_checkpoint(self):
+        self.exercise_deferral(coordinated=True)
+
+    def exercise_deferral(self, *, coordinated):
         self.raw["rolling"] = True
         t = self.raw["tasks"][0]
         t.update(allow_yield=True)
@@ -784,8 +790,21 @@ metrics.save()"""))
             '    assert json.loads(result)["yielded"]\n'
             'else:\n'
             '    Path(env["TIDE_SITE_RESULT"]).write_text(json.dumps({"from_checkpoint":Path(env["RUNQ_RESUME_MANIFEST"]).is_file()}))\n')
-        self.pack(1)
+        self.pack(1, coordinated=coordinated)
         self.install(1)
+        if coordinated:
+            self.env["RUNQ_AUTHORITY_HOME"] = str(self.tmp / "private-authority")
+            manager = subprocess.Popen([PY, self.root / "job.py", "coordinator"], env=self.env,
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            def stop_manager():
+                manager.terminate()
+                manager.communicate(timeout=10)
+            self.addCleanup(stop_manager)
+            until = time.monotonic() + 30
+            while not (self.root / "state/authority/status.json").exists():
+                if manager.poll() is not None or time.monotonic() > until:
+                    self.fail("mount coordinator did not start")
+                time.sleep(.1)
         change = self.tmp / "change.json"
         actions = ["defer","resume"]
         for n, action in enumerate(actions, 1):
