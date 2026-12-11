@@ -158,6 +158,8 @@ class ModelConfig:
 
     def to_dict(self):
         result = asdict(self)
+        if self.topology.rewire_seed is None:
+            del result["topology"]["rewire_seed"]
         if self.pool_support_policy == "strict":
             del result["pool_support_policy"]
         if self.shannon_support_policy == "strict":

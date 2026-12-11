@@ -7,6 +7,8 @@ Addresses are zero based; ranks and the first external input time start at one.
 This module constructs graph metadata, never an actual message trajectory.
 """
 from dataclasses import dataclass, replace
+from collections import defaultdict
+from random import Random
 
 from .topology_hb import exchange_edges, lattice_edges, multiscale_edges, multiscale_widths
 
@@ -38,6 +40,7 @@ class TopologyConfig:
     period: int | None = None
     probes: tuple[int, int, int] | None = None
     terminal_hubs: bool = False
+    rewire_seed: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +94,8 @@ def _resolve(config):
     if c.kind not in ("fc", "lattice", "exchange", "multiscale"):
         raise ValueError(f"unknown topology kind: {c.kind!r}")
     _integer("n", c.n)
+    if c.rewire_seed is not None:
+        _integer("rewire_seed", c.rewire_seed, 0)
     _integer("hubs", c.hubs, 0)
     if type(c.terminal_hubs) is not bool:
         raise ValueError("terminal_hubs must be boolean")
@@ -185,6 +190,32 @@ def _hub_presence(config, widths):
     return mask
 
 
+def _rewire(identities, nodes, seed):
+    """Degree-preserving swaps within each layer pair and port/role class."""
+    rng = Random(seed)
+    groups = defaultdict(list)
+    for src, dst, tag in sorted(identities):
+        a, b = nodes[src], nodes[dst]
+        groups[a.layer, b.layer, a.role, b.role, tag].append((src, dst, tag))
+    changed = set(identities)
+    for edges in groups.values():
+        if len(edges) < 2:
+            continue
+        for _ in range(3 * len(edges)):
+            i, j = rng.sample(range(len(edges)), 2)
+            a, b, tag = edges[i]
+            c, d, _ = edges[j]
+            left, right = (a, d, tag), (c, b, tag)
+            if left in changed or right in changed:
+                continue
+            changed.difference_update((edges[i], edges[j]))
+            changed.update((left, right))
+            edges[i], edges[j] = left, right
+    if changed == identities:
+        raise ValueError("this graph has no changed edge under the requested rewiring")
+    return changed
+
+
 def build_topology(config: TopologyConfig) -> Graph:
     """Build stable node/edge identities and complete region/port metadata.
 
@@ -227,6 +258,8 @@ def build_topology(config: TopologyConfig) -> Graph:
     for source, target, source_class in spatial:
         if source in lookup and target in lookup:
             identities.add((lookup[source], lookup[target], source_class))
+    if c.rewire_seed is not None:
+        identities = _rewire(identities, nodes, c.rewire_seed)
     edges, incoming, outgoing = [], [[] for _ in nodes], [[] for _ in nodes]
     for source, target, source_class in sorted(identities):
         span = nodes[target].layer - nodes[source].layer

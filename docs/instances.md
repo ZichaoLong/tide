@@ -197,3 +197,7 @@ is a sum of every timed step. The definitions and continuous cached comparisons
 are in [benchmarking](benchmarking.md). CPU RSS is a process high-water mark;
 NPU allocator peaks are recorded per timed observation. Shared-device timings
 remain shared observations even when the inputs match.
+
+### Degree-preserving locality comparison
+
+An explicit nonnegative `topology.rewire_seed` requests deterministic destination swaps among edges with the same source/destination layers, roles and port class. Each node keeps both degrees by class, and each edge keeps the delay implied by its layers. The physical node ordering, parameter ownership, period and region layout stay fixed. A graph with no successful swap raises an error. Serialize the seed with the model to reproduce the experimental topology. Omitted seeds reproduce the original topology and configuration encoding.

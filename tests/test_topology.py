@@ -252,3 +252,27 @@ def test_resolved_configuration_and_deterministic_records():
         graph = build_topology(TopologyConfig(kind=kind))
         assert graph.config.layers == count and graph.config.period == graph.period
         assert build_topology(graph.config) == graph
+
+
+@pytest.mark.parametrize('cfg', [TopologyConfig(kind='lattice', n=8, depth=2),
+                                TopologyConfig(kind='multiscale', n=16, profile='compact-5-dd4', timing='timed',
+                                               hubs=2, partition='mixed', probes=(1,1,1), period=6)])
+def test_seeded_rewiring_preserves_node_degrees_ports_and_schedule(cfg):
+    from collections import Counter
+    base = build_topology(cfg)
+    altered = build_topology(replace(cfg, rewire_seed=1931))
+    assert altered == build_topology(replace(cfg, rewire_seed=1931))
+    assert endpoints(base) != endpoints(altered)
+    assert endpoints(altered) != endpoints(build_topology(replace(cfg, rewire_seed=42)))
+    for key in ('nodes', 'regions', 'widths', 'input_nodes', 'output_nodes', 'ranks', 'period'):
+        assert getattr(base, key) == getattr(altered, key)
+
+    def degrees(graph):
+        outgoing = Counter((e.src, graph.nodes[e.dst].layer, graph.nodes[e.dst].role, e.source_class, e.delay)
+                           for e in graph.edges)
+        incoming = Counter((e.dst, graph.nodes[e.src].layer, graph.nodes[e.src].role, e.source_class, e.delay)
+                           for e in graph.edges)
+        return outgoing, incoming
+
+    assert degrees(base) == degrees(altered)
+    assert_records(altered)
