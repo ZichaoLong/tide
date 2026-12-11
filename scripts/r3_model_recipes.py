@@ -1,6 +1,6 @@
 """Export the R3 model definitions, measured activity and auditable training recipes."""
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 import csv
 from hashlib import sha256
 import json
@@ -56,7 +56,8 @@ def site_cohorts(paths, merged):
         require(sha256(raw).hexdigest() == merged["sources"][site]["site_seal_sha256"]
                 and scope["release"] == merged["release"], f"site seal digest differs: {path}")
         expected = {m for m, r in merged["models"].items() if r["formal_site"] == site}
-        require(cohort["models"].keys() == set(scope["models"]) == expected, f"site roster: {site}")
+        require(cohort["models"].keys() == set(scope["models"]) == expected
+                and len(scope["models"]) == len(expected) == merged["sources"][site]["models"], f"site roster: {site}")
         for mid, entry in cohort["models"].items():
             result = merged["models"][mid]
             require(entry["binding"] == result["binding"] and entry["selection_nll"] == result["selected_nll"]
@@ -108,7 +109,8 @@ def build_rows(extra_cohorts):
     study = frozen["study.json"]
     manifest = frozen[CAMPAIGN + "model-manifest.json"]
     audit = frozen[CAMPAIGN + "stage-a-report.json"]
-    entries = site_cohorts([EVIDENCE / "r3-c945-local-cohort.json", *extra_cohorts], merged)
+    entries = site_cohorts([EVIDENCE / "r3-c945-local-cohort.json", ROOT / "site-cohort.json", *extra_cohorts], merged)
+    require(entries.keys() == merged["models"].keys(), "formal site cohorts do not cover the merged roster")
     with (EVIDENCE / "r3-c945-target-formal-observations.csv").open(newline="", encoding="utf-8") as stream:
         field = {r["model"]: r for r in csv.DictReader(stream)}
     paths = {f"specs/{r['binding']}.json" for r in merged["models"].values()}
@@ -150,11 +152,10 @@ def build_rows(extra_cohorts):
                     and old["resultSHA"] == receipt["result"] == result["original_result"]
                     and old["nll"] == result["original_nll"], f"old B receipt: {mid}")
         options = case_options(spec, task)
-        selected = {}
-        if mid in entries:
-            entry = entries[mid]
-            selected, = (o for o in options if o["case"] == entry["case"])
-            require(len(entry["checkpoint_sha256"]) == selected["ranks"], mid)
+        entry = entries[mid]
+        selected, = (o for o in options if o["case"] == entry["case"])
+        require(entry["old_formal_sha256"] == spec["formal_sha256"]
+                and len(entry["checkpoint_sha256"]) == selected["ranks"], mid)
         observation = field.get(mid, {})
         observed_case = {}
         if observation:
@@ -184,10 +185,11 @@ def build_rows(extra_cohorts):
             a3_full_per_token=work["full"] / work["tokens"] if work else None,
             formal_seed=task["seed"], formal_train_tokens=task["target_tokens"], sequence_length=task["sequence_length"],
             prefix_tokens=2**20, prefix_global_batch=task["batch_size"], peak_lr=task["lr"],
-            warmup_tokens=task["warmup_tokens"], lr_floor_ratio=task["lr_floor_ratio"],
+            warmup_tokens=task["warmup_tokens"], schedule_tokens=task["schedule_tokens"],
+            lr_floor_ratio=task["lr_floor_ratio"],
             weight_decay=task["weight_decay"], grad_clip=task["grad_clip"], precision=task["precision"],
-            suffix_options=options, sealed_case=selected.get("case"), sealed_suffix_batch=selected.get("batch"),
-            sealed_ranks=selected.get("ranks"), total_steps_from_sealed_case=selected.get("total_steps"),
+            suffix_options=options, sealed_case=selected["case"], sealed_suffix_batch=selected["batch"],
+            sealed_ranks=selected["ranks"], total_steps_from_sealed_case=selected["total_steps"],
             field_observed_case=observed_case.get("case"), field_observation_status=observation.get("status"),
             field_progress_tokens=observation.get("progress_tokens") or None,
             total_steps_if_observed_case_completed=observed_case.get("total_steps"),
@@ -203,33 +205,55 @@ def compare_sealed(rows):
     old = [r for r in rows if r["old_b_recorded_steps"] is not None]
     paired = defaultdict(list)
     for row in old:
-        if row["sealed_case"]:
-            key = row["prefix_global_batch"], row["sealed_suffix_batch"]
-            paired[key].append(row["new_minus_old_selection_nll"])
-    print(f"旧 B 与新 B 配对 {len(old)} 个，其中新 B 已取回站封存 {sum(map(len, paired.values()))} 个")
-    for (small, suffix), deltas in sorted(paired.items()):
-        print(f"  全局 batch {small} → {suffix}，{len(deltas)} 对，新 B 选择集 NLL 更高 "
+        key = (row["prefix_global_batch"], row["sealed_suffix_batch"],
+               row["old_b_recorded_steps"], row["total_steps_from_sealed_case"])
+        paired[key].append(row["new_minus_old_selection_nll"])
+    print(f"旧 B 与新 B 配对 {len(old)} 个。旧步数取训练实录，新步数按已封存的正式配方计算。")
+    for (small, suffix, old_steps, new_steps), deltas in sorted(paired.items()):
+        print(f"  全局 batch {small} → {suffix}，更新 {old_steps:,} → {new_steps:,}，{len(deltas)} 对，新 B 选择集 NLL 更高 "
               f"{sum(x > 0 for x in deltas)} 对，差值中位数 {median(deltas):+.6f}")
+    one_rank = [r for r in old if r["sealed_ranks"] == 1]
+    worse_on_one_rank = sum(r["new_minus_old_selection_nll"] > 0 for r in one_rank)
+    print(f"新 B 后段用单 rank 的 {len(one_rank)} 对中，选择集 NLL 更高 {worse_on_one_rank} 对")
     subjects = [r for r in rows if r["confirmation_wins"] is not None]
-    complete = []
-    same = []
+    winners = [r for r in subjects if r["confirmation_wins"] == 3]
+    winner_controls = {r[role] for r in winners for role in ROLES}
+    winning_controls = {r[role] for r in subjects for role in ROLES
+                        if models[r[role]]["confirmation_nll"] < r["confirmation_nll"]}
+    for family, label in (("transformer", "Dense"), ("moe", "MoE")):
+        controls = [r for r in rows if r["family"] == family]
+        all_batches = Counter(r["sealed_suffix_batch"] for r in controls)
+        winner_batches = Counter(r["sealed_suffix_batch"] for r in controls if r["model"] in winner_controls)
+        winless_batches = Counter(r["sealed_suffix_batch"] for r in controls if r["model"] not in winning_controls)
+        print(f"{label} 正式后段全局 batch，全部 / 三项全胜 Tide 的对照 / 全部自身配对中零胜的对照（均去重）")
+        for batch, total in sorted(all_batches.items()):
+            print(f"  batch {batch}，{total} / {winner_batches[batch]} / {winless_batches[batch]} 个")
     fields = ("prefix_tokens", "prefix_global_batch", "sealed_suffix_batch", "total_steps_from_sealed_case",
-              "peak_lr", "warmup_tokens", "lr_floor_ratio", "formal_seed", "formal_train_tokens", "sequence_length")
+              "peak_lr", "warmup_tokens", "schedule_tokens", "lr_floor_ratio", "formal_seed", "formal_train_tokens",
+              "sequence_length")
+    same = []
     for row in subjects:
         group = [row, *(models[row[k]] for k in ROLES)]
-        if all(r["sealed_case"] for r in group):
-            complete.append(row)
-            if len({tuple(r[k] for k in fields) for r in group}) == 1:
-                same.append(row)
-    print(f"主体与三个对照的正式选方均有站封存 {len(complete)}/{len(subjects)} 个")
-    print(f"其中两段全局 batch、累计步数、LR 曲线、种子与暴露相同 {len(same)} 个，"
+        if len({tuple(r[k] for k in fields) for r in group}) == 1:
+            same.append(row)
+    print(f"{len(subjects)} 个 Tide 中，与三项对照两段全局 batch、累计步数、LR 曲线、种子与暴露相同 {len(same)} 个，"
           f"确认集三项全胜 {sum(r['confirmation_wins'] == 3 for r in same)} 个")
+    for row in same:
+        print(f"  {row['model']}，确认集胜过 {row['confirmation_wins']} 项对照")
+    steps = "total_steps_from_sealed_case"
+    fewer_than_all = [r for r in subjects if all(r[steps] < models[r[k]][steps] for k in ROLES)]
+    print(f"更新比三项对照都少的 Tide 有 {len(fewer_than_all)}/{len(subjects)} 个，"
+          f"在三项全胜者中有 {sum(r['confirmation_wins'] == 3 for r in fewer_than_all)}/{len(winners)} 个")
+    for role in ROLES:
+        differences = [r[steps] - models[r[role]][steps] for r in winners]
+        print(f"  {role}，Tide 更新较少 / 相同 / 较多 "
+              f"{sum(d < 0 for d in differences)} / {differences.count(0)} / {sum(d > 0 for d in differences)}")
 
 
 def main():
     parser = argparse.ArgumentParser(description="从 R3 冻结原件查询模型、A3 活动和正式配方，空栏保留现场缺测。")
     parser.add_argument("--site-cohort", type=Path, action="append", default=[], metavar="JSON",
-                        help="从终包任意目录取出的 site-cohort.json，可改名，按合并时记录的 SHA-256 核验原始字节")
+                        help="额外核验一份终包的 site-cohort.json，默认已读取仓内两站原件")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--winners", action="store_true", help="导出 33 个确认集全胜主体及其用到的对照 CSV")
     group.add_argument("--compare", action="store_true", help="按已封存的实际配方汇总旧新差距与等配方对照")

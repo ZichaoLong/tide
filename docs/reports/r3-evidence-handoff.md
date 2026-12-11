@@ -4,10 +4,11 @@ R3 的正式结果、A3 逐模型观测和冻结清单都可以从 Git 读取。
 
 ## 在新机器验证
 
-在实验仓库根目录运行第一条命令即可复算结果。有另两个仓库的 Git 历史时，第二条还会逐文件核对基座实现和上游语义。两条命令使用 Python 标准库，目录参数可换为本机实际位置。
+在实验仓库根目录运行前两条命令即可分别复算质量结果和实际配方比较。有另两个仓库的 Git 历史时，最后一条还会逐文件核对基座实现和上游语义。命令使用 Python 标准库，目录参数可换为本机实际位置。
 
 ```bash
 python3 scripts/verify_r3_frozen_review.py
+python3 scripts/r3_model_recipes.py --compare
 python3 scripts/verify_r3_frozen_review.py --experiment . --foundation ../graph-execution-foundation --vault "$HOME/ObsidianVault"
 ```
 
@@ -48,18 +49,18 @@ tar -xOzf docs/evidence/r3-c945-frozen-review.tar.gz study.json |
 | `add132a5053b` | 19 | 29 份对应文件逐字节匹配 [e9bd1483](https://github.com/ZichaoLong/tide/tree/e9bd14834df41ddf16c9e4ac30c1f03bad4db1a4) |
 | `92351d795193` | 1 | 本机 D256-X_reverse mixed9 的 28 份文件中，26 份取自第一组，`scaled_arithmetic.py` 和 `weighted_mean.py` 取自 [63377f15](https://github.com/ZichaoLong/tide/tree/63377f1500759340d6e067301d543fccebdd8701) |
 
-这三次基座提交的 `docs/upstream.json` 完全相同，固定 `tide-core-5` 和 Vault 的 `4f5b9f20`。已将清单中的 108 份文件分别与各提交的 `math/` 快照和 Vault 原提交的文件核对。K1 的返回绑定与 c945 原绑定相同，12 月 7 日现场记录显示其 8/2 正式任务已完成。005 的 32/4 开发首测有独立的绑定和记录。[上游语义记录](https://github.com/ZichaoLong/tide/blob/6e14a6cc90e3ea1972611ee98b9de9bfea3b14fe/docs/upstream.json) · [K1 现场摘录与证据等级](r3-winner-models.md#能查到哪一部分正式配方)
+这三次基座提交的 `docs/upstream.json` 完全相同，固定 `tide-core-5` 和 Vault 的 `4f5b9f20`。已将清单中的 108 份文件分别与各提交的 `math/` 快照和 Vault 原提交的文件核对。K1 的目标站清单记录原 c945 绑定和正式配方 8/2。005 的 32/4 开发首测有独立的绑定和记录。[上游语义记录](https://github.com/ZichaoLong/tide/blob/6e14a6cc90e3ea1972611ee98b9de9bfea3b14fe/docs/upstream.json) · [K1 正式配方与现场摘录](r3-winner-models.md#能查到哪一部分正式配方)
 
 实验仓库本身的语言模型封装、对照和训练器也可精确回溯。三个源码集中各有 55 份 `source/pilotlab/*.py`。第一组和本机组的全部 55 份逐字节匹配 [37970fcc](https://github.com/ZichaoLong/tide/tree/37970fccb34605049a8d28a3e98c25213a4732f6/pilotlab)。19 个模型所在的第二组有 51 份匹配同一提交，另外四份 `models3.py`、`worker3.py`、`resume_adapter3.py`、`source_migration3.py` 匹配 [ef414630](https://github.com/ZichaoLong/tide/tree/ef414630fa4a8980478f01edbd6f75390731e40c/pilotlab)。复核命令的 `--experiment .` 会逐一比对。
 
-补充的训练附件保留了 466 份正式分段规格，并按原始 SHA-256 保存 932 个 A3 端点和 186 个旧 B 端点各自的任务与结果。总计 2,702 份 JSON，9,156,350 字节，归档 SHA-256 为 `b67da5224057f38bc2bf8561ebfa68b57a3942890f56ca30e349ea51480c3d21`。查询程序按 `release.json` 校验每一份记录。由正式规格可区分基础 LR、前段 batch 与后段许可集合，由站封存的 `case` 可确定实际采用的后段 batch 及其更新步数。[训练原件](../evidence/r3-c945-training-records.tar.gz) · [整站选方回传方法](r3-winner-models.md#从目标站取回全部实际选方)
+补充的训练附件保留了 466 份正式分段规格，并按原始 SHA-256 保存 932 个 A3 端点和 186 个旧 B 端点各自的任务与结果。总计 2,702 份 JSON，9,156,350 字节，归档 SHA-256 为 `b67da5224057f38bc2bf8561ebfa68b57a3942890f56ca30e349ea51480c3d21`。查询程序按 `release.json` 校验每一份记录，默认再读取两站原始封存名单，按 `merged.json` 校验摘要和模型归属。由入选的 `case` 与训练规格可以确定全部 466 个模型的实际 batch、rank 数及对应步数。[训练原件](../evidence/r3-c945-training-records.tar.gz) · [目标站清单](../../site-cohort.json) · [本机清单](../evidence/r3-c945-local-cohort.json)
 
 ## 需要进一步解释配方退化时
 
-合并原件保存了最终 NLL 和来源摘要。目标站终包继续由现场保管。若要关联长程质量、优化步数与实际成本，可从已封存的 `target-final.tar.gz` 导出逐模型小表。
+仓内已经可以逐模型关联长程质量、实际配方与按配方计算的步数。若要再关联设备耗时、显存或逐一复核 worker 实录步数，可从现场保管的 `target-final.tar.gz` 导出逐模型小表。
 
 1. 在终包中按文件名查找 `site-cohort.json`，核对目标站清单的 SHA-256。从其 `models[id]` 取 `binding`、`case`、`plan`、`decision_sha256`、种子、训练 token 与各 rank 的检查点摘要。用 `state/` 下内容摘要等于 `decision_sha256` 的选方记录取全局 batch、ranks、选方依据和开发端点。双种子短窗读数保留原来的测量窗口。[提取命令与预期摘要](r3-winner-models.md#从目标站取回全部实际选方)
 2. 在 `state/tasks/*/*/decision.json` 中查已完成的正式 `product.endpoint`。用模型、计划、case、种子、token 和**有序的各 rank 检查点摘要**与封存条目核对，再取 `steps`、`loop_seconds`、`world`、`peak_mib`。选方预测字段 `projected_suffix_hours` 单列。缺测字段留空。
 3. `steps` 是正式轨迹的累计优化步数。`loop_seconds` 取该执行段各 rank 的最大累计经过时间，`chip_hours` 对 NPU 取该时间乘 rank 数再换算小时。`peak_mib` 取端点回执中各 rank 的 PyTorch reserved 峰值最大值。纯训练秒数、驱动采样峰值及全实例计费时长需要各自的测量来源。[端点字段定义](../../scripts/tide_calibration_node.py)
 
-已用本机已封存终包验证这条查询路径。本机模型的正式 case 为 `s2-g16r2`，全局 batch 16、两个 rank、累计 6,656 个优化步和 12,582,912 个 token。该端点记录 `loop_seconds=133277.85`、`peak_mib=30438`。该单例只描述本机模型。目标站逐模型成本和实际选方待现场按需取回。[本机终包摘要](../evidence/r3-c945-update-006.json)
+已用本机已封存终包验证这条查询路径。本机模型的正式 case 为 `s2-g16r2`，全局 batch 16、两个 rank、累计 6,656 个优化步和 12,582,912 个 token。该端点记录 `loop_seconds=133277.85`、`peak_mib=30438`。目标站的逐模型成本仍需相应的训练端点回执。[本机终包摘要](../evidence/r3-c945-update-006.json)
