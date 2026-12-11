@@ -654,6 +654,10 @@ class Field(unittest.TestCase):
             self.assertFalse((self.root / "release").exists())
             self.assertEqual(json.loads(self.job("task", "retired", "--json"))["state"], "withdrawn")
             wait_for(lambda: json.loads(self.job("status", "--json"))["field"].get("confirmed_release", 0) >= 1, proc)
+            policy3 = package(3, dict(withdraw_where=[dict(model_id="new")]))
+            self.job("apply", policy3)
+            field = json.loads(self.job("status", "--json"))["field"]
+            self.assertEqual(field["awaiting_release"], 0)
             brief = self.job("status", "--brief")
             self.assertIn("NPU 卡组", brief)
             self.assertEqual(len(brief.splitlines()), 1)
@@ -675,6 +679,7 @@ class Field(unittest.TestCase):
         self.assertEqual(result["tasks"]["old"]["program_revision"], 1)
         self.assertEqual(result["tasks"]["new"]["program_revision"], 3)
         self.assertEqual(result["members"]["new"]["priority"], 51)
+        self.assertEqual(result["members"]["new"]["control"], "withdrawn")
         self.assertEqual(result["members"]["automatic"]["priority"], 51)
         self.assertEqual(result["decisions"]["chosen.json"]["selected"], "automatic")
         second = json.loads(self.job("import", final, early, "--output", ledger, "--json", root=offline))

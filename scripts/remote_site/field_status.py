@@ -20,23 +20,35 @@ def event(state, **fields):
 
 def publish(state, journal, plan):
     from runqlib import work_view
+    from runqlib.work_ledger import live_yield
 
     journal.refresh()
     cards, recover, control = Counter(), [], Counter()
     recover_count = 0
     requested, released, waiting = [], [], []
+    releasing = set()
+    for path in (state / "releases").glob("*/*.json"):
+        request = read(path)
+        if request:
+            releasing.add((request["task"], request["generation"]))
     for name, descriptor in journal.config["tasks"].items():
         head = journal.cache.get(name, {})
         task_control = plan["controls"].get(name, {}).get("status", "active")
         control[task_control] += 1
         parts = head.get("parts", [])
-        if parts and (task_control != "active" or head.get("reason") in ("cooperative_yield", "priority_yield")):
+        running = head.get("state") in ("running", "claimed", "handover")
+        if parts and head.get("state") != "accepted" and (
+                running or task_control != "active" or head.get("reason") in ("cooperative_yield", "priority_yield")):
             area = journal.attempt(head)
-            receipts = [read(area / f"released-{i}.json", {}) for i in range(len(parts))]
-            complete = all((r.get("task"), r.get("generation"), r.get("node"), r.get("state")) ==
-                           (name, head["generation"], p["node"], "released") for p, r in zip(parts, receipts))
-            sample = dict(task=short_code(name), generation=head["generation"], nodes=len(parts))
-            (released if complete else requested).append(sample)
+            pending = (name, head["generation"]) in releasing
+            if running and not pending and (area / "yield.json").is_file():
+                pending = bool(live_yield(journal, head))
+            receipts = [] if running and not pending else [read(area / f"released-{i}.json", {}) for i in range(len(parts))]
+            if pending or any(receipts):
+                complete = bool(receipts) and all((r.get("task"), r.get("generation"), r.get("node"), r.get("state")) ==
+                              (name, head["generation"], p["node"], "released") for p, r in zip(parts, receipts))
+                sample = dict(task=short_code(name), generation=head["generation"], nodes=len(parts))
+                (released if complete else requested).append(sample)
         if task_control != "active":
             continue
         if head.get("state", "pending") not in {"opening", "pending"}:
