@@ -1,0 +1,117 @@
+{
+  "dataset_id": "81e5c9402d0aec1c14aa96cd57daad223afe75f603b974de045aca16c91e0729",
+  "eos": 3,
+  "files": {
+    "confirmation.documents.jsonl": {
+      "bytes": 145080,
+      "sha256": "a4a7c9aedfb3c83e453c714d37c20d277307aa1ed9746c98a9a0a156ff6474a2"
+    },
+    "confirmation.documents.npy": {
+      "bytes": 12848,
+      "sha256": "810de828d38e6c1177ed6b0925b35bbe31d695e2418ad782ff208a342f5fdbf7"
+    },
+    "confirmation.tokens.bin": {
+      "bytes": 2099352,
+      "sha256": "869e97d3ba8792f40c993878bcf902a23017ba7446f0eb90b3c4ebe258707d58"
+    },
+    "selection.documents.jsonl": {
+      "bytes": 154815,
+      "sha256": "69d9b35e2d77f4de8bffff809f73dfc04bf549748775228affc58b000b814256"
+    },
+    "selection.documents.npy": {
+      "bytes": 13584,
+      "sha256": "71ffbfee6e443bf23ebe7ff113048adb083e17f82e8b3e049a4303886bcdedd1"
+    },
+    "selection.tokens.bin": {
+      "bytes": 2100586,
+      "sha256": "6ae96444f45b4dd77090c3adc7db68e94309a1b036779cfd08c1f08923785dca"
+    },
+    "tokenizer.json": {
+      "bytes": 550678,
+      "sha256": "830de1c70c9bbdcc3e778446f7c2f6f0fa4366874facbf4bcba2521f184ee7b7"
+    },
+    "train.documents.jsonl": {
+      "bytes": 37477934,
+      "sha256": "4510d30344c2418ff73912fd60569abe34a19d2bde0a40344f1be3119c37d3cd"
+    },
+    "train.documents.npy": {
+      "bytes": 3250160,
+      "sha256": "6bcd0e2e7bd21096d21c8951831e10b34596239a64b9820cfc8ca81c8d1985e3"
+    },
+    "train.tokens.bin": {
+      "bytes": 537279344,
+      "sha256": "bfc2cb32d833f57cb28bf0e692cc61e9111a98abd5ba98a636158dac7be3c3a7"
+    }
+  },
+  "schema": "tide.r4.corpus.v1",
+  "source": {
+    "corpus": "FineWeb-Edu sample/10BT",
+    "dedup": "casefold/whitespace exact SHA256; bottom-24 word-anchored 64-byte passages, candidate via 4 minima, Jaccard >= 0.8; indexed WikiText holdout first",
+    "order": "round-robin 128 rows per sorted shard",
+    "revision": "87f09149ef4734204d70ed1d046ddc9ca3f2b8f9",
+    "scanned": {
+      "0": 15232,
+      "1": 15232,
+      "2": 15232,
+      "3": 15232,
+      "4": 15232,
+      "5": 15232,
+      "6": 15232,
+      "7": 15232,
+      "8": 15232,
+      "9": 15232,
+      "10": 15232,
+      "11": 15232,
+      "12": 15232,
+      "13": 15232
+    },
+    "shards": [
+      "000_00000.parquet",
+      "001_00000.parquet",
+      "002_00000.parquet",
+      "003_00000.parquet",
+      "004_00000.parquet",
+      "005_00000.parquet",
+      "006_00000.parquet",
+      "007_00000.parquet",
+      "008_00000.parquet",
+      "009_00000.parquet",
+      "010_00000.parquet",
+      "011_00000.parquet",
+      "012_00000.parquet",
+      "013_00000.parquet"
+    ],
+    "skipped": {
+      "duplicate_or_wiki_overlap": 274
+    },
+    "split": "SHA256(r4-site-1/ + lowercase hostname without www.) % 256; buckets 0..5 selection, 6..11 confirmation"
+  },
+  "splits": {
+    "confirmation": {
+      "document_count": 795,
+      "document_ids": "confirmation.documents.jsonl",
+      "documents": "confirmation.documents.npy",
+      "effective_tokens": 1048881,
+      "token_count": 1049676,
+      "tokens": "confirmation.tokens.bin"
+    },
+    "selection": {
+      "document_count": 841,
+      "document_ids": "selection.documents.jsonl",
+      "documents": "selection.documents.npy",
+      "effective_tokens": 1049452,
+      "token_count": 1050293,
+      "tokens": "selection.tokens.bin"
+    },
+    "train": {
+      "document_count": 203127,
+      "document_ids": "train.documents.jsonl",
+      "documents": "train.documents.npy",
+      "effective_tokens": 268436545,
+      "token_count": 268639672,
+      "tokens": "train.tokens.bin"
+    }
+  },
+  "token_dtype": "<u2",
+  "vocab_size": 8192
+}

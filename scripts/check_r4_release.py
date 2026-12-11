@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Exercise the shipped R4 program on a distinct miniature CPU batch with real optimizer steps."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from pilotlab.r4_campaign import task, write, digest
+
+
+def run(update, runtime, directory):
+    import numpy as np
+    from pilotlab.catalog3 import exact_parameter_counts
+
+    dest = directory.resolve()
+    dest.mkdir(parents=True, exist_ok=False)
+    project = dest / "app"
+    inputs = dest / "inputs"
+    inputs.mkdir()
+    package = dest / "package"
+    mount = dest / "mount"
+    with zipfile.ZipFile(update) as z:
+        release = json.loads(z.read("site-release.json"))
+        for k in release["files"]:
+            if k.startswith("app/"):
+                p = project / k[4:]
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(z.read("payload/" + k))
+    sys.path.insert(0, str(project))
+    corpus = inputs / "data/fineweb"
+    corpus.mkdir(parents=True)
+    g = np.random.default_rng(1931)
+    splits = {}
+    for name in ("train", "selection", "confirmation"):
+        g.integers(1, 63, size=272, dtype="<u2").tofile(corpus / (name + ".bin"))
+        idx = np.arange(0, 272, 17)
+        np.save(corpus / (name + ".npy"), np.column_stack((idx, idx + 17)))
+        splits[name] = dict(
+            tokens=name + ".bin",
+            documents=name + ".npy",
+            document_count=16,
+            effective_tokens=256,
+            token_count=272,
+        )
+    write(
+        corpus / "manifest.json",
+        dict(vocab_size=64, dataset_id="r4-cpu-fixture-1931", token_dtype="<u2", splits=splits),
+    )
+    models = {
+        "dense": dict(family="transformer", d=16, heads=1, layers=1, ffn_width=32, window=16),
+        "moe": dict(
+            family="moe",
+            d=16,
+            heads=1,
+            layers=1,
+            ffn_width=32,
+            window=16,
+            experts=2,
+            top_k=1,
+            router_gate="full-softmax-selected",
+        ),
+        "tide": dict(
+            family="tide",
+            config=dict(d=64, memory="S", budget=1, topology=dict(kind="lattice", n=2, depth=1)),
+        ),
+    }
+    rows = {
+        k: dict(
+            family=s["family"],
+            source="cpu-acceptance",
+            model_sha256=digest(s),
+            backbone=exact_parameter_counts(s, 64)["backbone_total_parameters"],
+        )
+        for k, s in models.items()
+    }
+    plan = dict(
+        schema="tide.r4.research.v1",
+        rows=rows,
+        design=dict(
+            budget_edges=[0], bins={}, core=[], crossover=[], bridge=[], fixed_groups={"anchor-1": ["tide"]}, development_pools=[]
+        ),
+        datasets={"fineweb": "r4-cpu-fixture-1931"},
+        stages=dict(exploration24=32, long96=64, continue128=96),
+        training_backend="cpu",
+        sequence_length=8,
+        default_update_tokens=16,
+        eval_tokens=16,
+        confirmation_tokens=24,
+        warmup_tokens=16,
+        exploration_seed=23,
+        dev_seeds=[24, 25],
+        formal_seeds=[30, 31, 32],
+        data_seed=26,
+        default_lr=0.0003,
+        matching={"parameter_relative": 0.1, "ratio_absolute": 0.02},
+    )
+    plan["batch"]="tide-r4-"+digest(plan)[:12]
+    write(inputs / "research.json", plan)
+    write(inputs / "models.json", models)
+    spec = dest / "spec.json"
+    write(
+        spec,
+        dict(
+            schema="runq.workload.v1",
+            rolling=True,
+            id=plan["batch"],
+            tasks=[task(plan, "exploration24", k) for k in models],
+        ),
+    )
+    env = dict(
+        os.environ,
+        PATH=str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
+        OMP_NUM_THREADS="1",
+        OPENBLAS_NUM_THREADS="1",
+        TORCH_DEVICE_BACKEND_AUTOLOAD="0",
+        RUNQ_DISABLE_NPU="1",
+    )
+    sys.path.insert(0, str(ROOT / "scripts/remote_site"))
+    from remote_site.snapshots import load_return
+
+    def cmd(*args, limit=120):
+        subprocess.run(list(map(str, args)), check=True, env=env, timeout=limit)
+
+    cmd(
+        sys.executable,
+        ROOT / "scripts/pack_site.py",
+        "--spec",
+        spec,
+        "--project",
+        project,
+        "--inputs",
+        inputs,
+        "--runq-manifest",
+        runtime,
+        "--output",
+        package,
+        "--revision",
+        "1",
+    )
+    cmd(sys.executable, package / "site-update-001.pyz", "--base", package / "site-base.zip", "--root", mount)
+    cmd(sys.executable, mount / "job.py", "run", "--cpu-only", "--idle-seconds", "12", limit=360)
+    snap = dest / "mini.json.gz"
+    cmd(sys.executable, mount / "job.py", "seal", "--output", snap)
+    manifest = load_return(snap)
+    assert manifest["final"] and len(manifest["tasks"]) >= 7
+    from collections import Counter
+
+    stats = Counter(m["contract"]["r4"]["stage"] for m in manifest["members"].values())
+    assert stats["confirmation"] >= 2 and stats["exploration24"] == 3
+    moved = dest / "new-mount"
+    mount.rename(moved)
+    cmd(sys.executable, moved / "job.py", "status", "--brief")
+    cmd(sys.executable, moved / "job.py", "import", snap, "--output", dest / "imported.json.gz")
+    cmd(sys.executable, moved/"current/app/r4_report.py", "--research", inputs/"research.json", "--input", dest/"imported.json.gz", "--output", dest/"research-report.json.gz")
+    cmd(sys.executable, moved/"current/app/r4_time.py", snap, "--cards", 8)
+    print(
+        json.dumps(
+            dict(
+                program=release["application_sha256"],
+                runq=release["runq"],
+                ranks="CPU",
+                accepted=stats,
+                compressed_result_bytes=snap.stat().st_size,
+            ),
+            sort_keys=True,
+        )
+    )
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("update", type=Path)
+    p.add_argument("--runq-manifest", type=Path, required=True)
+    p.add_argument("--output", type=Path, required=True)
+    a = p.parse_args()
+    run(a.update, a.runq_manifest, a.output)

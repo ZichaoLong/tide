@@ -1,0 +1,81 @@
+{
+  "dataset_id": "1d253313712f7ebe3cb4db6a66a0f4eb5627ed7f6ab48ef583ed19a16d7544dd",
+  "eos": 3,
+  "files": {
+    "confirmation.documents.jsonl": {
+      "bytes": 21164,
+      "sha256": "f04a629f40b781368d1b11c5b0d3ab802296f1fefac964d9bea29959bda9df1b"
+    },
+    "confirmation.documents.npy": {
+      "bytes": 4704,
+      "sha256": "0378cf9b6dc86b45d8414bdd0e9db05825b4c6aaaa55428a3541b044d8ed34ab"
+    },
+    "confirmation.tokens.bin": {
+      "bytes": 2486904,
+      "sha256": "3ce6c3b2eb0a8840c38488c73c974f31a4bb2e46a91297091454744226937d2b"
+    },
+    "selection.documents.jsonl": {
+      "bytes": 21164,
+      "sha256": "9172ccc91bbc3500ef01f739b4f0d3f92a917d7aedc38373f174e5169b739a70"
+    },
+    "selection.documents.npy": {
+      "bytes": 4704,
+      "sha256": "54df64b93e48dd1242504e356a69cd06f0d51d9fc586ad5a8ef3daef487ff995"
+    },
+    "selection.tokens.bin": {
+      "bytes": 2910772,
+      "sha256": "9e577cfbe496b62d61a0d759ba42cc607c46d6122aeeabb45f409145bbf6cd98"
+    },
+    "tokenizer.json": {
+      "bytes": 550678,
+      "sha256": "830de1c70c9bbdcc3e778446f7c2f6f0fa4366874facbf4bcba2521f184ee7b7"
+    },
+    "train.documents.jsonl": {
+      "bytes": 2103820,
+      "sha256": "68fe7a37c2d2b8aa660f724a6963daa03e78cb7cca3c72278adf967bb58ccf0b"
+    },
+    "train.documents.npy": {
+      "bytes": 455008,
+      "sha256": "5485e4c4a795c747d079f1611c1afe0f4737662104f6fbb1f6df1c0ded2dc910"
+    },
+    "train.tokens.bin": {
+      "bytes": 263582552,
+      "sha256": "617039d94c75a65c733079064c5151e028d7e2e3fcc06cb54f922188c11fe2ca"
+    }
+  },
+  "schema": "tide.r4.corpus.v1",
+  "source": {
+    "corpus": "WikiText-103-raw-v1",
+    "dedup": "article-id",
+    "r3_source": "122f912828ff701de8dd449b75a473fb03082a3ae0bb40dee50d5d90f5f23b1b",
+    "r3_split": "75ff51599c4980c865391d5267e852681f38188d7010fa43bbd8b8d324f0e2ff"
+  },
+  "splits": {
+    "confirmation": {
+      "document_count": 286,
+      "document_ids": "confirmation.documents.jsonl",
+      "documents": "confirmation.documents.npy",
+      "effective_tokens": 1243166,
+      "token_count": 1243452,
+      "tokens": "confirmation.tokens.bin"
+    },
+    "selection": {
+      "document_count": 286,
+      "document_ids": "selection.documents.jsonl",
+      "documents": "selection.documents.npy",
+      "effective_tokens": 1455100,
+      "token_count": 1455386,
+      "tokens": "selection.tokens.bin"
+    },
+    "train": {
+      "document_count": 28430,
+      "document_ids": "train.documents.jsonl",
+      "documents": "train.documents.npy",
+      "effective_tokens": 131762846,
+      "token_count": 131791276,
+      "tokens": "train.tokens.bin"
+    }
+  },
+  "token_dtype": "<u2",
+  "vocab_size": 8192
+}

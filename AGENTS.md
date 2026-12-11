@@ -9,7 +9,7 @@
 
 | 用户任务 | 从哪里接手 |
 |---|---|
-| 查新批次的远程站状态或故障 | 从挂载机运行本批 `job.py status`、`running`、`errors` 或 `startup`，可按短码查单项及过去代次。[操作卡](docs/remote-site.md) |
+| 查新批次的远程站状态或故障 | R4 在挂载机运行 `job.py status --brief`、`running`、`errors` 或 `startup`，可按短码查单项及过去代次。[R4 操作卡](docs/r4-field.md) |
 | 为新批次安排或调整派发 | 业务任务和依赖由项目定义，站内资源、认领、排空与恢复使用随包 runq；跨站交接以本批实际连通条件及用户授权为准。[远程运行与重派](docs/remote-site.md) |
 | 复核已完成的 R3 | 查[合并报告](docs/reports/r3-stage-b-results.md)。复查原发布时使用其[本机窗口](docs/r3-local-window.md)、[目标站 c945 操作卡](docs/r3-c945-site.md)和[源站状态](docs/README.md#查状态)。 |
 | 接续同一批 | 对照交接和待办，核对冻结计划、数据、已消费预算、当批停止条件、检查点和阶段门禁。在新目录冻结通过验收的改动。[当前交接](docs/STATUS.md) · [当前待办](docs/ROADMAP.md) |
