@@ -108,6 +108,9 @@ def check_activation(root, m):
     if current and current["implementation"] != m["implementation"]:
         raise ValueError(f"实现身份冲突 current={current['implementation']} incoming={m['implementation']}；"
                          "兼容维护请从原累计包打包，新的科研批次使用独立目录")
+    if (current and m["revision"] > current["revision"] and "app/r4_decisions.py" in current["files"]
+            and "app/r4_decisions.py" not in m["files"]):
+        raise ValueError("维护程序缺少本批已有的科研裁决及封存入口")
     locations = load(root / "locations.json")
     if locations:
         record = load(location(root, locations, "state", "state") / "site.json")
@@ -118,6 +121,25 @@ def check_activation(root, m):
             locations["site"], load(root / "base/identity.json")["batch"], load(root / "base/owners.json")
         ):
             raise ValueError("运行账本与固定站名、批次或归属不同")
+
+
+def update_receipt(root, incoming, current, action, revision):
+    directory = root / "release-receipts"
+    install_directory(directory)
+    dest = directory / (incoming + "." + current + ".json")
+    if not dest.exists():
+        with tempfile.NamedTemporaryFile("w", dir=directory, delete=False) as handle:
+            path = Path(handle.name)
+            try:
+                os.fchmod(handle.fileno(), 0o600 | group_bits(directory))
+                json.dump(dict(incoming=incoming, active=current, action=action, revision=revision, at=time.time()), handle)
+                handle.flush()
+                os.fsync(handle.fileno())
+                os.replace(path, dest)
+                sync(directory)
+            finally:
+                path.unlink(missing_ok=True)
+    return str(dest.relative_to(root))
 
 
 def install(archive, root):
@@ -132,6 +154,7 @@ def install(archive, root):
         if m["schema"] != "tide.site.package.v1" or kind not in ("base", "program"):
             raise ValueError("invalid site package")
         is_base = kind == "base"
+        action = "installed"
         expected = {"site-release.json", *("payload/" + k for k in m["files"])}
         if not is_base:
             expected.add("__main__.py")
@@ -146,8 +169,16 @@ def install(archive, root):
             active = root / "current/site-release.json"
             if active.exists():
                 old = active.read_bytes()
-                if json.loads(old)["revision"] >= m["revision"] and old != manifest:
-                    raise ValueError("已装修订较新或同号内容冲突")
+                prior = json.loads(old)["revision"]
+                if prior > m["revision"]:
+                    active_id = hashlib.sha256(old).hexdigest()
+                    receipt = update_receipt(root, ident, active_id, "stale", prior)
+                    return dict(kind=kind, id=ident, revision=m["revision"], active_revision=prior,
+                                action="stale", receipt=receipt, root=str(root))
+                if prior == m["revision"] and old != manifest:
+                    raise ValueError("已装同号修订内容冲突")
+                if old == manifest:
+                    action = "already_installed"
         install_directory(dest.parent)
         existing = dest.exists()
         if existing and (dest / "site-release.json").read_bytes() != manifest:
@@ -221,7 +252,10 @@ def install(archive, root):
                 os.replace(entry, root / "job.py")
                 os.replace(ptr, root / "current")
                 sync(root)
-        return dict(kind=kind, id=ident, revision=m.get("revision"), root=str(root))
+        value = dict(kind=kind, id=ident, revision=m.get("revision"), action=action, root=str(root))
+        if not is_base:
+            value["receipt"] = update_receipt(root, ident, ident, action, m["revision"])
+        return value
 
 
 if __name__ == "__main__":

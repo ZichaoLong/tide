@@ -48,6 +48,14 @@ def files(root):
                 yield p.relative_to(root).as_posix(), p
 
 
+def zip_member(name, mode=0o644):
+    member = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+    member.create_system = 3
+    member.external_attr = (0o100000 | mode) << 16
+    member.compress_type = zipfile.ZIP_DEFLATED
+    return member
+
+
 def archive(dest, details, entries):
     with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as handle:
         temp = Path(handle.name)
@@ -57,14 +65,14 @@ def archive(dest, details, entries):
             temp, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True
         ) as z:
             if details["kind"] == "program":
-                z.write(SITE / "install.py", "__main__.py")
+                z.writestr(zip_member("__main__.py"), (SITE / "install.py").read_bytes())
             for name, source in entries:
                 if name in manifest["files"]:
                     raise ValueError("duplicate package path: " + name)
                 sha = hashlib.sha256()
                 mode = 0o644
                 if isinstance(source, bytes):
-                    z.writestr("payload/" + name, source)
+                    z.writestr(zip_member("payload/" + name), source)
                     sha.update(source)
                     size = len(source)
                 else:
@@ -72,7 +80,7 @@ def archive(dest, details, entries):
                     size = 0
                     with (
                         source.open("rb") as src,
-                        z.open("payload/" + name, "w", force_zip64=True) as out,
+                        z.open(zip_member("payload/" + name, mode), "w", force_zip64=True) as out,
                     ):
                         for chunk in iter(lambda: src.read(1024**2), b""):
                             size += len(chunk)
@@ -90,7 +98,7 @@ def archive(dest, details, entries):
                 app_sha = hashlib.sha256(wire(app_files)).hexdigest()
                 manifest["application_sha256"] = app_sha
                 manifest["implementation"] = manifest.get("implementation") or app_sha
-            z.writestr("site-release.json", wire(manifest))
+            z.writestr(zip_member("site-release.json"), wire(manifest))
         if dest.exists():
             with zipfile.ZipFile(dest) as prior:
                 if prior.read("site-release.json") != wire(manifest):
@@ -234,6 +242,7 @@ def build(args):
         details = dict(
             kind="program",
             base=digest,
+            batch=compatible.get("batch") if compatible else base["batch"],
             revision=args.revision,
             implementation=compatible["implementation"] if compatible else args.implementation,
             runq=q["commit"],
@@ -251,17 +260,44 @@ def build(args):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--spec", type=Path)
-    p.add_argument("--project", type=Path, required=True, help="选定的小型业务程序目录")
+    p.add_argument("--project", type=Path, help="选定的小型业务程序目录")
+    p.add_argument("--policy", type=Path, help="生成累计策略包，读入增补、排序、暂缓、恢复或撤项对象")
+    p.add_argument("--previous-policy", type=Path, help="累加到已发布的策略包")
+    p.add_argument("--site", default="site", help="策略包的所属站")
     p.add_argument("--owners", type=Path, help="可选的全批任务与站点归属 JSON")
     p.add_argument("--inputs", type=Path, help="首版大输入目录")
     p.add_argument("--base-manifest", type=Path, help="后续只读取首版 base.json")
     p.add_argument("--runq-manifest", type=Path)
     p.add_argument("--output", type=Path, required=True)
-    p.add_argument("--revision", type=int, required=True)
+    p.add_argument("--revision", type=int)
     group = p.add_mutually_exclusive_group()
     group.add_argument("--implementation", help="显式声明科研及恢复兼容的实现身份")
     group.add_argument("--compatible-with", type=Path, help="经科研与恢复核对，沿用该累计包的基线和实现身份")
     a = p.parse_args()
-    if a.revision < 1 or ((a.base_manifest or a.compatible_with) and (a.spec or a.inputs or a.owners)):
+    if a.policy:
+        from remote_site.policy import package_policy
+        if (not a.compatible_with or any((a.spec, a.inputs, a.owners, a.implementation, a.base_manifest,
+                                         a.project, a.revision, a.runq_manifest))):
+            p.error("--policy 需要 --compatible-with 累计程序，可选 --previous-policy 与 --site")
+        with zipfile.ZipFile(a.compatible_with) as old:
+            program = json.loads(old.read("site-release.json"))
+        if program.get("kind") != "program" or not program.get("batch"):
+            p.error("需要含批次身份的程序包")
+        previous = json.loads(a.previous_policy.read_bytes()) if a.previous_policy else None
+        package = package_policy(json.loads(a.policy.read_bytes()), batch=program["batch"],
+                                 baseline=program["base"], site=a.site, previous=previous)
+        a.output.mkdir(parents=True, exist_ok=True)
+        target = a.output / ("site-policy-%03d.json" % len(package["steps"]))
+        data = wire(package)
+        try:
+            with target.open("xb") as f:
+                f.write(data)
+        except FileExistsError:
+            if target.read_bytes() != data:
+                p.error("同一输出文件已有不同内容")
+        print(target)
+        sys.exit(0)
+    if (not a.project or not a.revision or a.revision < 1 or a.previous_policy or
+            (a.base_manifest or a.compatible_with) and (a.spec or a.inputs or a.owners)):
         p.error("选择首版输入或已有 base.json，并给正修订号")
     print(json.dumps(build(a), ensure_ascii=False))

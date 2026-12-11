@@ -29,40 +29,82 @@ python3 -u /shared/project/job.py
 
 | 在挂载机要看什么 | 执行 `python3 /shared/project/job.py` 后接 |
 |---|---|
-| 本站完成数、阻塞数、近期实例和观察到的空卡 | `status` |
+| 可手抄的一行，含最近作业增减、当前缺的卡组、待恢复、已交还与待确认 | `status --brief` 或 `brief` |
+| 本站完成数、阻塞数、近期实例和观察到的空卡 | `status` 或 `status --json` |
 | 谁在计算、谁仍排队、近期是否有步骤或 token 推进 | `running` |
 | 当前阻塞的业务错误 | `errors` |
 | 最近一次启动故障，含修订、会话和原因 | `startup` |
 | 待领原因、最低修订、单任务或过去一次失败 | `task 短码` 或 `task 短码 --generation 2` |
 | 安装修订、实现身份和 runq 版本 | `version` |
 
-快查可在只读挂载执行。`running --page 1`、`errors --page 1` 查看下一页，`--json` 返回结构化数据。心跳序号推进表示实例仍在报告，训练进度看步骤和 token。实例销毁后，原始设备表、路径、UID/GID 和 join 日志仍在 state/startup；业务原件在对应尝试目录。全面复核时，`rebuild` 从权威账本重建快查索引，`verify` 逐文件读取并校验固定输入与当前程序。
+快查可在只读挂载执行。一行中的卡组按「节点数×每节点最少卡数」统计依赖已满足、只有 NPU 配方的待领项。观察为空闲只来自近期节点样本。调度器收齐该代每个参与节点的 worker 终止回执，才计入已确认交还；失联节点标为待确认。最新作业事件记录入口正常加入或退出，平台强停可能只留下心跳过期。短报有采样时间，大批实例共用一份更新。`running --page 1`、`errors --page 1` 查看下一页，`--json` 返回结构化数据。心跳序号推进表示实例仍在报告，训练进度看步骤和 token。实例销毁后，原始设备表、路径、UID/GID 和 join 日志仍在 state/startup；业务原件在对应尝试目录。全面复核时，`rebuild` 从权威账本重建快查索引，`verify` 逐文件读取并校验固定输入与当前程序。
 
 ## 报错与更新
 
 手抄一行故障即可，例如 `rev=5 K1 32/4 g2 r0 backward OOM need=6.97GiB free=2.44GiB`。长任务名会显示 t- 开头的短码。本机打包时生成的 task-map.json 与目标端 base/task-map.json 相同，可据短码查回完整任务名、归属和配方。需要原始日志时再按任务、代次和 rank 定位。若共享卷连写入都失败，从平台日志读 SITE 行。
 
-装新累计包只需下面第一行，可跳过从未安装的版本。已经开工的实例固定其原修订。安装时会先用新程序核验本批身份与工作集。拒绝激活时原 job.py 可继续用，从安装输出或 startup 抄回含 current / incoming 的一行即可。第二行只在决定重试一个已阻塞的任务时执行，代次取自 errors。
+装新累计包只需下面第一行，可跳过从未安装的版本。滚动批次在一代训练的第一个 rank 开工时，把同代所有 rank 固定在兼容的不可变程序目录。安装新程序后，正在计算的代次继续使用原程序，新开工的代次立即选新版。每个实例本身的 runq 执行器版本固定到该次启动。固定批次继续按实例固定程序版本。安装时会先用新程序核验本批身份与工作集。拒绝激活时原 job.py 可继续用，从安装输出或 startup 抄回含 current / incoming 的一行即可。第二行只在决定重试一个已阻塞的任务时执行，代次取自 errors。
 
 ```bash
 python3 site-update-002.pyz --root /shared/project
 python3 /shared/project/job.py retry 短码 --generation 2
 ```
 
-重派只允许当前修订或更高、具有同一已声明实现身份的实例。可按需用同一作业启动命令加入新实例。诊断代次的产物和新检查点留作排查，正式重试从原可恢复点接续。普通训练利用已有标量。可在任务 metadata.diagnostic 登记专用 argv、seconds、steps。同族、同实现、同配方的 OOM 或数值异常可追加一次有墙钟上限的诊断代次。排队转交会把同一个诊断命令、预算和最低修订交给获胜代次。若诊断运行后失联，保留现场，由正式重派决定下一步。应用读取 TIDE_SITE_DIAGNOSTIC_STEPS 在安全边界执行步数限制，通用执行器兜底限制时间。
+滚动批次重派到具备同代程序选择能力、科研实现身份相同的实例；固定批次按最低程序修订重派。可按需用同一作业启动命令加入新实例。诊断代次的产物和新检查点留作排查，正式重试从原可恢复点接续。普通训练利用已有标量。可在任务 metadata.diagnostic 登记专用 argv、seconds、steps。同族、同实现、同配方的 OOM 或数值异常可追加一次有墙钟上限的诊断代次。排队转交会把同一个诊断命令、预算和最低修订交给获胜代次。若诊断运行后失联，保留现场，由正式重派决定下一步。应用读取 TIDE_SITE_DIAGNOSTIC_STEPS 在安全边界执行步数限制，通用执行器兜底限制时间。
+
+## 滚动批次的增补、排序与撤项
+
+同一站内的实例共用一个可写 POSIX 工作集。实际占用变化时可增减作业，各实例仍执行同一条 `python3 -u /shared/project/job.py`。训练端使用该代已经完成的全 rank 检查点恢复。运行进程每轮检查已就绪的科研决策，实例空退前再查一次。当前清单收齐但仍可增补时，状态显示「当前清单已收齐，仍可增补」。以后有新工作时，可再以同一命令开作业。
+
+在发布机写一份本次变更，例如：
+
+```json
+{
+  "prioritize_where": [{"where": {"model_id": "candidate-A"}, "priority": 50}],
+  "withdraw_where": [{"model_id": "candidate-B", "stage": ["continue128", "formal128"]}]
+}
+```
+
+构建者提供真实候选和阶段名。`add` 接受完整的新任务列表，`priorities` 是任务名到整数的映射，数值越高越优先；`defer`、`resume`、`withdraw` 接受任务名列表。暂缓一个在运行的任务需要该任务已声明合作保存。撤项会停止在途代次，已完成的科研证据保留。任务撤项后，后续发布沿用该决定。需要重试阻塞项时用 `retry 短码 --generation N`。
+
+上述两个 `*_where` 操作按科研元数据匹配候选、阶段、cohort 或 line。一个对象中的条件同时成立，数组中的值满足其中之一即可。撤整个候选时只写 model_id。规则作用于已登记和尚待决策的新段。调整重点可再追加一条排序规则，最后一条匹配的优先级生效。同一步中直接按任务名指定的优先级优先。每一步都给出原始任务名或明确的条件；现场短码查回完整名用 `task 短码 --json`。
+
+```bash
+python3 scripts/pack_site.py --policy change-1.json --compatible-with export/site-update-001.pyz --output policy
+python3 scripts/pack_site.py --policy change-2.json --previous-policy policy/site-policy-001.json --compatible-with export/site-update-001.pyz --output policy
+python3 /shared/project/job.py apply site-policy-002.json
+python3 /shared/project/job.py apply site-update-003.pyz
+```
+
+多站时打策略包加 `--site 站名`。只需带最新累计策略包，它携带从第一步起的变更历史。站点校验基线、归属和摘要，逐步提交并返回策略序号、runq 修订、内容摘要。重放已有步骤会取回原回执；同号不同内容会报冲突。旧策略迟到时已发布的撤项和新排序继续有效。程序包独立累计，初次安装需要固定大输入，之后可用 `apply` 或直接运行新 pyz。旧版程序迟到时返回 `stale` 和当前修订。程序回执在安装根 `release-receipts/`，策略回执在共享状态 `site-policy/`。
 
 ## 带回与回收
 
+滚动批次可随时导出快照，也可指定阶段或进行最终封存。两次回传可相隔数日。现场命令从装包机或挂卷机执行，输出路径自行选择。
+
 ```bash
-python3 /shared/project/job.py results --output /shared/target.json
-python3 /shared/project/job.py merge local.json /shared/target.json --output merged.json
+python3 /shared/project/job.py snapshot --output /return/progress-01.json.gz
+python3 /shared/project/job.py snapshot --stage exploration24 --output /return/stage-exploration.json.gz
+python3 /shared/project/job.py seal --output /return/final.json.gz
 ```
 
-单站项目可直接带走第一行的文件。两站断联时可先将较小站的结果送到出站困难的一侧，就地合并，再带走 merged.json。导出核验本站各任务接受代次及全 rank 业务回执。合并以运行 job.py 的安装基线、冻结批次和归属为准，再核对缺项与冲突。检查点、代码、常规日志和故障现场都可留在站内。确需排障时单独选择某个完整组及其回执。核对带回的结果后，按 locations.json 回收该批的状态、检查点与程序目录。通用镜像和共享输入按其所有者管理。
+普通快照记录当前分母，各阶段的完成、暂缓、撤项、故障等状态，接受代次的紧凑指标，已发布的科研裁决及累计策略。已完成的行会核对实际执行配方、全部 rank 回执、恢复链和冻结科研字段。阶段快照仍包含全站现状，并要求指定阶段的已登记成员全部接受或明确撤回，且该阶段未来成员的科研裁决已落实。阶段完成按该修订的分母记录。最终封存还检查全站科研裁决和所有余项，随后关闭清单。之后可重复导出最终包。`.json.gz` 自动压缩，命令输出实际字节数和语义内容摘要，可连同摘要带走。检查点、原始日志与大输入留在现场。
+
+在本机准备一个同基线的安装根，执行离线导入。只需要随包 Python 标准库工具；可以使用从未入组、没有训练环境的本机安装副本。
+
+```bash
+python3 site-update-003.pyz --base site-base.zip --root /local/r4-site
+python3 /local/r4-site/job.py import /return/progress-01.json.gz --output /local/review.json.gz
+python3 /local/r4-site/job.py import /return/stage-exploration.json.gz /return/final.json.gz --output /local/review.json.gz
+```
+
+同一输出账本可接续导入，重复文件返回新增文件数和任务数均为零。晚到的旧快照保留当时各阶段的覆盖，不覆盖已接受的行。工具会拒绝身份错误、清单分叉、漏项、同一代数值冲突；整次导入成功后才原子发布新账本。校验后的 `tasks` 是可比较的科研记录，`sites` 含最新成员状态，`imports` 保留每次快照的分母。固定批次仍可用 `results --output 单站.json` 和 `merge 单站1.json 单站2.json --output merged.json`。
+
+故障排查先带回 `errors` 或 `task 短码 --generation N` 的短报；有需要再取该代的日志和一个完整组及其回执。核对最终回传、保留所需诊断后，按 `locations.json` 回收本批状态、检查点与程序目录。通用镜像和共享输入按其所有者管理。
 
 ## 开发者准备
 
-业务目录只放随本次修订交付的程序和配置。首次基线容纳固定的大输入。工作集遵循 runq.workload.v1，多站可提供 `--owners` JSON 将每条依赖链分给一站。分工尚未确定的任务，可稍后以独立批次和已移交的固定输入加入。
+业务目录只放随本次修订交付的程序和配置。首次基线容纳固定的大输入。工作集遵循 runq.workload.v1，多站可提供 `--owners` JSON 将每条依赖链分给一站。本批需要后续补充任务时在 workload 根声明 `"rolling": true`，使用支持 `batch revise` 的随包 runq。单站初始任务可为空。跨站依赖按已移交的固定输入接续。
 
 ```bash
 python3 scripts/pack_site.py --spec workload.json --project app --inputs data --revision 1 --output export

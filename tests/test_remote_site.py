@@ -54,6 +54,8 @@ class Field(unittest.TestCase):
                 more += ["--owners", path]
         else:
             more = ["--base-manifest", self.out / "base.json"]
+        if self.env.get("TIDE_SITE_TEST_RUNQ_MANIFEST"):
+            more += ["--runq-manifest", self.env["TIDE_SITE_TEST_RUNQ_MANIFEST"]]
         return self.call(
             PY,
             PACK,
@@ -72,6 +74,16 @@ class Field(unittest.TestCase):
         root = root or self.root
         base = ["--base", self.out / "site-base.zip"] if n == 1 else []
         self.call(PY, self.out / f"site-update-{n:03}.pyz", "--root", root, *base)
+
+    def test_release_bytes_repeat_across_directories_and_source_mtimes(self):
+        self.pack(1)
+        first = self.out
+        self.out = self.tmp / "second"
+        for path in self.app.iterdir():
+            os.utime(path, (946684800, 946684800))
+        self.pack(1)
+        for filename in ("site-base.zip", "site-update-001.pyz"):
+            self.assertEqual((first / filename).read_bytes(), (self.out / filename).read_bytes())
 
     def job(self, *args, root=None, ok=True):
         return self.call(PY, (root or self.root) / "job.py", *args, ok=ok)
@@ -556,6 +568,190 @@ class Field(unittest.TestCase):
             self.assertEqual(Path(data["ranks"][0]["path"]).read_bytes(), b"shard")
             with self.assertRaises(ValueError):
                 site_metrics.restore_native(self.tmp / "wrong", "p", "other")
+
+    def test_rolling_field_entry_returns_and_hot_release(self):
+        import gzip
+        import hashlib
+
+        def task(name, stage):
+            return dict(id=name, metadata=dict(result_fields=["observed"], r4=dict(stage=stage, model_id=name)),
+                        variants=[dict(id="cpu", backend="cpu", threads=1, ram_mib=32,
+                                       argv=["python3", "work.py"])])
+
+        def package(number, step, directory=None):
+            directory = directory or self.out
+            source = self.tmp / ("change-" + str(number) + ".json")
+            source.write_text(json.dumps(step))
+            parent = (["--previous-policy", self.out / f"site-policy-{number - 1:03}.json"] if number > 1 else [])
+            self.call(PY, PACK, "--policy", source, "--compatible-with", self.out / "site-update-001.pyz",
+                      "--output", directory, *parent)
+            return directory / f"site-policy-{number:03}.json"
+
+        def wait_for(check, proc):
+            deadline = time.monotonic() + 40
+            while not check():
+                if proc.poll() is not None:
+                    self.fail("participant exited: " + str(proc.communicate()))
+                if time.monotonic() >= deadline:
+                    details = self.job("status", "--json") + self.job("errors", "--json")
+                    self.fail("site did not reach expected state: " + details)
+                time.sleep(.15)
+
+        self.raw.update(rolling=True, tasks=[task("old", "early"), task("stopped", "early")])
+        (self.app / "work.py").write_text(
+            'import os,json,time\nfrom pathlib import Path\n'
+            'if os.environ["RUNQ_TASK"] in ("old","stopped"):\n'
+            '    while not (Path(os.environ["TIDE_SITE_ROOT"])/"release").exists(): time.sleep(.05)\n'
+            'Path(os.environ["TIDE_SITE_RESULT"]).write_text(json.dumps({"observed": 1}))\n')
+        (self.app / "r4_decisions.py").write_text(
+            'from pathlib import Path\nfrom runqlib.work_ledger import Journal\n'
+            'from site_metrics import write\nfrom site_workload import project\n'
+            'from policy import future_priority, priority_rules\n'
+            'STAGES=["early","late","empty"]\n'
+            'def stage_pending(state,stage):\n'
+            '    return ["selection"] if stage in (None,"late") and not (state/"r4-decisions/chosen.json").exists() else []\n'
+            'def advance(root,state,program):\n'
+            '    j=Journal(state)\n'
+            '    if "new" not in j.config["tasks"] or j.get("new")["state"]!="accepted": return 0\n'
+            '    if "automatic" not in j.config["tasks"]:\n'
+            '        t=' + repr(task("automatic","late")) + '\n'
+            '        t["priority"]=future_priority(t,priority_rules(state,j.plan()))\n'
+            '        add=project(dict(tasks=[t],rolling=True),{"automatic":"site"},"site","test-trajectory")["tasks"]\n'
+            '        j.revise(dict(id="science-selection",base=j.plan()["revision"],add=add))\n'
+            '        return 1\n'
+            '    write(state/"r4-decisions/chosen.json",{"selected":"automatic"})\n'
+            '    return 0\n')
+        self.pack(1)
+        self.install(1)
+        self.job("check", "--cpu-only")
+        offline = self.tmp / "offline"
+        self.install(1, offline)
+        early = self.tmp / "early.json.gz"
+        final = self.tmp / "final.json.gz"
+        ledger = self.tmp / "ledger.json.gz"
+        self.job("snapshot", "--output", early)
+        self.assertIn("科研裁决", self.job("seal", "--output", final, ok=False))
+        self.assertFalse(final.exists())
+        self.job("snapshot", "--stage", "empty", "--output", self.tmp / "empty.json")
+        self.job("snapshot", "--stage", "typo", "--output", self.tmp / "invalid.json", ok=False)
+        self.job("import", early, "--output", ledger, root=offline)
+        (self.app / "work.py").write_text((self.app / "work.py").read_text().replace('"observed": 1', '"observed": 3'))
+        self.pack(3)
+        policy1 = package(1, dict(add=[task("new","late"), task("retired","late")], defer=["retired"]))
+        policy2 = package(2, dict(withdraw_where=[dict(model_id=["retired","stopped"])],
+                                  prioritize_where=[dict(where=dict(stage="late"), priority=51)]))
+        proc = subprocess.Popen([PY, self.root / "job.py", "--cpu-only", "--idle-seconds", "6"],
+                                env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            wait_for(lambda: len(list((self.root / "state/attempts").glob("*/*/application-r0.json"))) == 2, proc)
+            self.job("apply", self.out / "site-update-003.pyz")
+            stale = json.loads(self.job("apply", self.out / "site-update-001.pyz"))
+            self.assertEqual((stale["action"], stale["active_revision"]), ("stale", 3))
+            self.job("apply", policy2)
+            receipt = json.loads(self.job("apply", policy1, "--json"))
+            self.assertEqual(receipt["receipts"][0]["sequence"], 1)
+            wait_for(lambda: json.loads(self.job("task", "new", "--json"))["state"] == "accepted", proc)
+            self.assertFalse((self.root / "release").exists())
+            self.assertEqual(json.loads(self.job("task", "retired", "--json"))["state"], "withdrawn")
+            wait_for(lambda: json.loads(self.job("status", "--json"))["field"].get("confirmed_release", 0) >= 1, proc)
+            brief = self.job("status", "--brief")
+            self.assertIn("NPU 卡组", brief)
+            self.assertEqual(len(brief.splitlines()), 1)
+            self.job("snapshot", "--stage", "early", "--output", final, ok=False)
+            (self.root / "release").touch()
+            wait_for(lambda: (self.root / "state/r4-decisions/chosen.json").exists() and
+                     json.loads(self.job("task", "automatic", "--json"))["state"] == "accepted", proc)
+            self.job("seal", "--output", final)
+            stdout, stderr = proc.communicate(timeout=20)
+            self.assertEqual(proc.returncode, 0, stdout + stderr)
+        finally:
+            (self.root / "release").touch()
+            if proc.poll() is None:
+                proc.terminate()
+            proc.communicate(timeout=15)
+        result = json.loads(gzip.decompress(final.read_bytes()))
+        self.assertEqual({name: row["fields"]["observed"] for name, row in result["tasks"].items()},
+                         {"old":1,"new":3,"automatic":3})
+        self.assertEqual(result["tasks"]["old"]["program_revision"], 1)
+        self.assertEqual(result["tasks"]["new"]["program_revision"], 3)
+        self.assertEqual(result["members"]["new"]["priority"], 51)
+        self.assertEqual(result["members"]["automatic"]["priority"], 51)
+        self.assertEqual(result["decisions"]["chosen.json"]["selected"], "automatic")
+        second = json.loads(self.job("import", final, early, "--output", ledger, "--json", root=offline))
+        self.assertEqual((second["new_files"], second["new_tasks"]), (1, 3))
+        previous = ledger.read_bytes()
+        self.assertEqual(json.loads(self.job("import", final, "--output", ledger, "--json",
+                                             root=offline))["new_files"], 0)
+        self.assertEqual(previous, ledger.read_bytes())
+
+        def forged(name, value):
+            value.pop("sha256")
+            fingerprint = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            value["sha256"] = hashlib.sha256(fingerprint.encode()).hexdigest()
+            dest = self.tmp / name
+            dest.write_text(json.dumps(value))
+            self.job("import", dest, "--output", ledger, root=offline, ok=False)
+            self.assertEqual(previous, ledger.read_bytes())
+
+        inconsistent = json.loads(gzip.decompress(final.read_bytes()))
+        inconsistent["tasks"]["new"]["generation"] += 1
+        forged("late-generation.json", inconsistent)
+        conflict = json.loads(gzip.decompress(final.read_bytes()))
+        conflict["tasks"]["new"]["fields"]["observed"] = 4
+        forged("conflict.json", conflict)
+        missing = json.loads(gzip.decompress(final.read_bytes()))
+        del missing["tasks"]["automatic"]
+        forged("missing.json", missing)
+        self.assertIn("清单", self.job("status", "--brief"))
+
+    def test_operator_defers_running_rank_and_resumes_its_checkpoint(self):
+        self.raw["rolling"] = True
+        t = self.raw["tasks"][0]
+        t.update(allow_yield=True)
+        t["metadata"] = dict(result_fields=["from_checkpoint"],result_equals={"from_checkpoint":True})
+        (self.app / "score.py").write_text(
+            'import os,json,subprocess,time\nfrom pathlib import Path\nenv=os.environ\n'
+            'if env["RUNQ_GENERATION"]=="1":\n'
+            '    assert env["TIDE_SITE_ALLOW_YIELD"]=="1" and env["RUNQ_BORROWED"]=="0"\n'
+            '    while not Path(env["RUNQ_YIELD_REQUEST"]).exists(): time.sleep(.05)\n'
+            '    path=Path(env["RUNQ_ATTEMPT_DIR"])/"state.bin";path.write_bytes(b"payload")\n'
+            '    result=subprocess.check_output([env["RUNQ_CLI"],"--json","checkpoint",str(path),"--step","1","--yield"])\n'
+            '    assert json.loads(result)["yielded"]\n'
+            'else:\n'
+            '    Path(env["TIDE_SITE_RESULT"]).write_text(json.dumps({"from_checkpoint":Path(env["RUNQ_RESUME_MANIFEST"]).is_file()}))\n')
+        self.pack(1)
+        self.install(1)
+        change = self.tmp / "change.json"
+        actions = ["defer","resume"]
+        for n, action in enumerate(actions, 1):
+            change.write_text(json.dumps({action:["score"]}))
+            args = ["--previous-policy",self.out/"site-policy-001.json"] if n == 2 else []
+            self.call(PY,PACK,"--policy",change,"--compatible-with",self.out/"site-update-001.pyz","--output",self.out,*args)
+        proc = subprocess.Popen([PY, self.root/"job.py", "--cpu-only","--idle-seconds","5"],
+                                env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            def wait(check):
+                until = time.monotonic() + 30
+                while not check():
+                    if proc.poll() is not None or time.monotonic() >= until:
+                        self.fail("participant stopped or timed out")
+                    time.sleep(.1)
+            wait(lambda: bool(list((self.root/"state/attempts").glob("*/1/application-r0.json"))))
+            self.job("apply",self.out/"site-policy-001.json")
+            wait(lambda: bool(list((self.root/"state/attempts").glob("*/1/released-0.json"))) and
+                 json.loads(self.job("task","score","--json"))["state"]=="deferred")
+            self.job("apply",self.out/"site-policy-002.json")
+            wait(lambda: json.loads(self.job("task","score","--json"))["state"]=="accepted")
+            final=self.tmp/"done.json"
+            self.job("seal","--output",final)
+            stdout, stderr=proc.communicate(timeout=20)
+            self.assertEqual(proc.returncode,0,stdout+stderr)
+            row=json.loads(final.read_bytes())["tasks"]["score"]
+            self.assertEqual((row["generation"],row["fields"]), (2,{"from_checkpoint": True}))
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+            proc.communicate(timeout=10)
 
     def test_old_rank_survives_skipped_updates(self):
         path = self.app / "score.py"

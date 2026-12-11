@@ -162,10 +162,111 @@ def trajectory(parts):
     )
 
 
+def valid_program(area, receipt, revisions, site, rolling):
+    pin = read(area / "site-program.json")
+    if pin:
+        return (pin.get("release") == receipt.get("release") and
+                pin.get("revision") == receipt["revision"] and
+                pin.get("implementation") == site["implementation"] and
+                pin.get("controller_revisions") == sorted(revisions))
+    return not rolling and (not revisions or revisions == {str(receipt["revision"])})
+
+
+def accepted_row(j, task, descriptor, s, attempts, site):
+    state = j.path
+    area = attempts / j.attempt(s).parent.name / str(s["generation"])
+    receipt = read(area / "application-r0.json")
+    grant = next((v for v in descriptor["variants"] if v["id"] == s["variant"]), None)
+    if grant is None or len(s["parts"]) != grant["nodes"]:
+        raise ValueError("认领的配方或节点组与任务清单不同 " + task)
+    world = grant["nodes"] * max(1, grant["chips"])
+    revisions = {str(p["labels"]["program"]) for p in s["parts"] if "program" in p.get("labels", {})}
+    if (
+        not receipt
+        or receipt["generation"] != s["generation"]
+        or receipt.get("rank") != 0
+        or receipt.get("variant") != grant["id"]
+        or type(receipt.get("world")) is not int or receipt["world"] != world
+        or receipt.get("implementation") != site["implementation"]
+        or not valid_program(area, receipt, revisions, site, j.raw.get("rolling"))
+        or receipt["task"] != task
+        or receipt.get("phase") != "finished" or receipt.get("rc") != 0
+        or receipt["diagnostic"]
+    ):
+        raise ValueError("缺少该代成功的业务回执 " + task)
+    for i in range(1, world):
+        peer = read(area / f"application-r{i}.json", {})
+        if (
+            peer.get("rank") != i
+            or peer.get("release") != receipt.get("release")
+            or peer.get("rc") != 0
+            or peer.get("phase") != "finished"
+            or peer.get("diagnostic")
+            or any(
+                peer.get(k) != receipt[k]
+                for k in (
+                    "world",
+                    "revision",
+                    "task",
+                    "generation",
+                    "implementation",
+                    "variant",
+                    "runq_commit",
+                    "source_sha256",
+                )
+            )
+        ):
+            raise ValueError(f"{task} 缺少同代 rank {i} 成功回执")
+    meta = descriptor["metadata"]
+    fields = read_fields(meta, area / "result-r0.json")
+    if meta.get("r4"):
+        for i in range(1, world):
+            peer_result = read_fields(meta, area / f"result-r{i}.json")
+            for name in ("model_id", "plan_sha256", "seed", "tokens", "steps", "evaluation", "checkpoint"):
+                if name in fields and peer_result.get(name) != fields[name]:
+                    raise ValueError(f"{task} rank {i} 的全局科研字段 {name} 与 rank 0 不符")
+    parts = segments(area, state, attempts=attempts)
+    metrics = trajectory(parts)
+    costs = []
+    for gen in range(1, s["generation"]):
+        prev = read(area.parent / str(gen) / "application-r0.json")
+        if prev:
+            costs.append(prev.get("elapsed"))
+        elif (area.parent / str(gen) / "started").is_dir():
+            costs.append(None)
+    known = sum(t or 0 for t in costs)
+    prefix = [rs for _, rs, _, cut in phases(parts) if cut is not None]
+    accepted_prefix_seconds = (
+        None
+        if any(not rs or None in rs for rs in prefix)
+        else sum(max(r["seconds"] for r in rs) for rs in prefix)
+    )
+    return dict(
+        generation=s["generation"],
+        variant=s["variant"],
+        ranks=receipt["world"],
+        implementation=receipt["implementation"],
+        application_sha256=receipt["source_sha256"],
+        runq_commit=receipt.get("runq_commit"),
+        executor_commits=receipt.get("executor_commits", []),
+        release=receipt.get("release"),
+        program_revision=receipt["revision"],
+        result_kind=validate_contract(meta),
+        fields=fields,
+        wall_seconds=receipt["elapsed"],
+        previous_attempt_seconds=known,
+        previous_attempt_time_missing=any(t is None for t in costs),
+        previous_accepted_training_seconds=accepted_prefix_seconds,
+        **metrics,
+    )
+
+
 def export(state, output, *, attempts=None):
     from runqlib.work_ledger import Journal
 
     j = Journal(state)
+    if j.raw.get("rolling"):
+        raise ValueError("滚动批次用 snapshot 导出进展，或 seal 完成全站封存")
     attempts = Path(attempts) if attempts is not None else state / "attempts"
     site = read(state / "site.json")
     rows = {}
@@ -173,82 +274,7 @@ def export(state, output, *, attempts=None):
         s = j.get(task)
         if s["state"] != "accepted":
             raise ValueError(f"{task} 尚未接受，当前 {s['state']}")
-        area = attempts / j.attempt(s).parent.name / str(s["generation"])
-        receipt = read(area / "application-r0.json")
-        grant = next((v for v in descriptor["variants"] if v["id"] == s["variant"]), None)
-        if grant is None or len(s["parts"]) != grant["nodes"]:
-            raise ValueError("认领的配方或节点组与任务清单不同 " + task)
-        world = grant["nodes"] * max(1, grant["chips"])
-        revisions = {str(p["labels"]["program"]) for p in s["parts"] if "program" in p.get("labels", {})}
-        if (
-            not receipt
-            or receipt["generation"] != s["generation"]
-            or receipt.get("rank") != 0
-            or receipt.get("variant") != grant["id"]
-            or type(receipt.get("world")) is not int or receipt["world"] != world
-            or receipt.get("implementation") != site["implementation"]
-            or revisions and revisions != {str(receipt["revision"])}
-            or receipt["task"] != task
-            or receipt.get("phase") != "finished" or receipt.get("rc") != 0
-            or receipt["diagnostic"]
-        ):
-            raise ValueError("缺少该代成功的业务回执 " + task)
-        for i in range(1, world):
-            peer = read(area / f"application-r{i}.json", {})
-            if (
-                peer.get("rank") != i
-                or peer.get("rc") != 0
-                or peer.get("phase") != "finished"
-                or peer.get("diagnostic")
-                or any(
-                    peer.get(k) != receipt[k]
-                    for k in (
-                        "world",
-                        "revision",
-                        "task",
-                        "generation",
-                        "implementation",
-                        "variant",
-                        "runq_commit",
-                        "source_sha256",
-                    )
-                )
-            ):
-                raise ValueError(f"{task} 缺少同代 rank {i} 成功回执")
-        meta = descriptor["metadata"]
-        fields = read_fields(meta, area / "result-r0.json")
-        parts = segments(area, state, attempts=attempts)
-        metrics = trajectory(parts)
-        costs = []
-        for gen in range(1, s["generation"]):
-            prev = read(area.parent / str(gen) / "application-r0.json")
-            if prev:
-                costs.append(prev.get("elapsed"))
-            elif (area.parent / str(gen) / "started").is_dir():
-                costs.append(None)
-        known = sum(t or 0 for t in costs)
-        prefix = [rs for _, rs, _, cut in phases(parts) if cut is not None]
-        accepted_prefix_seconds = (
-            None
-            if any(not rs or None in rs for rs in prefix)
-            else sum(max(r["seconds"] for r in rs) for rs in prefix)
-        )
-        rows[task] = dict(
-            generation=s["generation"],
-            variant=s["variant"],
-            ranks=receipt["world"],
-            implementation=receipt["implementation"],
-            application_sha256=receipt["source_sha256"],
-            runq_commit=receipt.get("runq_commit"),
-            program_revision=receipt["revision"],
-            result_kind=validate_contract(meta),
-            fields=fields,
-            wall_seconds=receipt["elapsed"],
-            previous_attempt_seconds=known,
-            previous_attempt_time_missing=any(t is None for t in costs),
-            previous_accepted_training_seconds=accepted_prefix_seconds,
-            **metrics,
-        )
+        rows[task] = accepted_row(j, task, descriptor, s, attempts, site)
     value = dict(
         schema="tide.site.results.v1",
         batch=site["batch"],

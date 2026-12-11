@@ -161,7 +161,7 @@ def main(argv):
         TIDE_SITE_REVISION=str(releases["revision"]),
         TIDE_SITE_CHECKPOINTS=str(area / "checkpoints"),
         TIDE_SITE_DIAGNOSTIC="1" if diag else "0",
-        TIDE_SITE_ALLOW_YIELD=env.get("RUNQ_BORROWED", "1") if config.get("allow_yield") and not diag else "0",
+        TIDE_SITE_ALLOW_YIELD="1" if config.get("allow_yield") and not diag else "0",
         PYTHONPATH=os.pathsep.join(
             [str(HERE), str(HERE / "runq"), str(app), env.get("PYTHONPATH", "")]
         ),
@@ -179,10 +179,13 @@ def main(argv):
         world=world,
         variant=env["RUNQ_VARIANT"],
         revision=releases["revision"],
+        release=HERE.name,
         implementation=releases["implementation"],
         resume=env.get("RUNQ_RESUME_MANIFEST"),
         source_sha256=releases["application_sha256"],
         runq_commit=releases["runq"],
+        executor_commits=sorted({p["labels"]["executor"] for p in json.loads(env.get("RUNQ_PARTICIPANTS", "[]"))
+                                 if p.get("labels", {}).get("executor")}),
         at=time.time(),
         diagnostic=bool(diag or invalid_claim),
     )
@@ -238,7 +241,7 @@ def main(argv):
     if not rc and not diag and not yielded:
         try:
             publish_access(result)
-            if rank == 0:
+            if rank == 0 or meta.get("r4"):
                 read_fields(meta, result)
         except (ValueError, TypeError, OSError) as exc:
             invalid_result = str(exc)[:180]

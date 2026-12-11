@@ -21,7 +21,7 @@ def diagnostic_settings(config):
 def project(raw, owners, site, implementation):
     if raw.get("simulation_only"):
         raise ValueError("模拟工作集仅用于 runq simulate")
-    if site not in owners.values():
+    if site not in (set(owners.values()) or ({"site"} if raw.get("rolling") else set())):
         raise ValueError("该基线无本站任务 " + site)
     tasks = []
     for task in raw["tasks"]:
@@ -32,7 +32,8 @@ def project(raw, owners, site, implementation):
         metadata = task.get("metadata", {})
         if "diagnostic" in metadata:
             diagnostic_settings(metadata["diagnostic"])
-        variants = [dict(v, argv=["python3", "rank.py", *v["argv"]]) for v in task["variants"]]
+        launcher = "launch_rank.py" if raw.get("rolling") else "rank.py"
+        variants = [dict(v, argv=["python3", launcher, *v["argv"]]) for v in task["variants"]]
         tasks.append(dict(task, metadata=metadata, variants=variants,
                           checkpoint_keep=task.get("checkpoint_keep", 2),
                           scope=dict(task.get("scope", {}), implementation=implementation)))
@@ -55,13 +56,25 @@ def preflight(root, implementation):
     locations = load(root / "locations.json")
     for task in spec["tasks"]:
         validate_contract(task.get("metadata", {}))
-    for site in set(owners.values()):
+    for site in set(owners.values()) or {"site"}:
         raw = project(spec, owners, site, implementation)
+        if raw.get("rolling"):
+            from runqlib.work_ledger import Journal
+            if not all(hasattr(Journal, name) for name in ("plan", "revise")):
+                raise ValueError("此滚动计划需要支持 batch revise 的 runq")
         parse(raw)
         if locations.get("site") == site:
-            frozen = load(location(root, locations, "state", "state") / "workload.json")
+            directory = location(root, locations, "state", "state")
+            frozen = load(directory / "workload.json")
             if frozen and frozen != raw:
                 raise ValueError(f"站点 {site} 已登记的工作集与该程序不符")
+            if frozen and raw.get("rolling"):
+                current = Journal(directory)
+                for task in current.config["tasks"].values():
+                    validate_contract(task.get("metadata", {}))
+                    if (task["scope"].get("implementation") != implementation or
+                            any(v["argv"][:2] != ["python3", "launch_rank.py"] for v in task["variants"])):
+                        raise ValueError("无法在该实现接续滚动任务 " + task["id"])
 
 
 def check_executor():

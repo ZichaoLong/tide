@@ -32,7 +32,7 @@ def paths(a, root, *, initialize=False):
     checkpoints = a.checkpoint_dir.resolve() if a.checkpoint_dir else stored_attempts
     site = a.site or existing.get("site")
     if initialize and not existing:
-        owners = set(read(root / "base/owners.json").values())
+        owners = set(read(root / "base/owners.json").values()) or {"site"}
         if not site and len(owners) == 1:
             site = next(iter(owners))
         if site not in owners:
@@ -223,7 +223,7 @@ def diagnostic_queue(j, revision=None):
                     revision = read(HERE / "identity.json")["revision"]
                 cfg = j.config["tasks"][task]["metadata"]["diagnostic"]
                 spec = dict(diagnostic_settings(cfg), signature=signature)
-                labels = dict(program={"min": revision})
+                labels = ({"release_picker": "1"} if j.raw.get("rolling") else dict(program={"min": revision}))
                 atomic_json(owner, dict(candidate, revision=state["revision"], spec=spec, labels=labels))
                 changed = bool(j.inspect(state, spec, labels=labels)) or changed
         p.unlink(missing_ok=True)
@@ -231,6 +231,8 @@ def diagnostic_queue(j, revision=None):
 
 
 def run(a, root):
+    from field_status import event, maintain
+
     program = read(HERE / "identity.json")
     session = uuid.uuid4().hex
     state, site = None, a.site
@@ -254,7 +256,10 @@ def run(a, root):
     try:
         state, site, _ = paths(a, root, initialize=True)
         j = register(root, state, site, program)
+        rolling = bool(j.raw.get("rolling"))
         backends = {v["backend"] for t in j.config["tasks"].values() for v in t["variants"]}
+        if rolling and (not backends or backends == {"cpu"}):
+            backends = {"cpu", "npu"}
         cpu_only = a.cpu_only or os.environ.get("RUNQ_DISABLE_NPU") == "1"
         start = boot(root, state, site, program, session, backends, a.probe, cpu_only)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
@@ -269,8 +274,12 @@ def run(a, root):
     if not start.get("devices"):
         env.update(ASCEND_VISIBLE_DEVICES="", ASCEND_RT_VISIBLE_DEVICES="-1", RUNQ_DISABLE_NPU="1")
     labels = dict(
-        program=str(program["revision"]), implementation=program["implementation"]
+        program=str(program["revision"]), implementation=program["implementation"], executor=program["runq"]
     )
+    if rolling:
+        labels["release_picker"] = "1"
+    event(state, action="join", session=session, program=program["revision"],
+          job=start.get("platform_job"), chips=len(start.get("devices", [])))
     with tempfile.TemporaryDirectory(prefix="tide-node-") as tmp:
         queue = Path(tmp) / "queue"
         env["RUNQ_HOME"] = str(queue)
@@ -290,8 +299,11 @@ def run(a, root):
         if a.domain:
             args += ["--domain", a.domain]
         try:
+            next_maintenance = 0
+            last_error = None
             while True:
                 added = False
+                initial_revision = j.plan()["revision"] if rolling else None
                 with (state / "startup" / (session + ".join.log")).open("ab") as log:
                     set_file_mode(log.fileno(), state / "startup")
                     p = subprocess.Popen(
@@ -299,7 +311,18 @@ def run(a, root):
                     )
                     try:
                         while p.poll() is None:
-                            added = diagnostic_queue(j, program["revision"]) or added
+                            if not rolling:
+                                added = diagnostic_queue(j, program["revision"]) or added
+                            if rolling and time.monotonic() >= next_maintenance:
+                                try:
+                                    maintain(root, state, j, diagnostic_queue)
+                                    last_error = None
+                                except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
+                                    if last_error != str(error):
+                                        fault(error)
+                                        print(f"SITE decision session={session[:12]} {error}", file=sys.stderr, flush=True)
+                                    last_error = str(error)
+                                next_maintenance = time.monotonic() + 5
                             try:
                                 p.wait(timeout=1)
                             except subprocess.TimeoutExpired:
@@ -313,7 +336,15 @@ def run(a, root):
                         f"JOIN rc={p.returncode} session={session} 查看 startup/{session}.join.log"
                     )
                 # A final diagnostic may have become eligible after join's last tick.
-                added = diagnostic_queue(j, program["revision"]) or added
+                if rolling:
+                    if maintain(root, state, j, diagnostic_queue, final=True):
+                        continue
+                    if j.plan()["revision"] != initial_revision:
+                        from runqlib.work_view import overview
+                        if overview(state)["counts"].get("pending"):
+                            continue
+                else:
+                    added = diagnostic_queue(j, program["revision"]) or added
                 if added and any(
                     s["state"] == "pending" and s.get("reason") == "bounded_diagnostic"
                     for s in j.refresh().values()
@@ -330,18 +361,24 @@ def run(a, root):
 
     counts = overview(state)["counts"]
     total = len(j.config["tasks"])
+    result = outcome(counts, total, "instance_idle")
+    if rolling and result == "complete" and not j.plan()["sealed"]:
+        result = "open_idle"
+    event(state, action="exit", session=session, outcome=result, job=start.get("platform_job"),
+          chips=len(start.get("devices", [])), program=program["revision"])
     return dict(
         session=session,
         counts=counts,
-        finished=counts.get("accepted", 0) == total,
-        outcome=outcome(counts, total, "instance_idle"),
+        finished=result == "complete",
+        outcome=result,
     )
 
 
 def outcome(counts, total, unfinished):
-    if counts.get("accepted", 0) == total:
+    terminal = counts.get("accepted", 0) + counts.get("withdrawn", 0)
+    if terminal == total:
         return "complete"
-    if counts.get("accepted", 0) + counts.get("blocked", 0) == total:
+    if terminal + counts.get("blocked", 0) == total:
         return "blocked"
     return unfinished
 
@@ -443,6 +480,11 @@ def main():
             "check",
             "check-share",
             "status",
+            "brief",
+            "apply",
+            "snapshot",
+            "seal",
+            "import",
             "running",
             "errors",
             "startup",
@@ -468,7 +510,9 @@ def main():
     p.add_argument("--probe", nargs=argparse.REMAINDER)
     p.add_argument("--generation", type=int, help="读取指定任务的历史尝试")
     p.add_argument("--page", type=int, default=0)
-    p.add_argument("--output", type=Path, default=Path("result.json"))
+    p.add_argument("--output", type=Path)
+    p.add_argument("--stage", help="快照要求此阶段的全部成员和科研裁决均已完成")
+    p.add_argument("--brief", action="store_true", help="显示作业变化、所需卡组、待恢复及交卡回执")
     p.add_argument("--json", action="store_true")
     for flag in ("--data_url", "--train_url", "--ckpt_url"):
         p.add_argument(flag, help=argparse.SUPPRESS)
@@ -477,6 +521,33 @@ def main():
         p.error("--idle-seconds 必须是有限正数")
     root = a.root.resolve()
     program = read(HERE / "identity.json")
+    if a.action in ("snapshot", "seal", "import") and not a.output:
+        p.error(a.action + " 需要 --output 文件")
+    if a.stage is not None and a.action != "snapshot":
+        p.error("--stage 仅用于 snapshot")
+    if a.output is None:
+        a.output = Path("result.json")
+    if a.action == "import":
+        from snapshots import ingest
+        if not a.args:
+            p.error("import 需要一个或多个回传文件")
+        return printed(a, ingest(root, program, a.args, a.output))
+    if a.action == "apply":
+        import zipfile
+        from install import install
+        from policy import apply
+
+        if len(a.args) != 1:
+            p.error("apply 需要累计策略 JSON 或累计程序 pyz")
+        source = Path(a.args[0])
+        if zipfile.is_zipfile(source):
+            with zipfile.ZipFile(source) as package:
+                if json.loads(package.read("site-release.json")).get("kind") != "program":
+                    raise ValueError("apply 需要累计程序包")
+            return printed(a, install(source, root))
+        state, site, _ = paths(a, root, initialize=True)
+        register(root, state, site, program)
+        return printed(a, apply(root, state, source, program))
     if a.action == "verify":
         from verify_release import verify_tree
 
@@ -549,10 +620,22 @@ def main():
             and name.startswith("t-")
             and all(c in "0123456789abcdef" for c in name[2:])
         ):
-            a.args[0] = read(root / "base/aliases" / (name + ".json"), name)
-    if a.action == "status":
+            alias = read(root / "base/aliases" / (name + ".json"))
+            if alias is None:
+                from runqlib.work_ledger import Journal
+                matches = [k for k in Journal(state).config["tasks"] if short_code(k) == name]
+                if len(matches) > 1:
+                    raise ValueError("短码对应多项，请给完整任务名")
+                alias = next(iter(matches), name)
+            a.args[0] = alias
+    if a.action in ("status", "brief"):
+        from field_status import brief
+
         value = work_view.overview(state)
+        value["field"] = brief(state, value)
         value["outcome"] = outcome(value["counts"], value["total"], "unfinished")
+        if value["outcome"] == "complete" and value["field"].get("sealed") is False:
+            value["outcome"] = "open_idle"
     elif a.action in ("running", "errors"):
         rows = work_view.filtered(
             state, "active" if a.action == "running" else "blocked", a.page
@@ -564,9 +647,9 @@ def main():
 
         if len(a.args) != 1 or a.generation is None:
             p.error("retry TASK --generation N")
-        row = Journal(state).retry(
-            a.args[0], a.generation, dict(program={"min": program["revision"]})
-        )
+        j = Journal(state)
+        labels = ({"release_picker": "1"} if j.raw.get("rolling") else dict(program={"min": program["revision"]}))
+        row = j.retry(a.args[0], a.generation, labels)
         value = dict(
             task=row["task"],
             generation=row["generation"],
@@ -590,6 +673,10 @@ def main():
         from results import export
 
         value = export(state, a.output, attempts=attempts)
+    elif a.action in ("snapshot", "seal"):
+        from snapshots import export
+
+        value = export(root, state, attempts, a.output, stage=a.stage, final=a.action == "seal")
     else:
         from runqlib.work_ledger import Journal
 
@@ -598,12 +685,18 @@ def main():
 
 
 def printed(a, value):
-    states = {"complete": "本站全部完成", "blocked": "本站余项均已阻塞", "instance_idle": "本实例空退，本站仍有工作", "unfinished": "本站未完"}
+    states = {"complete": "本站全部完成", "blocked": "本站余项均已阻塞", "instance_idle": "本实例空退，本站仍有工作",
+              "open_idle": "当前清单已收齐，仍可增补", "unfinished": "本站未完"}
     if a.json:
         print(json.dumps(value, ensure_ascii=False))
     elif a.action == "run":
         print(states[value["outcome"]] + "  " + json.dumps(value["counts"], ensure_ascii=False))
-    elif a.action == "status":
+    elif a.action in ("status", "brief"):
+        if a.brief or a.action == "brief":
+            from field_status import brief_line
+
+            print(brief_line(value))
+            return
         names = {
             "pending": "待领",
             "opening": "等卡组",
@@ -612,11 +705,23 @@ def printed(a, value):
             "handover": "转交中",
             "blocked": "阻塞",
             "accepted": "已完成",
+            "deferred": "已暂缓",
+            "withdrawn": "已撤项",
         }
         print(
             f"{value['id']}  {states[value['outcome']]}  共 {value['total']} 项  "
             + "  ".join(f"{names.get(k, k)} {v}" for k, v in value["counts"].items())
         )
+        field = value["field"]
+        if field.get("at") or a.brief or a.action == "brief":
+            print(f"清单修订 {field.get('revision', '?')}  采样 "
+                  + (time.strftime("%F %T", time.localtime(field["at"])) if field.get("at") else "待首条现场回执"))
+            print("待领 NPU 卡组(节点×卡数) " + json.dumps(field.get("ready_npu_shapes", {}), ensure_ascii=False)
+                  + "  待恢复 " + ", ".join(r["task"] for r in field.get("recover", [])))
+            print(f"等待交还确认 {field.get('awaiting_release', 0)}  全组已确认交还 {field.get('confirmed_release', 0)}")
+            for e in field.get("events", [])[:3]:
+                print(f"{time.strftime('%m-%d %H:%M', time.localtime(e['at']))} {e['action']} "
+                      f"{e.get('job') or e['session'][:12]}  {e.get('chips', '?')}卡 {e.get('outcome', '')}")
         print(
             f"近期实例 {value['recent_nodes']}  可见卡 {value['visible_chips']}  观察为空闲 {value['idle_chips']}  过期实例样本 {value['stale_nodes']}  任务更新 {time.strftime('%F %T', time.localtime(value['updated']))}"
         )
