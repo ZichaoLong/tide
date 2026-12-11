@@ -1,0 +1,204 @@
+"""Rank ownership, synchronized gradients and accepted checkpoint ancestry for R4."""
+from __future__ import annotations
+
+from datetime import timedelta
+import hashlib
+import json
+import os
+from pathlib import Path
+import random
+import subprocess
+import tempfile
+
+import numpy as np
+import torch
+import torch.distributed as dist
+
+from .io import sha256
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def read(path):
+    return json.loads(Path(path).read_bytes())
+
+
+def journal(task):
+    from runqlib.work_ledger import Journal
+    return Journal.for_rank(os.environ["RUNQ_WORKLOAD"], task)
+
+
+class Workers:
+    def __init__(self):
+        self.rank = int(os.environ["RUNQ_RANK"])
+        self.world = int(os.environ["RUNQ_WORLD_SIZE"])
+        self.area = Path(os.environ["RUNQ_ATTEMPT_DIR"]).resolve()
+        self.generation = int(os.environ["RUNQ_GENERATION"])
+        self.variant = os.environ["RUNQ_VARIANT"]
+        self.task = os.environ["RUNQ_TASK"]
+        tag = os.environ["RUNQ_DEVICE"]
+        if tag.startswith("npu"):
+            import torch_npu  # noqa: F401
+        self.device = torch.device(tag)
+        if self.device.type not in ("cpu", "npu", "cuda"):
+            raise ValueError(f"unsupported explicit device {tag}")
+        if self.device.type != "cpu":
+            getattr(torch, self.device.type).set_device(self.device)
+        torch.set_num_threads(int(os.environ.get("RUNQ_THREADS", "1")))
+        if self.world > 1:
+            backend = {"cpu": "gloo", "npu": "hccl", "cuda": "nccl"}[self.device.type]
+            dist.init_process_group(backend, init_method=(self.area / "r4-rendezvous").as_uri(),
+                                    rank=self.rank, world_size=self.world, timeout=timedelta(minutes=20))
+
+    def barrier(self):
+        if self.world > 1:
+            dist.barrier()
+
+    def reduce(self, tensor, op=dist.ReduceOp.SUM):
+        if self.world > 1:
+            dist.all_reduce(tensor, op=op)
+        return tensor
+
+    def close(self):
+        if self.world > 1:
+            dist.destroy_process_group()
+
+    def synchronize(self):
+        if self.device.type != "cpu":
+            getattr(torch, self.device.type).synchronize(self.device)
+
+    def sync_gradients(self, parameters):
+        """Sum token-normalized contributions. A root unused everywhere retains grad=None."""
+        if self.world == 1:
+            return
+        used = self.reduce(torch.tensor([p.grad is not None for p in parameters],
+                                        dtype=torch.int32, device=self.device)).cpu().tolist()
+        bucket, count = [], 0
+
+        def finish():
+            buf = torch.cat([p.grad.flatten() if p.grad is not None else p.new_zeros(p.numel()) for p in bucket])
+            self.reduce(buf)
+            for p, values in zip(bucket, buf.split([p.numel() for p in bucket])):
+                if p.grad is None:
+                    p.grad = values.reshape_as(p).clone()
+                else:
+                    p.grad.copy_(values.reshape_as(p))
+
+        for p, participating in zip(parameters, used):
+            if participating:
+                bucket.append(p)
+                count += p.numel()
+                if count >= 4 * 1024**2:
+                    finish()
+                    bucket, count = [], 0
+        if bucket:
+            finish()
+
+    def yield_requested(self):
+        if os.environ.get("TIDE_SITE_ALLOW_YIELD") != "1":
+            return False
+        return self.rank == 0 and Path(os.environ["RUNQ_YIELD_REQUEST"]).is_file()
+
+    def checkpoint(self, payload, step, metrics, yield_requested):
+        from site_metrics import native_directory, share_native
+
+        path = self.area / "staging"
+        native_directory(path)
+        metrics.save(step)
+        # runq publishes the hash-verified immutable group after the last rank.
+        # Only the leader stores replicated parameters and Adam moments.
+        with tempfile.NamedTemporaryFile(dir=path, prefix=f"r{self.rank}-", suffix=".pt", delete=False) as f:
+            tmp = Path(f.name)
+        try:
+            torch.save(payload, tmp)
+            share_native(tmp)
+            cli = [os.environ["RUNQ_CLI"], "--json", "checkpoint", str(tmp), "--step", str(step)]
+            response = read_response(cli + (["--yield"] if yield_requested else []))
+        finally:
+            tmp.unlink(missing_ok=True)
+        # Only the final publisher can acknowledge a still-live loan. Every
+        # rank observes that decision before another collective or termination.
+        decision = torch.tensor([int(response.get("yielded", False))], device=self.device, dtype=torch.int32)
+        return bool(self.reduce(decision).item())
+
+    def restore_group(self, case):
+        own = os.environ.get("RUNQ_RESUME_MANIFEST")
+        if own:
+            supplied = Path(own)
+            if (supplied.name != "complete.json" or supplied.parent.parent.name != "checkpoints"
+                    or not supplied.parent.name.isdecimal() or not supplied.parents[2].name.isdecimal()
+                    or supplied.parents[3].name != self.area.parent.name
+                    or int(supplied.parents[2].name) >= self.generation):
+                raise ValueError("resume manifest belongs to a different task or generation")
+            return self.area.parent.joinpath(*supplied.parts[-4:]), self.task, "resume"
+        parent = case.get("parent_task")
+        if parent:
+            owner = journal(parent)
+            accepted = owner.get(parent)
+            if accepted["state"] != "accepted":
+                raise ValueError("required parent task has no accepted generation")
+            area = owner.attempt(accepted)
+            result = read(area / "result-r0.json")
+            if result["tokens"] != case["start_tokens"] or result["checkpoint"]["generation"] != accepted["generation"]:
+                raise ValueError("accepted parent checkpoint does not match the requested token boundary")
+            manifest = area / "checkpoints" / str(result["steps"]) / "complete.json"
+            if sha256(manifest) != result["checkpoint"]["manifest_sha256"]:
+                raise ValueError("accepted parent checkpoint manifest changed")
+            return manifest, parent, "parent"
+        if case["start_tokens"]:
+            raise ValueError("nonzero start_tokens requires an accepted parent or a task resume")
+        return None, None, "fresh"
+
+
+def read_response(command):
+    output = subprocess.run(command, check=True, stdout=subprocess.PIPE)
+    return json.loads(output.stdout)
+
+
+def rng_state(device):
+    return dict(python=random.getstate(), numpy=np.random.get_state(), torch=torch.get_rng_state(),
+                accelerator=getattr(torch, device.type).get_rng_state(device) if device.type != "cpu" else None)
+
+
+def restore_rng(state, device):
+    random.setstate(state["python"])
+    np.random.set_state(state["numpy"])
+    torch.set_rng_state(state["torch"])
+    if device.type != "cpu" and state["accelerator"] is not None:
+        getattr(torch, device.type).set_rng_state(state["accelerator"], device)
+
+
+def load_group(manifest, task, workers, contract, case_sha, mode):
+    group = read(manifest)
+    ranks = group["ranks"]
+    if (len(ranks) != group["world"] or not ranks or group["step"] != int(manifest.parent.name)
+            or group["generation"] != int(manifest.parents[2].name)):
+        raise ValueError("incomplete or misaddressed runq checkpoint group")
+    for i, part in enumerate(ranks):
+        if (part["rank"] != i or any(part[k] != group[k] for k in ("world", "variant", "generation", "step"))
+                or not isinstance(part["sha256"], str) or len(part["sha256"]) != 64
+                or any(c not in "0123456789abcdef" for c in part["sha256"])):
+            raise ValueError("inconsistent rank receipt in checkpoint group")
+
+    def decode(i):
+        part = ranks[i]
+        path = manifest.parent / part["sha256"]
+        if path.stat().st_size != part["bytes"] or sha256(path) != part["sha256"]:
+            raise ValueError("checkpoint shard failed its content hash")
+        cp = torch.load(path, map_location="cpu", weights_only=False)
+        if (cp["schema"] != "r4-training-shard-v1" or cp["task"] != task or cp["rank"] != i
+                or cp["contract"] != contract or cp["progress"]["steps"] != group["step"]
+                or cp["world"] != group["world"] or cp["generation"] != group["generation"]
+                or (mode == "resume" and cp["case_sha256"] != case_sha)):
+            raise ValueError("checkpoint does not match the frozen model, data, step or task")
+        return cp
+
+    leader = decode(0)
+    shard = decode(workers.rank) if 0 < workers.rank < len(ranks) else leader
+    if (shard["case_sha256"] != leader["case_sha256"] or shard["progress"] != leader["progress"]
+            or shard["backend"] != leader["backend"]):
+        raise ValueError("replicas disagree on checkpoint trajectory")
+    return leader, shard, dict(kind=mode, task=task, generation=group["generation"], world=group["world"],
+                               step=group["step"], manifest_sha256=sha256(manifest))

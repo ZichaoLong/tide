@@ -228,7 +228,7 @@ class _TideActivity:
         bank[ids] |= mask
         visited[ids] = True
 
-    def end(self):
+    def end(self, target_mask=None):
         current, self.capture = self.capture, None
         reasons = list(self.reasons) + current["errors"]
         for kind in self.dynamic:
@@ -241,6 +241,8 @@ class _TideActivity:
         for kind, leaves in self.dynamic.items():
             for module in leaves:
                 active += count_owner_activity(module, current["owners"][kind])
+        if target_mask is not None:
+            active = active[target_mask.detach().cpu().reshape(-1)]
         return _activity(counts, active, extra={"method": "actual-finish-controls-with-explicit-parameter-coverage",
                          "always_active_backbone_parameters": self.always_count,
                          "semantic_full_owner_tick_rows": current["full_rows"]})
@@ -252,7 +254,7 @@ class TideLM(_TideLM):
         self.readout_policy = resolve_readout_policy(spec, settle=self.core.settle)
         self._activity_meter = _TideActivity(self)
 
-    def forward(self, tokens, state=None, record_work=False):
+    def forward(self, tokens, state=None, record_work=False, target_mask=None):
         _check_tokens(tokens)
         if record_work:
             self._activity_meter.begin(tokens)
@@ -280,7 +282,7 @@ class TideLM(_TideLM):
                             empty_output_positions=int(empty.sum().item()),
                             empty_logical_output_slots=int((strengths <= 0).sum().item()),
                             logical_ticks=int(result.times.numel()), period=int(self.core.graph.period),
-                            activity=self._activity_meter.end(), health={"logits": tensor_health(logits)})
+                            activity=self._activity_meter.end(target_mask), health={"logits": tensor_health(logits)})
                 if selected is not None:
                     chosen = selected.detach().to("cpu")
                     start = 0 if state is None else state.position
@@ -294,11 +296,12 @@ class TideLM(_TideLM):
 
 
 class TransformerLM(_TransformerLM):
-    def forward(self, tokens, state=None, record_work=False):
+    def forward(self, tokens, state=None, record_work=False, target_mask=None):
         result = super().forward(tokens, state, record_work)
         if record_work:
             counts = parameter_counts(self)
-            result.work["activity"] = _activity(counts, torch.full((tokens.numel(),),
+            measured = tokens.numel() if target_mask is None else int(target_mask.sum().item())
+            result.work["activity"] = _activity(counts, torch.full((measured,),
                                                        counts["backbone_total_parameters"]),
                                                 extra={"method": "dense-all-parameters-per-token"})
             result.work["health"] = {"logits": tensor_health(result.logits)}
@@ -318,21 +321,25 @@ class Expert(nn.Module):
 
 class SparseMoE(nn.Module):
     """Top-k token dispatch without capacity drops or unselected expert work."""
-    def __init__(self, d, hidden, experts, top_k):
+    def __init__(self, d, hidden, experts, top_k, router_gate="selected-softmax"):
         super().__init__()
         if not 1 <= top_k <= experts:
             raise ValueError("MoE requires 1 <= top_k <= experts")
         self.router = nn.Linear(d, experts, bias=False)
         self.experts = nn.ModuleList(Expert(d, hidden) for _ in range(experts))
         self.top_k = top_k
+        if router_gate not in ("selected-softmax", "full-softmax-selected", "legacy-selected-softmax"):
+            raise ValueError(f"unknown MoE router gate {router_gate}")
+        self.router_gate = router_gate
 
-    def forward(self, x, record_work=False):
+    def forward(self, x, record_work=False, target_mask=None):
         flat = x.reshape(-1, x.shape[-1])
         with torch.autocast(x.device.type, enabled=False):
             logits = F.linear(flat.to(self.router.weight.dtype), self.router.weight)
             probability = logits.softmax(-1)
             chosen_logits, chosen = logits.topk(self.top_k, dim=-1)
-            weights = chosen_logits.softmax(-1)
+            weights = (probability.gather(-1, chosen) if self.router_gate == "full-softmax-selected"
+                       else chosen_logits.softmax(-1))
         # index_add preserves router and expert gradients. No expert sees rows
         # routed elsewhere, even if another token in this batch selected it.
         result = torch.zeros_like(flat)
@@ -344,13 +351,27 @@ class SparseMoE(nn.Module):
                 computed = expert(flat.index_select(0, rows))
                 contribution = computed * weights[rows, slots, None].to(computed.dtype)
                 result = result.index_add(0, rows, contribution.to(result.dtype))
-        fraction = F.one_hot(chosen, len(self.experts)).float().mean((0, 1))
-        auxiliary = len(self.experts) * (fraction.detach() * probability.mean(0)).sum()
+        assigned = F.one_hot(chosen, len(self.experts)).float()
+        if target_mask is None:
+            fraction = assigned.mean((0, 1))
+            auxiliary = len(self.experts) * (fraction.detach() * probability.mean(0)).sum()
+        else:
+            # Balance each document window, then weight by supervised tokens.
+            # Remapping the same windows to microbatches/ranks preserves this objective.
+            batch, length = target_mask.shape
+            valid = target_mask[..., None]
+            fraction = (assigned.mean(1).reshape(batch, length, -1) * valid).sum(1)
+            fraction = fraction / valid.sum(1).clamp_min(1)
+            prob_sum = (probability.reshape(batch, length, -1) * valid).sum(1)
+            auxiliary = len(self.experts) * (fraction.detach() * prob_sum).sum() / valid.sum().clamp_min(1)
         work = None
         if record_work:
             # The route union is local to each token, never the entire batch.
             route = chosen.detach().to("cpu")
             unique_count = torch.stack([(route == expert).any(-1) for expert in range(len(self.experts))]).sum(0)
+            if target_mask is not None:
+                valid_routes = route[target_mask.detach().cpu().reshape(-1)]
+                dispatched = torch.bincount(valid_routes.reshape(-1), minlength=len(self.experts)).tolist()
             expert_parameters = sum(p.numel() for p in self.experts[0].parameters())
             work = {"selected_expert_parameters_per_token": unique_count * expert_parameters,
                     "dispatch_rows_by_expert": dispatched, "top_k": self.top_k,
@@ -359,17 +380,17 @@ class SparseMoE(nn.Module):
 
 
 class MoEBlock(nn.Module):
-    def __init__(self, d, heads, hidden, window, experts, top_k):
+    def __init__(self, d, heads, hidden, window, experts, top_k, router_gate="selected-softmax"):
         super().__init__()
         self.attention_norm = nn.RMSNorm(d, eps=1e-5)
         self.attention = CausalAttention(d, heads, window)
         self.ffn_norm = nn.RMSNorm(d, eps=1e-5)
-        self.moe = SparseMoE(d, hidden, experts, top_k)
+        self.moe = SparseMoE(d, hidden, experts, top_k, router_gate)
 
-    def forward(self, x, state, start, record_work):
+    def forward(self, x, state, start, record_work, target_mask=None):
         attention, following = self.attention(self.attention_norm(x), state, start)
         x = x + attention
-        update, auxiliary, work = self.moe(self.ffn_norm(x), record_work)
+        update, auxiliary, work = self.moe(self.ffn_norm(x), record_work, target_mask)
         return x + update, following, auxiliary, work
 
 
@@ -386,7 +407,8 @@ class MoELM(nn.Module):
         if min(self.d, layers, heads, hidden, experts, top_k, self.window) < 1:
             raise ValueError("MoE dimensions must be positive")
         self.embedding = nn.Embedding(vocab_size, self.d)
-        self.blocks = nn.ModuleList(MoEBlock(self.d, heads, hidden, self.window, experts, top_k) for _ in range(layers))
+        self.blocks = nn.ModuleList(MoEBlock(self.d, heads, hidden, self.window, experts, top_k,
+                                              spec.get("router_gate", "selected-softmax")) for _ in range(layers))
         self.output_norm = nn.RMSNorm(self.d, eps=1e-5)
         self.readout_policy = "causal_per_input_position"
         self.apply(_TransformerLM._initialize)
@@ -396,7 +418,7 @@ class MoELM(nn.Module):
                 for expert in block.moe.experts:
                     expert.down.weight.div_(math.sqrt(2 * layers))
 
-    def forward(self, tokens, state=None, record_work=False):
+    def forward(self, tokens, state=None, record_work=False, target_mask=None):
         _check_tokens(tokens)
         if state is not None and not isinstance(state, TransformerState):
             raise TypeError("expected TransformerState")
@@ -407,7 +429,8 @@ class MoELM(nn.Module):
             raise ValueError("state position must be a nonnegative integer")
         hidden, following, auxiliary, routed = self.embedding(tokens), [], [], []
         for index, block in enumerate(self.blocks):
-            hidden, cache, loss, measured = block(hidden, None if state is None else state.layers[index], start, record_work)
+            hidden, cache, loss, measured = block(hidden, None if state is None else state.layers[index], start,
+                                                 record_work, target_mask)
             following.append(cache)
             auxiliary.append(loss)
             routed.append(measured)
@@ -419,6 +442,8 @@ class MoELM(nn.Module):
             active = torch.full((tokens.numel(),), counts["backbone_total_parameters"] - all_expert_params)
             for item in routed:
                 active += item.pop("selected_expert_parameters_per_token")
+            if target_mask is not None:
+                active = active[target_mask.detach().cpu().reshape(-1)]
             work = dict(family="moe", input_positions=tokens.numel(), output_positions=tokens.numel(),
                         empty_output_positions=0, readout_policy=self.readout_policy,
                         routing=routed, activity=_activity(counts, active, extra={

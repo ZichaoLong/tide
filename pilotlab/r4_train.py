@@ -1,0 +1,328 @@
+"""Train or evaluate one R4 case inside an awarded runq rank group."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import math
+import os
+from pathlib import Path
+import random
+import resource
+import time
+
+import numpy as np
+
+from .io import sha256
+
+
+def load_case(name, inputs):
+    from .r4_train_state import journal, read
+    if name == "@task":
+        task = os.environ["RUNQ_TASK"]
+        return journal(task).config["tasks"][task]["metadata"]["r4"]["case"]
+    path = Path(name)
+    if not path.is_file():
+        path = inputs / path
+    return read(path)
+
+
+def recipe(raw, inputs):
+    from .r4_train_state import read
+    c = dict(start_tokens=0, microbatch_rows=1, checkpoint_steps=32, weight_decay=.01, aux_weight=.01,
+             betas=[.9, .999], eps=1e-8, grad_clip=1., lr_schedule="constant", min_lr_ratio=.1,
+             warmup_tokens=0, precision="fp32", data_seed=611, eval_seed=227, activity_tokens=1024)
+    c.update(raw)
+    for k in ("seed", "data_seed", "eval_seed", "start_tokens", "target_tokens", "warmup_tokens", "update_tokens",
+              "sequence_length", "evaluation_tokens", "microbatch_rows", "checkpoint_steps", "activity_tokens"):
+        if type(c.get(k)) is not int or c[k] < (0 if k in ("start_tokens", "target_tokens", "warmup_tokens", "seed",
+                                                          "data_seed", "eval_seed") else 1):
+            raise ValueError(f"invalid integer in training case: {k}")
+    if (c["start_tokens"] > c["target_tokens"] or c["evaluation_split"] not in ("selection", "confirmation")
+            or c["lr_schedule"] not in ("constant", "cosine") or c["precision"] not in ("fp32", "bf16")
+            or not c.get("model_id") or not c.get("corpus") or Path(c["corpus"]).name != c["corpus"]
+            or c["corpus"] in (".", "..") or ("id" in c and c["id"] != os.environ["RUNQ_TASK"])):
+        raise ValueError("invalid frozen training recipe, data split or task identity")
+    for k in ("lr", "eps", "grad_clip", "weight_decay", "aux_weight", "min_lr_ratio"):
+        if not math.isfinite(c[k]) or c[k] < 0:
+            raise ValueError("invalid optimizer scalar " + k)
+    if (min(c["lr"], c["eps"], c["grad_clip"]) <= 0 or len(c["betas"]) != 2 or
+            not all(0 <= b < 1 for b in c["betas"]) or c["min_lr_ratio"] > 1):
+        raise ValueError("invalid optimizer constants")
+    if c["lr_schedule"] == "cosine" and not c["warmup_tokens"] < c["schedule_tokens"] >= c["target_tokens"]:
+        raise ValueError("cosine schedule must cover the frozen token interval")
+    model = c.get("model")
+    if model is None:
+        model = read(inputs / "models.json")[c["model_id"]]
+    model = dict(model)
+    if model["family"] == "moe":
+        top1 = model.get("top_k", 2) == 1
+        gate = model.setdefault("router_gate", "full-softmax-selected" if top1 else "selected-softmax")
+        if top1 and gate == "selected-softmax":
+            raise ValueError("new top-1 needs full-softmax-selected; use legacy-selected-softmax for an old control")
+        if not top1 and gate == "legacy-selected-softmax":
+            raise ValueError("legacy-selected-softmax is reserved for the legacy top-1 baseline")
+    c["model"] = model
+    return c
+
+
+def lr_at(case, after):
+    warm = case["warmup_tokens"]
+    if warm and after <= warm:
+        return case["lr"] * after / warm
+    if case["lr_schedule"] == "constant":
+        return case["lr"]
+    frac = (after - warm) / (case["schedule_tokens"] - warm)
+    floor = case["min_lr_ratio"]
+    return case["lr"] * (floor + (1 - floor) * .5 * (1 + math.cos(math.pi * frac)))
+
+
+def model_source():
+    from .r4_train_state import digest
+    here = Path(__file__).parent
+    paths = {f"pilotlab/{p}": sha256(here / p) for p in ("models.py", "models3.py")}
+    source = importlib.util.find_spec("tide")
+    if source is None or not source.submodule_search_locations:
+        raise ImportError("R4 requires its frozen Tide model source")
+    base = Path(next(iter(source.submodule_search_locations)))
+    paths.update({"tide/" + p.relative_to(base).as_posix(): sha256(p) for p in sorted(base.rglob("*.py"))})
+    return digest(paths)
+
+
+def minibatches(rows, workers, size):
+    assigned = rows[workers.rank::workers.world]
+    for start in range(0, len(assigned), size):
+        yield assigned[start:start + size]
+
+
+def training_step(model, optimizer, workers, stream, c, cursor, count):
+    import torch
+    from torch.nn import functional as F
+    from tide.precision import precision_context
+    model.train()
+    optimizer.zero_grad(set_to_none=True)
+    lr = lr_at(c, cursor + count)
+    for group in optimizer.param_groups:
+        group["lr"] = lr
+    rows = list(stream.windows(cursor, count))
+    running = torch.zeros((), device=workers.device)
+    local_count = 0
+    for chunk in minibatches(rows, workers, c["microbatch_rows"]):
+        x, y = stream.tensors(chunk, workers.device)
+        n = sum(r.stop - r.first for r in chunk)
+        local_count += n
+        with precision_context(workers.device, c["precision"]):
+            output = model(x, target_mask=(y != -100))
+            ce = F.cross_entropy(output.logits.float().flatten(0, 1), y.flatten(), reduction="sum", ignore_index=-100)
+            aux = getattr(output, "auxiliary_loss", None)
+            objective = ce if aux is None else ce + (n * c["aux_weight"]) * aux
+        (objective / count).backward()
+        running += ce.detach()
+        del output, objective, ce, aux
+    params = list(model.parameters())
+    workers.sync_gradients(params)
+    norm = torch.nn.utils.clip_grad_norm_(params, c["grad_clip"], error_if_nonfinite=True, foreach=False)
+    totals = workers.reduce(torch.stack([running, running.new_tensor(local_count),
+                                         running.new_tensor(int(workers.yield_requested()))])).cpu().tolist()
+    if int(totals[1]) != count or not math.isfinite(totals[0]):
+        raise ArithmeticError("nonfinite training NLL or incomplete global effective-token coverage")
+    optimizer.step()
+    workers.synchronize()
+    return dict(nll=totals[0] / count, rows=len(rows), grad_norm=float(norm), lr=lr, recall=bool(totals[2]))
+
+
+def evaluate(model, workers, corpus, c):
+    import torch
+    from torch.nn import functional as F
+    from tide.precision import precision_context
+    from .models3 import parameter_counts
+    from .r4_train_state import read
+    from site_metrics import write
+    model.eval()
+    split = c["evaluation_split"]
+    stream = corpus.stream(split, c["eval_seed"], c["sequence_length"])
+    total = c["evaluation_tokens"]
+    if total > stream.size:
+        raise ValueError("requested held-out targets exceed unique effective tokens")
+    sample = min(total, c["activity_tokens"])
+    groups = [[0, 0.] for _ in range(16)]
+    usage = dict(tokens=0, active_sum=0., router_counts={}, empty_positions=0, input_slots=0)
+    coverage = hashlib.sha256(f"{stream.dataset}/{stream.split}/{stream.seed}/{stream.length}".encode())
+    started = time.monotonic()
+    with torch.no_grad(), precision_context(workers.device, c["precision"]):
+        for start, n, measure in ((0, sample, True), (sample, total - sample, False)):
+            rows = list(stream.windows(start, n))
+            for r in rows:
+                coverage.update(r.identity())
+            for chunk in minibatches(rows, workers, c["microbatch_rows"]):
+                x, y = stream.tensors(chunk, workers.device)
+                out = model(x, record_work=measure, target_mask=(y != -100))
+                losses = F.cross_entropy(out.logits.float().flatten(0, 1), y.flatten(), reduction="none",
+                                         ignore_index=-100).reshape_as(y).cpu().numpy()
+                for i, r in enumerate(chunk):
+                    g = groups[r.document % len(groups)]
+                    g[0] += r.stop - r.first
+                    g[1] += float(losses[i, r.first:r.stop].sum(dtype=np.float64))
+                if measure:
+                    work = out.work
+                    activity = work["activity"]
+                    unit = sum(r.stop - r.first for r in chunk)
+                    if not activity["qualified"] or activity["measured_external_tokens"] != unit:
+                        raise ValueError(f"incomplete parameter activity coverage: {activity}")
+                    usage["tokens"] += unit
+                    usage["active_sum"] += activity["mean_active_backbone_parameters"] * unit
+                    usage["empty_positions"] += work["empty_output_positions"]
+                    usage["input_slots"] += work["input_positions"]
+                    for j, layer in enumerate(work.get("routing", ())):
+                        counts = layer["dispatch_rows_by_expert"]
+                        old = usage["router_counts"].setdefault(str(j), [0] * len(counts))
+                        usage["router_counts"][str(j)] = [a + b for a, b in zip(old, counts)]
+                del out
+    counts = parameter_counts(model)
+    hbm = dict(allocated_mib=None, reserved_mib=None)
+    if workers.device.type != "cpu":
+        device_api = getattr(torch, workers.device.type)
+        hbm = dict(allocated_mib=device_api.max_memory_allocated(workers.device) / 2**20,
+                   reserved_mib=device_api.max_memory_reserved(workers.device) / 2**20)
+    local = dict(groups=groups, usage=usage, coverage_sha256=coverage.hexdigest(), rank=workers.rank,
+                 resources=dict(rank=workers.rank, hbm=hbm, max_rss_mib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024,
+                                eval_seconds=time.monotonic() - started))
+    write(workers.area / f"r4-eval-r{workers.rank}.json", local)
+    workers.barrier()
+    peers = [read(workers.area / f"r4-eval-r{i}.json") for i in range(workers.world)]
+    if any(p["rank"] != i or p["coverage_sha256"] != local["coverage_sha256"] for i, p in enumerate(peers)):
+        raise ValueError("ranks evaluated different frozen windows")
+    table = [dict(group=i, tokens=sum(p["groups"][i][0] for p in peers),
+                  nll_sum=math.fsum(p["groups"][i][1] for p in peers)) for i in range(len(groups))]
+    nll_sum = math.fsum(r["nll_sum"] for r in table)
+    sampled = sum(p["usage"]["tokens"] for p in peers)
+    if sum(r["tokens"] for r in table) != total or not math.isfinite(nll_sum) or sampled != sample:
+        raise ValueError("incomplete or nonfinite evaluation")
+    active = math.fsum(p["usage"]["active_sum"] for p in peers) / sampled
+    backbone = counts["backbone_total_parameters"]
+    layers = {}
+    for p in peers:
+        for j, dispatch in p["usage"]["router_counts"].items():
+            old = layers.setdefault(j, [0] * len(dispatch))
+            layers[j] = [a+b for a, b in zip(old, dispatch)]
+    assessment = dict(status="completed", split=split, tokens=total, nll_sum=nll_sum, nll=nll_sum/total,
+                      unit="natural_log_per_supervised_next_token", groups=table,
+                      document_groups="frozen_split_document_index_mod_16", coverage_sha256=coverage.hexdigest())
+    activity = dict(qualified=True, active_backbone_parameters=active, backbone_parameters=backbone,
+                    active_ratio=active/backbone, measured_tokens=sampled, **counts)
+    work = dict(measured_on=split, sampled_effective_tokens=sampled, sampled_input_slots=sum(p["usage"]["input_slots"] for p in peers),
+                empty_output_positions=sum(p["usage"]["empty_positions"] for p in peers),
+                router_counts=layers, router_gate=c["model"].get("router_gate"), readout_policy=model.readout_policy)
+    return assessment, activity, work, [p["resources"] for p in peers]
+
+
+def run(raw, inputs):
+    import torch
+    from site_metrics import Training, write
+    from .models3 import build_model
+    from .r4_train_data import Corpus
+    from .r4_train_state import Workers, digest, load_group, restore_rng, rng_state
+    c = recipe(raw, inputs)
+    workers = Workers()
+    try:
+        c_sha = digest(raw)
+        corpus = Corpus(inputs / "data" / c["corpus"])
+        contract = dict(model_id=c["model_id"], model_sha256=digest(c["model"]), source=model_source(),
+                        seed=c["seed"], dataset_id=corpus.id, corpus=c["corpus"], data_seed=c["data_seed"],
+                        sequence_length=c["sequence_length"], stream="document-order-v1", precision=c["precision"],
+                        optimizer="AdamW", betas=c["betas"], eps=c["eps"])
+        random.seed(c["seed"])
+        np.random.seed(c["seed"] % (2**32))
+        torch.manual_seed(c["seed"])
+        model = build_model(c["model"], corpus.vocab).to(workers.device)
+        opt = torch.optim.AdamW(model.parameters(), lr=c["lr"], betas=tuple(c["betas"]), eps=c["eps"],
+                                weight_decay=c["weight_decay"], foreach=False)
+        manifest, task, mode = workers.restore_group(c)
+        progress = dict(steps=0, tokens=0, train_seconds=0., chip_seconds=0., train_nll_sum=0.)
+        parent = dict(kind="fresh")
+        metrics = Training(max(1, c["target_tokens"]))
+        if manifest:
+            leader, shard, source = load_group(manifest, task, workers, contract, c_sha, mode)
+            model.load_state_dict(leader["model"], strict=True)
+            opt.load_state_dict(leader["optimizer"])
+            for g in opt.param_groups:
+                g["weight_decay"] = c["weight_decay"]
+            restore_rng(shard["rng"], workers.device)
+            progress = leader["progress"]
+            if mode == "parent" and progress["tokens"] != c["start_tokens"]:
+                raise ValueError("restored parent has the wrong effective-token cursor")
+            if not c["start_tokens"] <= progress["tokens"] <= c["target_tokens"]:
+                raise ValueError("restored checkpoint is outside the frozen training interval")
+            parent = leader["parent"] if mode == "resume" else source
+            if mode == "parent":
+                metrics.imported_prefix(progress["steps"], progress["tokens"])
+            segment_start_step = leader["segment_start_step"] if mode == "resume" else progress["steps"]
+            del leader, shard
+        else:
+            segment_start_step = 0
+        if workers.device.type != "cpu":
+            getattr(torch, workers.device.type).reset_peak_memory_stats(workers.device)
+        stream = corpus.stream("train", c["data_seed"], c["sequence_length"])
+        saved = None
+
+        def save(recall):
+            payload = dict(schema="r4-training-shard-v1", task=workers.task, generation=workers.generation,
+                           rank=workers.rank, world=workers.world, backend=workers.device.type, contract=contract,
+                           case_sha256=c_sha, progress=progress.copy(), parent=parent, segment_start_step=segment_start_step,
+                           rng=rng_state(workers.device))
+            if workers.rank == 0:
+                payload.update(model=model.state_dict(), optimizer=opt.state_dict())
+            return workers.checkpoint(payload, progress["steps"], metrics, recall)
+
+        while progress["tokens"] < c["target_tokens"]:
+            cursor = progress["tokens"]
+            count = min(c["update_tokens"], c["target_tokens"] - cursor)
+            tic = time.monotonic()
+            step = training_step(model, opt, workers, stream, c, cursor, count)
+            duration = time.monotonic() - tic
+            elapsed = workers.reduce(torch.tensor([duration], device=workers.device),
+                                     torch.distributed.ReduceOp.MAX).item()
+            progress["steps"] += 1
+            progress["tokens"] += count
+            progress["train_seconds"] += elapsed
+            progress["chip_seconds"] += elapsed * workers.world if workers.device.type != "cpu" else 0
+            progress["train_nll_sum"] += step["nll"] * count
+            metrics.record(step=progress["steps"], end_token=progress["tokens"], tokens=count, nll=step["nll"],
+                           batch=step["rows"], seconds=elapsed, scope="global", context=str(cursor))
+            endpoint = progress["tokens"] == c["target_tokens"]
+            if step["recall"] or endpoint or progress["steps"] % c["checkpoint_steps"] == 0:
+                if save(step["recall"] and not endpoint):
+                    return
+                saved = progress["steps"]
+        if saved != progress["steps"]:
+            save(False)
+        evaluation, activity, work, ranks = evaluate(model, workers, corpus, c)
+        metrics.evaluated(progress["steps"], evaluation["tokens"], evaluation["nll"], evaluation["split"])
+        metrics.save()
+        group = workers.area / "checkpoints" / str(progress["steps"]) / "complete.json"
+        result = dict(schema="tide.r4.training.v1", model_id=c["model_id"], family=c["model"]["family"],
+                      corpus=c["corpus"], dataset_id=corpus.id, seed=c["seed"], plan_sha256=c_sha,
+                      steps=progress["steps"], tokens=progress["tokens"], optimizer_steps=progress["steps"],
+                      segment_steps=progress["steps"]-segment_start_step, parent=parent, evaluation=evaluation,
+                      activity=activity, work=work,
+                      checkpoint=dict(generation=workers.generation, step=progress["steps"], manifest_sha256=sha256(group)),
+                      resources=dict(ranks=ranks, world=workers.world, backend=workers.device.type, precision=c["precision"],
+                                     train_seconds=progress["train_seconds"], chip_seconds=progress["chip_seconds"],
+                                     effective_train_tokens=progress["tokens"], train_nll_sum=progress["train_nll_sum"],
+                                     update_tokens=c["update_tokens"], microbatch_rows_per_rank=c["microbatch_rows"],
+                                     torch_version=str(torch.__version__), model_source_sha256=contract["source"]))
+        write(Path(os.environ["TIDE_SITE_RESULT"]), result)
+    finally:
+        workers.close()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case", required=True, help="frozen @task descriptor or input-relative JSON path")
+    args = parser.parse_args(argv)
+    inputs = Path(os.environ["TIDE_SITE_INPUTS"]).resolve()
+    run(load_case(args.case, inputs), inputs)
+
+
+if __name__ == "__main__":
+    main()
