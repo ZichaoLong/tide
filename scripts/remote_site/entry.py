@@ -17,7 +17,7 @@ import uuid
 HERE = Path(__file__).resolve().parent
 sys.path.append(str(HERE / "runq"))
 from rank import classify, key, read
-from install import location, public_directory, startup_failure
+from install import location, startup_failure
 from site_metrics import write
 from task_codes import short_code
 from site_workload import diagnostic_settings, project
@@ -560,8 +560,8 @@ def main():
     if not math.isfinite(a.idle_seconds) or a.idle_seconds <= 0:
         p.error("--idle-seconds 必须是有限正数")
     root = a.root.resolve()
-    if public_directory(root):
-        os.environ["RUNQ_SHARED_PUBLIC"] = "1"
+    # Check each actual parent at publication, including directories repaired after startup.
+    os.environ["RUNQ_SHARED_PUBLIC"] = "1"
     program = read(HERE / "identity.json")
     if a.action in ("snapshot", "seal", "import") and not a.output:
         p.error(a.action + " 需要 --output 文件")

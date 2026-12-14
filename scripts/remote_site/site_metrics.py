@@ -186,8 +186,9 @@ def publish_native(resume_file, state_file, step, rank, *, yield_requested=False
 
 def share_native(path):
     """Make an atomically saved native shard readable by its configured site group."""
-    if path.parent.stat().st_mode & 0o2000 or os.environ.get("RUNQ_SHARED_PUBLIC") == "1":
-        from runqlib.shared_io import set_file_mode
+    from runqlib.shared_io import public_parent, set_file_mode
+    mode = path.parent.stat().st_mode
+    if mode & 0o2000 or public_parent(mode):
         with path.open("rb") as f:
             set_file_mode(f.fileno(), path.parent)
 

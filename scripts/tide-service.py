@@ -105,7 +105,7 @@ def report(unit, root, state):
         if pulse.get("writer_phases_s"):
             phases = " ".join(k + "=" + "/".join(map(str, v)) for k, v in pulse["writer_phases_s"].items() if v)
             backlog = (f"可发开工={pulse['ready_waiting']} 等会话={pulse['ready_unconfirmed']} "
-                       f"退回待收尾={pulse['ready_closing']} 就绪读错={pulse['ready_read_errors']} 节点回执读错={pulse.get('attempt_read_errors', 0)} "
+                       f"退回待收尾={pulse['ready_closing']} 就绪读错={pulse['ready_read_errors']} 节点回执读错={pulse.get('attempt_read_errors', 0)} 检查点回执读错={pulse.get('checkpoint_read_errors', 0)} "
                        f"本次累计开工={pulse['starts_committed']}"
                        if "starts_committed" in pulse else f"就绪待开工={pulse['ready_waiting']}")
             print(f"写者 P95/最大秒 {phases} {backlog} "
