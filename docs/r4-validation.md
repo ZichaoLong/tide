@@ -45,7 +45,7 @@ python3 scripts/build_r4_site.py --foundation ../graph-execution-foundation \
 
 ## 003 派发、接续与服务回收
 
-发行使用实验仓 `790ea8d2`、基座 `1735b375`、runq `9e3d9d1`。正式归档与通过测试的候选归档逐字节相同，共 374,172 字节。解包复核了累计程序、管理脚本和中文操作卡，逐项核对了原底包的 1,142 个文件、003 的 99 个程序文件，以及 002、003 间全部 42 个 `app/` 文件。两版的底包、科研实现及应用内容标识一致。[003 发行摘要](evidence/r4/update-003.json) · [慢机及作业命令](r4-003-start.md)
+当前现场交付为 `tide-r4-003.pyz`，375,510 字节，SHA-256 为 `b31e011600f192db7e6ecd52a03ebaa9401c697795c1316b1e1c66716eaa1ff1`。旧的 `tide-r4-003.tar.gz`（摘要开头 `67bbb4ab05ac`）已撤回。安装器由实验仓 `d4208ba8` 重建，所含累计程序与此前验收的 `790ea8d2` 版本逐字节一致，基座为 `1735b375`、runq 为 `9e3d9d1`。已逐项核对原底包的 1,142 个文件、003 累计程序的 99 个文件，以及 002、003 间全部 42 个 `app/` 文件。两版的底包、科研实现及应用内容标识一致。[003 发行摘要](evidence/r4/update-003.json) · [慢机及作业命令](r4-003-start.md)
 
 ### 目标站已经测到什么
 
@@ -79,10 +79,10 @@ python3 scripts/build_r4_site.py --foundation ../graph-execution-foundation \
 
 - 使用最终 003 回放派单前、全组已就绪但尚未收到开工许可、以及开工后的失联，还覆盖了短暂停顿和主动退出。开工后失联的任务由第 2 代从完整第 5 步恢复，跳过只有部分 rank 写出的第 6 步，旧代迟到回执无法覆盖新结果。模拟时钟超过 300 秒时，空闲会话继续等自己的释放指令。可证明多余且同等能力的空闲作业可按会话逐一释放。
 - 在本机真实 systemd 用户服务上从 002 升级。模拟升级进程在停服后被杀，同一命令接续成功。重复升级保持同一 PID，杀掉协调器后 systemd 自动重启。日志脚本从实际 journal 读到本批 READY。提前 finish 被科研验收拒绝；两批共存时显式选根目录，完成的小批生成并回读 13,102 字节的终包。重复 finish 成功，另一批继续服务。测试结束后本机匹配的已登记及已加载 unit 均为 0。
-- 单独按已发布的 003 压缩包验证安装目录。升级后把管理脚本和操作卡装在 `job.py` 旁，删除用于安装的归档副本、pyz 和整个临时解包目录。从批根运行 `tide-service.py status --root .` 和 `job.py status --brief` 成功，强杀后的服务自动重启，能从批根读真实 journal。另一个已完成的小批用自己的根目录脚本封存和回收成功。[集中安装步骤](r4-003-start.md)
+- 对单文件安装器重跑真实 systemd 测试。损坏的操作卡触发校验失败，002 服务继续运行。正常安装自动在 `job.py` 旁发布两个普通文件，重复安装修复缺失的脚本和不完整的操作卡，服务 PID 相同。删除传入的安装包后，从批根运行 `tide-service.py status --root .` 和 `job.py status --brief` 均成功，硬停后服务自动重启且可读真实 journal。另一个已完成的小批从自己的安装目录封存和回收成功。[单文件安装步骤](r4-003-start.md)
 - Tide 的现场入口、累计安装和 EFS 测试 33 项通过。runq 的 unittest 用例 96 项通过，参数化的设备映射模块另用 pytest 跑全 43 项。
 
-复核派发与故障可用下列命令。`R4_BASE` 指向原 `site-base.zip`，`R4_002`、`R4_003` 指向各自发行目录中的 pyz，`SCRATCH` 为本次验证的独立空目录。以上变量均用绝对路径。
+复核派发与故障可用下列命令。`R4_BASE` 指向原 `site-base.zip`，`R4_002` 指向 002 的累计程序，`R4_003` 指向 003 发行目录内的 `components/site-update-003.pyz`，`R4_INSTALLER` 指向同目录顶层的 `tide-r4-003.pyz`，`SCRATCH` 为本次验证的独立空目录。以上变量均用绝对路径。
 
 ```bash
 python3 scripts/check_r4_dispatch.py "$R4_002" --sessions 64 --read-ms 25
@@ -98,6 +98,6 @@ python3 -I tests/test_efs_frozen_002.py "$R4_003" "$SCRATCH/fault"
 PY=.venv-pilot-r3/bin/python
 "$PY" "$HOME/tools/runq/tools/package.py" "$SCRATCH/runq" --revision 9e3d9d1444f08d0e82e0e67c09a2f7c554e2a1eb
 "$PY" scripts/check_r4_release.py "$R4_003" --runq-manifest "$SCRATCH/runq/release.json" --output "$SCRATCH/mini"
-"$PY" scripts/check_r4_service.py "$R4_BASE" "$R4_002" "$R4_003" "$SCRATCH/runq/release.json" "$SCRATCH/mini"
+"$PY" scripts/check_r4_service.py "$R4_BASE" "$R4_002" "$R4_INSTALLER" "$SCRATCH/runq/release.json" "$SCRATCH/mini"
 TIDE_SITE_TEST_RUNQ_MANIFEST="$SCRATCH/runq/release.json" "$PY" -m pytest -q tests/test_remote_site.py tests/test_efs_frozen_002.py tests/test_bench_efs.py
 ```
