@@ -1,0 +1,65 @@
+{
+  "base": "c5b22f537bc1c55ae45beac53015747b8a59557c36ef283a3afca9a219dbfb18",
+  "batch": "tide-r4-f0589ec0de92",
+  "datasets": {
+    "fineweb": "81e5c9402d0aec1c14aa96cd57daad223afe75f603b974de045aca16c91e0729",
+    "wikitext": "1d253313712f7ebe3cb4db6a66a0f4eb5627ed7f6ab48ef583ed19a16d7544dd"
+  },
+  "files": {
+    "003开跑.md": {
+      "bytes": 2849,
+      "sha256": "a9091f32b42218eafdb6d292a992b2875ca89b61d0d7f14cfc71743de4a31bff"
+    },
+    "candidates.csv": {
+      "bytes": 63492,
+      "sha256": "d2780af8e91516bb8ea0c85bcfa3599c2e1cc767cb8149780489209c57a90650"
+    },
+    "fineweb-manifest.json": {
+      "bytes": 3632,
+      "sha256": "5baad28d5744641759a2a2858a7e38262ec0286128d5ed63aa2d62a3b2e194b4"
+    },
+    "models.json": {
+      "bytes": 423715,
+      "sha256": "8e8424fc3120fd422aee14b020d798f4063913fc7d7ac8fda36195f340128221"
+    },
+    "r4_report.py": {
+      "bytes": 49677,
+      "sha256": "2500b46be6a423290da312b90c8f49532115484c2e1cbaedd4862532ab907e71"
+    },
+    "r4_time.py": {
+      "bytes": 5203,
+      "sha256": "0b1c9e3930a386b77add6905ef918db574939f60f8e7aa1409049da860d2a009"
+    },
+    "research.json": {
+      "bytes": 293202,
+      "sha256": "1c7472eeea8075b6c8640e497711c9e8efd0a188f6170dcec93a894228d73e53"
+    },
+    "site-update-003.pyz": {
+      "bytes": 380234,
+      "sha256": "cbb396829912b62ae5c0ab2ecd22955ecd685fecc3512231cb820bf77ea4a698"
+    },
+    "tide-r4-003.tar.gz": {
+      "bytes": 374172,
+      "sha256": "67bbb4ab05ac40a2c19e591a85ed2463391e4e8ea3d8568bb66f15716970cf30"
+    },
+    "tide-service.py": {
+      "bytes": 11576,
+      "sha256": "a5ca398dedca11e34f15aff5927bfef59e8103279af0b55acf9b6e2d283c3b09"
+    },
+    "wikitext-manifest.json": {
+      "bytes": 2679,
+      "sha256": "523c55bf5421096bbfb64fc0e257fa46aa7a1ccabc8dc37268f799bfd138c175"
+    },
+    "现场操作.md": {
+      "bytes": 20809,
+      "sha256": "630c0939f227cae7d41bad3bf3eb368ab281ca29df18b13e45042f1dd5ddb642"
+    }
+  },
+  "foundation_commit": "1735b375ae90b43dc743d1e50e5cb3064d4b76c7",
+  "implementation": "8c3cd13edab52f77e1229a6487d03d83942ce67db91ed25b6ff4f66895706e17",
+  "initial_tasks": 1114,
+  "lab_commit": "790ea8d27de7b40e2dbb3175287bf302d24da285",
+  "revision": 3,
+  "runq_commit": "9e3d9d1444f08d0e82e0e67c09a2f7c554e2a1eb",
+  "schema": "tide.r4.release.v1"
+}
