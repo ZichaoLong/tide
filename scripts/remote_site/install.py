@@ -42,8 +42,15 @@ def location(root, existing, field, default):
     return stored
 
 
+def public_directory(directory):
+    mode = directory.stat().st_mode
+    return not mode & stat.S_ISVTX and mode & 0o007 == 0o007
+
+
 def group_bits(directory):
     mode = directory.stat().st_mode
+    if os.environ.get("RUNQ_SHARED_PUBLIC") == "1" and not mode & stat.S_ISVTX and mode & 0o007 == 0o007:
+        return 0o066
     return mode & 0o060 if mode & stat.S_ISGID and mode & 0o050 == 0o050 else 0
 
 
@@ -59,7 +66,7 @@ def install_directory(path):
             raise
     else:
         if bits:
-            path.chmod(0o2710 | bits)
+            path.chmod(0o777 if bits == 0o066 else 0o2710 | bits)
 
 
 def install_lock(root):
@@ -156,6 +163,8 @@ def update_receipt(root, incoming, current, action, revision):
 def install(archive, root):
     root = root.resolve()
     install_directory(root)
+    if public_directory(root):
+        os.environ["RUNQ_SHARED_PUBLIC"] = "1"
     with zipfile.ZipFile(archive) as z, install_lock(root) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         manifest = z.read("site-release.json")
@@ -232,11 +241,12 @@ def install(archive, root):
                     os.fsync(f.fileno())
                 # The staging directory is private while incomplete. Once published,
                 # every authorized reader must be able to traverse the whole program.
-                if group_bits(root):
+                shared = group_bits(root)
+                if shared:
                     for metadata in ("identity.json", "site-release.json"):
-                        (stage / metadata).chmod(0o640)
+                        (stage / metadata).chmod(0o644 if shared == 0o066 else 0o640)
                     for directory, _, _ in os.walk(stage, topdown=False):
-                        Path(directory).chmod(0o2750)
+                        Path(directory).chmod(0o755 if shared == 0o066 else 0o2750)
                 for directory, _, _ in os.walk(stage, topdown=False):
                     sync(directory)
                 stage.rename(dest)

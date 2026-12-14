@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""在已初始化的 Tide 批目录补齐共享组权限。默认仅列出处理范围。"""
+"""在已初始化的 Tide 批目录修复跨 UID 协作权限。默认仅列出处理范围。"""
 
 import argparse
 from collections import Counter
@@ -57,7 +57,15 @@ def layout(root):
     return state, attempts
 
 
-def wanted(mode, writable, executable):
+def wanted(mode, writable, executable, *, public=False):
+    if public:
+        if stat.S_ISDIR(mode):
+            bits = stat.S_IMODE(mode) | (0o777 if writable else 0o555)
+            return bits & ~stat.S_ISVTX if writable else bits
+        bits = 0o666 if writable else 0o444
+        if executable or (not writable and mode & 0o111):
+            bits |= 0o111
+        return stat.S_IMODE(mode) | bits
     if stat.S_ISDIR(mode):
         bits = stat.S_IMODE(mode) | (0o2770 if writable else 0o2550)
         # Cross-UID atomic rename and unlink also need a non-sticky writable directory.
@@ -93,24 +101,24 @@ class Sweep:
             print(f"无法处理 {path}  {err.strerror}", file=sys.stderr, flush=True)
 
     def permissions(self, path, fd, info, writable, executable):
-        needed = wanted(info.st_mode, writable, executable)
+        needed = wanted(info.st_mode, writable, executable, public=self.gid is None)
         self.counts["seen"] += 1
-        if (info.st_gid, stat.S_IMODE(info.st_mode)) == (self.gid, needed):
+        if (self.gid is None or info.st_gid == self.gid) and stat.S_IMODE(info.st_mode) == needed:
             return
         self.counts["differ"] += 1
         if not self.apply:
             return
         target = f"/proc/self/fd/{fd}"
         try:
-            if info.st_gid != self.gid:
+            if self.gid is not None and info.st_gid != self.gid:
                 os.chown(target, -1, self.gid)
                 # chgrp may clear set-ID bits. Use the resulting mode.
                 info = os.fstat(fd)
-                needed = wanted(info.st_mode, writable, executable)
+                needed = wanted(info.st_mode, writable, executable, public=self.gid is None)
             if stat.S_IMODE(info.st_mode) != needed:
                 os.chmod(target, needed)
             final = os.fstat(fd)
-            if (final.st_gid, stat.S_IMODE(final.st_mode)) != (self.gid, needed):
+            if (self.gid is not None and final.st_gid != self.gid) or stat.S_IMODE(final.st_mode) != needed:
                 raise OSError(errno.EPERM, "属组或权限未生效")
             self.counts["fixed"] += 1
         except OSError as err:
@@ -150,7 +158,8 @@ class Sweep:
 def run(args):
     root = args.root.resolve(strict=True)
     state, attempts = layout(root)
-    print(f"安装根 {root}\n状态   {state}\n检查点 {attempts}\n目标 GID {args.gid}  范围 {args.part}", flush=True)
+    policy = "共享读写（任意 UID）" if args.gid is None else f"共享组 {args.gid}"
+    print(f"安装根 {root}\n状态   {state}\n检查点 {attempts}\n权限 {policy}  范围 {args.part}", flush=True)
     if not (args.check or args.apply):
         print("以上应为本批专用目录。加 --apply 执行，加 --check 只扫描并统计差异。")
         return 0
@@ -180,14 +189,16 @@ def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, type=Path, help="job.py 所在的本批专用目录")
-    parser.add_argument("--gid", required=True, type=int, help="慢机与作业实际共有的数字 GID")
+    policy = parser.add_mutually_exclusive_group(required=True)
+    policy.add_argument("--public", action="store_true", help="本批共享目录允许任意 UID 协作，无需 GID")
+    policy.add_argument("--gid", type=int, help="慢机与作业实际共有的数字 GID")
     parser.add_argument("--part", choices=("all", "control", "checkpoints"), default="all",
                         help="control 先修安装、账本及检查点根，checkpoints 扫描历史尝试及分片")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--check", action="store_true", help="只查权限，有差异或错误时返回非零")
     group.add_argument("--apply", action="store_true", help="原地调整属组和必要的权限位")
     args = parser.parse_args()
-    if not 0 <= args.gid < 2**32 - 1:
+    if args.gid is not None and not 0 <= args.gid < 2**32 - 1:
         parser.error("--gid 需要有效的数字组号")
     try:
         sys.exit(run(args))

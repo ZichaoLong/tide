@@ -46,10 +46,22 @@ class SharedPermissions(unittest.TestCase):
 
     def call(self, *args, rc=0, gid=None):
         gid = os.getegid() if gid is None else gid
-        proc = subprocess.run([sys.executable, "-B", TOOL, "--root", self.root, "--gid", str(gid), *args],
+        policy = [] if "--public" in args else ["--gid", str(gid)]
+        proc = subprocess.run([sys.executable, "-B", TOOL, "--root", self.root, *policy, *args],
                               text=True, capture_output=True, timeout=10)
         self.assertEqual(proc.returncode, rc, (proc.stdout, proc.stderr))
         return proc.stdout + proc.stderr
+
+    def test_public_workspace_without_a_common_group(self):
+        previous = self.weight.stat().st_gid
+        self.call("--public", "--apply")
+        self.call("--public", "--check")
+        self.assertEqual(self.state.stat().st_mode & 0o1777, 0o777)
+        self.assertEqual(self.attempts.stat().st_mode & 0o777, 0o777)
+        self.assertEqual(self.weight.stat().st_mode & 0o666, 0o666)
+        self.assertEqual(self.weight.stat().st_gid, previous)
+        self.assertEqual(self.launcher.stat().st_mode & 0o555, 0o555)
+        self.assertEqual(self.unrelated.stat().st_mode & 0o777, 0o600)
 
     def test_existing_tree_and_live_writes(self):
         mode = lambda p: stat.S_IMODE(p.stat().st_mode)

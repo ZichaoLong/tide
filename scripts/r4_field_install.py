@@ -16,6 +16,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True, help="慢机上已有本批 job.py 的目录")
     parser.add_argument("--timeout", type=int, default=1800, help="等待协调器就绪的秒数")
+    parser.add_argument("--repair-permissions", action="store_true", help="仅在已装批目录补齐任意 UID 共写权限，可在同区挂载机执行")
     args = parser.parse_args()
     try:
         with zipfile.ZipFile(sys.argv[0]) as bundle:
@@ -30,6 +31,12 @@ def main():
         if "tide-perms.py" in files:
             tools += (("tide-perms.py", 0o755, files["tide-perms.py"]),)
         with tempfile.TemporaryDirectory(prefix="tide-r4-install-") as directory:
+            if args.repair_permissions:
+                helper = Path(directory) / "tide-perms.py"
+                helper.write_bytes(files["tide-perms.py"])
+                subprocess.run([sys.executable, "-u", str(helper), "--root", str(args.root),
+                                "--public", "--apply"], check=True)
+                return
             args.action = "upgrade"
             args.package = Path(directory) / "program.pyz"
             args.package.write_bytes(files["program.pyz"])

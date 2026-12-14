@@ -233,7 +233,7 @@ def brief_line(report):
         if "starts_committed" in coord:
             authority += (f" 可发开工{coord['ready_waiting']} 最久{coord['oldest_ready_s']}s "
                           f"等会话{coord['ready_unconfirmed']} 退回待收尾{coord['ready_closing']} "
-                          f"就绪读错{coord['ready_read_errors']} 本次累计开工{coord['starts_committed']}")
+                          f"就绪读错{coord['ready_read_errors']} 节点回执读错{coord.get('attempt_read_errors', 0)} 本次累计开工{coord['starts_committed']}")
         gates = field.get("waiting_for_gate", {})
         if gates:
             authority += " 等门禁任务 " + ",".join(f"{k}={n}" for k,n in sorted(gates.items()))
