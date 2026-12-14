@@ -1,0 +1,59 @@
+{
+  "base": "c5b22f537bc1c55ae45beac53015747b8a59557c36ef283a3afca9a219dbfb18",
+  "batch": "tide-r4-f0589ec0de92",
+  "datasets": {
+    "fineweb": "81e5c9402d0aec1c14aa96cd57daad223afe75f603b974de045aca16c91e0729",
+    "wikitext": "1d253313712f7ebe3cb4db6a66a0f4eb5627ed7f6ab48ef583ed19a16d7544dd"
+  },
+  "field_installer": "tide-r4-005.pyz",
+  "files": {
+    "candidates.csv": {
+      "bytes": 63492,
+      "sha256": "d2780af8e91516bb8ea0c85bcfa3599c2e1cc767cb8149780489209c57a90650"
+    },
+    "components/site-update-005.pyz": {
+      "bytes": 392816,
+      "sha256": "c856513cf9d16e1ed4202e99f6415290b204d01630cbfcee0e25851c7b5fc8a7"
+    },
+    "fineweb-manifest.json": {
+      "bytes": 3632,
+      "sha256": "5baad28d5744641759a2a2858a7e38262ec0286128d5ed63aa2d62a3b2e194b4"
+    },
+    "models.json": {
+      "bytes": 423715,
+      "sha256": "8e8424fc3120fd422aee14b020d798f4063913fc7d7ac8fda36195f340128221"
+    },
+    "r4_report.py": {
+      "bytes": 49677,
+      "sha256": "2500b46be6a423290da312b90c8f49532115484c2e1cbaedd4862532ab907e71"
+    },
+    "r4_time.py": {
+      "bytes": 5203,
+      "sha256": "0b1c9e3930a386b77add6905ef918db574939f60f8e7aa1409049da860d2a009"
+    },
+    "research.json": {
+      "bytes": 293202,
+      "sha256": "1c7472eeea8075b6c8640e497711c9e8efd0a188f6170dcec93a894228d73e53"
+    },
+    "tide-r4-005.pyz": {
+      "bytes": 392304,
+      "sha256": "1622c7e3daeb92465f45537dd69252310acc29917e18480a13467b698139090b"
+    },
+    "wikitext-manifest.json": {
+      "bytes": 2679,
+      "sha256": "523c55bf5421096bbfb64fc0e257fa46aa7a1ccabc8dc37268f799bfd138c175"
+    },
+    "现场操作.md": {
+      "bytes": 25347,
+      "sha256": "d68310586c021ce03075a83146039b647231d11c0c48a94bd75eb6c5d9044618"
+    }
+  },
+  "foundation_commit": "1735b375ae90b43dc743d1e50e5cb3064d4b76c7",
+  "implementation": "8c3cd13edab52f77e1229a6487d03d83942ce67db91ed25b6ff4f66895706e17",
+  "initial_tasks": 1114,
+  "lab_commit": "c1e2491c7fc02d662ba207697b9c0ee9c9c785e9",
+  "program": "components/site-update-005.pyz",
+  "revision": 5,
+  "runq_commit": "e8dc6390838649614a36187258a88dc8a2f6c9d9",
+  "schema": "tide.r4.release.v1"
+}

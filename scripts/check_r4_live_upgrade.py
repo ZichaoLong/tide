@@ -32,7 +32,16 @@ def seed(state, base, claimed, survivors, revision):
     with zipfile.ZipFile(base) as archive:
         raw = json.loads(archive.read("payload/workload.json"))
     with singleton(state):
-        j = Journal(state, raw)
+        if (state.parent / "current").is_symlink():
+            pinned = (state.parent / "current").resolve()
+            sys.path.insert(0, str(pinned))
+            from entry import paths, register
+            flags = argparse.Namespace(state_dir=None, checkpoint_dir=None, site=None)
+            resolved, site, _ = paths(flags, state.parent, initialize=True)
+            assert resolved == state
+            j = register(state.parent, state, site, json.loads((pinned / "identity.json").read_bytes()))
+        else:
+            j = Journal(state, raw)
         tasks = j.config["tasks"]
         gates = [k for k, t in tasks.items() if t["metadata"]["r4"]["stage"] in ("probe", "restore")]
         others = [k for k, t in tasks.items() if k not in gates and set(t["after"]) <= set(gates)
@@ -226,7 +235,11 @@ def exercise(args):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         os.environ["RUNQ_AUTHORITY_HOME"] = str(tmp / "identity")
-        state = tmp / "state"
+        root = tmp / "site" if args.field_maintenance else tmp
+        if args.field_maintenance:
+            subprocess.run([sys.executable, args.program, "--base", args.base, "--root", root],
+                           check=True, stdout=subprocess.DEVNULL)
+        state = root / "state"
         child = [sys.executable, "-B", str(Path(__file__).resolve())]
         with zipfile.ZipFile(args.previous) as z:
             previous_revision = json.loads(z.read("site-release.json"))["revision"]
@@ -268,6 +281,20 @@ def exercise(args):
         class Done(Exception):
             pass
         max_permits = 0
+        frontier = maintenance = None
+        maintenance_calls = 0
+        if args.field_maintenance:
+            sys.path.insert(0, str((root / "current").resolve()))
+            from decisions import ScientificReader
+            from entry import diagnostic_queue
+            from field_status import collect_events, collect_failures, maintain
+            frontier = ScientificReader()
+            def maintenance():
+                nonlocal maintenance_calls
+                maintenance_calls += 1
+                collect_events(state)
+                collect_failures(state)
+                return maintain(root, state, j, diagnostic_queue, science_reader=frontier)
         deadline = time.monotonic() + args.timeout + 10
         def check():
             nonlocal max_permits
@@ -283,21 +310,26 @@ def exercise(args):
                 manager = Authority(j, revision=revision)
                 manager.tick(startup=True)
                 try:
-                    manager.serve(check=check)
+                    manager.serve(maintenance=maintenance, check=check)
                 except Done:
                     pass
             assert worker.returncode == 0, f"003 worker fixture exited {worker.returncode}"
-            result = read_json(tmp / "passed.json")
+            result = read_json(root / "passed.json")
             info = read_json(state / "authority/status.json")
+            if args.field_maintenance:
+                assert maintenance_calls >= 2 and (state / "site-brief.json").exists()
+                assert (state / "r4-decision-index.json").exists()
             print(json.dumps(dict(result, task_count=len(j.config["tasks"]), sessions=32, chips_per_session=8,
                                   claims=args.claims, previous=previous_revision, revision=revision,
                                   read_ms=args.read_ms, writer_json_read_ms=args.metadata_ms,
-                                  commit_ms=args.commit_ms, max_permits=max_permits,
+                                  commit_ms=args.commit_ms, max_permits=max_permits, maintenance_calls=maintenance_calls,
                                   poll_p95_max_s=info["poll_s"], writer_revisit_p95_max_s=info["writer_revisit_s"])))
         finally:
             if worker.poll() is None:
                 worker.kill()
             worker.wait()
+            if frontier is not None:
+                frontier.close()
 
 
 if __name__ == "__main__":
@@ -314,6 +346,7 @@ if __name__ == "__main__":
         p.add_argument("--read-ms", type=int, default=40)
         p.add_argument("--commit-ms", type=int, default=2400)
         p.add_argument("--metadata-ms", type=int, default=0)
+        p.add_argument("--field-maintenance", action="store_true", help="run the shipped site status and scientific maintenance")
         p.add_argument("--claims", type=int, choices=range(16, 202), metavar="16..201", default=83)
         p.add_argument("--survivors", type=int, choices=(8, 32), default=32)
         p.add_argument("--timeout", type=int, default=210)

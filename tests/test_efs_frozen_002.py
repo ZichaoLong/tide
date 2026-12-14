@@ -21,7 +21,7 @@ def replay(bundle, root):
     else:
         release = bundle.parent.parent if bundle.parent.name == "components" else bundle.parent
         receipt = json.loads((release / "release.json").read_bytes())
-        assert revision in (3, 4) and receipt["revision"] == revision
+        assert revision >= 3 and receipt["revision"] == revision
         assert actual == receipt["files"][bundle.relative_to(release).as_posix()]["sha256"]
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     sys.path.insert(0, str(bundle) + "/payload/runq")
