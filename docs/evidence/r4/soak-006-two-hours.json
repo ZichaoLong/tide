@@ -1,0 +1,100 @@
+{
+  "collapse_review": {
+    "bytes_in_incomplete_groups": 1188205,
+    "incomplete_groups_at_observation": 2,
+    "losses": {
+      "finally_accepted": 52,
+      "rank0_restored_recorded_step": 35,
+      "recovered_to_pending": 52,
+      "recovered_with_checkpoint": 35,
+      "started_on_new_allocation": 52
+    },
+    "observations": 257,
+    "returned_to_accept_max_s": 1513.9
+  },
+  "config": {
+    "burst": 32,
+    "floor": 8,
+    "peak": 32,
+    "program_sha256": "13086de883c1513a3f69f7aff3f37ae2addf8fc9c173fb821ef3c437eba0cdf1",
+    "revision": 6,
+    "runq": "4fd932d9912f3abe52275805cb775ea03282bcb0",
+    "seconds": 7200,
+    "seed": 148013
+  },
+  "lab_commit": "419e641063bd2344382d518075f352c06c24a925",
+  "post_release_worker_mailboxes": 0,
+  "program_sha256": "13086de883c1513a3f69f7aff3f37ae2addf8fc9c173fb821ef3c437eba0cdf1",
+  "result": {
+    "accepted_once": 982,
+    "allocations": 59,
+    "claim_to_payload_session_max_s": 30.17,
+    "elapsed_s": 7743.49,
+    "epochs": [
+      "7f2a5462c5f74b759598ec847af32364",
+      "a5325b96d60a4ab498df26e45a267d15"
+    ],
+    "final_io_mailboxes_empty": true,
+    "final_shard_bytes_verified": 253624320,
+    "interrupted_temp_bytes": 8228,
+    "interrupted_temp_files": 1,
+    "max_pending": 93,
+    "max_permits": 4,
+    "observed_allocations": 59,
+    "peak": 32,
+    "recovered": {
+      "compute": {
+        "generation": 2,
+        "new_owner": "a27b627b75514db897135d546761a7aa",
+        "old_owner": "52e3b3d4d78e4fd792eebc3b8d57b9c2",
+        "restored_steps": [
+          2,
+          2
+        ],
+        "task": "interrupt-compute"
+      },
+      "ready": {
+        "generation": 2,
+        "new_owner": "b3a22f8fd83541e08012e6bb029d24b7",
+        "old_owner": "be015d2f9ae7467294acbec342602b88",
+        "restored_steps": [
+          0,
+          0
+        ],
+        "task": "interrupt-ready"
+      },
+      "upload": {
+        "generation": 2,
+        "new_owner": "01e209d6cea44659983f040a3c988640",
+        "old_owner": "b3b97478961d41a7ae9c5adf6640841a",
+        "restored_steps": [
+          2,
+          2
+        ],
+        "task": "interrupt-upload"
+      }
+    },
+    "released": 32,
+    "revisions": 18,
+    "seed": 148013,
+    "session_max_wait_p95_max_s": [
+      125.5,
+      130.4
+    ],
+    "status": "passed"
+  },
+  "runq_commit": "4fd932d9912f3abe52275805cb775ea03282bcb0",
+  "sample_maxima": {
+    "writer_fds": 9,
+    "writer_rss_kib": 76980
+  },
+  "schema": "tide.r4.coordinator-exercise.v1",
+  "scope": "local CPU with synthetic NPU inventory and injected slow-mount I/O",
+  "stage": "two-hours",
+  "uninterrupted_reference_generations": [
+    1,
+    1,
+    1
+  ],
+  "validation_commit": "7530977cf0c6d1b29f1ece141aeb0421ae63894e"
+}
