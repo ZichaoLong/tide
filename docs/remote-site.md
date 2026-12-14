@@ -33,6 +33,7 @@ python3 -u /shared/project/job.py
 | 本站完成数、阻塞数、近期实例和观察到的空卡 | `status` 或 `status --json` |
 | 谁在计算、谁仍排队、近期是否有步骤或 token 推进 | `running` |
 | 当前阻塞的业务错误 | `errors` |
+| 跨全部页面汇总本代的错误原因、数量和样例 | `errors --by-reason` |
 | 最近一次启动故障，含修订、会话和原因 | `startup` |
 | 待领原因、最低修订、单任务或过去一次失败 | `task 短码` 或 `task 短码 --generation 2` |
 | 安装修订、实现身份和 runq 版本 | `version` |
@@ -40,6 +41,8 @@ python3 -u /shared/project/job.py
 快查可在只读挂载执行。一行中的卡组按「节点数×每节点最少卡数」统计依赖已满足、只有 NPU 配方的待领项。观察为空闲只来自近期节点样本。调度器收齐该代每个参与节点的 worker 终止回执，才计入已确认交还；失联节点标为待确认。最新作业事件记录入口正常加入或退出，平台强停可能只留下心跳过期。短报有采样时间，大批实例共用一份更新。`running --page 1`、`errors --page 1` 查看下一页，`--json` 返回结构化数据。心跳序号推进表示实例仍在报告，训练进度看步骤和 token。实例销毁后，原始设备表、路径、UID/GID 和 join 日志仍在 state/startup；业务原件在对应尝试目录。全面复核时，`rebuild` 从权威账本重建快查索引，`verify` 逐文件读取并校验固定输入与当前程序。
 
 ## 报错与更新
+
+当前源码打包的 `job.py retry` 提供按原因重派菜单。输入屏幕上的组编号，核对清单后按一次 `y`。已知原因可用 `job.py retry --reason coordinator_start_timeout`。脚本或 agent 可用 `errors --by-reason --json` 读取分组，或用 `retry --reason 原因 --yes --json` 对此次调用观察到的匹配代次执行一次。交互选择和确认复用同一清单；每次新调用重新采样。错误原因来自同代回执，互相冲突的证据单列。执行只持有单项提交所需的写锁。单任务仍支持 `retry 短码 --generation N`。**已部署的 R4 004** 在 `job.py` 旁放一个文件即可使用同一菜单。[004 挂载机用法](r4-field.md#在-004-按原因批量重派)
 
 手抄一行故障即可，例如 `rev=5 K1 32/4 g2 r0 backward OOM need=6.97GiB free=2.44GiB`。长任务名会显示 t- 开头的短码。本机打包时生成的 task-map.json 与目标端 base/task-map.json 相同，可据短码查回完整任务名、归属和配方。需要原始日志时再按任务、代次和 rank 定位。若共享卷连写入都失败，从平台日志读 SITE 行。
 

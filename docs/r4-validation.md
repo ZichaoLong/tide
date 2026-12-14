@@ -130,3 +130,11 @@ python3 -I tests/test_efs_frozen_002.py "$R4_004" "$SCRATCH/fault-004"
 "$PY" "$HOME/tools/runq/tools/package.py" "$SCRATCH/runq-004" --revision 3affc7ed4f6df091c8216540d1be269f657c641a
 TORCH_DEVICE_BACKEND_AUTOLOAD=0 "$PY" scripts/check_r4_release.py "$R4_004" --runq-manifest "$SCRATCH/runq-004/release.json" --output "$SCRATCH/mini-004"
 ```
+
+### 挂载机按原因重派
+
+在正式 004 的原始累计程序上，将独立的 `tide-retry.py` 放在 `job.py` 旁，通过本机模拟账本验证。27 项有开工前退回回执，超过一页。等待确认时，一项被别的操作者接续到新代次，一项补到了 OOM 证据，另有一个新任务在此期间阻塞。确认后原清单实际重派 25 项、跳过 2 项，新阻塞留给下一次查看。只报退出码、数值异常、算子错误、前置任务阻塞和多种证据并存各自归类。写入主机不符会显示操作失败，损坏的回执单独报告。用本仓当前源码打包的 `job.py` 也通过了相同用例。
+
+```bash
+TIDE_R4_004_PYZ="$R4_004" TIDE_SITE_TEST_RUNQ_MANIFEST="$SCRATCH/runq-004/release.json" "$PY" -m pytest -q tests/test_retry_reasons.py
+```

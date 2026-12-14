@@ -20,4 +20,6 @@ python3 tide/job.py task t-实际短码 --generation 3
 
 第三条显示指定代次的错误。003 留下开工前退回标记时会显示原因；有 rank 应用日志时提取异常。缺应用日志时可查看打印的现场目录和节点队列编号。原来已阻塞的任务保留原状。确认原因属于已处理的故障后，先对一项执行 `python3 tide/job.py retry t-实际短码 --generation 3`，观察下一代开工和训练进度。训练、通信及存盘异常按实际错误单独处理。
 
+阻塞项较多时，把 `tide-retry.py` 放在 `job.py` 旁，执行 `python3 tide/tide-retry.py`。工具自动跨页检查本代回执，选屏幕上的原因编号并按一次 `y` 即可重派这组。[按原因批量重派](r4-field.md#在-004-按原因批量重派)
+
 从挂载机取滚动结果可用 `python3 tide/job.py snapshot --output r4-progress.json.gz`。确认全批达到科研验收、准备结束后，在原慢机用 `python3 tide/tide-service.py finish --root ./tide --output ./r4-final.json.gz` 封存并回收本批服务。查看日志使用 `python3 tide/tide-service.py logs --once --root ./tide`。

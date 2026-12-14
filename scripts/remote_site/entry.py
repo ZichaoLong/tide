@@ -545,7 +545,10 @@ def main():
     p.add_argument("--round", help="两个实例共用的一次卷测试名")
     p.add_argument("--wait", type=int, default=60)
     p.add_argument("--probe", nargs=argparse.REMAINDER)
-    p.add_argument("--generation", type=int, help="读取指定任务的历史尝试")
+    p.add_argument("--generation", type=int, help="查阅或重派指定的任务代次")
+    p.add_argument("--by-reason", action="store_true", help="errors 汇总全部当前阻塞代次的原因")
+    p.add_argument("--reason", help="retry 只重派选定原因，省略可用编号选择")
+    p.add_argument("--yes", action="store_true", help="retry --reason 执行本次匹配的清单")
     p.add_argument("--page", type=int, default=0)
     p.add_argument("--output", type=Path)
     p.add_argument("--stage", help="快照要求此阶段的全部成员和科研裁决均已完成")
@@ -566,6 +569,10 @@ def main():
         a.output = Path("result.json")
     if a.install_service and a.action != "coordinator":
         p.error("--install-service 只适用于 coordinator")
+    if a.by_reason and a.action != "errors":
+        p.error("--by-reason 用于 errors")
+    if (a.reason is not None or a.yes) and (a.action != "retry" or a.args):
+        p.error("--reason 和 --yes 用于按原因批量 retry")
     if a.action == "coordinator":
         from runqlib.work_authority import Authority, singleton, operator_turn
         from field_status import collect_events, collect_failures, maintain
@@ -618,6 +625,14 @@ def main():
             finally:
                 science_reader.close()
         return
+    if a.by_reason or (a.action == "retry" and not a.args):
+        from retry_reasons import run as retry_by_reason
+        if a.args or a.generation is not None or a.page:
+            p.error("按原因操作读取整批当前阻塞代次，无需任务名、代次或页码")
+        state, _, attempts = paths(a, root)
+        # Snapshot and human input happen before taking individual writer turns.
+        sys.exit(retry_by_reason(state, attempts, program, list_only=a.by_reason, reason=a.reason,
+                                 yes=a.yes, as_json=a.json))
     if program.get("coordination") == "mount" and a.action in {"apply", "retry", "rebuild", "seal"}:
         from runqlib.work_authority import operator_turn
         state, _, _ = paths(a, root)
@@ -752,12 +767,11 @@ def action(a, p, root, program):
         value = [describe(state, attempts, r, nodes) for r in rows]
     elif a.action == "retry":
         from runqlib.work_ledger import Journal
+        from retry_reasons import retry_one
 
         if len(a.args) != 1 or a.generation is None:
             p.error("retry TASK --generation N")
-        j = Journal(state)
-        labels = ({"release_picker": "1"} if j.raw.get("rolling") else dict(program={"min": program["revision"]}))
-        row = j.retry(a.args[0], a.generation, labels)
+        row = retry_one(Journal(state), a.args[0], a.generation, program)
         value = dict(
             task=row["task"],
             generation=row["generation"],
