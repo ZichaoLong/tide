@@ -7,8 +7,92 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
+import uuid
 
 from check_r4_service import cmd, install_service
+
+
+def live_checkpoint(root, env, image):
+    """Kill one full container after its first save, then resume under a different UID."""
+    path = root / "uid-probe.py"
+    path.write_text('''import os
+from pathlib import Path
+import time
+from runqlib.container import read_json
+from runqlib.shared_io import atomic_json
+from runqlib.work_checkpoint_mail import save
+from runqlib.work_ledger import Journal
+os.umask(0o077)
+assert os.environ["RUNQ_SHARED_PUBLIC"] == "1"
+j = Journal.for_rank(os.environ["RUNQ_WORKLOAD"], os.environ["RUNQ_TASK"])
+s = j.get(os.environ["RUNQ_TASK"])
+previous = os.environ.get("RUNQ_RESUME_MANIFEST")
+step = 1
+if previous:
+    manifest = Path(previous)
+    meta = read_json(manifest)
+    assert meta["step"] == 1 and (manifest.parent/meta["ranks"][0]["sha256"]).read_bytes() == b"step-1"
+    step = 2
+assert save(j,s,0,1,step,writer=lambda stream:stream.write(f"step-{step}".encode()),pin=False,yield_back=False)["complete"]
+atomic_json(j.path/"permission-check"/f"step-{step}.json",dict(uid=os.getuid(), gid=os.getgid(),generation=s["generation"]))
+if step == 1:
+    time.sleep(600)
+else:
+    atomic_json(Path(os.environ["TIDE_SITE_RESULT"]),dict(ok=True))
+''')
+    path.chmod(0o644)
+    sys.path.insert(0,str(root/"current/runq"))
+    from runqlib.work_authority import operator_turn
+    from runqlib.work_ledger import Journal
+    os.environ.update(RUNQ_AUTHORITY_HOME=env["RUNQ_AUTHORITY_HOME"], RUNQ_SHARED_PUBLIC="1")
+    state = root/"state"
+    def wait_for(check, seconds):
+        end=time.monotonic()+seconds
+        while time.monotonic()<end:
+            result=check()
+            if result:
+                return result
+            time.sleep(.5)
+        raise TimeoutError("cross-UID checkpoint did not progress")
+    task="cross-uid-cpu"
+    with operator_turn(state):
+        j=Journal(state)
+        impl=json.loads((root/"current/identity.json").read_bytes())["implementation"]
+        j.revise(dict(id=task,base=j.revision,add=[dict(id=task,priority=10000,scope=dict(implementation=impl),
+                    metadata=dict(result_fields=["ok"]),allow_from_start=True,restart="checkpoint",checkpoint_keep=2,
+                    variants=[dict(id="cpu",backend="cpu",threads=1,ram_mib=64,
+                            argv=["python3","launch_rank.py","python3","/field/uid-probe.py"])])]))
+    rows=[]
+    for step,identity in ((1,"1001:1001"),(2,"2002:2002")):
+        name="tide-test-uid-"+uuid.uuid4().hex[:12]
+        args=["docker","run","--rm","--network=none","--name",name,"--user",identity,"--volume",str(root)+":/field",
+              "--env","HOME=/tmp","--env","TMPDIR=/tmp","--env","PATH=/usr/bin:/bin",
+              "--env","RUNQ_DISABLE_NPU=1","--env","PYTHONPATH=","--env","RUNQ_PYTHON=/usr/bin/python3",
+              "--entrypoint","/usr/bin/python3",image,"-I","-B","-u","/field/job.py","run","--cpu-only"]
+        marker=state/"permission-check"/f"step-{step}.json"
+        with (root.parent/f"worker-{step}.log").open("w+") as log:
+            proc=subprocess.Popen(args,stdout=log,stderr=subprocess.STDOUT)
+            try:
+                def step_or_exit():
+                    if marker.is_file():
+                        return json.loads(marker.read_bytes())
+                    if proc.poll() is not None:
+                        log.seek(0)
+                        joins=[p for p in (state/"startup").glob("*.join.log")]
+                        details=max(joins,key=lambda f:f.stat().st_mtime).read_text()[-1500:] if joins else ""
+                        raise RuntimeError(f"container {step} rc={proc.returncode} {log.read()[-1500:]} {details}")
+                    return False
+                row=wait_for(step_or_exit,400)
+                assert (row["uid"],row["gid"],row["generation"])==(int(identity.split(":")[0]),int(identity.split(":")[1]),step)
+                rows.append(row)
+                if step==2:
+                    wait_for(lambda:j.get(task)["state"]=="accepted",90)
+            finally:
+                if proc.poll() is None:
+                    subprocess.run(["docker","kill",name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30)
+                proc.wait(timeout=45)
+    return rows
 
 
 def exercise(a):
@@ -63,8 +147,9 @@ print(os.getuid(), os.getgid(), os.getgroups())
                 print(observed.strip(), flush=True)
             assert json.loads((root/"state/permission-check/shared.json").read_bytes())["uid"] == 2002
             assert (Path(folder)/"private").stat().st_mode & 0o777 == 0o700
+            cross_uid=live_checkpoint(root, env, a.image)
     print(json.dumps(dict(gid_required=False, repaired_after_upgrade=True, actual_uid_gid=[[1001,1001],[2002,2002]],
-                          replaced_foreign_receipt=True, read_unlinked_foreign_shard=True, umask="077")))
+                          replaced_foreign_receipt=True, read_unlinked_foreign_shard=True, umask="077", real_cpu_checkpoints=cross_uid, accepted=True)))
 
 
 if __name__ == "__main__":
