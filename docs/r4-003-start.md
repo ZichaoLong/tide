@@ -1,27 +1,21 @@
-# R4 003 慢机和作业操作卡
+# R4 慢机安装与作业操作卡
 
-慢机上已有本批 `job.py` 的目录就是长期管理目录。把它的绝对路径填入 `R`。在存放 `tide-r4-003.tar.gz` 的目录执行下面的命令。原包里的 `tide-service.py` 是独立文件，升级成功后将它和操作卡一起装到 `job.py` 旁边。
+把 `tide-r4-003.pyz` 带到原慢机，用原来登记用户服务的账号安装。把命令中的路径换成已有本批 `job.py` 的目录。
 
 ```bash
-R='/慢机上的本批安装目录'
-tide_tmp=$(mktemp -d) &&
-  tar -xzf tide-r4-003.tar.gz -C "$tide_tmp" &&
-  (cd "$tide_tmp/tide-r4-003" &&
-   sha256sum -c SHA256SUMS &&
-   python3 tide-service.py upgrade --root "$R" site-update-003.pyz &&
-   install -m 0755 tide-service.py "$R/tide-service.py" &&
-   install -m 0644 003开跑.md "$R/开跑.md") &&
-  rm -r -- "$tide_tmp"
+python3 tide-r4-003.pyz --root '/慢机上已有本批job.py的目录'
 ```
 
-升级打印 `READY coordinator rev=3`、文件复制完成后，切到本批目录复核。
+安装器校验包和批次，升级原服务，把 `tide-service.py` 和本操作卡 `开跑.md` 安装为 `job.py` 旁的普通文件。它等到服务心跳推进后打印 `READY coordinator` 和状态行。看到 `active`，并且 `installed`、`running` 均等于本次修订号，即可删除传输用的安装包。安装中断时重跑同一条命令。
+
+此后从本批目录管理。
 
 ```bash
-cd "$R"
+cd '/慢机上已有本批job.py的目录'
 python3 tide-service.py status --root .
 ```
 
-看到 `active`、`installed=3`、`running=3` 后可以删除这次传入的压缩包及以前装过的外层更新包。上面的命令在复制成功后自动清理本次临时解包目录（含 pyz）。日常命令在本批目录执行。服务从 `$R/job.py` 启动，读取本批已安装的程序、数据及已配置的状态和检查点目录。systemd 用户 unit 和协调器的主机身份保存在原慢机。
+服务从本批的 `job.py` 启动，读取已安装的程序、数据及已配置的状态和检查点目录。systemd 用户 unit 和协调器的主机身份保存在原慢机。
 
 此时可以一次提交 64 个作业，使用原完整 910B 镜像及可写共享卷。可用卡数不同或作业重新获配时，平台均填写以下一行，路径换成容器里的实际路径。
 

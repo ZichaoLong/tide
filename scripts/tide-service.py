@@ -12,6 +12,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 
@@ -164,7 +165,25 @@ def verify_package(package, root):
     return active, manifest
 
 
-def upgrade(unit, root, state, command, env, args):
+def install_tools(root, files):
+    """Publish regular files on the batch filesystem while holding the management lock."""
+    with tempfile.TemporaryDirectory(dir=root, prefix=".tide-tools-") as staging:
+        for name, mode, data in files:
+            with (Path(staging) / name).open("xb") as f:
+                f.write(data)
+                f.flush()
+                os.fchmod(f.fileno(), mode)
+                os.fsync(f.fileno())
+        for name, _, _ in files:
+            os.replace(Path(staging) / name, root / name)
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def upgrade(unit, root, state, command, env, args, tools):
     active, incoming = verify_package(args.package, root)
     revision = incoming["revision"]
     p = load(state / "authority/status.json")
@@ -183,11 +202,15 @@ def upgrade(unit, root, state, command, env, args):
             # installation on pre-activation failure or the new one on an interrupted retry.
             ctl("daemon-reload")
             ctl("enable", "--now", unit)
+    if tools:
+        install_tools(root, tools)
     p = ready(unit, state, revision, args.timeout)
     print(f"READY coordinator rev={revision} pid={p['pid']} seq={p['seq']} root={root}")
+    if tools:
+        report(unit, root, state)
 
 
-def manage(args):
+def manage(args, *, tools=()):
     root = args.root.resolve() if args.root else None
     if args.action in ("logs", "status"):
         unit = select(root)
@@ -217,7 +240,7 @@ def manage(args):
         if file != expected or file.is_symlink() or installed_root.resolve() != root or file.stat().st_uid != os.getuid():
             raise ValueError("只能管理本批原账户生成的 unit 文件 " + str(file))
         if args.action == "upgrade":
-            return upgrade(unit, root, state, command, env, args)
+            return upgrade(unit, root, state, command, env, args, tools)
         revision = load(root / "current/site-release.json")["revision"]
         if revision < 3:
             raise ValueError("先升级至 003，再执行 finish")

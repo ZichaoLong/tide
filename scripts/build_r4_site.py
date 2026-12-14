@@ -2,14 +2,11 @@
 """Build the R4 release using committed lab, foundation and runq sources and a fixed input directory."""
 import argparse
 import hashlib
-import gzip
-import io
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import tarfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,26 +46,22 @@ def checksum(path):
     return h.hexdigest()
 
 
-def field_archive(out, revision, names):
-    """The three field files and exactly their checksums, reproducible on any client."""
-    folder = f"tide-r4-{revision:03d}"
-    dest = out / (folder + ".tar.gz")
-    contents = {name: (out / name).read_bytes() for name in names}
-    contents["SHA256SUMS"] = "".join(
-        f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in contents.items()
-    ).encode()
-    with tempfile.TemporaryDirectory(dir=out) as tmp:
+def field_installer(dest, program, entry, service, card):
+    """Make one deterministic, self-installing field delivery around the pinned program."""
+    contents = {"__main__.py": entry, "tide_service.py": service, "开跑.md": card, "program.pyz": program.read_bytes()}
+    sums = {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
+    contents["sha256.json"] = json.dumps(sums, ensure_ascii=False, sort_keys=True).encode()
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         stage = Path(tmp) / dest.name
-        with stage.open("wb") as stream, gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0) as zipped:
-            with tarfile.open(fileobj=zipped, mode="w|") as archive:
-                for name, data in contents.items():
-                    member = tarfile.TarInfo(folder + "/" + name)
-                    member.mode, member.size = 0o644, len(data)
-                    archive.addfile(member, io.BytesIO(data))
+        with zipfile.ZipFile(stage, "w") as archive:
+            for name, data in contents.items():
+                member = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                member.create_system = 3
+                member.external_attr = 0o100644 << 16
+                archive.writestr(member, data, compress_type=zipfile.ZIP_DEFLATED)
         if dest.exists() and checksum(stage) != checksum(dest):
-            raise FileExistsError("现场包同名而内容不同 " + str(dest))
+            raise FileExistsError("现场安装包同名而内容不同 " + str(dest))
         stage.replace(dest)
-    return dest.name
 
 
 def build(a):
@@ -168,26 +161,38 @@ def build(a):
         *(k + "-manifest.json" for k in plan["datasets"]),
     ]
     pinned_copy(ROOT, project, [(frozen + k, k) for k in reports], out)
-    service_tools = ([("docs/r4-003-start.md", "003开跑.md"), ("scripts/tide-service.py", "tide-service.py")]
-                     if a.revision >= 3 else [])
     pinned_copy(
         ROOT,
         project,
         [
             ("docs/r4-field.md", "现场操作.md"),
-            *service_tools,
             ("scripts/r4_report.py", "r4_report.py"),
             ("scripts/r4_time.py", "r4_time.py"),
         ],
         out,
     )
-    names = [update.name, *(name for _, name in service_tools), "现场操作.md", "r4_report.py", "r4_time.py", *reports]
-    if service_tools:
-        names.append(field_archive(out, a.revision, [update.name, *(name for _, name in service_tools)]))
+    names = ["现场操作.md", "r4_report.py", "r4_time.py", *reports]
+    delivery = {}
+    if a.revision >= 3:
+        component = out / "components" / update.name
+        component.parent.mkdir(exist_ok=True)
+        if component.exists() and checksum(component) != checksum(update):
+            raise FileExistsError("累计程序同号而内容不同 " + str(component))
+        update.replace(component)
+        update = component
+        installer = out / f"tide-r4-{a.revision:03d}.pyz"
+        card = command(ROOT, "show", project + ":docs/r4-003-start.md")
+        # A later cumulative package uses its own filename in the installed instructions.
+        if a.revision != 3:
+            card = card.replace(b"tide-r4-003.pyz", installer.name.encode())
+        field_installer(installer, update, command(ROOT, "show", project + ":scripts/r4_field_install.py"),
+                        command(ROOT, "show", project + ":scripts/tide-service.py"), card)
+        names.append(installer.name)
+        delivery = dict(field_installer=installer.name, program=update.relative_to(out).as_posix())
+    names.append(update.relative_to(out).as_posix())
     if not a.compatible_with:
         names.extend(["site-base.zip", "base.json", "task-map.json"])
-    files = [out / n for n in names]
-    hashes = {p.name: {"bytes": p.stat().st_size, "sha256": checksum(p)} for p in sorted(files)}
+    hashes = {name: {"bytes": (out / name).stat().st_size, "sha256": checksum(out / name)} for name in sorted(names)}
     receipt = dict(
         schema="tide.r4.release.v1",
         batch=plan["batch"],
@@ -200,6 +205,7 @@ def build(a):
         datasets=plan["datasets"],
         initial_tasks=len(declared),
         files=hashes,
+        **delivery,
     )
     f = out / "release.json"
     f.write_text(json.dumps(receipt, sort_keys=True, indent=2, ensure_ascii=False) + "\n")

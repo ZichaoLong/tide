@@ -176,4 +176,4 @@ python3 "$R/job.py" apply policy-02.json
 
 显式增加训练量时，`r4_policy.py extend --release "$REL" --snapshot r4-day3.json.gz --stage continue128 --model 模型ID --to-mi 192 --previous policy-02.json --output policy-03.json`。一个父端点对应一个续段和一次独立集评估。384 Mi 从 192 Mi 接续，会跨过当前数据的首个 256 Mi 训练周期。
 
-维护程序是独立累计包。在挂载机执行 `python3 site-update-NNN.pyz --root "$R"`；已开工的 rank 固定本次修订，支持新版挑选器的在线实例可在下一组 rank 启动时选择当前累计版。错误修复可用 `python3 "$R/job.py" retry 短码 --generation 代数`。原始代次及科研配方身份均保留。新的数学含义或不兼容的优化状态应开启新研究身份。
+从 R4 修订 003 起，现场安装命令为 `python3 tide-r4-NNN.pyz --root "$R"`，NNN 取本次现场安装包的编号。它会完成服务升级，并在 `$R/job.py` 旁放好管理脚本和操作卡。已开工的 rank 固定本次修订，支持新版挑选器的在线实例可在下一组 rank 启动时选择当前累计版。错误修复可用 `python3 "$R/job.py" retry 短码 --generation 代数`。原始代次及科研配方身份均保留。新的数学含义或不兼容的优化状态应开启新研究身份。

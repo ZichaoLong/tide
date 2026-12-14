@@ -19,7 +19,9 @@ def replay(bundle, root):
     if revision == 2:
         assert actual == FROZEN
     else:
-        assert revision == 3 and actual == json.loads((bundle.parent/"release.json").read_bytes())["files"][bundle.name]["sha256"]
+        release = bundle.parent.parent if bundle.parent.name == "components" else bundle.parent
+        files = json.loads((release/"release.json").read_bytes())["files"]
+        assert revision == 3 and actual == files[bundle.relative_to(release).as_posix()]["sha256"]
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     sys.path.insert(0, str(bundle) + "/payload/runq")
     from scripts.bench_efs import field_trace
