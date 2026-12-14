@@ -28,6 +28,7 @@ def collect_failures(state):
     from rank import key
     from runqlib.shared_io import atomic_json
 
+    deadline = time.monotonic() + 1
     for path in (state / "authority/failures").glob("*.json"):
         report = read(path)
         if report:
@@ -37,6 +38,8 @@ def collect_failures(state):
             if report["candidate"]:
                 atomic_json(state / "debug/pending" / f"{task}-{generation}.json", report["candidate"], replace=False)
             path.unlink(missing_ok=True)
+        if time.monotonic() >= deadline:
+            break
 
 
 def collect_events(state):
@@ -45,12 +48,17 @@ def collect_events(state):
         path = state / "site-events.json"
         previous = read(path, [])
         rows = {r.get("id", str(r)): r for r in previous}
+        processed = []
+        deadline = time.monotonic() + 1
         for item in pending:
             record = read(item)
             if record:
                 rows[record["id"]] = record
+            processed.append(item)
+            if time.monotonic() >= deadline:
+                break
         write(path, sorted(rows.values(), key=lambda r: r["at"], reverse=True)[:16])
-        for item in pending:
+        for item in processed:
             item.unlink(missing_ok=True)
 
 
@@ -68,6 +76,8 @@ def publish(state, journal, plan):
         request = read(path)
         if request:
             releasing.add((request["task"], request["generation"]))
+    victims = {(name, g) for head in journal.cache.values() if head.get("state") == "handover"
+               for name, g in head.get("victims", {}).items()}
     for name, descriptor in journal.config["tasks"].items():
         head = journal.cache.get(name, {})
         task_control = plan["controls"].get(name, {}).get("status", "active")
@@ -78,7 +88,8 @@ def publish(state, journal, plan):
                 running or task_control != "active" or head.get("reason") in ("cooperative_yield", "priority_yield")):
             area = journal.attempt(head)
             pending = (name, head["generation"]) in releasing
-            if running and not pending and (area / "yield.json").is_file():
+            may_yield = task_control == "deferred" or (name, head["generation"]) in victims or head.get("loan")
+            if running and not pending and may_yield:
                 pending = bool(live_yield(journal, head))
             receipts = [] if running and not pending else [read(area / f"released-{i}.json", {}) for i in range(len(parts))]
             if pending or any(receipts):
@@ -129,7 +140,7 @@ def publish(state, journal, plan):
     return value
 
 
-def maintain(root, state, journal, diagnose, *, final=False):
+def maintain(root, state, journal, diagnose, *, final=False, science_reader=None):
     """One participant evaluates each observed frontier, including its final pre-exit frontier."""
     from decisions import hook
     from runqlib import work_view
@@ -159,14 +170,22 @@ def maintain(root, state, journal, diagnose, *, final=False):
             inspected = diagnose(journal, read(current / "identity.json")["revision"])
             stamp = [current.name, plan["revision"], report["updated"], report["counts"]]
             unchanged = last.get("stamp") == stamp and not last.get("again")
-            if unchanged and not read(state / "site-brief.json", {}).get("awaiting_release"):
-                return int(inspected)
-            # A claim/start changes the display but contributes no new scientific evidence.
             science = [current.name, plan["revision"], report["counts"].get("accepted", 0)]
-            reconsider = last.get("science") != science or last.get("again")
-            added = int(inspected) + (hook(root, state, "advance") if reconsider else 0)
-            publish(state, journal, active_plan(journal))
-            write(marker, dict(stamp=stamp, science=science, again=bool(added), poll_at=tick))
+            reconsider = last.get("science") != science or last.get("again") or last.get("science_pending")
+            completed = last.get("science")
+            added = int(inspected)
+            if science_reader and (reconsider or science_reader.future is not None):
+                changed, observed = science_reader.poll(root, state, science)
+                added += changed
+                completed = observed or completed
+            elif reconsider:
+                added += hook(root, state, "advance")
+                completed = science
+            if (not unchanged or added or
+                    read(state / "site-brief.json", {}).get("awaiting_release")):
+                publish(state, journal, active_plan(journal))
+            write(marker, dict(stamp=stamp, science=completed, again=bool(added), poll_at=tick,
+                               science_pending=bool(science_reader and (science_reader.future or completed != science))))
             return added
     except BlockingIOError:
         if final:

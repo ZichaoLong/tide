@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 import os
+import re
 from pathlib import Path
 import platform
 import socket
@@ -411,6 +412,24 @@ def describe(state, attempts, row, nodes, *, detail=False):
     if mode in ("blocked", "historical"):
         failed = read(state / "errors" / key(row["task"]) / f"{row['generation']}.json", {})
         row.update(label="阻塞" if mode == "blocked" else "历史尝试", short=failed.get("short"))
+        if detail and not row.get("short"):
+            gate = read(area / "prelaunch-return.json", {})
+            receipt = read(area / "node-0.json", {})
+            if gate:
+                row["short"] = "开工前退回 " + str(gate.get("reason", "?"))
+            else:
+                match = re.search(r"rank (\d+) exited", str(receipt.get("reason", "")))
+                rank_id = int(match[1]) if match else 0
+                trace = area / f"rank-{rank_id}.log"
+                try:
+                    with trace.open("rb") as f:
+                        f.seek(max(0, trace.stat().st_size - 65536))
+                        category, phase, fact = classify(f.read().decode(errors="replace"))
+                    row["short"] = f"r{rank_id} {phase} {category} {fact}"
+                except FileNotFoundError:
+                    row["short"] = (f"{receipt.get('reason') or row.get('reason') or '待回执'}，"
+                                    f"未见 rank-{rank_id}.log，节点队列编号 {receipt.get('id', '?')}")
+            row["attempt_dir"] = str(area)
         if not detail:
             return row
     if owner and owner not in nodes:
@@ -479,6 +498,8 @@ def task_line(row):
     if row.get("progress"):
         progress = row["progress"]
         fields += [f"{k}={progress[k]}" for k in ("step", "tokens") if k in progress]
+    if row.get("attempt_dir"):
+        fields.append("现场目录=" + row["attempt_dir"])
     return "  ".join(fields)
 
 
@@ -570,6 +591,8 @@ def main():
                     manager = Authority(j)
                     manager.tick()
                 print(f"READY coordinator rev={program['revision']} site={site} tasks={len(j.config['tasks'])}", flush=True)
+            from decisions import ScientificReader
+            science_reader = ScientificReader()
             last_error = None
             def maintenance():
                 nonlocal last_error
@@ -577,7 +600,7 @@ def main():
                 collect_failures(state)
                 try:
                     if j.control.rolling:
-                        changed = maintain(root, state, j, diagnostic_queue)
+                        changed = maintain(root, state, j, diagnostic_queue, science_reader=science_reader)
                     else:
                         changed = diagnostic_queue(j, program["revision"])
                     last_error = None
@@ -590,7 +613,10 @@ def main():
                         print(f"SITE coordinator 科研维护 {error}", file=sys.stderr, flush=True)
                     return True  # Reconcile a helper interrupted after a durable write.
             checks = {}
-            manager.serve(maintenance, lambda: service(state, checks))
+            try:
+                manager.serve(maintenance, lambda: service(state, checks))
+            finally:
+                science_reader.close()
         return
     if program.get("coordination") == "mount" and a.action in {"apply", "retry", "rebuild", "seal"}:
         from runqlib.work_authority import operator_turn

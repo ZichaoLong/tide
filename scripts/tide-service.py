@@ -102,6 +102,12 @@ def report(unit, root, state):
                   "observed_claim_to_ready_s", "observed_ready_commit_s", "start_to_observed_worker_s")
         print("最近样本 P95/最大秒 " + " ".join(
             key + "=" + "/".join(map(str, pulse[key])) for key in fields if pulse.get(key)))
+        if pulse.get("writer_phases_s"):
+            phases = " ".join(k + "=" + "/".join(map(str, v)) for k, v in pulse["writer_phases_s"].items() if v)
+            print(f"写者 P95/最大秒 {phases} 就绪待开工={pulse['ready_waiting']} "
+                  f"最久={pulse.get('oldest_ready_s', 0)}s 读齐到开工={pulse.get('observed_ready_to_start_s') or '—'} "
+                  f"存盘请求={pulse.get('io_pending', 0)} 占用={pulse.get('io_active', 0)}/{pulse.get('io_slots') or '∞'}")
+
 
 
 def ready(unit, state, rev, timeout, token=None):

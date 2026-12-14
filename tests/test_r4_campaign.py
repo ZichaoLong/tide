@@ -287,3 +287,21 @@ def test_scientific_publication_recovery_after_competing_plan(tmp_path, monkeypa
     stale = dict(id="unpublished", base=1, withdraw=["follow"])
     atomic_json(path, dict(base=1, changes=stale, outputs=[dict(key="other")]))
     assert decisions.replay_intent(j, path, dest) == 0 and not (dest / "other.json").exists()
+
+
+def test_prepared_decision_cannot_cross_operator_revision(tmp_path, monkeypatch):
+    import shutil
+    executable = shutil.which("runq")
+    if not executable:
+        pytest.skip("offline runq runtime needed for the journal integration")
+    monkeypatch.syspath_prepend(str(Path(executable).resolve().parent))
+    from runqlib.work_ledger import Journal
+    state = tmp_path / "state"
+    j = Journal(state, dict(id="frontier", rolling=True, schema="runq.workload.v1", tasks=[]))
+    proposal = dict(base=0, changes=None, outputs=[dict(key="anchor-1", tasks=[], evidence={})])
+    j.revise(dict(id="operator", base=0, add=[dict(id="new", variants=[
+        dict(id="cpu", backend="cpu", threads=1, ram_mib=1, argv=["true"])])]))
+    assert decisions.commit_advance(tmp_path, state, tmp_path, proposal) == 0
+    assert not (state / "r4-decisions/anchor-1.json").exists()
+    assert decisions.commit_advance(tmp_path, state, tmp_path, dict(proposal, base=1)) == 1
+    assert (state / "r4-decisions/anchor-1.json").exists()

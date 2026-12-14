@@ -181,10 +181,9 @@ def build(a):
         update.replace(component)
         update = component
         installer = out / f"tide-r4-{a.revision:03d}.pyz"
-        card = command(ROOT, "show", project + ":docs/r4-003-start.md")
-        # A later cumulative package uses its own filename in the installed instructions.
-        if a.revision != 3:
-            card = card.replace(b"tide-r4-003.pyz", installer.name.encode())
+        card_revision = 4 if a.revision >= 4 else 3
+        card = command(ROOT, "show", project + f":docs/r4-{card_revision:03d}-start.md")
+        card = card.replace(f"tide-r4-{card_revision:03d}.pyz".encode(), installer.name.encode())
         field_installer(installer, update, command(ROOT, "show", project + ":scripts/r4_field_install.py"),
                         command(ROOT, "show", project + ":scripts/tide-service.py"), card)
         names.append(installer.name)

@@ -342,11 +342,11 @@ def replay_intent(j, path, directory):
         if not atomic_json(dest, rec, replace=False) and load(dest) != rec:
             raise ValueError("conflicting scientific decision " + rec["key"])
     path.unlink()
-    return len(intent["outputs"])
+    return len(intent["outputs"]) or int(bool(intent.get("cascade")))
 
 
-def advance(root, state, program_dir):
-    """Called under the site's policy lock. Decisions are signed by their journal revision and receipts."""
+def prepare_advance(root, state, program_dir):
+    """Read immutable accepted results outside the writer turn. Only derived caches are populated."""
     from policy import withdrawal_rules, matches_withdrawal, priority_rules, future_priority
     from pilotlab.r4_resources import calibrate
     from site_workload import project
@@ -362,9 +362,7 @@ def advance(root, state, program_dir):
     head = j.plan()
     intent_path = state / "r4-publishing/intent.json"
     if intent_path.exists():
-        replayed = replay_intent(j, intent_path, directory)
-        if replayed:
-            return replayed
+        return dict(replay=True)
     if head["sealed"]:
         return 0
     rules = withdrawal_rules(state, head)
@@ -386,14 +384,9 @@ def advance(root, state, program_dir):
             break
         orphans.update(new)
     if orphans:
-        j.revise(
-            dict(
-                id="r4-cascade-" + digest(sorted(orphans))[:24],
-                base=head["revision"],
-                withdraw=sorted(orphans),
-            )
-        )
-        return 1
+        changes = dict(id="r4-cascade-" + digest(sorted(orphans))[:24],
+                       base=head["revision"], withdraw=sorted(orphans))
+        return dict(base=head["revision"], changes=changes, outputs=[], cascade=True)
     outputs = []
     additions = {}
     omitted = set()
@@ -437,9 +430,32 @@ def advance(root, state, program_dir):
         changes = dict(
             id="r4-add-" + digest(selected["tasks"])[:28], base=head["revision"], add=selected["tasks"]
         )
-    # Persist the exact decision before the journal CAS. A crash after publication can replay its original evidence.
-    atomic_json(intent_path, dict(base=head["revision"], changes=changes, outputs=outputs))
-    return replay_intent(j, intent_path, directory)
+    return dict(base=head["revision"], changes=changes, outputs=outputs)
+
+
+def commit_advance(root, state, program_dir, proposal):
+    """Revalidate the plan and the output set under the site's single writer before publication."""
+    from runqlib.shared_io import atomic_json
+    from runqlib.work_ledger import Journal
+
+    j = Journal(state)
+    path, directory = state / "r4-publishing/intent.json", state / "r4-decisions"
+    if path.exists():
+        return replay_intent(j, path, directory)
+    if not proposal or proposal.get("replay"):
+        return 0
+    if proposal["base"] != j.plan()["revision"] or j.control.sealed:
+        return 0
+    # Another operator may have published an evidence-only decision at this same plan revision.
+    if any((directory / (rec["key"] + ".json")).exists() for rec in proposal["outputs"]):
+        return 1  # re-evaluate the remaining frontier
+    atomic_json(path, proposal)
+    return replay_intent(j, path, directory)
+
+
+def advance(root, state, program_dir):
+    proposal = prepare_advance(root, state, program_dir)
+    return commit_advance(root, state, program_dir, proposal) if proposal else 0
 
 
 def decision_index(plan):

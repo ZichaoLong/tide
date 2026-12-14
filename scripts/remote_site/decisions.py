@@ -22,6 +22,38 @@ def hook(root, state, mode, stage=None, *, snapshot=None):
     return json.loads(result.stdout)
 
 
+class ScientificReader:
+    """One read-only frontier can be computed while the coordinator services ranks."""
+
+    def __init__(self):
+        from concurrent.futures import ThreadPoolExecutor
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scientific-frontier")
+        self.future = None
+        self.frontier = None
+
+    def poll(self, root, state, frontier):
+        if self.future is None:
+            self.frontier = frontier
+            self.future = self.pool.submit(hook, root, state, "prepare")
+            return 0, None
+        if not self.future.done():
+            return 0, None
+        future, self.future = self.future, None
+        proposal = future.result()
+        if self.frontier[:2] != frontier[:2]:
+            return 0, None
+        added = 0
+        if proposal:
+            if proposal.get("synchronous"):
+                added = hook(root, state, "advance")
+            else:
+                added = hook(root, state, "commit", snapshot=proposal)
+        return added, self.frontier
+
+    def close(self):
+        self.pool.shutdown(wait=True, cancel_futures=True)
+
+
 if __name__ == "__main__":
     import contextlib
 
@@ -34,6 +66,11 @@ if __name__ == "__main__":
             count = r4_decisions.advance(Path(root), Path(state), program)
             if type(count) is not int or count < 0:
                 raise ValueError("advance 必须返回已提交的变更数")
+        elif mode == "prepare":
+            prepare = getattr(r4_decisions, "prepare_advance", None)
+            count = prepare(Path(root), Path(state), program) if prepare else {"synchronous": True}
+        elif mode == "commit":
+            count = r4_decisions.commit_advance(Path(root), Path(state), program, json.load(sys.stdin))
         elif mode == "stages":
             count = list(getattr(r4_decisions, "STAGES", []))
         elif mode == "validate_return":
