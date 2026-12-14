@@ -30,6 +30,7 @@ def install(root, state, args):
     body = "\n".join(["[Unit]", "Description=Tide mounted workload coordinator",
                       "[Service]", 'Environment=' + quoted("RUNQ_AUTHORITY_HOME=" + str(local_directory())),
                       "ExecStart=" + " ".join(quoted(arg).replace("$", "$$") for arg in cmd),
+                      "StandardOutput=journal", "StandardError=journal",
                       "Restart=on-failure", "RestartSec=5", "[Install]", "WantedBy=default.target", ""])
     with tempfile.NamedTemporaryFile("w", dir=directory, delete=False) as f:
         f.write(body)
@@ -38,4 +39,4 @@ def install(root, state, args):
     os.replace(f.name, directory / name)
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
     subprocess.run(["systemctl", "--user", "enable", "--now", name], check=True)
-    print(f"服务 {name}，查看日志用 journalctl --user -u {name} -n 20", flush=True)
+    print(f"服务 {name}，查看日志用 journalctl --user-unit {name} -n 20", flush=True)

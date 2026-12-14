@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Exercise the shipped service helper against isolated, real user units on the development host."""
+import argparse
+from contextlib import contextmanager, ExitStack
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+SCRIPTS = Path(__file__).resolve().parent
+
+
+def cmd(*args, env=None, ok=True):
+    out = subprocess.run([str(x) for x in args], capture_output=True, text=True, env=env, timeout=600)
+    if (out.returncode == 0) != ok:
+        raise AssertionError(f"{args[0]} rc={out.returncode}\n{out.stdout[-1500:]}\n{out.stderr[-1500:]}")
+    return out.stdout + out.stderr
+
+
+def unit_name(root):
+    batch = json.loads((root / "state/authority/host.json").read_bytes())["batch"]
+    return "tide-coordinator-" + batch[:16] + ".service"
+
+
+@contextmanager
+def install_service(root, env):
+    cmd(sys.executable, root/"job.py", "coordinator", "--install-service", env=env)
+    unit = unit_name(root)
+    fragment = Path(cmd("systemctl", "--user", "show", unit, "-p", "FragmentPath", "--value").strip())
+    try:
+        until = time.monotonic() + 180
+        while not (root/"state/authority/status.json").exists():
+            if time.monotonic() > until:
+                raise RuntimeError("no coordinator pulse")
+            time.sleep(.25)
+        yield unit
+    finally:
+        if fragment.exists():
+            cmd("systemctl", "--user", "disable", "--now", unit)
+            fragment.unlink()
+        cmd("systemctl", "--user", "daemon-reload")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("base", "previous", "incoming", "runtime", "mini"):
+        parser.add_argument(name, type=Path)
+    a = parser.parse_args()
+    helper = a.incoming.parent/"tide-service.py"
+    mini = a.mini/"new-mount"
+    with tempfile.TemporaryDirectory() as work, ExitStack() as stack:
+        tmp = Path(work)
+        root = tmp/"unit with spaces"
+        env = dict(os.environ, RUNQ_AUTHORITY_HOME=str(tmp/"host"))
+        cmd(sys.executable, a.previous, "--base", a.base, "--root", root, env=env)
+        unit = stack.enter_context(install_service(root, env))
+        until = time.monotonic() + 30
+        while True:
+            logs = cmd(sys.executable, helper, "logs", "--once", "--root", root)
+            if "READY coordinator rev=2" in logs:
+                break
+            if time.monotonic() > until:
+                raise AssertionError("002 journal: " + logs[-2000:])
+            time.sleep(.25)
+        oldpid = int(cmd("systemctl", "--user", "show", unit, "-p", "MainPID", "--value"))
+        assert "READY coordinator rev=3" in cmd(sys.executable, helper, "upgrade", "--root", root, a.incoming)
+        def pid():
+            return int(cmd("systemctl", "--user", "show", unit, "-p", "MainPID", "--value"))
+        newpid = pid()
+        assert oldpid != newpid
+        assert "running=3" in cmd(sys.executable, helper, "status", "--root", root)
+        cmd(sys.executable, helper, "upgrade", "--root", root, a.incoming)
+        assert pid() == newpid
+        os.kill(newpid, signal.SIGKILL)
+        until = time.monotonic() + 90
+        while not (pid() and pid() != newpid and "running=3" in cmd(sys.executable, helper, "status", "--root", root)):
+            if time.monotonic() > until:
+                raise AssertionError("systemd restart did not recover")
+            time.sleep(.5)
+        cmd(sys.executable, helper, "finish", "--root", root, "--output", tmp/"premature.json.gz", ok=False)
+        assert "running=3" in cmd(sys.executable, helper, "status", "--root", root)
+        # Reuse the sealed CPU fixture made by check_r4_release rather than fabricate a final record.
+        mini_env = dict(env, RUNQ_AUTHORITY_HOME=str(a.mini/"private-host"))
+        cmd(sys.executable, SCRIPTS/"pack_site.py", "--compatible-with", a.mini/"package/site-update-001.pyz",
+            "--runq-manifest", a.runtime, "--project", a.mini/"app", "--output", tmp, "--revision", 3)
+        second = stack.enter_context(install_service(mini, mini_env))
+        assert second != unit
+        assert "--root" in cmd(sys.executable, helper, "status", ok=False)
+        cmd(sys.executable, helper, "upgrade", "--root", mini, tmp/"site-update-003.pyz")
+        output = tmp/"signed-final.json.gz"
+        assert "FINISHED" in cmd(sys.executable, helper, "finish", "--root", mini, "--output", output)
+        cmd(sys.executable, helper, "finish", "--root", mini, "--output", output)
+        assert "running=3" in cmd(sys.executable, helper, "status", "--root", root)
+        print(json.dumps(dict(old=2, new=3, cold_upgrade=True, repeated_upgrade_same_pid=True,
+                              journal=True, killed_and_restarted=True, premature_seal_rejected=True,
+                              two_batches=True, final_bytes=output.stat().st_size, repeated_finish=True)))
+
+
+if __name__ == "__main__":
+    main()

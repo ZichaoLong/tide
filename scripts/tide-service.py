@@ -54,7 +54,7 @@ def config(unit):
     k, v = setting.split("=", 1)
     if k != "RUNQ_AUTHORITY_HOME":
         raise ValueError("unit 缺少原协调器身份目录")
-    return Path(argv[2]).parent, argv[0], dict(os.environ, RUNQ_AUTHORITY_HOME=v.replace("%%", "%")), file
+    return Path(argv[2]).parent, argv, dict(os.environ, RUNQ_AUTHORITY_HOME=v.replace("%%", "%")), file
 
 
 def select(root):
@@ -90,6 +90,11 @@ def report(unit, root, state):
           f"installed={installed} running={pulse.get('revision', '?') if same_pid else '?'} "
           f"seq={pulse.get('seq', '?')} age_s={round(time.time()-pulse['at'],1) if pulse else '?'} "
           f"workers={pulse.get('workers','?')} release_pending={pulse.get('release_pending','?')}", flush=True)
+    if same_pid and pulse.get("protocol") == 2:
+        fields = ("poll_s", "read_to_writer_s", "observed_idle_to_grant_s", "grant_to_observed_ack_s",
+                  "observed_claim_to_ready_s", "observed_ready_commit_s", "start_to_observed_worker_s")
+        print("最近样本 P95/最大秒 " + " ".join(
+            key + "=" + "/".join(map(str, pulse[key])) for key in fields if pulse.get(key)))
 
 
 def ready(unit, state, rev, timeout, token=None):
@@ -153,7 +158,7 @@ def verify_package(package, root):
     return active, manifest
 
 
-def upgrade(unit, root, state, python, env, args):
+def upgrade(unit, root, state, command, env, args):
     active, incoming = verify_package(args.package, root)
     revision = incoming["revision"]
     p = load(state / "authority/status.json")
@@ -165,7 +170,8 @@ def upgrade(unit, root, state, python, env, args):
             raise ValueError("仍有 002 作业在册，待旧协调器处理退出回执后重试")
         ctl("stop", unit)
         try:
-            subprocess.run([python, args.package, "--root", root], check=True, env=env)
+            subprocess.run([command[0], args.package, "--root", root], check=True, env=env)
+            subprocess.run([*command, "--install-service"], check=True, env=env)
         finally:
             # The installer activates a validated tree atomically. Also restart the previous
             # installation on pre-activation failure or the new one on an interrupted retry.
@@ -180,7 +186,7 @@ def manage(args):
     if args.action in ("logs", "status"):
         unit = select(root)
         if args.action == "logs":
-            argv = ["journalctl", "--user", "-u", unit, "-n", str(args.lines), "--no-pager"]
+            argv = ["journalctl", "--user-unit", unit, "-n", str(args.lines), "--no-pager"]
             if not args.once:
                 argv.append("-f")
             os.execvp(argv[0], argv)
@@ -200,18 +206,18 @@ def manage(args):
                 return
         if unit != select(root):
             raise ValueError("unit 对应的安装路径与本批不符")
-        installed_root, python, env, file = config(unit)
+        installed_root, command, env, file = config(unit)
         expected = Path(os.environ.get("XDG_CONFIG_HOME", Path.home()/".config"))/"systemd/user"/unit
         if file != expected or file.is_symlink() or installed_root.resolve() != root or file.stat().st_uid != os.getuid():
             raise ValueError("只能管理本批原账户生成的 unit 文件 " + str(file))
         if args.action == "upgrade":
-            return upgrade(unit, root, state, python, env, args)
+            return upgrade(unit, root, state, command, env, args)
         revision = load(root / "current/site-release.json")["revision"]
         if revision < 3:
             raise ValueError("先升级至 003，再执行 finish")
         token = verified_output(args.output, state)
         if not token:
-            subprocess.run([python, root/"job.py", "seal", "--output", args.output], env=env, check=True)
+            subprocess.run([command[0], root/"job.py", "seal", "--output", args.output], env=env, check=True)
             token = verified_output(args.output, state)
             if not token:
                 raise ValueError("终包回读校验未通过")
