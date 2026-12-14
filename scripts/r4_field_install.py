@@ -20,11 +20,15 @@ def main():
     try:
         with zipfile.ZipFile(sys.argv[0]) as bundle:
             names = ("__main__.py", "tide_service.py", "开跑.md", "program.pyz")
+            if "tide-perms.py" in bundle.namelist():
+                names += ("tide-perms.py",)
             files = {name: bundle.read(name) for name in names}
             sums = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
             if sums != json.loads(bundle.read("sha256.json")):
                 raise ValueError("发行文件校验失败，请重新传输安装包")
         tools = (("tide-service.py", 0o755, files["tide_service.py"]), ("开跑.md", 0o644, files["开跑.md"]))
+        if "tide-perms.py" in files:
+            tools += (("tide-perms.py", 0o755, files["tide-perms.py"]),)
         with tempfile.TemporaryDirectory(prefix="tide-r4-install-") as directory:
             args.action = "upgrade"
             args.package = Path(directory) / "program.pyz"

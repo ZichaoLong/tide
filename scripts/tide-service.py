@@ -104,7 +104,11 @@ def report(unit, root, state):
             key + "=" + "/".join(map(str, pulse[key])) for key in fields if pulse.get(key)))
         if pulse.get("writer_phases_s"):
             phases = " ".join(k + "=" + "/".join(map(str, v)) for k, v in pulse["writer_phases_s"].items() if v)
-            print(f"写者 P95/最大秒 {phases} 就绪待开工={pulse['ready_waiting']} "
+            backlog = (f"可发开工={pulse['ready_waiting']} 等会话={pulse['ready_unconfirmed']} "
+                       f"退回待收尾={pulse['ready_closing']} 就绪读错={pulse['ready_read_errors']} "
+                       f"本次累计开工={pulse['starts_committed']}"
+                       if "starts_committed" in pulse else f"就绪待开工={pulse['ready_waiting']}")
+            print(f"写者 P95/最大秒 {phases} {backlog} "
                   f"最久={pulse.get('oldest_ready_s', 0)}s 读齐到开工={pulse.get('observed_ready_to_start_s') or '—'} "
                   f"存盘请求={pulse.get('io_pending', 0)} 占用={pulse.get('io_active', 0)}/{pulse.get('io_slots') or '∞'}")
 

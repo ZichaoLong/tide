@@ -46,9 +46,11 @@ def checksum(path):
     return h.hexdigest()
 
 
-def field_installer(dest, program, entry, service, card):
+def field_installer(dest, program, entry, service, card, *, permissions=None):
     """Make one deterministic, self-installing field delivery around the pinned program."""
     contents = {"__main__.py": entry, "tide_service.py": service, "开跑.md": card, "program.pyz": program.read_bytes()}
+    if permissions is not None:
+        contents["tide-perms.py"] = permissions
     sums = {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
     contents["sha256.json"] = json.dumps(sums, ensure_ascii=False, sort_keys=True).encode()
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
@@ -181,11 +183,10 @@ def build(a):
         update.replace(component)
         update = component
         installer = out / f"tide-r4-{a.revision:03d}.pyz"
-        card_revision = 4 if a.revision >= 4 else 3
-        card = command(ROOT, "show", project + f":docs/r4-{card_revision:03d}-start.md")
-        card = card.replace(f"tide-r4-{card_revision:03d}.pyz".encode(), installer.name.encode())
+        card = command(ROOT, "show", project + f":docs/r4-{a.revision:03d}-start.md")
+        perms = command(ROOT, "show", project + ":scripts/tide-perms.py") if a.revision >= 5 else None
         field_installer(installer, update, command(ROOT, "show", project + ":scripts/r4_field_install.py"),
-                        command(ROOT, "show", project + ":scripts/tide-service.py"), card)
+                        command(ROOT, "show", project + ":scripts/tide-service.py"), card, permissions=perms)
         names.append(installer.name)
         delivery = dict(field_installer=installer.name, program=update.relative_to(out).as_posix())
     names.append(update.relative_to(out).as_posix())

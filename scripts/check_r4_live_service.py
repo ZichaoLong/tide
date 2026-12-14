@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the actual field installer with a live 003 CPU rank on a disposable copy of R4."""
 import argparse
+import io
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 
 from check_r4_service import cmd, install_service
 
@@ -23,6 +25,10 @@ def wait(check, timeout=160):
 
 
 def main(a):
+    with zipfile.ZipFile(a.previous) as old_zip, zipfile.ZipFile(a.installer) as delivery:
+        old_revision = json.loads(old_zip.read("site-release.json"))["revision"]
+        with zipfile.ZipFile(io.BytesIO(delivery.read("program.pyz"))) as new_zip:
+            revision = json.loads(new_zip.read("site-release.json"))["revision"]
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         root = tmp / "site"
@@ -76,7 +82,7 @@ atomic_json(Path(os.environ["TIDE_SITE_RESULT"]), dict(ok=True))
                 owner = head["owner"]
                 before = read_json(state / "authority/status.json")
                 ready = cmd(sys.executable, a.installer, "--root", root, env=env)
-                assert "READY coordinator rev=4" in ready and "installed=4 running=4" in ready
+                assert f"READY coordinator rev={revision}" in ready and f"installed={revision} running={revision}" in ready
                 after = read_json(state / "authority/status.json")
                 assert after["pid"] != before["pid"] and after["epoch"] != before["epoch"]
                 assert worker.poll() is None
@@ -86,10 +92,13 @@ atomic_json(Path(os.environ["TIDE_SITE_RESULT"]), dict(ok=True))
                 wait(lambda: j.get(task)["state"] == "accepted")
                 for step in (1, 2):
                     assert (j.attempt(head) / "checkpoints" / str(step) / "complete.json").is_file()
-                assert read_json(j.attempt(head)/"site-program.json")["revision"] == 3
+                assert read_json(j.attempt(head)/"site-program.json")["revision"] == old_revision
                 cmd(sys.executable, a.installer, "--root", root, env=env)
                 assert read_json(state / "authority/status.json")["pid"] == after["pid"]
-                assert "installed=4 running=4" in cmd(sys.executable, root/"tide-service.py", "status", "--root", root)
+                status = cmd(sys.executable, root/"tide-service.py", "status", "--root", root)
+                assert f"installed={revision} running={revision}" in status
+                if revision >= 5:
+                    assert "本次累计开工=" in status and "退回待收尾=" in status
             finally:
                 # The only worker and unit in this fixture belong to this temporary batch.
                 for path in (state / "authority/workers").glob("*.json"):
@@ -102,7 +111,7 @@ atomic_json(Path(os.environ["TIDE_SITE_RESULT"]), dict(ok=True))
                     worker.wait(timeout=10)
             assert worker.returncode == 0
             assert read_json(state / "authority/grants" / (owner + ".json")).get("release")
-        print(json.dumps(dict(systemd_upgrade="003->004", same_worker=True, active_rank_revision=3,
+        print(json.dumps(dict(systemd_upgrade=f"{old_revision:03d}->{revision:03d}", same_worker=True, active_rank_revision=old_revision,
                               same_rank_pid=True, generation=1, checkpoint_steps=[1, 2], accepted=True,
                               repeated_install_same_coordinator=True, worker_exited=True, test_unit_removed=True)))
 
