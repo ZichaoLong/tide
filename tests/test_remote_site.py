@@ -366,6 +366,32 @@ class Field(unittest.TestCase):
             json.loads(self.job("task", "score", "--json"))["state"], "accepted"
         )
 
+    def test_task_reads_older_rank_failures_without_a_site_error_summary(self):
+        self.pack(1)
+        self.install(1)
+        self.job("check")
+        runtime = str(self.root / "current/runq")
+        sys.path.insert(0, runtime)
+        self.addCleanup(sys.path.remove, runtime)
+        from runqlib.shared_io import atomic_json
+        from runqlib.work_ledger import Journal
+
+        j = Journal(self.root / "state")
+        decision = dict(variant="cpu", start_fence=True, parts=[dict(node="one")])
+        first = j.claim(j.get("score"), "one", decision)
+        atomic_json(j.attempt(first) / "prelaunch-return.json", dict(reason="coordinator_start_timeout"))
+        second = j.claim(j.transition(first, "pending"), "one", decision)
+        j.transition(second, "blocked", reason="rank 1 exited 1")
+        area = j.attempt(second)
+        atomic_json(area / "node-0.json", dict(id=19, state="failed", reason="rank 1 exited 1"))
+
+        self.assertIn("coordinator_start_timeout", self.job("task", "score", "--generation", 1))
+        self.assertIn("节点队列编号 19", self.job("task", "score", "--generation", 2))
+        (area / "rank-1.log").write_text("backward Out of memory Tried to allocate 6.97 GiB")
+        detail = self.job("task", "score", "--generation", 2)
+        self.assertIn("r1 backward OOM need=6.97gib", detail)
+        self.assertIn(str(area), detail)
+
     def test_diagnostic_queue_handover_and_manual_retry_race(self):
         from unittest.mock import patch
 

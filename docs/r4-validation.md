@@ -45,7 +45,7 @@ python3 scripts/build_r4_site.py --foundation ../graph-execution-foundation \
 
 ## 003 派发、接续与服务回收
 
-当前现场交付为 `tide-r4-003.pyz`，375,510 字节，SHA-256 为 `b31e011600f192db7e6ecd52a03ebaa9401c697795c1316b1e1c66716eaa1ff1`。旧的 `tide-r4-003.tar.gz`（摘要开头 `67bbb4ab05ac`）已撤回。安装器由实验仓 `d4208ba8` 重建，所含累计程序与此前验收的 `790ea8d2` 版本逐字节一致，基座为 `1735b375`、runq 为 `9e3d9d1`。已逐项核对原底包的 1,142 个文件、003 累计程序的 99 个文件，以及 002、003 间全部 42 个 `app/` 文件。两版的底包、科研实现及应用内容标识一致。[003 发行摘要](evidence/r4/update-003.json) · [慢机及作业命令](r4-003-start.md)
+003 的现场交付为 `tide-r4-003.pyz`，375,510 字节，SHA-256 为 `b31e011600f192db7e6ecd52a03ebaa9401c697795c1316b1e1c66716eaa1ff1`。旧的 `tide-r4-003.tar.gz`（摘要开头 `67bbb4ab05ac`）已撤回。安装器由实验仓 `d4208ba8` 重建，所含累计程序与此前验收的 `790ea8d2` 版本逐字节一致，基座为 `1735b375`、runq 为 `9e3d9d1`。已逐项核对原底包的 1,142 个文件、003 累计程序的 99 个文件，以及 002、003 间全部 42 个 `app/` 文件。两版的底包、科研实现及应用内容标识一致。[003 发行摘要](evidence/r4/update-003.json) · [003 操作卡](r4-003-start.md)
 
 ### 目标站已经测到什么
 
@@ -100,4 +100,33 @@ PY=.venv-pilot-r3/bin/python
 "$PY" scripts/check_r4_release.py "$R4_003" --runq-manifest "$SCRATCH/runq/release.json" --output "$SCRATCH/mini"
 "$PY" scripts/check_r4_service.py "$R4_BASE" "$R4_002" "$R4_INSTALLER" "$SCRATCH/runq/release.json" "$SCRATCH/mini"
 TIDE_SITE_TEST_RUNQ_MANIFEST="$SCRATCH/runq/release.json" "$PY" -m pytest -q tests/test_remote_site.py tests/test_efs_frozen_002.py tests/test_bench_efs.py
+```
+
+## 004 协调器在有训练作业时升级
+
+现场 003 的 32 个八卡作业中，一次总览只看到 2 个近期实例、30 份过期样本。慢机记录的同一会话巡访 P95／最大为 979／1,228 秒，派单到读到确认回执为 1,081／1,108 秒。单次开工提交为 2.4／2.6 秒。本批会话租期为 120 秒，每个 rank 从写出自己的就绪文件起最多等 180 秒获准开工。协调器的巡访积压会同时影响实例显示和派发。个别 `rank exited 1` 的根因须按代次查。
+
+004 让有界读线程持续轮询会话并保留各会话的最新报告，另行检查各认领代次的整组就绪文件。协调器先批准已就绪的训练，在同一轮写锁内最多并行提交四个不同分片的开工许可。检查点维持四个全站名额。科研选方的候选计算移至后台，发布时复核工作集修订。交付文件为 381,229 字节，已逐项复核累计程序内的 99 个文件。`app/` 中仅科研裁决脚本发生变化。实验仓为 `8531287d`，runq 为 `3affc7ed`，基座为 `1735b375`。[004 发行摘要](evidence/r4/update-004.json) · [现场安装和排障](r4-004-start.md)
+
+| 本机测试 | 观测结果 |
+|---|---|
+| 用冻结的 003 生成正式 1,114 项工作集中的 12 项已完成、50 项已开工、83 项已领、5 项阻塞，保留 32 个八卡模拟会话。会话上报和 rank 整组就绪检查分别额外延迟 40 毫秒，每个开工提交额外延迟 2.4 秒。 | 83 项均在原代次开工。从作业写齐就绪到看见开工的 P95／最大为 49.58／52.05 秒，独立巡访为 1.008／1.011 秒。50 项原运行状态及 5 项原阻塞状态均正确。8 个 003 客户端的检查点请求全部生成完整步，观察到最高同时占用 4 个名额。 |
+| 真实 systemd 用户服务从 003 原地升级。一个 CPU rank 跨升级写两次检查点。 | 两步的 rank PID 与代次一致，均为原 003 程序。任务最终获接受。重复运行安装器后协调器 PID 相同，测试作业正常退出，临时服务已回收。 |
+| 失联与后续派发，用最终累计程序读取正式依赖图并回放。 | 开工后失联的任务由第 2 代从完整第 5 步恢复。另一次回放通过 6 个探针和 6 个恢复段，13.84 秒内 32/32 个模拟会话开工过后续任务。在 64 会话动态进出的回放里，64/64 开工，已上报却从未被看到的会话为 0。 |
+| 用发行程序中的科研应用和同版 runq 在独立 CPU 小批次运行。 | Tide、Dense、MoE 真实训练，3 项探索、2 项接续、2 项确认均获接受。封存、换路径导入及生成报告通过。 |
+
+上述延迟来自开发机文件系统，32 作业回放使用合成设备、rank 回执和小型检查点。目标站的 EFS 吞吐、真实检查点大小以及 NPU 训练进度须在原慢机升级后实测。`tide-service.py status` 的“读齐到开工”从协调机读齐开始计时。先就绪的 rank 还要等待同组其余 rank 和慢机读到就绪文件。现场同时核对会话巡访及训练进度。
+
+runq 的 pytest 集合在打包时的提交上通过 141 项及其中 16 个子测试。项目现场接口、科研选方和 EFS 测试通过 40 项，另测了单项查询读取旧代次开工前退回标记、失败 rank 的原始日志和缺日志时的节点队列编号。
+
+复测时取 003、004 发行目录内的累计程序，另用 004 顶层安装器测服务升级。以下变量沿用上文，`R4_004` 指向 `components/site-update-004.pyz`，`FIELD_004` 指向 `tide-r4-004.pyz`，各输出目录独立。
+
+```bash
+python3 scripts/check_r4_live_upgrade.py "$R4_BASE" "$R4_003" "$R4_004" --read-ms 40 --commit-ms 2400
+python3 scripts/check_r4_live_service.py "$R4_BASE" "$R4_003" "$FIELD_004"
+python3 scripts/check_r4_admission.py "$R4_BASE" "$R4_004" --sessions 32
+python3 scripts/check_r4_dispatch.py "$R4_004" --sessions 64 --read-ms 40 --spread 20 --churn
+python3 -I tests/test_efs_frozen_002.py "$R4_004" "$SCRATCH/fault-004"
+"$PY" "$HOME/tools/runq/tools/package.py" "$SCRATCH/runq-004" --revision 3affc7ed4f6df091c8216540d1be269f657c641a
+TORCH_DEVICE_BACKEND_AUTOLOAD=0 "$PY" scripts/check_r4_release.py "$R4_004" --runq-manifest "$SCRATCH/runq-004/release.json" --output "$SCRATCH/mini-004"
 ```
