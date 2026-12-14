@@ -2,11 +2,14 @@
 """Build the R4 release using committed lab, foundation and runq sources and a fixed input directory."""
 import argparse
 import hashlib
+import gzip
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tarfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,6 +47,28 @@ def checksum(path):
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def field_archive(out, revision, names):
+    """The three field files and exactly their checksums, reproducible on any client."""
+    folder = f"tide-r4-{revision:03d}"
+    dest = out / (folder + ".tar.gz")
+    contents = {name: (out / name).read_bytes() for name in names}
+    contents["SHA256SUMS"] = "".join(
+        f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in contents.items()
+    ).encode()
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        stage = Path(tmp) / dest.name
+        with stage.open("wb") as stream, gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0) as zipped:
+            with tarfile.open(fileobj=zipped, mode="w|") as archive:
+                for name, data in contents.items():
+                    member = tarfile.TarInfo(folder + "/" + name)
+                    member.mode, member.size = 0o644, len(data)
+                    archive.addfile(member, io.BytesIO(data))
+        if dest.exists() and checksum(stage) != checksum(dest):
+            raise FileExistsError("现场包同名而内容不同 " + str(dest))
+        stage.replace(dest)
+    return dest.name
 
 
 def build(a):
@@ -157,6 +182,8 @@ def build(a):
         out,
     )
     names = [update.name, *(name for _, name in service_tools), "现场操作.md", "r4_report.py", "r4_time.py", *reports]
+    if service_tools:
+        names.append(field_archive(out, a.revision, [update.name, *(name for _, name in service_tools)]))
     if not a.compatible_with:
         names.extend(["site-base.zip", "base.json", "task-map.json"])
     files = [out / n for n in names]

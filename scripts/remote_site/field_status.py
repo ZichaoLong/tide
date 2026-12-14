@@ -116,6 +116,15 @@ def publish(state, journal, plan):
                  ready_npu_shapes=dict(cards), waiting_for_gate=dict(gates), placement_examples=waiting, recover=recover, recover_count=recover_count,
                  awaiting_release=len(requested),
                  awaiting_release_examples=requested[:6], confirmed_release=len(released), released_examples=released[:6])
+    index = read(state / "r4-decision-index.json")
+    if index and (state / "authority/host.json").exists():
+        # Each automatic R4 expansion is published before its corresponding decision receipt.
+        published = {p.stem for p in (state / "r4-decisions").glob("*.json")}
+        bounded = set(index["decisions"]) <= published and not (state / "r4-publishing/intent.json").exists()
+        horizon = dict(batch_id=journal.identity, revision=plan["revision"], bounded=bounded)
+        path = state / "authority/horizon.json"
+        if read(path) != horizon:
+            write(path, horizon)
     write(state / "site-brief.json", value)
     return value
 

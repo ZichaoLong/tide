@@ -67,6 +67,23 @@ def main():
                 raise AssertionError("002 journal: " + logs[-2000:])
             time.sleep(.25)
         oldpid = int(cmd("systemctl", "--user", "show", unit, "-p", "MainPID", "--value"))
+        # Kill the actual management process just after stopping 002. Repeating the normal
+        # operation must recover without editing anything on the volume or reinstalling the unit.
+        interrupt = """
+import os,runpy,signal,sys
+m=runpy.run_path(sys.argv[1])
+control=m["ctl"]
+def cut(*args, **kw):
+    result=control(*args, **kw)
+    if args[0]=="stop":
+        os.kill(os.getpid(),signal.SIGKILL)
+    return result
+m["upgrade"].__globals__["ctl"]=cut
+sys.argv=sys.argv[1:]
+m["main"]()
+"""
+        cmd(sys.executable, "-c", interrupt, helper, "upgrade", "--root", root, a.incoming, ok=False)
+        assert not int(cmd("systemctl", "--user", "show", unit, "-p", "MainPID", "--value"))
         assert "READY coordinator rev=3" in cmd(sys.executable, helper, "upgrade", "--root", root, a.incoming)
         def pid():
             return int(cmd("systemctl", "--user", "show", unit, "-p", "MainPID", "--value"))
@@ -96,7 +113,7 @@ def main():
         cmd(sys.executable, helper, "finish", "--root", mini, "--output", output)
         assert "running=3" in cmd(sys.executable, helper, "status", "--root", root)
         print(json.dumps(dict(old=2, new=3, cold_upgrade=True, repeated_upgrade_same_pid=True,
-                              journal=True, killed_and_restarted=True, premature_seal_rejected=True,
+                              journal=True, interrupted_upgrade_recovered=True, killed_and_restarted=True, premature_seal_rejected=True,
                               two_batches=True, final_bytes=output.stat().st_size, repeated_finish=True)))
 
 

@@ -560,6 +560,10 @@ def main():
                 state, site, _ = paths(a, root, initialize=True)
                 j = register(root, state, site, program)
                 if getattr(Authority, "protocol", 1) >= 2:
+                    if (HERE / "app/r4_decisions.py").is_file():
+                        from runqlib.shared_io import atomic_json
+                        atomic_json(state / "authority/horizon.json", dict(batch_id=j.identity,
+                                    revision=j.revision, bounded=False), replace=False)
                     manager = Authority(j, revision=program["revision"])
                     manager.tick(startup=True)
                 else:
