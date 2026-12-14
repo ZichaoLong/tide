@@ -32,8 +32,14 @@ def load(path):
 
 
 def units():
-    text = ctl("list-unit-files", "tide-coordinator-*.service", "--no-legend", "--no-pager")
-    return [line.split()[0] for line in text.splitlines() if line.split() and UNIT.fullmatch(line.split()[0])]
+    args = ["systemctl", "--user", "list-unit-files", "tide-coordinator-*.service", "--no-legend", "--no-pager"]
+    result = subprocess.run(args, text=True, capture_output=True)
+    if result.returncode == 1 and not result.stdout.strip() and not result.stderr.strip():
+        return []
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or f"systemctl rc={result.returncode}")
+    return [line.split()[0] for line in result.stdout.splitlines() if line.split() and UNIT.fullmatch(line.split()[0])]
+
 
 
 def fragment(unit):

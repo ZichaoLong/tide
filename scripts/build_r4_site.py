@@ -143,19 +143,20 @@ def build(a):
         *(k + "-manifest.json" for k in plan["datasets"]),
     ]
     pinned_copy(ROOT, project, [(frozen + k, k) for k in reports], out)
+    service_tools = ([("docs/r4-003-start.md", "003开跑.md"), ("scripts/tide-service.py", "tide-service.py")]
+                     if a.revision >= 3 else [])
     pinned_copy(
         ROOT,
         project,
         [
             ("docs/r4-field.md", "现场操作.md"),
-            ("docs/r4-003-start.md", "003开跑.md"),
-            ("scripts/tide-service.py", "tide-service.py"),
+            *service_tools,
             ("scripts/r4_report.py", "r4_report.py"),
             ("scripts/r4_time.py", "r4_time.py"),
         ],
         out,
     )
-    names = [update.name, "003开跑.md", "tide-service.py", "现场操作.md", "r4_report.py", "r4_time.py", *reports]
+    names = [update.name, *(name for _, name in service_tools), "现场操作.md", "r4_report.py", "r4_time.py", *reports]
     if not a.compatible_with:
         names.extend(["site-base.zip", "base.json", "task-map.json"])
     files = [out / n for n in names]

@@ -13,7 +13,7 @@ import time
 import zipfile
 
 
-def run(bundle, count, read_ms, spread, timeout):
+def run(bundle, count, read_ms, spread, timeout, churn):
     with zipfile.ZipFile(bundle) as z:
         revision = json.loads(z.read("site-release.json"))["revision"]
     sys.path.insert(0, str(bundle.resolve()) + "/payload/runq")
@@ -36,11 +36,26 @@ def run(bundle, count, read_ms, spread, timeout):
         reader = Journal(state)
         box = state / "authority"
         envelopes = {}
-        for k in workers:
+        replacements = {}
+        reported = set()
+        observed = set()
+        never_reported = 0
+        def post(k, rec):
+            atomic_json(box/"workers"/(k+".json"), dict(rec, id=k))
+            reported.add(k)
+        for i,k in enumerate(workers):
             node = build_node(dict(id=k, threads=widths[k], ram_mib=128, chips=[128]*widths[k]))
             envelopes[k] = dict(node, idle=300, endpoint=k, start_fence=1, protocol=2, charged_jobs=[],
                                 labels={"width": str(widths[k])}, seq=1)
-            atomic_json(box/"workers"/(k+".json"), envelopes[k])
+            if churn and i % 4 == 0:
+                old, middle = (f"{count*factor+i+1:032x}" for factor in (1, 2))
+                replacements[k] = (old, middle)
+                if i % 8 == 0:
+                    never_reported += 1
+                else:
+                    post(old, dict(envelopes[k], threads=0))
+            else:
+                post(k, envelopes[k])
 
         inspect = container.read_json
         seen = set()
@@ -48,7 +63,9 @@ def run(bundle, count, read_ms, spread, timeout):
             rec = inspect(path)
             if path.parent == box/"workers":
                 time.sleep(read_ms / 1000)
-                if rec and rec.get("seq", 0) > 1:
+                if rec:
+                    observed.add(rec["id"])
+                if rec and rec.get("seq", 0) > 1 and not rec.get("stopped") and rec["id"] in widths:
                     seen.add(rec["id"])
             return rec
         done = threading.Event()
@@ -61,6 +78,7 @@ def run(bundle, count, read_ms, spread, timeout):
             server = Authority(journal)
             with journal.scheduling_turn():
                 server.tick()
+            observed.update(reported)  # Synchronous first enrollment just completed.
             container.read_json = delayed
             if revision >= 3:
                 from runqlib import work_poll
@@ -72,6 +90,8 @@ def run(bundle, count, read_ms, spread, timeout):
                     pass
             published, grants, started = {}, {}, {}
             first_grant_reads = None
+            entered = set()
+            heartbeat = {}
             begin = time.monotonic()
             future = pool.submit(serve)
             try:
@@ -83,13 +103,29 @@ def run(bundle, count, read_ms, spread, timeout):
                     if now - begin > timeout:
                         raise AssertionError(f"coverage {len(grants)} grants, {len(started)}/{count} starts")
                     for i,k in enumerate(workers):
-                        if k not in published and now-begin >= spread*i/max(1,count-1):
+                        arrival = spread*i/max(1,count-1)
+                        if k in replacements and k not in entered and now-begin >= arrival/2:
+                            old, middle = replacements[k]
+                            if old in reported and i % 12:
+                                post(old, dict(stopped=True, seq=3))
+                            post(middle, dict(envelopes[k], threads=0))
+                            entered.add(k)
+                        if k not in published and now-begin >= arrival:
                             env = envelopes[k]
                             env["seq"] += 1
-                            atomic_json(box/"workers"/(k+".json"), env)
+                            if k in replacements:
+                                _, middle = replacements[k]
+                                if i % 12:
+                                    post(middle, dict(stopped=True, seq=3))
+                            post(k, env)
+                            heartbeat[k] = now
                             published[k] = time.monotonic()
                         if k not in published or k in started:
                             continue
+                        if churn and now - heartbeat[k] >= .75:
+                            envelopes[k]["seq"] += 1
+                            post(k, envelopes[k])
+                            heartbeat[k] = now
                         grant = inspect(box/"grants"/(k+".json")) or {}
                         if grant.get("exit"):
                             raise AssertionError("unexpected idle exit " + k)
@@ -120,6 +156,9 @@ def run(bundle, count, read_ms, spread, timeout):
             return [round(vals[math.ceil(.95*len(vals))-1],3),round(vals[-1],3)]
         return dict(revision=revision, sessions=count, starts=len(started), grant95_max_s=stats(grants),
                     start95_max_s=stats(started), read_ms=read_ms, spread_s=spread,
+                    churn=churn, replacement_sessions=len(replacements), never_reported=never_reported,
+                    reported_unseen=len(reported-observed), eligible_unseen=len(set(workers)-observed),
+                    eligible_unserved=len(set(workers)-started.keys()),
                     read_when_first_grant_seen=first_grant_reads, seconds=round(time.monotonic()-begin,3))
 
 
@@ -130,5 +169,6 @@ if __name__ == "__main__":
     p.add_argument("--read-ms", type=float, default=20)
     p.add_argument("--spread", type=float, default=0)
     p.add_argument("--timeout", type=int, default=300)
+    p.add_argument("--churn", action="store_true", help="replace a quarter of slots twice while joining")
     a = p.parse_args()
-    print(json.dumps(run(a.bundle, a.sessions, a.read_ms, a.spread, a.timeout)))
+    print(json.dumps(run(a.bundle, a.sessions, a.read_ms, a.spread, a.timeout, a.churn)))

@@ -573,16 +573,18 @@ def main():
                 collect_failures(state)
                 try:
                     if j.control.rolling:
-                        maintain(root, state, j, diagnostic_queue)
+                        changed = maintain(root, state, j, diagnostic_queue)
                     else:
-                        diagnostic_queue(j, program["revision"])
+                        changed = diagnostic_queue(j, program["revision"])
                     last_error = None
+                    return changed
                 except (KeyError, OSError, ValueError, subprocess.SubprocessError) as error:
                     if last_error != str(error):
                         last_error = str(error)
                         startup_failure(root, dict(revision=program["revision"], session="coordinator",
                                         at=time.time(), reason=f"科研维护 {error}"), state)
                         print(f"SITE coordinator 科研维护 {error}", file=sys.stderr, flush=True)
+                    return True  # Reconcile a helper interrupted after a durable write.
             checks = {}
             manager.serve(maintenance, lambda: service(state, checks))
         return

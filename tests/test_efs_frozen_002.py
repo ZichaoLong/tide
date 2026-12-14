@@ -6,13 +6,20 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import zipfile
 
 
 FROZEN = "6d687e8ed13a26301a32cfd1cc38e4658d8ae574ed6c58a2f3bfc3ee1b124026"
 
 
 def replay(bundle, root):
-    assert hashlib.sha256(bundle.read_bytes()).hexdigest() == FROZEN
+    actual = hashlib.sha256(bundle.read_bytes()).hexdigest()
+    with zipfile.ZipFile(bundle) as z:
+        revision = json.loads(z.read("site-release.json"))["revision"]
+    if revision == 2:
+        assert actual == FROZEN
+    else:
+        assert revision == 3 and actual == json.loads((bundle.parent/"release.json").read_bytes())["files"][bundle.name]["sha256"]
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     sys.path.insert(0, str(bundle) + "/payload/runq")
     from scripts.bench_efs import field_trace
@@ -43,7 +50,7 @@ def replay(bundle, root):
         def announce(session, seq, stopped=False):
             report = build_node(dict(id=session, threads=world, ram_mib=128, chips=[128] * world))
             atomic_json(state / "authority/workers" / (session + ".json"),
-                        dict(report, seq=seq, stopped=stopped, idle=300, labels={},
+                        dict(report, seq=seq, protocol=2, stopped=stopped, idle=300, labels={},
                              endpoint=session, start_fence=1, charged_jobs=[]))
 
         def tick():
@@ -138,7 +145,7 @@ def replay(bundle, root):
             outcomes[phase] = dict(accepted_generation=new["generation"],
                                    restored_step=(new.get("checkpoint") or {}).get("step"))
     assert set(outcomes) == {"before_grant", "after_ready", "after_start", "pause", "stop"}
-    print(json.dumps(dict(bundle=FROZEN, source="002 CPU replay with virtual inventory", outcomes=outcomes)))
+    print(json.dumps(dict(bundle=actual, revision=revision, source="CPU replay with virtual inventory", outcomes=outcomes)))
 
 
 def test_frozen_authority_field_faults(tmp_path):

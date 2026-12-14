@@ -201,7 +201,7 @@ def brief_line(report):
     if coord and coord.get("protocol") == 2:
         authority += (f" r{coord.get('revision')} 读{coord['readers']} 登记{coord['listed']} "
                       f"空卡待派{coord['waiting']} 最久{coord['oldest_wait_s']}s 未访{coord['unread']} "
-                      f"派单待见{coord['unacknowledged_grants']} 实例待退{coord['release_pending']}")
+                      f"派单待见{coord['unacknowledged_grants']} 实例待退{coord['release_pending']} 读错{coord.get('read_errors', 0)}")
         gates = field.get("waiting_for_gate", {})
         if gates:
             authority += " 等门禁任务 " + ",".join(f"{k}={n}" for k,n in sorted(gates.items()))
