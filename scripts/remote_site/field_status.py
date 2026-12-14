@@ -60,6 +60,7 @@ def publish(state, journal, plan):
 
     journal.refresh()
     cards, recover, control = Counter(), [], Counter()
+    gates = Counter()
     recover_count = 0
     requested, released, waiting = [], [], []
     releasing = set()
@@ -93,7 +94,13 @@ def publish(state, journal, plan):
             recover_count += 1
             if len(recover) < 6:
                 recover.append(dict(task=short_code(name), generation=head["generation"]))
-        if any(journal.cache.get(k, {}).get("state") != "accepted" for k in descriptor["after"]):
+        parents = [k for k in descriptor["after"] if journal.cache.get(k, {}).get("state") != "accepted"]
+        if parents:
+            for parent in parents:
+                gate = journal.config["tasks"][parent].get("metadata", {}).get("r4", {})
+                if gate.get("stage") in ("probe", "restore"):
+                    gates[gate.get("family") or gate.get("model_id") or parent] += 1
+                    break
             continue
         npu = [v for v in descriptor["variants"] if v["backend"] == "npu"]
         if not npu or len(npu) != len(descriptor["variants"]):
@@ -106,7 +113,7 @@ def publish(state, journal, plan):
                                 hbm_mib=smallest.get("hbm_mib"), minimum_hbm_mib=smallest.get("min_hbm_mib"),
                                 reasons=row.get("wait_reasons"), sampled=row.get("decision_at")))
     value = dict(at=time.time(), revision=plan["revision"], sealed=plan["sealed"], controls=dict(control),
-                 ready_npu_shapes=dict(cards), placement_examples=waiting, recover=recover, recover_count=recover_count,
+                 ready_npu_shapes=dict(cards), waiting_for_gate=dict(gates), placement_examples=waiting, recover=recover, recover_count=recover_count,
                  awaiting_release=len(requested),
                  awaiting_release_examples=requested[:6], confirmed_release=len(released), released_examples=released[:6])
     write(state / "site-brief.json", value)
@@ -136,6 +143,8 @@ def maintain(root, state, journal, diagnose, *, final=False):
             tick = time.time()
             write(marker, dict(last, poll_at=tick))
             report = work_view.overview(state)
+            if (state / "authority/host.json").is_file():
+                write(state / "coordinator-brief.json", report)
             plan = active_plan(journal)
             current = (root / "current").resolve(strict=True)
             inspected = diagnose(journal, read(current / "identity.json")["revision"])
@@ -143,9 +152,12 @@ def maintain(root, state, journal, diagnose, *, final=False):
             unchanged = last.get("stamp") == stamp and not last.get("again")
             if unchanged and not read(state / "site-brief.json", {}).get("awaiting_release"):
                 return int(inspected)
-            added = int(inspected) + (0 if unchanged else hook(root, state, "advance"))
+            # A claim/start changes the display but contributes no new scientific evidence.
+            science = [current.name, plan["revision"], report["counts"].get("accepted", 0)]
+            reconsider = last.get("science") != science or last.get("again")
+            added = int(inspected) + (hook(root, state, "advance") if reconsider else 0)
             publish(state, journal, active_plan(journal))
-            write(marker, dict(stamp=stamp, again=bool(added), poll_at=tick))
+            write(marker, dict(stamp=stamp, science=science, again=bool(added), poll_at=tick))
             return added
     except BlockingIOError:
         if final:
@@ -186,6 +198,13 @@ def brief_line(report):
     authority = "" if coord is None else " 协调器=" + (time.strftime("%H:%M:%S", time.localtime(coord["at"])) if coord else "待首报")
     if coord:
         authority += f" 派发{coord.get('schedule_seconds', '?')}s 存盘占用{coord.get('io_active', 0)}/{coord.get('io_slots') or '∞'}"
+    if coord and coord.get("protocol") == 2:
+        authority += (f" r{coord.get('revision')} 读{coord['readers']} 登记{coord['listed']} "
+                      f"空卡待派{coord['waiting']} 最久{coord['oldest_wait_s']}s 未访{coord['unread']} "
+                      f"派单待见{coord['unacknowledged_grants']} 实例待退{coord['release_pending']}")
+        gates = field.get("waiting_for_gate", {})
+        if gates:
+            authority += " 等门禁任务 " + ",".join(f"{k}={n}" for k,n in sorted(gates.items()))
     return (f"{report['id']} 清单r{field.get('revision','?')} 完成{counts.get('accepted',0)}/{report['total']} "
             f"在途{active} 阻塞{counts.get('blocked',0)} 暂缓{counts.get('deferred',0)} 撤{counts.get('withdrawn',0)} "
             f"实例{report['recent_nodes']} 空卡{report['idle_chips']}/{report['visible_chips']} NPU 卡组 {shape} "

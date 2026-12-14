@@ -261,6 +261,9 @@ def run(a, root):
             if not read(state / "authority/host.json") or not (state / "view/batch.json").is_file():
                 raise ValueError("COORDINATOR 请先在指定挂载机启动 job.py coordinator，待出现 READY")
             j = Journal(state)
+            closed = read(state / "authority/closing.json", {})
+            if a.action == "run" and closed.get("batch_id") == j.identity:
+                return dict(outcome="complete", counts={"accepted": closed["accepted"]})
         else:
             j = register(root, state, site, program)
         rolling = bool(j.raw.get("rolling"))
@@ -556,8 +559,12 @@ def main():
             with operator_turn(state):
                 state, site, _ = paths(a, root, initialize=True)
                 j = register(root, state, site, program)
-                manager = Authority(j)
-                manager.tick()
+                if getattr(Authority, "protocol", 1) >= 2:
+                    manager = Authority(j, revision=program["revision"])
+                    manager.tick(startup=True)
+                else:
+                    manager = Authority(j)
+                    manager.tick()
                 print(f"READY coordinator rev={program['revision']} site={site} tasks={len(j.config['tasks'])}", flush=True)
             last_error = None
             def maintenance():
@@ -699,7 +706,8 @@ def action(a, p, root, program):
 
         if program.get("coordination") == "mount" and not (state / "view/batch.json").exists():
             raise ValueError("COORDINATOR 请在自管挂载机启动 job.py coordinator，待出现 READY 后查看进度")
-        value = work_view.overview(state)
+        cached = read(state / "coordinator-brief.json") if a.brief or a.action == "brief" else None
+        value = cached or work_view.overview(state)
         value["field"] = brief(state, value)
         value["outcome"] = outcome(value["counts"], value["total"], "unfinished")
         if value["outcome"] == "complete" and value["field"].get("sealed") is False:
@@ -745,6 +753,15 @@ def action(a, p, root, program):
         from snapshots import export
 
         value = export(root, state, attempts, a.output, stage=a.stage, final=a.action == "seal")
+        if a.action == "seal" and program.get("coordination") == "mount":
+            from snapshots import checked, load_return, SCHEMA
+            from runqlib.shared_io import atomic_json
+            result = checked(load_return(a.output), SCHEMA)
+            if not result["final"] or result["sha256"] != value["sha256"]:
+                raise ValueError("final snapshot readback differs")
+            batch_id = result["plan"]["batch_id"]
+            atomic_json(state / "authority/closing.json", dict(batch_id=batch_id, token=batch_id,
+                        snapshot=result["sha256"], accepted=value["tasks"]))
     else:
         from runqlib.work_ledger import Journal
 

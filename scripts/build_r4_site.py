@@ -148,12 +148,14 @@ def build(a):
         project,
         [
             ("docs/r4-field.md", "现场操作.md"),
+            ("docs/r4-003-start.md", "003开跑.md"),
+            ("scripts/tide-service.py", "tide-service.py"),
             ("scripts/r4_report.py", "r4_report.py"),
             ("scripts/r4_time.py", "r4_time.py"),
         ],
         out,
     )
-    names = [update.name, "现场操作.md", "r4_report.py", "r4_time.py", *reports]
+    names = [update.name, "003开跑.md", "tide-service.py", "现场操作.md", "r4_report.py", "r4_time.py", *reports]
     if not a.compatible_with:
         names.extend(["site-base.zip", "base.json", "task-map.json"])
     files = [out / n for n in names]
