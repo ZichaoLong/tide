@@ -22,6 +22,11 @@ SCRIPT = Path(__file__).resolve()
 CASES = ("ready", "compute", "upload")
 
 
+def io_options(cfg):
+    """Mirror the R4 entry point, including its legacy queue for late 004-006 receipts."""
+    return dict(checkpoint_slots=32, checkpoint_workers=16) if cfg["revision"] >= 7 else {}
+
+
 def read(path, default=None):
     try:
         return json.loads(path.read_bytes())
@@ -55,7 +60,7 @@ class DrainWatch:
 
 def io_mailboxes(state):
     return {name: sum(1 for _ in (state / "authority/io" / name).glob("*.json"))
-            for name in ("permits", "pending", "uploaded", "answers")}
+            for name in ("permits", "pending", "uploaded", "answers", "handover")}
 
 
 def unpack(program, root):
@@ -123,7 +128,7 @@ def coordinator(root):
             time.sleep((2.4 if slow else .24) if cfg["seconds"] >= 3600 else (.8 if slow else .08))
             return start(head)
         journal.start_group = delayed
-        server = Authority(journal, revision=cfg["revision"])
+        server = Authority(journal, revision=cfg["revision"], **io_options(cfg))
         server.tick(startup=True)
         server.serve()
 
@@ -236,6 +241,7 @@ class Exercise:
                     variants=[dict(id=f"x{chips}", backend="npu", chips=chips, threads=1, ram_mib=32,
                                    hbm_mib=512, seconds=delay*self.steps+5, labels=dict(role=role),
                                    argv=[sys.executable, str(SCRIPT.with_name("r4_soak_rank.py")),
+                                         *(["--group"] if io_options(self.cfg) else []),
                                          str(self.steps), str(delay), str(size)])])
 
     def bulk(self, count):
@@ -331,7 +337,13 @@ class Exercise:
         permits = sum(1 for _ in (self.state / "authority/io/permits").glob("*.json"))
         self.max_permits = max(permits, self.max_permits)
         self.max_pending = max(pulse.get("io_pending", 0), self.max_pending)
-        if permits > 4:
+        if io_options(self.cfg):
+            # Only the three deliberately fenced requests use the mailbox in a fresh 007 batch.
+            if permits or pulse.get("io_active"):
+                raise AssertionError("single-instance group used a global upload permit")
+            if pulse and (pulse["io_slots"], pulse["io_workers"]) != (32, 16):
+                raise AssertionError("coordinator differs from R4 007")
+        elif permits > 4:
             raise AssertionError("checkpoint I/O cap exceeded")
         if self.writer.poll() is not None:
             raise RuntimeError(f"coordinator exited rc={self.writer.returncode}")
@@ -412,7 +424,8 @@ class Exercise:
                     counts=counts, permits=permits, targeted_preemptions=sorted(self.victims), epochs=len(self.epochs),
                     dispatch_wait_max_s=round(max(self.max_wait.values(), default=0),1), draining=draining,
                     storage=self.storage, claim_to_payload_max_s=round(max(self.start_wait.values(), default=0),1),
-                    coord={k:pulse.get(k) for k in ("seq", "poll_s", "ready_waiting", "starts_committed", "io_pending")})
+                    coord={k:pulse.get(k) for k in ("seq", "poll_s", "ready_waiting", "starts_committed", "io_pending",
+                                                    "io_slots", "io_workers", "io_active", "writer_phases_s")})
         if self.writer.pid:
             try:
                 status = Path(f"/proc/{self.writer.pid}/status").read_text().splitlines()
@@ -542,6 +555,13 @@ class Exercise:
             restored = []
             for rank in range(width):
                 result = read(area / f"result-{rank}.json")
+                if io_options(self.cfg):
+                    start = result["resumed"]
+                    expected_steps = [s for s in (2, 4, self.steps) if s > start] or [self.steps]
+                    saves = result["group_saves"]
+                    if ([x["step"] for x in saves] != expected_steps
+                            or any(not 0 < x["write"] <= x["seconds"] for x in saves)):
+                        raise AssertionError(f"missing autonomous save {key} rank {rank}")
                 rec = cp["ranks"][rank]
                 data = (group / rec["sha256"]).read_bytes()
                 value = bytes.fromhex(expected(key, rank, self.steps))

@@ -24,7 +24,7 @@ def expected(task, rank, steps):
     return value.hex()
 
 
-def train(steps, delay, size):
+def train(steps, delay, size, *, group=False):
     from runqlib.container import read_json
     from runqlib.shared_io import atomic_json
     from runqlib.work_checkpoint_mail import save
@@ -48,6 +48,7 @@ def train(steps, delay, size):
                 or rec["rank"] != rank or rec["bytes"] != len(data) or len(data) != size):
             raise ValueError("invalid restored shard")
     atomic_json(area / f"payload-{rank}.json", dict(start=start, pid=os.getpid(), owner=head["owner"], at=time.time()))
+    saves = []
 
     def save_step(step, value):
         def upload(out):
@@ -65,7 +66,13 @@ def train(steps, delay, size):
                     time.sleep(360)
             # A cluster-wide slow window affects simultaneous independent uploads.
             time.sleep(.65 if int(time.monotonic()) % 90 < 15 else .04)
-        save(j, head, rank, world, step, writer=upload, pin=False, yield_back=False)
+        began = time.monotonic()
+        response = save(j, head, rank, world, step, writer=upload, pin=False, yield_back=False,
+                        **({"mode": "group"} if group else {}))
+        if group:
+            if not response["complete"] or response["step"] != step:
+                raise ValueError("unpublished group checkpoint")
+            saves.append(dict(step=step, seconds=time.monotonic()-began, **response["timing"]))
 
     # The R4 trainer republishes the endpoint in its own generation when only evaluation remained.
     if start == steps:
@@ -78,8 +85,14 @@ def train(steps, delay, size):
             time.sleep(360)
         if step in {2, 4, steps}:
             save_step(step, value)
-    atomic_json(area / f"result-{rank}.json", dict(step=steps, value=value.hex(), resumed=start, generation=gen))
+    result = dict(step=steps, value=value.hex(), resumed=start, generation=gen)
+    if group:
+        result["group_saves"] = saves
+    atomic_json(area / f"result-{rank}.json", result)
 
 
 if __name__ == "__main__":
-    train(int(sys.argv[1]), float(sys.argv[2]), int(sys.argv[3]))
+    args = sys.argv[1:]
+    group = args[0] == "--group"
+    steps, delay, size = args[1:] if group else args
+    train(int(steps), float(delay), int(size), group=group)
