@@ -35,6 +35,29 @@ def write(path, data):
     tmp.replace(path)
 
 
+class DrainWatch:
+    """Only newly accepted tasks extend the no-progress window for this frozen finite batch."""
+
+    def __init__(self, seconds):
+        self.window = max(300, min(1200, seconds * .18))
+        self.accepted = -1
+        self.last_progress = None
+
+    def check(self, now, counts):
+        accepted = counts["accepted"]
+        if accepted > self.accepted:
+            self.accepted = accepted
+            self.last_progress = now
+        if now - self.last_progress >= self.window:
+            raise TimeoutError(f"no new acceptance for {self.window:.0f}s during drain, "
+                               f"counts={dict(counts)}; check I/O mailboxes")
+
+
+def io_mailboxes(state):
+    return {name: sum(1 for _ in (state / "authority/io" / name).glob("*.json"))
+            for name in ("permits", "pending", "uploaded", "answers")}
+
+
 def unpack(program, root):
     runtime = root / "runtime"
     with zipfile.ZipFile(program) as bundle:
@@ -158,7 +181,7 @@ def worker(root, number, slot):
 
 
 class Exercise:
-    def __init__(self, root, cfg):
+    def __init__(self, root, cfg, *, existing=False):
         from runqlib.work_ledger import Journal
         self.root, self.cfg = root, cfg
         self.start = time.monotonic()
@@ -187,6 +210,11 @@ class Exercise:
         self.visited = set()
         self.steps = 8
         self.state = root / "state"
+        self.grant_seq = {}
+        self.wait_bound = max(120, min(600, cfg["seconds"] * .2))
+        if existing:
+            self.j = Journal(self.state)
+            return
         self.state.mkdir()
         self.state.chmod(0o777)
         initial = [self.task(kind + "-" + case, case if kind == "interrupt" else "bulk", 2)
@@ -396,9 +424,8 @@ class Exercise:
         return counts, item
 
     def run(self):
-        self.grant_seq = {}
         cfg, duration = self.cfg, self.cfg["seconds"]
-        self.wait_bound = max(120, min(600, duration*.2))
+        drain = DrainWatch(duration)
         long = duration >= 3600
         self.start_writer()
         self.resize(cfg["floor"])
@@ -444,12 +471,10 @@ class Exercise:
                 if counts["pending"] < max(4, len(self.slots)):
                     self.revise(self.bulk(max(8, len(self.slots)*2)))
                 next_wave = now+max(8, min(80, duration/60))
-            if t >= duration and counts["accepted"] == len(heads):
-                if not any((self.state / "authority/io" / name).is_dir() and
-                           any((self.state / "authority/io" / name).iterdir()) for name in ("permits","pending","uploaded","answers")):
+            if t >= duration:
+                if counts["accepted"] == len(heads) and not any(io_mailboxes(self.state).values()):
                     break
-            if t > duration + max(300, min(1200, duration*.18)):
-                raise TimeoutError(f"drain deadline, counts={dict(counts)}; check I/O mailboxes")
+                drain.check(now, counts)
             time.sleep(cadence)
         self.release()
         return self.verify(heads)
@@ -483,24 +508,48 @@ class Exercise:
             raise AssertionError("missing capacity or rolling revision coverage")
         if not set(self.workers) <= self.visited:
             raise AssertionError("surviving allocation was never observed")
+        summary, shard_bytes = self.verify_outputs(heads)
+        sizes = [p.stat().st_size for p in self.state.glob("attempts/*/*/checkpoints/*/tmp*") if p.is_file()]
+        delays = sorted(self.max_wait.values())
+        return dict(status="passed", elapsed_s=round(time.monotonic()-self.start,2), accepted_once=len(heads),
+                    recovered=summary, epochs=sorted(self.epochs), allocations=self.number, peak=self.peak_fleet,
+                    observed_allocations=len(self.visited), released=len(self.workers),
+                    claim_to_payload_session_max_s=round(max(self.start_wait.values(), default=0), 2), revisions=self.wave, max_permits=self.max_permits,
+                    max_pending=self.max_pending, final_io_mailboxes_empty=True, final_shard_bytes_verified=shard_bytes,
+                    interrupted_temp_files=len(sizes), interrupted_temp_bytes=sum(sizes),
+                    session_max_wait_p95_max_s=[round(delays[math.ceil(.95*len(delays))-1],1),round(delays[-1],1)] if delays else [],
+                    seed=self.cfg["seed"])
+
+    def verify_outputs(self, heads, *, inherited_endpoints=None):
+        if set(heads) != self.j.config["tasks"].keys():
+            raise AssertionError("final task set differs from the frozen plan")
         summary = {}
         shard_bytes = 0
         for key, head in heads.items():
             states = [read(self.j.file(key, i)) for i in range(1, head["revision"]+1)]
-            if sum(s["state"] == "accepted" for s in states if s) != 1:
+            if any(not s or s["revision"] != i for i, s in enumerate(states, 1)):
+                raise AssertionError(f"gap in transition history {key}")
+            if head["state"] != "accepted" or sum(s["state"] == "accepted" for s in states) != 1:
                 raise AssertionError(f"acceptance count {key}")
             width = len(head["parts"][0]["slots"])
+            size = int(self.j.config["tasks"][key]["variants"][0]["argv"][-1])
             area = self.j.attempt(head)
-            cp = read(area / "checkpoints" / str(self.steps) / "complete.json")
-            if not cp or cp["world"] != width or cp["generation"] != head["generation"]:
+            group, cp_gen = (inherited_endpoints or {}).get(key, (area / "checkpoints" / str(self.steps), head["generation"]))
+            cp = read(group / "complete.json")
+            if (not cp or cp["world"] != width or len(cp["ranks"]) != width or cp["generation"] != cp_gen
+                    or cp["step"] != self.steps or cp["variant"] != head["variant"]):
                 raise AssertionError(f"missing final all-rank checkpoint {key}")
             restored = []
             for rank in range(width):
                 result = read(area / f"result-{rank}.json")
                 rec = cp["ranks"][rank]
-                data = (area / "checkpoints" / str(self.steps) / rec["sha256"]).read_bytes()
-                if (result["value"] != expected(key, rank, self.steps) or hashlib.sha256(data).hexdigest() != rec["sha256"]
-                        or result["step"] != self.steps or result["value"] != data[4:36].hex()):
+                data = (group / rec["sha256"]).read_bytes()
+                value = bytes.fromhex(expected(key, rank, self.steps))
+                reference = self.steps.to_bytes(4, "big") + (value * ((size - 4 + 31) // 32))[:size - 4]
+                if (data != reference or rec["rank"] != rank or rec["bytes"] != size or rec["generation"] != cp_gen
+                        or result["generation"] != head["generation"] or rec["step"] != self.steps
+                        or result["value"] != value.hex() or hashlib.sha256(data).hexdigest() != rec["sha256"]
+                        or result["step"] != self.steps):
                     raise AssertionError(f"payload differs {key} rank {rank}")
                 shard_bytes += len(data)
                 restored.append(result["resumed"])
@@ -517,16 +566,7 @@ class Exercise:
                         raise AssertionError(f"result differs from uninterrupted reference {key}")
                 summary[case] = dict(task=key, old_owner=self.victims[case]["owner"], new_owner=head["owner"],
                                      generation=head["generation"], restored_steps=restored)
-        sizes = [p.stat().st_size for p in self.state.glob("attempts/*/*/checkpoints/*/tmp*") if p.is_file()]
-        delays = sorted(self.max_wait.values())
-        return dict(status="passed", elapsed_s=round(time.monotonic()-self.start,2), accepted_once=len(heads),
-                    recovered=summary, epochs=sorted(self.epochs), allocations=self.number, peak=self.peak_fleet,
-                    observed_allocations=len(self.visited), released=len(self.workers),
-                    claim_to_payload_session_max_s=round(max(self.start_wait.values(), default=0), 2), revisions=self.wave, max_permits=self.max_permits,
-                    max_pending=self.max_pending, final_io_mailboxes_empty=True, final_shard_bytes_verified=shard_bytes,
-                    interrupted_temp_files=len(sizes), interrupted_temp_bytes=sum(sizes),
-                    session_max_wait_p95_max_s=[round(delays[math.ceil(.95*len(delays))-1],1),round(delays[-1],1)] if delays else [],
-                    seed=self.cfg["seed"])
+        return summary, shard_bytes
 
     def close(self):
         for proc in [*self.workers.values(), self.writer]:

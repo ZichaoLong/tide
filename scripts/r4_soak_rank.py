@@ -48,14 +48,8 @@ def train(steps, delay, size):
                 or rec["rank"] != rank or rec["bytes"] != len(data) or len(data) != size):
             raise ValueError("invalid restored shard")
     atomic_json(area / f"payload-{rank}.json", dict(start=start, pid=os.getpid(), owner=head["owner"], at=time.time()))
-    for step in range(start + 1, steps + 1):
-        time.sleep(delay)
-        value = advance(value, step)
-        if task == "interrupt-compute" and gen == 1 and step == 3:
-            atomic_json(area / f"computing-{rank}.json", dict(step=step))
-            time.sleep(360)
-        if step not in {2, 4, steps}:
-            continue
+
+    def save_step(step, value):
         def upload(out):
             header = struct.pack(">I32s", step, value)
             out.write(header)
@@ -72,6 +66,18 @@ def train(steps, delay, size):
             # A cluster-wide slow window affects simultaneous independent uploads.
             time.sleep(.65 if int(time.monotonic()) % 90 < 15 else .04)
         save(j, head, rank, world, step, writer=upload, pin=False, yield_back=False)
+
+    # The R4 trainer republishes the endpoint in its own generation when only evaluation remained.
+    if start == steps:
+        save_step(steps, value)
+    for step in range(start + 1, steps + 1):
+        time.sleep(delay)
+        value = advance(value, step)
+        if task == "interrupt-compute" and gen == 1 and step == 3:
+            atomic_json(area / f"computing-{rank}.json", dict(step=step))
+            time.sleep(360)
+        if step in {2, 4, steps}:
+            save_step(step, value)
     atomic_json(area / f"result-{rank}.json", dict(step=steps, value=value.hex(), resumed=start, generation=gen))
 
 

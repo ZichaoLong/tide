@@ -241,11 +241,13 @@ def test_fresh_process_cpu_training_and_hard_recovery(tmp_path, monkeypatch, mod
         assert result["work"]["physical_forward_counts"]["candidate_slots"] > 0
 
 
-def test_mount_two_rank_streamed_checkpoint_and_recovery(tmp_path, monkeypatch):
+@pytest.mark.parametrize("target_tokens, steps", [(19, 3), (8, 1)], ids=["mid-training", "endpoint"])
+def test_mount_two_rank_streamed_checkpoint_and_recovery(tmp_path, monkeypatch, target_tokens, steps):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
-    case = small(dict(family="transformer", d=16, heads=2, layers=1, ffn_width=24, window=8))
+    case = small(dict(family="transformer", d=16, heads=2, layers=1, ffn_width=24, window=8),
+                 target_tokens=target_tokens)
     s = Station(tmp_path, dict(train=case, reference=case), monkeypatch)
     from runqlib.work_authority import singleton
     from runqlib.work_checkpoint_mail import service
@@ -266,11 +268,13 @@ def test_mount_two_rank_streamed_checkpoint_and_recovery(tmp_path, monkeypatch):
     with singleton(s.root), ThreadPoolExecutor(max_workers=1) as pool:
         future = pool.submit(receipts)
         try:
-            s.launch("reference", world=2)
+            uninterrupted = s.launch("reference", world=2)
             point = s.launch("train", world=2, kill_after_save=True)
             assert point["step"] == 1
             result = s.launch("train", world=2)
-            assert result["steps"] == 3 and result["tokens"] == 19
+            assert result["steps"] == steps and result["tokens"] == target_tokens
+            assert result["evaluation"] == uninterrupted["evaluation"]
+            assert result["checkpoint"]["generation"] == 2 and result["checkpoint"]["step"] == steps
             assert not list((s.root / "attempts").glob("*/*/staging"))
             reference = s.leader("reference")["model"]
             for k, v in s.leader("train")["model"].items():
