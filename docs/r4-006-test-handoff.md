@@ -1,6 +1,8 @@
 # R4 006 本机长测与交付
 
-目标站最后确认使用 004。006 是可从 004 直接安装的累计包。本机在 CPU 上运行真实协调器、作业内 runq、rank 进程和检查点协议。设备清单由测试程序提供。慢侧元数据读常规加 35 毫秒，慢窗加 95 毫秒，开工操作另加 0.24 或 2.4 秒。目标站 EFS 的缓存、实际负载、平台抢占和训练吞吐仍由现场读数确认。[现场操作卡](r4-006-start.md)
+目标站最后确认使用 004。006 已通过 004 原地升级和 32 个作业的开工短测，可直接带站。开发机上的单文件安装包为 `~/Downloads/tide-r4-f0589ec0de92-006/tide-r4-006.pyz`，六小时复跑继续验证同一份程序。[现场操作卡](r4-006-start.md) · [本次交付与短测读数](evidence/r4/field-006-short-check.json)
+
+本机在 CPU 上运行真实协调器、作业内 runq、rank 进程和检查点协议。设备清单由测试程序提供。长测的慢侧元数据读常规加 35 毫秒，慢窗加 95 毫秒，开工操作另加 0.24 或 2.4 秒。目标站 EFS 的缓存、实际负载、平台抢占和训练吞吐仍由现场读数确认。
 
 ## 12 月 15 日的测试状态
 
@@ -28,7 +30,7 @@ cat "$d/fleet/observer.json"
 systemctl --user show r4-006-six-hour-recheck-01 -p ActiveState -p Result -p MainPID
 ```
 
-`series-state.json` 显示 `passed` 并给出 `installer` 路径后，带走该文件即可。服务校验包内实测程序及各组件，再把安装包和随包操作卡原子放入 `~/Downloads/tide-r4-f0589ec0de92-006/`。安装包 SHA-256 为 `c42ebf49b500e43302a5b6d1824c1afc59203fa7eedb09d46fa618c8fcd4e2f7`。原站已有的固定输入继续使用。`acceptance.json` 保存本轮完整验收。遇到失败先读 `fleet/result.json`、`suite.log` 和服务退出状态。
+安装包已按现场要求在短测通过后交付，SHA-256 为 `c42ebf49b500e43302a5b6d1824c1afc59203fa7eedb09d46fa618c8fcd4e2f7`。原站继续使用已有固定输入。`series-state.json` 记录独立的六小时复跑状态。通过后服务复核下载副本的摘要并写出 `acceptance.json`。遇到失败先读 `fleet/result.json`、`suite.log` 和服务退出状态。
 
 复跑固定源码见 `$d/source.json`，候选 006 的程序 SHA-256 为 `13086de883c1513a3f69f7aff3f37ae2addf8fc9c173fb821ef3c437eba0cdf1`。实验仓为 `419e6410`，runq 为 `4fd932d`。收尾期间每次新增正式接受都会重新计时，连续 20 分钟没有新接受即报错。协调器心跳、符合条件的空卡久等、认领后未开工、检查点并发与存储上限分别检查。整次后台服务设 8 小时上限、20 核等效 CPU 配额、32 GiB 内存。明确要停止此次复跑时执行 `systemctl --user stop r4-006-six-hour-recheck-01`。
 

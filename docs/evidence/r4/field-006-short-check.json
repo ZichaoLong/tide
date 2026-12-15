@@ -1,0 +1,96 @@
+{
+  "schema": "tide.r4.field-short-check.v1",
+  "delivered_at": "2026-12-15T09:14:54.575306+08:00",
+  "revision": 6,
+  "last_confirmed_site_revision": 4,
+  "scope": "local CPU; frozen runq, synthetic session inventories and a real CPU rank for the install test",
+  "installer": "tide-r4-006.pyz",
+  "installer_bytes": 393285,
+  "installer_sha256": "c42ebf49b500e43302a5b6d1824c1afc59203fa7eedb09d46fa618c8fcd4e2f7",
+  "program_sha256": "13086de883c1513a3f69f7aff3f37ae2addf8fc9c173fb821ef3c437eba0cdf1",
+  "unchanged_from_revision_4": {
+    "application_files": 42,
+    "base": true,
+    "datasets": true,
+    "implementation": true
+  },
+  "receipt_replay": {
+    "revision_4": {
+      "revision": 4,
+      "sessions": 32,
+      "healthy": {
+        "start_error": null,
+        "started_before_permission_repair": 32,
+        "started_after": 32
+      },
+      "one_unreadable_receipt": {
+        "start_error": "PermissionError",
+        "started_before_permission_repair": 3,
+        "started_after": 32
+      }
+    },
+    "revision_6": {
+      "revision": 6,
+      "sessions": 32,
+      "healthy": {
+        "start_error": null,
+        "started_before_permission_repair": 32,
+        "started_after": 32
+      },
+      "one_unreadable_receipt": {
+        "start_error": null,
+        "started_before_permission_repair": 31,
+        "started_after": 32
+      }
+    }
+  },
+  "backlog": {
+    "old_running": 50,
+    "starts": 109,
+    "ready_to_visible_start_p95_max_s": [
+      57.1,
+      62.72
+    ],
+    "checkpoints_recovered": 8,
+    "blocked_preserved": 5,
+    "task_count": 1114,
+    "sessions": 32,
+    "chips_per_session": 8,
+    "claims": 109,
+    "previous": 4,
+    "revision": 6,
+    "read_ms": 40,
+    "writer_json_read_ms": 40,
+    "commit_ms": 2400,
+    "max_permits": 4,
+    "maintenance_calls": 3,
+    "poll_p95_max_s": [
+      1.01,
+      1.012
+    ],
+    "writer_revisit_p95_max_s": [
+      12.43,
+      12.471
+    ]
+  },
+  "live_install": {
+    "systemd_upgrade": "004->006",
+    "same_worker": true,
+    "active_rank_revision": 4,
+    "same_rank_pid": true,
+    "generation": 1,
+    "checkpoint_steps": [
+      1,
+      2
+    ],
+    "accepted": true,
+    "repeated_install_same_coordinator": true,
+    "worker_exited": true,
+    "test_unit_removed": true
+  },
+  "six_hour_recheck": {
+    "unit": "r4-006-six-hour-recheck-01.service",
+    "status_at_delivery": "running",
+    "same_installer_bytes": true
+  }
+}
