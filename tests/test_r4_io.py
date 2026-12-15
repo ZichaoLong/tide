@@ -67,6 +67,14 @@ def test_running_window_stays_within_generation_and_ignores_partial_save(tmp_pat
             dict(rank=0, scope="global", steps=step-256, last_step=step, seconds=duration), stamp)
     assert io.rolling(tmp_path, row, 900, 1100) == dict(train=180, save=20, elapsed=10)
     assert io.rolling(tmp_path, row, 1010, 1100) is None
+    data = dict(generation=2, step=768, phases=dict(local_wait=0, write=2, publish=1, sync=.25, handover=0))
+    for rank in (0, 1):
+        put(tmp_path / f"metrics/io-r{rank}.json", dict(data, rank=rank, seconds=4+rank))
+    measured = io.rolling(tmp_path, row, 900, 1100)
+    assert measured == dict(train=180, save=9, elapsed=5, calls=2, local_wait=0, write=4, publish=2,
+                            sync=.5, handover=0)
+    put(tmp_path / "metrics/io-r1.json", dict(data, rank=1, step=1024, seconds=15))
+    assert io.rolling(tmp_path, row, 900, 1100) == dict(train=180, save=20, elapsed=10)
 
 
 def test_full_report_filters_by_acceptance_and_separates_probes(tmp_path):

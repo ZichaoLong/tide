@@ -225,7 +225,8 @@ def brief_line(report):
     coord = field.get("coordinator")
     authority = "" if coord is None else " 协调器=" + (time.strftime("%H:%M:%S", time.localtime(coord["at"])) if coord else "待首报")
     if coord:
-        authority += f" 派发{coord.get('schedule_seconds', '?')}s 存盘占用{coord.get('io_active', 0)}/{coord.get('io_slots') or '∞'}"
+        authority += (f" 派发{coord.get('schedule_seconds', '?')}s 集中存盘占用{coord.get('io_active', 0)}/{coord.get('io_slots') or '∞'}"
+                      f" 让位待核{coord.get('io_handovers', 0)}")
     if coord and coord.get("protocol") == 2:
         authority += (f" r{coord.get('revision')} 读{coord['readers']} 登记{coord['listed']} "
                       f"空卡待派{coord['waiting']} 最久{coord['oldest_wait_s']}s 未访{coord['unread']} "

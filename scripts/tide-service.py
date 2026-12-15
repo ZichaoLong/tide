@@ -110,7 +110,8 @@ def report(unit, root, state):
                        if "starts_committed" in pulse else f"就绪待开工={pulse['ready_waiting']}")
             print(f"写者 P95/最大秒 {phases} {backlog} "
                   f"最久={pulse.get('oldest_ready_s', 0)}s 读齐到开工={pulse.get('observed_ready_to_start_s') or '—'} "
-                  f"存盘请求={pulse.get('io_pending', 0)} 占用={pulse.get('io_active', 0)}/{pulse.get('io_slots') or '∞'}")
+                  f"集中存盘请求={pulse.get('io_pending', 0)} 占用={pulse.get('io_active', 0)}/{pulse.get('io_slots') or '∞'} "
+                  f"处理线程={pulse.get('io_workers', 1)} 让位待核={pulse.get('io_handovers', 0)}")
 
 
 

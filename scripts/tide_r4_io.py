@@ -138,8 +138,10 @@ def show_live(queue):
     heartbeat = f"协调器 r{pulse.get('revision', '?')} 采样距今 {now - pulse['at']:.1f}s" if pulse else "协调器未采样"
     limit = pulse.get("io_slots") or ("不限" if pulse else "?")
     after_upload = f"  上传后未见答复最长约 {max(queue['ages']):.2f}s" if queue["ages"] else ""
-    print(f"现场 {stamp}  {heartbeat}  请求 {queue['pending']}  许可 {queue['permitted']}/{limit}"
-          f"（其中已上传 {queue['uploaded']}）{after_upload}")
+    scope = "  集中保存（旧版）" if pulse.get("io_workers", 0) > 1 else ""
+    recalls = f"  让位待核 {pulse['io_handovers']}" if pulse.get("io_handovers") else ""
+    print(f"现场 {stamp}  {heartbeat}{scope}  请求 {queue['pending']}  许可 {queue['permitted']}/{limit}"
+          f"（其中已上传 {queue['uploaded']}）{after_upload}{recalls}")
     counters = (("会话待核", "unconfirmed"), ("代次不符", "stale"), ("读不到", "unreadable"),
                 ("采样变化或时钟异常", "changed"))
     notes = "".join(f"  {text} {queue[key]}" for text, key in counters if queue[key])
@@ -151,6 +153,13 @@ def training_meter(metric, step):
     if metric["rank"] != 0 or metric["last_step"] != step or metric["scope"] != "global":
         raise ValueError("训练计时与保存步不符")
     return seconds(metric["seconds"])
+
+
+PHASES = ("local_wait", "write", "publish", "handover", "sync")
+
+
+def phase_totals(rows):
+    return {key: sum(seconds(r[key]) for r in rows) for key in PHASES}
 
 
 def finished(area, row):
@@ -171,9 +180,24 @@ def finished(area, row):
     calls = work[0]["successful_checkpoint_calls"]
     if type(calls) is not int or calls < 1 or any(w["successful_checkpoint_calls"] != calls for w in work):
         raise ValueError("各 rank 保存次数不符")
+    detail = {}
+    if all("checkpoint_phases" in w for w in work):
+        detail = phase_totals([w["checkpoint_phases"] for w in work])
     return dict(train=train * world, evaluation=sum(seconds(r["eval_seconds"]) for r in ranks),
                 save=sum(seconds(w["checkpoint_seconds"]) for w in work), calls=calls * world,
-                groups=calls, blob_bytes=sum(w["checkpoint_blob_bytes"] for w in work))
+                groups=calls, blob_bytes=sum(w["checkpoint_blob_bytes"] for w in work), **detail)
+
+
+def live_times(meters, generation, world, step):
+    samples = []
+    for rank in range(world):
+        sample = optional(meters / f"io-r{rank}.json")
+        if (sample.get("generation"), sample.get("rank"), sample.get("step")) != (generation, rank, step):
+            return None
+        samples.append(sample)
+    durations = [seconds(s["seconds"]) for s in samples]
+    return dict(save=sum(durations), elapsed=max(durations), calls=world,
+                **phase_totals([s["phases"] for s in samples]))
 
 
 def rolling(area, row, since, now):
@@ -199,7 +223,6 @@ def rolling(area, row, since, now):
             raise ValueError("整组清单与运行代次不符")
         meters = area / "metrics"
         current = meters / f"{step}-r0.json"
-        elapsed = seconds(stamp - current.stat().st_mtime)
         metric = read(current)
         if metric["steps"] == 0:
             return None
@@ -211,6 +234,10 @@ def rolling(area, row, since, now):
         if previous is not None:
             train = seconds(train - training_meter(read(meters / f"{previous}-r0.json"), previous))
         if train > 0:
+            measured = live_times(meters, row["generation"], world, step)
+            if measured:
+                return dict(train=train * world, **measured)
+            elapsed = seconds(stamp - current.stat().st_mtime)
             return dict(train=train * world, save=elapsed * world, elapsed=elapsed)
         return None
     return None
@@ -230,56 +257,81 @@ def measure(path, attempts, since, now):
         if state == "accepted":
             value = finished(area, row)
         else:
+            revision = optional(area / "site-program.json").get("revision", "?")
             value = rolling(area, row, since, now)
-        if value is None:
-            return None
-        return state, row["task"].startswith(("probe-", "restore-")), value
+        return state, row["task"].startswith(("probe-", "restore-")), value, revision if state == "running" else None
     except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
-        return "error", False, f"{path.stem[:12]} {error}"
+        return "error", False, f"{path.stem[:12]} {error}", None
+
+
+def show_phases(records):
+    measured = [v for v in records if "write" in v]
+    if not measured:
+        return
+    calls = sum(r["calls"] for r in measured)
+    times = phase_totals(measured)
+    local = f"  本实例等位 {times['local_wait']/calls:.2f}s" if times["local_wait"]/calls >= .01 else ""
+    print(f"    自主保存 {len(measured)} 项  每 rank 每次均值  写分片 {times['write']/calls:.2f}s"
+          f"  齐组发布 {times['publish']/calls:.2f}s  同步 {times['sync']/calls:.2f}s"
+          f"  让位 {times['handover']/calls:.2f}s{local}")
 
 
 def show_timings(state, attempts, pool, now, minutes):
     since = now - minutes * 60
     groups = defaultdict(list)
+    versions = Counter()
     errors = []
     paths = sorted((state / "view/tasks").glob("*.json"))
     if not paths:
         raise ValueError("未找到已发布的任务视图")
     for item in pool.map(lambda path: measure(path, attempts, since, now), paths):
         if item:
-            kind, probe, value = item
+            kind, probe, value, revision = item
+            if kind == "running":
+                versions[str(revision)] += 1
             if kind == "error":
                 errors.append(value)
-            else:
+            elif value is not None:
                 groups[kind, probe].append(value)
     print(f"最近 {minutes} 分钟  按 rank·秒合计")
+    if versions:
+        print("  当前运行代次  " + "  ".join(f"r{k}={v}项" for k, v in sorted(versions.items())))
     for probe in (False, True):
         label = "首测/恢复" if probe else "训练"
         live = groups["running", probe]
         done = groups["accepted", probe]
         if probe and not (live or done):
             continue
-        if live:
-            total = sum(v["train"] + v["save"] for v in live)
-            share = 100 * sum(v["save"] for v in live) / total
-            print(f"  {label}中 {len(live)} 项各取最近一次完整保存  发布中位/P95/最长约 "
-                  f"{distribution([v['elapsed'] for v in live])}  保存占训练加发布约 {share:.1f}%")
-        else:
+        for direct, source in [(True, "实测"), (False, "估算")]:
+            sample = [v for v in live if ("write" in v) == direct]
+            if not sample:
+                continue
+            total = sum(v["train"] + v["save"] for v in sample)
+            share = 100 * sum(v["save"] for v in sample) / total
+            print(f"  {label}中 {len(sample)} 项最近一次完整保存（{source}）  中位/P95/最长 "
+                  f"{distribution([v['elapsed'] for v in sample])}  保存占训练加保存 {share:.1f}%")
+            show_phases(sample)
+        if not live:
             print(f"  {label}中暂无可估算的完整保存")
-        if done:
+        if not done:
+            print(f"  {label}暂无含训练步的已接受代次计时")
+        for direct in (True, False):
+            sample = [v for v in done if ("write" in v) == direct]
+            if not sample:
+                continue
             sums = Counter()
-            for record in done:
+            for record in sample:
                 sums.update(record)
             total = sums["train"] + sums["evaluation"] + sums["save"]
             if total <= 0:
                 print(f"  {label}已接受代次的总计时为零，占比未知")
                 continue
-            print(f"  {label}已接受 {len(done)} 项  本代训练 {100*sums['train']/total:.1f}%"
+            print(f"  {label}已接受 {len(sample)} 项  本代训练 {100*sums['train']/total:.1f}%"
                   f"  评估 {100*sums['evaluation']/total:.1f}%  保存 {100*sums['save']/total:.1f}%"
                   f"  每 rank 每次平均 {sums['save']/sums['calls']:.2f}s"
-                  f"  保存 {sums['groups']} 组，平均 {sums['blob_bytes']/sums['groups']/2**20:.1f} MiB/组")
-        else:
-            print(f"  {label}暂无含训练步的已接受代次计时")
+                  f"  保存 {sums['groups']} 组，平均 {sums['blob_bytes']/sums['groups']/2**20:.1f} MiB/组"
+                  f"  {'自主' if direct else '集中'}")
+            show_phases(sample)
     if errors:
         print(f"  缺测或读取变化 {len(errors)} 项  首例 {errors[0]}")
 

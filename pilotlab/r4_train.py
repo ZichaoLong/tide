@@ -354,8 +354,22 @@ def run(raw, inputs):
             if workers.rank == 0:
                 payload.update(model=model.state_dict(), optimizer=opt.state_dict())
             yielded = workers.checkpoint(payload, progress["steps"], metrics, recall)
-            timing["checkpoint_seconds"] += time.monotonic() - begin
+            duration = time.monotonic() - begin
+            timing["checkpoint_seconds"] += duration
             timing["successful_checkpoint_calls"] += 1
+            if workers.checkpoint_phases is not None:
+                phases = timing.setdefault("checkpoint_phases", {})
+                for key, value in workers.checkpoint_phases.items():
+                    phases[key] = phases.get(key, 0.) + value
+                # Keep the last reading per rank. A monitoring failure must not
+                # invalidate a group already durably published by this step.
+                from site_metrics import write
+                try:
+                    write(workers.area / "metrics" / f"io-r{workers.rank}.json",
+                          dict(generation=workers.generation, step=progress["steps"], rank=workers.rank,
+                               seconds=duration, phases=workers.checkpoint_phases))
+                except OSError as error:
+                    print(f"checkpoint timing unavailable: {error}", flush=True)
             from .r4_train_state import read
             group = read(workers.area / "checkpoints" / str(progress["steps"]) / "complete.json")
             timing["checkpoint_blob_bytes"] += group["ranks"][workers.rank]["bytes"]

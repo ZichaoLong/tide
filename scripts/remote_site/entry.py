@@ -291,6 +291,11 @@ def run(a, root):
     )
     if rolling:
         labels["release_picker"] = "1"
+    local_limit = env.get("TIDE_R4_LOCAL_IO_SLOTS")
+    if local_limit and coordinated and (HERE / "app/r4_decisions.py").is_file():
+        if not local_limit.isascii() or not local_limit.isdigit() or int(local_limit) < 1:
+            raise ValueError("TIDE_R4_LOCAL_IO_SLOTS 需要正整数")
+        labels["checkpoint_local_slots"] = local_limit
     event(state, action="join", session=session, program=program["revision"],
           job=start.get("platform_job"), chips=len(start.get("devices", [])))
     with tempfile.TemporaryDirectory(prefix="tide-node-") as tmp:
@@ -594,7 +599,12 @@ def main():
                         from runqlib.shared_io import atomic_json
                         atomic_json(state / "authority/horizon.json", dict(batch_id=j.identity,
                                     revision=j.revision, bounded=False), replace=False)
-                    manager = Authority(j, revision=program["revision"])
+                    # Locked R4 base files still say four slots. New single-instance
+                    # attempts publish locally. Give the older ranks a wider bridge.
+                    options = {}
+                    if (HERE / "app/r4_decisions.py").is_file() and program["revision"] >= 7:
+                        options = dict(checkpoint_slots=32, checkpoint_workers=16)
+                    manager = Authority(j, revision=program["revision"], **options)
                     manager.tick(startup=True)
                 else:
                     manager = Authority(j)

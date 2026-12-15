@@ -300,14 +300,15 @@ def exercise(args):
             nonlocal max_permits
             permits = len(list((state / "authority/io/permits").glob("*.json")))
             max_permits = max(max_permits, permits)
-            assert permits <= 4
+            assert permits <= (32 if revision >= 7 else 4)
             if worker.poll() is not None:
                 raise Done
             if time.monotonic() >= deadline:
                 raise TimeoutError("timed out waiting for old rank and checkpoint receipts")
         try:
             with singleton(state):
-                manager = Authority(j, revision=revision)
+                options = dict(checkpoint_slots=32, checkpoint_workers=16) if revision >= 7 else {}
+                manager = Authority(j, revision=revision, **options)
                 manager.tick(startup=True)
                 try:
                     manager.serve(maintenance=maintenance, check=check)

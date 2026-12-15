@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the actual field installer with a live 003 CPU rank on a disposable copy of R4."""
+"""Exercise the field installer across old and new CPU ranks on a disposable copy of R4."""
 import argparse
 import io
 import json
@@ -52,16 +52,21 @@ from runqlib.work_ledger import Journal
 key = os.environ["RUNQ_TASK"]
 j = Journal.for_rank(Path(os.environ["RUNQ_WORKLOAD"]), key)
 claim = j.get(key)
+new = key == "after-upgrade"
 for step in (1, 2):
-    if step == 2:
+    if step == 2 and not new:
         until = time.monotonic() + 180
         while not Path(__file__).with_name("resume").exists():
             if time.monotonic() >= until:
                 raise TimeoutError("fixture waiting for coordinator upgrade")
             time.sleep(.1)
-    response = save(j, claim, 0, 1, step, writer=lambda f: f.write(b"field CPU checkpoint"), pin=False, yield_back=False)
+    options = dict(mode="group") if new else {}
+    response = save(j, claim, 0, 1, step, writer=lambda f: f.write(b"field CPU checkpoint"), pin=False, yield_back=False, **options)
     assert response["complete"]
-    atomic_json(Path(__file__).with_name(f"step-{step}.json"), dict(pid=os.getpid(), generation=claim["generation"]))
+    if new:
+        assert response["timing"]["write"] > 0
+    else:
+        atomic_json(Path(__file__).with_name(f"step-{step}.json"), dict(pid=os.getpid(), generation=claim["generation"]))
 atomic_json(Path(os.environ["TIDE_SITE_RESULT"]), dict(ok=True))
 ''')
         task = "live-cpu-upgrade"
@@ -69,10 +74,12 @@ atomic_json(Path(os.environ["TIDE_SITE_RESULT"]), dict(ok=True))
             with operator_turn(state):
                 j = Journal(state)
                 implementation = read_json(old / "identity.json")["implementation"]
-                j.revise(dict(id="fixture-only", base=j.revision, add=[dict(id=task, priority=10000,
+                cpu = dict(id=task, priority=10000,
                     scope=dict(implementation=implementation), metadata=dict(result_fields=["ok"]),
                     variants=[dict(id="cpu", backend="cpu", threads=1, ram_mib=64,
-                          argv=["python3", "launch_rank.py", sys.executable, str(payload)])])]))
+                          argv=["python3", "launch_rank.py", sys.executable, str(payload)])])
+                extra = [dict(cpu, id="after-upgrade", after=[task])] if revision >= 7 else []
+                j.revise(dict(id="fixture-only", base=j.revision, add=[cpu, *extra]))
             worker = subprocess.Popen([sys.executable, "-u", root/"job.py", "run", "--cpu-only"],
                                       env=env, stdout=subprocess.DEVNULL, start_new_session=True)
             owner = None
@@ -93,6 +100,13 @@ atomic_json(Path(os.environ["TIDE_SITE_RESULT"]), dict(ok=True))
                 for step in (1, 2):
                     assert (j.attempt(head) / "checkpoints" / str(step) / "complete.json").is_file()
                 assert read_json(j.attempt(head)/"site-program.json")["revision"] == old_revision
+                if revision >= 7:
+                    wait(lambda: j.get("after-upgrade")["state"] == "accepted")
+                    second_head = j.get("after-upgrade")
+                    assert second_head["owner"] == owner
+                    assert read_json(j.attempt(second_head)/"site-program.json")["revision"] == revision
+                    assert (root / "tide-io.py").is_file()
+                    assert after["io_slots"] == 32 and after["io_workers"] == 16
                 cmd(sys.executable, a.installer, "--root", root, env=env)
                 assert read_json(state / "authority/status.json")["pid"] == after["pid"]
                 status = cmd(sys.executable, root/"tide-service.py", "status", "--root", root)
@@ -113,6 +127,7 @@ atomic_json(Path(os.environ["TIDE_SITE_RESULT"]), dict(ok=True))
             assert read_json(state / "authority/grants" / (owner + ".json")).get("release")
         print(json.dumps(dict(systemd_upgrade=f"{old_revision:03d}->{revision:03d}", same_worker=True, active_rank_revision=old_revision,
                               same_rank_pid=True, generation=1, checkpoint_steps=[1, 2], accepted=True,
+                              next_rank_revision=revision if revision >= 7 else None,
                               repeated_install_same_coordinator=True, worker_exited=True, test_unit_removed=True)))
 
 

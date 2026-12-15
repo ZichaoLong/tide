@@ -108,6 +108,7 @@ class Workers:
     def checkpoint(self, payload, step, metrics, yield_requested):
         from site_metrics import native_directory, share_native
 
+        self.checkpoint_phases = None
         metrics.save(step)
         if os.environ.get("RUNQ_COORDINATED") == "1":
             from runqlib.work_checkpoint_mail import save
@@ -116,9 +117,13 @@ class Workers:
             if (claim["generation"] != self.generation or claim["variant"] != self.variant
                     or j.attempt(claim) != self.area or not j.same_claim(claim)):
                 raise ValueError("checkpoint belongs to a fenced attempt")
-            # Acquire the global write permit before torch serializes a single byte to the volume.
+            # A single instance owns this generation. Multiple instances still use
+            # the mount writer. The pinned training release selects one protocol for all ranks.
+            mode = "group" if len(claim["parts"]) == 1 else "coordinator"
+            limit = claim["parts"][0].get("labels", {}).get("checkpoint_local_slots")
             response = save(j, claim, self.rank, self.world, step, writer=lambda out: torch.save(payload, out),
-                            pin=False, yield_back=yield_requested)
+                            pin=False, yield_back=yield_requested, mode=mode,
+                            local_slots=int(limit) if limit and mode == "group" else None)
         else:
             path = self.area / "staging"
             native_directory(path)
@@ -133,6 +138,7 @@ class Workers:
                 tmp.unlink(missing_ok=True)
         # Only the final publisher can acknowledge a still-live loan. Every
         # rank observes that decision before another collective or termination.
+        syncing = time.monotonic()
         decision = torch.tensor([int(response.get("yielded", False))], device=self.device, dtype=torch.int32)
         yielded = bool(self.reduce(decision).item())
         if os.environ.get("RUNQ_COORDINATED") == "1":
@@ -143,6 +149,8 @@ class Workers:
                 if time.monotonic() >= deadline or (self.area / "abort.json").exists():
                     raise RuntimeError(f"checkpoint manifest not visible after complete group at step {step}")
                 time.sleep(.15)
+            if "timing" in response:
+                self.checkpoint_phases = dict(response["timing"], sync=time.monotonic() - syncing)
         return yielded
 
     def restore_group(self, case):
