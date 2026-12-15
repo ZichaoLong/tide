@@ -200,6 +200,17 @@ def restore_rng(state, device):
         getattr(torch, device.type).set_rng_state(state["accelerator"], device)
 
 
+def compatible_contract(saved, expected):
+    if saved == expected:
+        return True
+    # The field bundle puts the standalone analysis script at app/r4_report.py.
+    if (Path(__file__).resolve().parents[1] / "r4_report.py").is_file():
+        from r4_report import LEGACY_SOURCE, TILED_SOURCE
+    else:
+        from scripts.r4_report import LEGACY_SOURCE, TILED_SOURCE
+    return expected["source"] == TILED_SOURCE and saved == dict(expected, source=LEGACY_SOURCE)
+
+
 def load_group(manifest, task, workers, contract, case_sha, mode):
     group = read(manifest)
     ranks = group["ranks"]
@@ -219,7 +230,7 @@ def load_group(manifest, task, workers, contract, case_sha, mode):
             raise ValueError("checkpoint shard failed its content hash")
         cp = torch.load(path, map_location="cpu", weights_only=False)
         if (cp["schema"] != "r4-training-shard-v1" or cp["task"] != task or cp["rank"] != i
-                or cp["contract"] != contract or cp["progress"]["steps"] != group["step"]
+                or not compatible_contract(cp["contract"], contract) or cp["progress"]["steps"] != group["step"]
                 or cp["world"] != group["world"] or cp["generation"] != group["generation"]
                 or (mode == "resume" and cp["case_sha256"] != case_sha)):
             raise ValueError("checkpoint does not match the frozen model, data, step or task")
@@ -228,7 +239,7 @@ def load_group(manifest, task, workers, contract, case_sha, mode):
     leader = decode(0)
     shard = decode(workers.rank) if 0 < workers.rank < len(ranks) else leader
     if (shard["case_sha256"] != leader["case_sha256"] or shard["progress"] != leader["progress"]
-            or shard["backend"] != leader["backend"]):
+            or shard["backend"] != leader["backend"] or shard["contract"] != leader["contract"]):
         raise ValueError("replicas disagree on checkpoint trajectory")
     return leader, shard, dict(kind=mode, task=task, generation=group["generation"], world=group["world"],
                                step=group["step"], manifest_sha256=sha256(manifest))

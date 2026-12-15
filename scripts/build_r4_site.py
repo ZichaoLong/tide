@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -154,9 +155,15 @@ def build(a):
         else:
             args.extend(["--spec", str(a.spec.resolve()), "--inputs", str(inputs)])
         subprocess.run(args, check=True)
-    update = out / f"site-update-{a.revision:03d}.pyz"
-    with zipfile.ZipFile(update) as z:
-        manifest = json.loads(z.read("site-release.json"))
+        update = out / f"site-update-{a.revision:03d}.pyz"
+        with zipfile.ZipFile(update) as z:
+            manifest = json.loads(z.read("site-release.json"))
+        if a.revision >= 8:
+            # Check against the report shipped in this exact application revision.
+            report = runpy.run_path(str(app / "r4_report.py"))
+            if (manifest["batch"], manifest["base"], manifest["implementation"], report["program_source"](manifest)) != (
+                    report["FIELD_BATCH"], report["FIELD_BASE"], report["FIELD_IMPLEMENTATION"], report["TILED_SOURCE"]):
+                raise ValueError("unapproved R4 base, contract or model implementation")
     # Researchers on another client can read these small inputs without unzipping the corpus.
     reports = [
         "research.json",

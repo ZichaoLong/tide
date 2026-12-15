@@ -22,7 +22,27 @@ LABELS = {
     "PERMISSION": "权限错误", "DEVICE": "设备发现失败", "RESULT": "结果验收失败",
     "DIAGNOSTIC": "诊断入场失败", "PROBE": "诊断运行已结束",
     "unknown": "缺少具体原因，组内可能有不同故障", "rank_started": "同代已有 rank 开工记录",
+    "OOM-008": "008 覆盖的旧版前向显存分配失败",
 }
+
+# Exact exploration tasks in the frozen 706-model input table. Never match a
+# prefix, a later stage, or an arbitrary task reporting the same operator.
+TILED_TASKS = frozenset("exploration24-" + suffix for suffix in (
+    "080fb56268e991c80c4a3a", "3b3e1249eacff3c5db3bd2", "a2c6b7d365d3a25c262675", "674bad027c0733fa803075",
+    "e7755ce76ea18d70790360", "77782674d544a28489c4cc", "ec0b7ef2fb3526d898d447", "2614324b85220376b9392d",
+))
+
+
+def tiled_failure(task, records, facts):
+    if task not in TILED_TASKS or "OOM" not in facts or set(facts) - {"OOM", "unknown"}:
+        return False
+    # Peers may exit after the first rank fails. Every documented OOM must
+    # match the old code and the observed forward traceback.
+    ooms = [r for r in records if r["category"] == "OOM"]
+    return bool(ooms) and all(
+        type(r.get("revision")) is int and 1 <= r["revision"] < 8 and r.get("phase") == "forward"
+        and re.search(r"\bscaled_arithmetic\.py:(?:67|69)\b", str(r.get("fact", "")))
+        for r in ooms)
 
 
 @dataclass(frozen=True)
@@ -52,7 +72,7 @@ def rank_evidence(state, area, names, digest, task, generation):
     sources = sorted(paths.items())
     if f"{generation}.json" in archived:
         sources.append((None, archive / f"{generation}.json"))
-    facts, documented = {}, set()
+    facts, documented, records = {}, set(), []
     for rank, path in sources:
         record = read(path)
         if (not isinstance(record, dict) or record.get("task") != task or record.get("generation") != generation
@@ -62,11 +82,12 @@ def rank_evidence(state, area, names, digest, task, generation):
         if not isinstance(category, str) or not re.fullmatch(r"[A-Z][A-Z_0-9]*", category):
             raise ValueError(f"{path.name} 缺少有效错误类别")
         documented.add(record["rank"])
+        records.append(record)
         facts.setdefault("unknown" if category == "EXIT" else category, str(record.get("fact") or category))
-    return facts, documented
+    return facts, documented, records
 
 
-def diagnose(state, attempts, row):
+def diagnose(state, attempts, row, *, tiled=False):
     from rank import classify, key, read
 
     task, generation = row["task"], row["generation"]
@@ -77,7 +98,7 @@ def diagnose(state, attempts, row):
     digest = key(task)
     area = attempts / digest / str(generation)
     names = directory_names(area)
-    facts, documented = rank_evidence(state, area, names, digest, task, generation)
+    facts, documented, records = rank_evidence(state, area, names, digest, task, generation)
     if "prelaunch-return.json" in names:
         marker = read(area / "prelaunch-return.json")
         code = marker["reason"]
@@ -142,10 +163,11 @@ def diagnose(state, attempts, row):
             facts["ledger/" + reason] = reason
     if not facts:
         facts["unknown"] = next((r for r in reported if r), "缺少具体失败回执")
-    return "+".join(sorted(facts)), " / ".join(" ".join(facts[k].split())[:120] for k in sorted(facts))
+    code = "OOM-008" if tiled and tiled_failure(task, records, facts) else "+".join(sorted(facts))
+    return code, " / ".join(" ".join(facts[k].split())[:120] for k in sorted(facts))
 
 
-def blocked_candidates(state, attempts):
+def blocked_candidates(state, attempts, *, tiled=False):
     from rank import read
     from runqlib import work_view
 
@@ -170,7 +192,7 @@ def blocked_candidates(state, attempts):
             row = work_view.task(state, task)
             if row["state"] != "blocked":
                 return None, None
-            reason, detail = diagnose(state, attempts, row)
+            reason, detail = diagnose(state, attempts, row, tiled=tiled)
             return Candidate(task, row["generation"], row["revision"], reason, detail), None
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             return None, (task, str(error))
@@ -182,8 +204,10 @@ def blocked_candidates(state, attempts):
     return [c for c, _ in rows if c], [e for _, e in rows if e]
 
 
-def retry_one(journal, task, generation, program):
+def retry_one(journal, task, generation, program, *, tiled=False):
     labels = {"release_picker": "1"} if journal.raw.get("rolling") else {"program": {"min": program["revision"]}}
+    if tiled:
+        labels["reception_tiles"] = "1"
     return journal.retry(task, generation, labels)
 
 
@@ -203,7 +227,8 @@ def apply_candidates(state, attempts, program, batch_id, selected):
             if (row["state"], row["generation"], row["revision"]) != ("blocked", item.generation, item.revision):
                 result["skipped"].append(dict(which, detail="状态或代次已变化"))
                 continue
-            reason, _ = diagnose(state, attempts, row)
+            tiled = item.reason == "OOM-008"
+            reason, _ = diagnose(state, attempts, row, tiled=tiled)
             if reason != item.reason:
                 result["skipped"].append(dict(which, detail="当前原因 " + reason))
                 continue
@@ -214,7 +239,7 @@ def apply_candidates(state, attempts, program, batch_id, selected):
                     result["skipped"].append(dict(which, detail="状态或代次已变化"))
                     continue
                 try:
-                    retry_one(journal, item.task, item.generation, program)
+                    retry_one(journal, item.task, item.generation, program, tiled=tiled)
                 except ValueError:
                     if journal.get(item.task)["revision"] != item.revision:
                         result["skipped"].append(dict(which, detail="状态或代次已变化"))
@@ -239,7 +264,10 @@ def run(state, attempts, program, *, list_only=False, reason=None, yes=False, as
         raise ValueError("找不到已初始化的本批账本")
     if not as_json:
         print("正在读取当前阻塞代次的回执…", flush=True)
-    candidates, errors = blocked_candidates(state, attempts)
+    tiled = reason == "OOM-008"
+    if tiled and (program.get("batch") != "tide-r4-f0589ec0de92" or program["revision"] < 8):
+        raise ValueError("OOM-008 需要本批 008 或更新的累计版")
+    candidates, errors = blocked_candidates(state, attempts, tiled=tiled)
     groups = defaultdict(list)
     for item in candidates:
         groups[item.reason].append(item)

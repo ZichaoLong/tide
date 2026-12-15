@@ -464,11 +464,18 @@ def decision_index(plan):
 
 def validate_return(plan, snapshot):
     """Verify scientific selection provenance using the accepted rows contained in a return."""
+    if __package__:
+        from .r4_report import verify_sources
+    else:
+        from r4_report import verify_sources
+
     expected = decision_names(plan)
     seen = set()
     members = snapshot["members"]
     if plan["batch"] != snapshot["batch"]:
         raise ValueError("returned research batch differs")
+    if snapshot["tasks"]:
+        verify_sources(snapshot, {snapshot["site"]: snapshot}, dict.fromkeys(snapshot["tasks"], snapshot["site"]))
     for filename, rec in snapshot["decisions"].items():
         key = rec["key"]
         seen.add(key)

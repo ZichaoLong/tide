@@ -103,6 +103,16 @@ def model_source():
     return digest(paths)
 
 
+def execution_model(spec):
+    """Recompute only the large timed reception. Keep the frozen scientific spec intact."""
+    config = spec.get("config", {})
+    topology = config.get("topology", {})
+    if (spec["family"] == "tide" and config.get("aggregation") == "source_residual"
+            and config.get("d") == 256 and topology.get("n") == 64 and topology.get("timing") == "timed"):
+        return dict(spec, config=dict(config, checkpoint_reception=True))
+    return spec
+
+
 def minibatches(rows, workers, size):
     assigned = rows[workers.rank::workers.world]
     for start in range(0, len(assigned), size):
@@ -300,12 +310,14 @@ def run(raw, inputs):
         random.seed(c["seed"])
         np.random.seed(c["seed"] % (2**32))
         torch.manual_seed(c["seed"])
-        model = build_model(c["model"], corpus.vocab).to(workers.device)
+        execution = execution_model(c["model"])
+        model = build_model(execution, corpus.vocab).to(workers.device)
         opt = torch.optim.AdamW(model.parameters(), lr=c["lr"], betas=tuple(c["betas"]), eps=c["eps"],
                                 weight_decay=c["weight_decay"], foreach=False)
         manifest, task, mode = workers.restore_group(c)
         progress = dict(steps=0, tokens=0, train_seconds=0., chip_seconds=0., train_nll_sum=0.)
         parent = dict(kind="fresh")
+        restored_source = None
         timing = {k:0 for k in ("physical_input_slots", "token_table_bytes_requested", "sampled_steps", "input_seconds",
                                 "forward_loss_seconds", "backward_seconds", "gradient_sync_seconds", "clip_status_optimizer_seconds",
                                 "gradient_allreduce_operand_bytes", "gradient_allreduce_calls", "successful_checkpoint_calls",
@@ -313,6 +325,7 @@ def run(raw, inputs):
         metrics = Training(max(1, c["target_tokens"]))
         if manifest:
             leader, shard, source = load_group(manifest, task, workers, contract, c_sha, mode)
+            restored_source = leader["contract"]["source"]
             model.load_state_dict(leader["model"], strict=True)
             opt.load_state_dict(leader["optimizer"])
             for g in opt.param_groups:
@@ -415,6 +428,8 @@ def run(raw, inputs):
                                      effective_train_tokens=progress["tokens"], train_nll_sum=progress["train_nll_sum"],
                                      update_tokens=c["update_tokens"], microbatch_rows_per_rank=c["microbatch_rows"],
                                      torch_version=str(torch.__version__), model_source_sha256=contract["source"],
+                                     restored_model_source_sha256=restored_source,
+                                     checkpoint_reception=execution.get("config", {}).get("checkpoint_reception", False),
                                      model_sha256=contract["model_sha256"], training_stream=contract["stream"],
                                      data_seed=contract["data_seed"], sequence_length=contract["sequence_length"],
                                      checkpoint_step_interval=c["checkpoint_steps"], checkpoint_compute_seconds=c["checkpoint_interval_seconds"]))

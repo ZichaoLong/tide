@@ -19,6 +19,13 @@ IMPORT = "tide.site.import.v1"
 STRICT = ("tide", "dense_P", "dense_A", "moe_joint")
 BEST = ("tide", "transformer", "moe")
 BOOTSTRAP_DRAWS = 2048
+# This file also travels alone to an offline analysis machine. The packaged
+# checkpoint reader imports the very same pair for one-way migration.
+FIELD_BATCH = "tide-r4-f0589ec0de92"
+FIELD_BASE = "c5b22f537bc1c55ae45beac53015747b8a59557c36ef283a3afca9a219dbfb18"
+FIELD_IMPLEMENTATION = "8c3cd13edab52f77e1229a6487d03d83942ce67db91ed25b6ff4f66895706e17"
+LEGACY_SOURCE = "2b98e1995f61467c14a09d0d086720be5be8147eeb4a373408f97f8775f27fc0"
+TILED_SOURCE = "7d83fd09fc0118ea3e89df4101c4f1234e0f29392a9ac7f12298577fb71ee2d4"
 
 
 def digest(value):
@@ -47,6 +54,44 @@ def number(x):
 
 def close(a, b):
     return number(a) and number(b) and math.isclose(a, b, rel_tol=1e-8, abs_tol=1e-10)
+
+
+def program_source(manifest):
+    """Reconstruct r4_train.model_source from a release without importing Torch."""
+    return digest({name[4:]: entry["sha256"] for name, entry in manifest["files"].items()
+                   if name in ("app/pilotlab/models.py", "app/pilotlab/models3.py")
+                   or (name.startswith("app/tide/") and name.endswith(".py"))})
+
+
+def verify_sources(packet, sites, owners):
+    if packet["batch"] != FIELD_BATCH:
+        require(len({r["fields"]["resources"]["model_source_sha256"] for r in packet["tasks"].values()}) <= 1,
+                "同一冻结批次出现不同的模型实现摘要")
+        return
+    require((packet["baseline"], packet["implementation"]) == (FIELD_BASE, FIELD_IMPLEMENTATION),
+            "R4 底包或科研合同与批准的模型实现不符")
+    checked = {}
+    for task, row in packet["tasks"].items():
+        key = owners[task], row.get("release")
+        if key not in checked:
+            manifest = sites[key[0]].get("programs", {}).get(key[1])
+            require(manifest and manifest["batch"] == FIELD_BATCH and manifest["base"] == FIELD_BASE
+                    and manifest["implementation"] == FIELD_IMPLEMENTATION and manifest["kind"] == "program",
+                    f"{task} 缺少本批的程序清单")
+            data = json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            require(hashlib.sha256((data + "\n").encode()).hexdigest() == key[1], f"{task} 程序清单摘要不符")
+            revision = manifest["revision"]
+            source = program_source(manifest)
+            require(type(revision) is int and revision >= 1 and
+                    source == (LEGACY_SOURCE if revision < 8 else TILED_SOURCE), f"{task} 未批准的模型实现")
+            checked[key] = (revision, source, manifest["application_sha256"], manifest["runq"])
+        usage = row["fields"]["resources"]
+        require((row.get("program_revision"), usage["model_source_sha256"], row.get("application_sha256"),
+                 row.get("runq_commit")) == checked[key], f"{task} 训练回执与程序清单不符")
+        restored = usage.get("restored_model_source_sha256")
+        require(restored is None or restored == usage["model_source_sha256"] or
+                (restored, usage["model_source_sha256"]) == (LEGACY_SOURCE, TILED_SOURCE),
+                f"{task} 检查点来源不符")
 
 
 def receipt_rows(plan, packet):
@@ -83,8 +128,7 @@ def receipt_rows(plan, packet):
         r4 = m["contract"]["r4"]
         rows[task] = validate_row(plan, task, r4, raw, m, packet["implementation"])
         rows[task]["site"] = owners[task]
-    require(len({r["fields"]["resources"]["model_source_sha256"] for r in rows.values()}) <= 1,
-            "同一冻结批次出现不同的模型实现摘要")
+    verify_sources(packet, sites, owners)
     for task, row in rows.items():
         c, f = row["case"], row["fields"]
         parent_id = c.get("parent_task")
@@ -711,7 +755,8 @@ def build_report(plan, packet, models=None):
                                policy_additions=row["policy_additions"],
                                evaluation=f["evaluation"], activity=f["activity"], work=f["work"],
                                training_history={field:raw.get(field) for field in ("partial", "nll", "spikes", "batches", "selection")},
-                               variant=raw["variant"], resources=f["resources"])
+                               variant=raw["variant"], program_revision=raw.get("program_revision"),
+                               release=raw.get("release"), resources=f["resources"])
     audits = {k: selection_status(plan, d, rows) for k, d in decisions.items()}
     for key, d in decisions.items():
         if d["kind"] == "tuning":
@@ -723,6 +768,7 @@ def build_report(plan, packet, models=None):
     locality = scale_comparisons(plan, rows)
     return dict(schema="tide.r4.analysis.v1", batch=plan["batch"], research_sha256=plan_sha,
                 receipt_sha256=packet["sha256"], baseline=packet["baseline"], implementation=packet["implementation"],
+                model_sources=dict(Counter(r["resources"]["model_source_sha256"] for r in task_table.values())),
                 receipts={s: dict(final=d["final"], revision=d["plan"]["revision"]) for s, d in sites.items()},
                 policies={s: [dict(step=i, sha256=digest(step), added=[t["id"] for t in step.get("add", [])],
                     operations={k:v for k,v in step.items() if k != "add"}) for i, step in enumerate(d.get("policies", []), 1)]

@@ -37,7 +37,7 @@ def observations(descriptor, state, result):
     hardware = {
         k: v
         for k, v in labels.items()
-        if k in ("arch", "chip_model", "chip_capacity_mib", "implementation", "program", "executor")
+        if k in ("arch", "chip_model", "chip_capacity_mib", "implementation", "program", "executor", "reception_tiles")
     }
     # Transfer time only from an unbroken fresh training segment at this width.
     if case["start_tokens"] or state.get("checkpoint") or usage["train_seconds"] <= 0:

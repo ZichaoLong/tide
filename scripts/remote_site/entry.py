@@ -409,14 +409,20 @@ def describe(state, attempts, row, nodes, *, detail=False):
     row = dict(row)
     owner = row.get("owner")
     mode = row["state"]
+    area = attempts / key(row["task"]) / str(row["generation"])
+    if detail and row["generation"] > 0:
+        row["attempt_dir"] = str(area)
     if mode == "pending" or mode == "accepted":
+        if detail and row.get("attempt_dir") and (area / "rank-0.log").is_file():
+            row["rank_log"] = str(area / "rank-0.log")
         return row
     if mode == "opening" and not owner:
         return row
-    area = attempts / key(row["task"]) / str(row["generation"])
     if mode in ("blocked", "historical"):
         failed = read(state / "errors" / key(row["task"]) / f"{row['generation']}.json", {})
         row.update(label="阻塞" if mode == "blocked" else "历史尝试", short=failed.get("short"))
+        if detail and type(failed.get("rank")) is int:
+            row["rank_log"] = str(area / f"rank-{failed['rank']}.log")
         if detail and not row.get("short"):
             gate = read(area / "prelaunch-return.json", {})
             receipt = read(area / "node-0.json", {})
@@ -426,6 +432,7 @@ def describe(state, attempts, row, nodes, *, detail=False):
                 match = re.search(r"rank (\d+) exited", str(receipt.get("reason", "")))
                 rank_id = int(match[1]) if match else 0
                 trace = area / f"rank-{rank_id}.log"
+                row["rank_log"] = str(trace)
                 try:
                     with trace.open("rb") as f:
                         f.seek(max(0, trace.stat().st_size - 65536))
@@ -434,9 +441,18 @@ def describe(state, attempts, row, nodes, *, detail=False):
                 except FileNotFoundError:
                     row["short"] = (f"{receipt.get('reason') or row.get('reason') or '待回执'}，"
                                     f"未见 rank-{rank_id}.log，节点队列编号 {receipt.get('id', '?')}")
-            row["attempt_dir"] = str(area)
         if not detail:
             return row
+        if row.get("rank_log") and "OOM" in str(row.get("short")):
+            try:
+                with Path(row["rank_log"]).open("rb") as f:
+                    f.seek(max(0, os.fstat(f.fileno()).st_size - 65536))
+                    frames = re.findall(r'File ".*?/(weighted_mean|scaled_arithmetic)\.py", line (\d+), in (\w+)',
+                                        f.read().decode(errors="replace"))
+                if frames:
+                    row["operator_trace"] = " → ".join(f"{n}.py:{line} {fn}" for n, line, fn in frames[-5:])
+            except OSError:
+                pass  # The archived rank summary still identifies the failure.
     if owner and owner not in nodes:
         nodes[owner] = node_report(state, owner) or {}
     heartbeat = nodes.get(owner, {})
@@ -467,11 +483,14 @@ def describe(state, attempts, row, nodes, *, detail=False):
         label = "已认领，等待开工回执"
     else:
         label = mode
+    if detail and not row.get("rank_log") and rank:
+        row["rank_log"] = str(area / "rank-0.log")
     return dict(
         row, heartbeat_seq=heartbeat.get("seq"), heartbeat_at=sampled,
         heartbeat_age=age, label=label, session_ended=heartbeat.get("stopped", False),
         queue_state=status, wait=reason, phase=rank.get("phase"),
         program_revision=rank.get("revision") or heartbeat.get("labels", {}).get("program"),
+        training_revision=rank.get("revision"),
         progress=progress,
     )
 
@@ -494,7 +513,8 @@ def task_line(row):
     required = row.get("required_labels", {}).get("program")
     if required:
         fields.append(f"最低程序版={required['min']}" if isinstance(required, dict) else f"程序版={required}")
-    for source, label in (("program_revision", "实例程序版"), ("heartbeat_seq", "心跳序号"),
+    for source, label in (("program_revision", "训练程序版" if row.get("training_revision") else "实例程序版"),
+                          ("heartbeat_seq", "心跳序号"),
                           ("heartbeat_age", "距采样秒")):
         if row.get(source) is not None:
             fields.append(f"{label}={row[source]}")
@@ -505,7 +525,26 @@ def task_line(row):
         fields += [f"{k}={progress[k]}" for k in ("step", "tokens") if k in progress]
     if row.get("attempt_dir"):
         fields.append("现场目录=" + row["attempt_dir"])
+    if row.get("rank_log"):
+        fields.append("日志=" + row["rank_log"])
+    if row.get("operator_trace"):
+        fields.append("调用=" + row["operator_trace"])
     return "  ".join(fields)
+
+
+def rolling_authority(authority):
+    """Old worker sessions pick current at launch. Separate their new memory observations."""
+    class RollingAuthority(authority):
+        def inventory(self, key, placements):
+            local = super().inventory(key, placements)
+            labels = local.get("labels", {})
+            if labels.get("release_picker") == "1":
+                # The worker's program number identifies its controller. Keep it
+                # intact. runq compares the complete label set on placement.
+                local["labels"] = dict(labels, reception_tiles="1")
+            return local
+
+    return RollingAuthority
 
 
 def main():
@@ -552,7 +591,7 @@ def main():
     p.add_argument("--probe", nargs=argparse.REMAINDER)
     p.add_argument("--generation", type=int, help="查阅或重派指定的任务代次")
     p.add_argument("--by-reason", action="store_true", help="errors 汇总全部当前阻塞代次的原因")
-    p.add_argument("--reason", help="retry 只重派选定原因，省略可用编号选择")
+    p.add_argument("--reason", help="retry 只重派选定原因。OOM-008 只选本次修复覆盖的旧前向显存错误")
     p.add_argument("--yes", action="store_true", help="retry --reason 执行本次匹配的清单")
     p.add_argument("--page", type=int, default=0)
     p.add_argument("--output", type=Path)
@@ -604,6 +643,8 @@ def main():
                     options = {}
                     if (HERE / "app/r4_decisions.py").is_file() and program["revision"] >= 7:
                         options = dict(checkpoint_slots=32, checkpoint_workers=16)
+                        if program["revision"] >= 8 and j.control.rolling:
+                            Authority = rolling_authority(Authority)
                     manager = Authority(j, revision=program["revision"], **options)
                     manager.tick(startup=True)
                 else:
