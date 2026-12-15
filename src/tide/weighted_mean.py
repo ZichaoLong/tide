@@ -80,22 +80,23 @@ def _reduce_parts(mantissa, exponent, shape):
 # Each FP32 edge/feature temporary then occupies at most 128 MiB when
 # independent rows can be tiled to this size. Reductions over a shared
 # source axis stay in the same tile, including cancellation before restore.
+_FORWARD_BLOCK_ELEMENTS = 32 * 1024**2
 _BACKWARD_BLOCK_ELEMENTS = 32 * 1024**2
 
 
-def _backward_blocks(shape, mass_shape, value_shape):
+def _row_blocks(shape, limit, mass_shape=None, value_shape=None):
     """Choose slices of independent reception rows, keeping edge and feature intact."""
     count = prod(shape)
-    if count <= _BACKWARD_BLOCK_ELEMENTS:
+    if count <= limit:
         return None
     blocks = []
     for axis, size in enumerate(shape[:-2]):
         step = size
-        if count > _BACKWARD_BLOCK_ELEMENTS and size > 1 and all(
+        if count > limit and size > 1 and all(
             sizes is None or sizes[axis] == size for sizes in (mass_shape, value_shape)
         ):
             per_row = count // size
-            step = max(1, _BACKWARD_BLOCK_ELEMENTS // per_row)
+            step = max(1, limit // per_row)
             count = per_row * step
         blocks.append(step)
     if tuple(blocks) == shape[:-2]:
@@ -103,6 +104,10 @@ def _backward_blocks(shape, mass_shape, value_shape):
     ranges = (range(0, size, step) for size, step in zip(shape, blocks))
     return (tuple(slice(start, start + step) for start, step in zip(starts, blocks))
             for starts in product(*ranges))
+
+
+def _backward_blocks(shape, mass_shape, value_shape):
+    return _row_blocks(shape, _BACKWARD_BLOCK_ELEMENTS, mass_shape, value_shape)
 
 
 def _mass_adjoint(mass, values, mask, mean_m, mean_e, root_m, root_e, den_m, den_e, shape):
@@ -135,6 +140,30 @@ def _row_adjoints(mass, values, mask, total, mean_m, mean_e, grad, mass_shape, v
     return dm, dv
 
 
+def _forward_rows(m, v):
+    total = m.sum(-1)
+    if m.shape[-1] == 0:
+        mean = v.sum(-2)
+        mean_m, mean_e = _parts(mean)
+    else:
+        peak = m.amax(-1, keepdim=True)
+        safe_peak = torch.where(peak > 0, peak, 1)
+        scaled_total = (m / safe_peak).sum(-1, keepdim=True)
+        normalizer = torch.where(scaled_total > 0, scaled_total, 1)
+        mm, me = _parts(m)
+        pm, pe = _parts(safe_peak)
+        sm, se = _parts(normalizer)
+        vm, ve = _parts(v)
+        # p = (m / peak) / sum(m / peak). Keep its exponent until p*v
+        # has been contracted; a tiny p may have a representable p*v.
+        probabilities = (mm / pm) / sm
+        exponent = me - pe - se
+        mean_m, mean_e = _sum_parts(probabilities[..., None] * vm,
+                                   exponent[..., None] + ve, -2)
+        mean = _restore(mean_m, mean_e)
+    return total, mean, mean_m, mean_e
+
+
 class _WeightedMean(torch.autograd.Function):
     @staticmethod
     def forward(ctx, mass, values, mask):
@@ -145,29 +174,25 @@ class _WeightedMean(torch.autograd.Function):
             dtype = torch.float32
         shape = torch.broadcast_shapes(mass.shape, values.shape[:-1])
         m = mass.to(dtype).expand(shape)
-        v = values.to(dtype).expand(*shape, values.shape[-1])
+        v = values.expand(*shape, values.shape[-1])
         if mask is not None:
             m = m.masked_fill(~mask.expand(shape), 0)
-        total = m.sum(-1)
-        if shape[-1] == 0:
-            mean = v.sum(-2)
-            mean_m, mean_e = _parts(mean)
+        blocks = _row_blocks(v.shape, _FORWARD_BLOCK_ELEMENTS)
+        if blocks is None:
+            total, mean, mean_m, mean_e = _forward_rows(m, v.to(dtype))
         else:
-            peak = m.amax(-1, keepdim=True)
-            safe_peak = torch.where(peak > 0, peak, 1)
-            scaled_total = (m / safe_peak).sum(-1, keepdim=True)
-            normalizer = torch.where(scaled_total > 0, scaled_total, 1)
-            mm, me = _parts(m)
-            pm, pe = _parts(safe_peak)
-            sm, se = _parts(normalizer)
-            vm, ve = _parts(v)
-            # p = (m / peak) / sum(m / peak). Keep its exponent until p*v
-            # has been contracted; a tiny p may have a representable p*v.
-            probabilities = (mm / pm) / sm
-            exponent = me - pe - se
-            mean_m, mean_e = _sum_parts(probabilities[..., None] * vm,
-                                       exponent[..., None] + ve, -2)
-            mean = _restore(mean_m, mean_e)
+            # Tile before decoding either the values or the scaled products.
+            # Each independent row keeps its original edge order, masks and
+            # exponent. Only the contracted results survive between tiles.
+            out = (*shape[:-1], v.shape[-1])
+            total = m.new_empty(shape[:-1])
+            mean = m.new_empty(out)
+            mean_m = m.new_empty(out)
+            mean_e = m.new_empty(out, dtype=torch.int32)
+            for rows in blocks:
+                part = _forward_rows(m[rows], v[rows].to(dtype))
+                for dest, src in zip((total, mean, mean_m, mean_e), part):
+                    dest[rows].copy_(src)
         _finite("forward", total, mean)
         # Save the original inputs too: promotion/expansion must not hide a
         # caller's in-place source mutation between forward and backward.

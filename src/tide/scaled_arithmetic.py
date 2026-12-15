@@ -64,12 +64,22 @@ def binary_parts(value):
     subnormal = (magnitude > 0) & (magnitude < 0x00800000)
     scaled = torch.where(subnormal, value, 0) * 16777216.0
     working = torch.where(subnormal, scaled, value).contiguous().view(torch.int32)
-    field = (working & 0x7fffffff) >> 23
+    # Mask first: every remaining integer has at most eight significant
+    # bits. Scaling this exact FP32 value avoids an elementwise NPU shift.
+    field = ((working & 0x7f800000).float() * (2.**-23)).to(torch.int32)
     exponent = field - 126 - subnormal.to(torch.int32) * 24
     fraction_bits = (working & -2139095041) | 0x3f000000
     fraction = fraction_bits.contiguous().view(torch.float32)
     special = (magnitude == 0) | (field == 255)
     return torch.where(special, value, fraction), torch.where(special, 0, exponent)
+
+
+def _npu_normal_power(exponent):
+    """Encode a bounded normal power of two without a general pow kernel."""
+    import torch_npu
+
+    bits = (exponent.to(torch.int32) + 127) * 0x00800000
+    return torch_npu.npu_format_cast(bits, 2).contiguous().view(torch.float32)
 
 
 def restore_binary_scale(fraction, exponent):
@@ -100,14 +110,18 @@ def restore_binary_scale(fraction, exponent):
     # for the caller's explicit range policy, including their sign.
     safe = torch.where(overflow | underflow, 0, combined)
     first = safe.clamp(min=lower, max=upper)
-    partial = torch.ldexp(normalized.expand_as(first), first)
-    restored = torch.ldexp(partial, safe - first)
     if fraction.device.type == "npu":
+        # first is in [-125, 127], the residual in [-24, 1]. Both
+        # multipliers are normal FP32. Keep the two separate roundings.
+        partial = normalized * _npu_normal_power(first)
+        restored = partial * _npu_normal_power(safe - first)
         negative = torch.signbit(normalized)
         infinity = torch.full_like(restored, torch.inf)
         signed_inf = torch.where(negative, -infinity, infinity)
         signed_zero = torch.where(negative, -torch.zeros_like(restored), torch.zeros_like(restored))
     else:
+        partial = torch.ldexp(normalized.expand_as(first), first)
+        restored = torch.ldexp(partial, safe - first)
         signed_inf = torch.copysign(torch.full_like(restored, torch.inf), normalized)
         signed_zero = torch.copysign(torch.zeros_like(restored), normalized)
     restored = torch.where(overflow, signed_inf, restored)

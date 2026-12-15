@@ -8,7 +8,7 @@ import pytest
 import torch
 
 from tide.reception import Reception
-from tide.scaled_arithmetic import restore_binary_scale
+from tide.scaled_arithmetic import binary_parts, restore_binary_scale
 from tide.weighted_mean import stable_weighted_mean
 
 
@@ -78,6 +78,26 @@ def test_fp32_binary_scale_extrema_and_rounding_boundaries(device):
     actual = restore_binary_scale(fraction.to(device), exponent.to(device)).cpu()
     torch.testing.assert_close(actual, expected, atol=0, rtol=0)
     assert torch.equal(torch.signbit(actual), torch.signbit(expected))
+
+
+def test_fp32_binary_parts_every_exponent_and_restoration(device):
+    # Include the last representable numbers immediately below powers of
+    # two. Converting the full bit pattern before masking can round up.
+    fields = torch.arange(255, dtype=torch.int32)[:, None] * (1 << 23)
+    bits = fields + torch.tensor([0, 1, 2, 1 << 22, (1 << 23)-2, (1 << 23)-1], dtype=torch.int32)
+    x = torch.cat((bits, bits - 2**31)).view(torch.float32).T
+    xd = x.to(device)
+    mantissa, exponent = binary_parts(xd)
+    ref, shift = torch.frexp(x)
+    assert torch.equal(mantissa.cpu().contiguous().view(torch.int32), ref.contiguous().view(torch.int32))
+    assert torch.equal(exponent.cpu(), shift)
+    restored = restore_binary_scale(mantissa, exponent)
+    assert torch.equal(restored.cpu().contiguous().view(torch.int32), x.contiguous().view(torch.int32))
+    base = torch.tensor([-.5, .5, -.75, .75], device=device)
+    powers = torch.arange(-150, 130, dtype=torch.int64)[:, None]
+    actual = restore_binary_scale(base, powers.to(device)).cpu()
+    expected = (base.cpu().double() * 2.**powers.double()).float()
+    assert torch.equal(actual.view(torch.int32), expected.view(torch.int32))
 
 
 def test_fp64_binary_scale_extrema_and_rounding_boundaries_stay_on_cpu():
@@ -220,6 +240,63 @@ def test_broadcast_reduction_precedes_public_gradient_range_check(device):
     dm, dv = torch.autograd.grad(output, (mass, values), root)
     assert torch.equal(dm, torch.zeros_like(dm))
     torch.testing.assert_close(dv.cpu(), (root[:, None] * .5).expand_as(dv).cpu(), atol=0, rtol=0)
+
+
+def test_forward_tiles_bound_decode_and_match_shared_broadcast_oracle(device, monkeypatch):
+    from tide import weighted_mean
+
+    # Force splitting two independent axes. Neither the edge reduction nor
+    # the feature axis fits into a single scalar tile.
+    monkeypatch.setattr(weighted_mean, "_FORWARD_BLOCK_ELEMENTS", 24)
+    sizes = []
+    decode = weighted_mean._parts
+
+    def observe(x):
+        sizes.append(x.numel())
+        return decode(x)
+
+    monkeypatch.setattr(weighted_mean, "_parts", observe)
+    rng = torch.Generator().manual_seed(985)
+    m = torch.rand((3, 1, 3), generator=rng)
+    m[1] = 0
+    m[2, 0, 0] = 0
+    m = m.to(device).requires_grad_()
+    v = torch.randn((7, 4, 3), generator=rng).transpose(-1, -2).to(device).requires_grad_()
+    root = torch.randn((3, 7, 4), generator=rng).to(device)
+    valid = (torch.arange(7)[:, None] != 3).expand(7, 3).clone()
+    valid[0, 2] = False
+    valid = valid.to(device)
+    result = stable_weighted_mean(m, v, valid)
+    assert max(sizes) == 24
+    grads = torch.autograd.grad(result, (m, v), root)
+    a = m.detach().cpu().double().requires_grad_()
+    b = v.detach().cpu().double().requires_grad_()
+    w = a * valid.cpu()
+    den = w.sum(-1, keepdim=True)
+    ref = (w[..., None] * b).sum(-2) / torch.where(den > 0, den, 1)
+    ref_grads = torch.autograd.grad(ref, (a, b), root.cpu().double())
+    for got, want in zip((result, *grads), (ref, *ref_grads)):
+        torch.testing.assert_close(got.cpu(), want.float(), atol=2e-6, rtol=2e-5)
+
+
+def test_forward_tiles_keep_extended_mean_and_version_checks(device, monkeypatch):
+    from tide import weighted_mean
+
+    monkeypatch.setattr(weighted_mean, "_FORWARD_BLOCK_ELEMENTS", 4)
+    # The mean rounds to zero. The internal exponent must still reach backward.
+    m = torch.tensor([[1., 1.]] * 5, device=device, requires_grad=True)
+    v = torch.tensor([[[2.**-149], [0.]]] * 5, device=device, requires_grad=True)
+    result = stable_weighted_mean(m, v)
+    assert torch.equal(result, torch.zeros_like(result))
+    dm, dv = torch.autograd.grad(result, (m, v), torch.full_like(result, 2.**120))
+    expected = torch.tensor([[2.**-31, -2.**-31]] * 5, device=device)
+    torch.testing.assert_close(dm, expected, atol=0, rtol=0)
+    torch.testing.assert_close(dv, torch.full_like(v, 2.**119), atol=0, rtol=0)
+    result = stable_weighted_mean(m, v)
+    with torch.no_grad():
+        v.zero_()
+    with pytest.raises(RuntimeError, match="modified by an inplace operation"):
+        result.sum().backward()
 
 
 def test_tiled_mass_vjp_reduces_all_shared_users_before_restoring(device, monkeypatch):

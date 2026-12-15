@@ -78,6 +78,14 @@ keeping full-window storage through a view. Autograd may retain other tensors.
 
 `checkpoint_reception=True` recomputes only reception when the surrounding region
 is not already checkpointed. Both single and batched regions use the same boundary.
+The stable weighted mean tiles independent reception rows before decoding FP32
+values. Each tile targets at most 32 Mi elements when the row shape permits it.
+All edges and features of a row stay together. The backward pass also keeps
+axes shared by broadcast gradients together. On NPU the two normal FP32 powers
+used to restore binary scales are encoded directly from bounded exponents.
+The final multiply handles subnormal rounding. See `test_stable_reception.py`
+for independent forward, gradient and exponent-boundary checks.
+
 `ssd_summary_backend="prefix"` uses parallel affine composition for short/long
 vector summaries, preserving zero decay without logs or inverse decay. The
 default block implementation and the separate SSD matrix state scan remain
