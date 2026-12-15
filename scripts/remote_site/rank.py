@@ -131,6 +131,9 @@ def classify(text):
 
 
 def main(argv):
+    # A running pre-005 instance can pick this release but its executor does not
+    # pass the site flag. As in entry.py, shared_io also checks the actual parent.
+    os.environ["RUNQ_SHARED_PUBLIC"] = "1"
     env = dict(os.environ)
     area = Path(env["RUNQ_ATTEMPT_DIR"])
     state = Path(env["RUNQ_WORKLOAD"])

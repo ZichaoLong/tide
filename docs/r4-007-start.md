@@ -31,4 +31,4 @@ python3 tide/job.py errors --root ./tide --by-reason
 
 默认不设自主保存并发上限。仅在实测同实例写入争用时，新启动的 007 作业可用 `TIDE_R4_LOCAL_IO_SLOTS=2 exec python3 -u /实际挂载路径/tide/job.py` 将该实例同时写分片的 rank 数限制为 2。等其他 rank 时不占此名额。
 
-专用卷若仍遇到跨 UID 权限问题，可在有权限的同区挂载机执行 `python3 tide-r4-007.pyz --root ./tide --repair-permissions`。该选项允许任意 UID 共写本批目录，仅在已经选择这种权限策略的卷使用。
+专用卷若仍遇到跨 UID 权限问题，可在有权限的同区挂载机执行 `python3 tide-r4-007.pyz --root ./tide --repair-permissions`。该选项允许任意 UID 共写本批目录，仅在已经选择这种权限策略的卷使用。007 训练端会依据实际父目录权限发布文件。仍在运行的 004 执行器自身创建的私有目录或旧回执可能需要再次修复。

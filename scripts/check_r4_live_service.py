@@ -53,6 +53,8 @@ key = os.environ["RUNQ_TASK"]
 j = Journal.for_rank(Path(os.environ["RUNQ_WORKLOAD"]), key)
 claim = j.get(key)
 new = key == "after-upgrade"
+if new:
+    assert os.environ["RUNQ_SHARED_PUBLIC"] == "1"
 for step in (1, 2):
     if step == 2 and not new:
         until = time.monotonic() + 180

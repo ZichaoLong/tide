@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the field update and its shared writes across two unrelated container identities."""
 import argparse
+import io
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import time
 import uuid
+import zipfile
 
 from check_r4_service import cmd, install_service
 
@@ -34,7 +36,9 @@ if previous:
     meta = read_json(manifest)
     assert meta["step"] == 1 and (manifest.parent/meta["ranks"][0]["sha256"]).read_bytes() == b"step-1"
     step = 2
-assert save(j,s,0,1,step,writer=lambda stream:stream.write(f"step-{step}".encode()),pin=False,yield_back=False)["complete"]
+options = {"mode":"group","local_slots":1} if int(os.environ["TIDE_SITE_REVISION"]) >= 7 else {}
+response = save(j,s,0,1,step,writer=lambda stream:stream.write(f"step-{step}".encode()),pin=False,yield_back=False,**options)
+assert response["complete"] and (not options or response["timing"]["write"] > 0)
 atomic_json(j.path/"permission-check"/f"step-{step}.json",dict(uid=os.getuid(), gid=os.getgid(),generation=s["generation"]))
 if step == 1:
     time.sleep(600)
@@ -96,13 +100,15 @@ else:
 
 
 def exercise(a):
+    with zipfile.ZipFile(a.installer) as outer, zipfile.ZipFile(io.BytesIO(outer.read("program.pyz"))) as inner:
+        revision = json.loads(inner.read("site-release.json"))["revision"]
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder) / "site"
         env = dict(os.environ, RUNQ_AUTHORITY_HOME=str(Path(folder)/"private"), RUNQ_DISABLE_NPU="1")
         cmd(sys.executable, a.previous, "--base", a.base, "--root", root, env=env)
         with install_service(root, env):
             output = cmd(sys.executable, a.installer, "--root", root, env=env)
-            if "installed=6 running=6" not in output:
+            if f"installed={revision} running={revision}" not in output:
                 raise RuntimeError(output)
             repair = cmd(sys.executable, a.installer, "--root", root, "--repair-permissions", env=env)
             if "错误=0" not in repair:

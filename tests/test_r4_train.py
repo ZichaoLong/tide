@@ -102,7 +102,7 @@ class Station:
         self.j = Journal(self.root, dict(schema="runq.workload.v1", id="r4-test", tasks=tasks))
         self.grant = dict(variant="cpu", parts=[dict(node="cpu")])
 
-    def launch(self, key, world=1, *, loan=None, wide_ticket=None, kill_after_save=False):
+    def launch(self, key, world=1, *, loan=None, wide_ticket=None, kill_after_save=False, release=None):
         from runqlib.work_ledger import latest_checkpoint
         j = self.j
         claim = j.claim(j.get(key), "node", self.grant, loan=loan)
@@ -115,6 +115,8 @@ class Station:
                                             borrower_generation=claim["generation"]))
         import tide
         paths = [ROOT, ROOT / "scripts" / "remote_site", self.cli.parent, Path(tide.__file__).resolve().parents[1]]
+        if release:
+            paths = [release / "app", release, release / "runq"]
         procs = []
         logs = []
         for rank in range(world):
@@ -137,7 +139,7 @@ class Station:
                     "    os.kill(os.getpid(), signal.SIGKILL)\n"
                     "Workers.checkpoint=crash\nmain(['--case','@task'])")]
             logs.append((area / f"test-r{rank}.log").open("w+"))
-            procs.append(subprocess.Popen(command, env=env, stdout=logs[-1], stderr=subprocess.STDOUT))
+            procs.append(subprocess.Popen(command, env=env, cwd=paths[0], stdout=logs[-1], stderr=subprocess.STDOUT))
         try:
             for proc, log in zip(procs, logs):
                 rc = proc.wait(timeout=120)
