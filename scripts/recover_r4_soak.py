@@ -90,6 +90,7 @@ def audit(ex, source):
         raise AssertionError("the original named preemptions are missing")
     sessions, elapsed = released_sessions(ex, original_events)
     tail, inherited = {}, {}
+    completed_receipts = []
     for key, h in old.items():
         final = heads[key]
         if h["state"] == "accepted":
@@ -97,6 +98,22 @@ def audit(ex, source):
                 raise AssertionError(f"previous acceptance changed: {key}")
             continue
         changes = [read(ex.j.file(key, rev)) for rev in range(h["revision"] + 1, final["revision"] + 1)]
+        if final["generation"] == h["generation"]:
+            # A stopped writer may have received completion but died before publishing acceptance.
+            area = previous.attempt(h)
+            if (len(changes) != 1 or changes[0]["state"] != "accepted" or final["owner"] != h["owner"]
+                    or final["parts"] != h["parts"] or final["variant"] != h["variant"]
+                    or not (area / "checkpoints" / str(ex.steps) / "complete.json").is_file()
+                    or any(read(area / f"node-{i}.json", {}).get("state") != "completed"
+                           for i in range(len(h["parts"])))):
+                raise AssertionError(f"acceptance without original completion evidence: {key}")
+            world = sum(len(part["slots"]) for part in h["parts"])
+            for rank in range(world):
+                result = read(area / f"result-{rank}.json")
+                if not result or result != read(ex.j.attempt(final) / f"result-{rank}.json"):
+                    raise AssertionError(f"missing result before writer shutdown: {key} rank {rank}")
+            completed_receipts.append(key)
+            continue
         losses = [s for s in changes if s["state"] == "pending" and s.get("reason") == "lost_participant"
                   and s["generation"] == h["generation"]]
         if (len(losses) != 1 or final["generation"] != h["generation"] + 1
@@ -134,7 +151,8 @@ def audit(ex, source):
         raise AssertionError("missing new coordinator epoch")
     return dict(status="passed", mode="cold_recovery_on_copy", elapsed_to_release_s=elapsed,
                 original_counts=initial, accepted_once=len(heads), old_accepted_unchanged=initial["accepted"],
-                cold_tail=tail, inherited_final_checkpoints=sorted(inherited), named_fault_recoveries=cases,
+                accepted_from_existing_completion=sorted(completed_receipts), cold_tail=tail,
+                inherited_final_checkpoints=sorted(inherited), named_fault_recoveries=cases,
                 verified_final_shard_bytes=verified_bytes, io_before=io_mailboxes(previous.path), io_after=remaining,
                 fresh_allocations=len(sessions), releases_confirmed=len(sessions), worker_mailboxes_after=0,
                 old_epoch=before["epoch"], new_epoch=pulse["epoch"], program_sha256=ex.cfg["program_sha256"])
