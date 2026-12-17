@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R4 挂载机只读三行简报。加 --watch 60 时核对同代步号和旧训练版本。"""
+"""R4 挂载机只读三行简报。--watch 60 核对同代步号和版本，--audit 查让卡后是否接上。"""
 
 import argparse
 from collections import Counter
@@ -138,11 +138,143 @@ def watch(state, attempts, pulse, delay):
         print(line)
 
 
+def audit(state, attempts, minutes, now=None):
+    """Pair both generations across the window, with a cutoff for ledger events."""
+    now = time.time() if now is None else now
+    since = now - minutes*60
+    directory = state / "transitions"
+
+    def event(name):
+        token, revision = name.split(".")
+        try:
+            row = read(directory/name)
+            if (not row or digest(row["task"]) != token or row["revision"] != int(revision)
+                    or type(row["generation"]) is not int or type(row["at"]) not in (int, float)):
+                return token, None
+            return token, {k: row.get(k) for k in ("task", "state", "generation", "at", "revision",
+                                                       "owner", "reason", "victims", "inspection")}
+        except (OSError, KeyError, TypeError, ValueError, AttributeError):
+            return token, None
+
+    names = [p.name for p in directory.iterdir() if re.fullmatch(r"[a-f0-9]{64}\.[1-9][0-9]*", p.name)]
+    if not names:
+        print("交接 核对不到账本，请查路径和权限")
+        return
+    by_task, bad = {}, set()
+    with ThreadPoolExecutor(6) as pool:
+        for token, row in pool.map(event, names):
+            if row is None:
+                bad.add(token)
+            elif row["at"] <= now:
+                by_task.setdefault(row["task"], []).append(row)
+    for k in list(by_task):
+        events = by_task[k]
+        events.sort(key=lambda r:r["revision"])
+        if any(row["revision"] != i or i > 1 and row["at"] < events[i-2]["at"]
+               for i, row in enumerate(events, 1)):
+            bad.add(digest(k))
+        if digest(k) in bad:
+            del by_task[k]
+
+    requests = {}
+    for task, history in by_task.items():
+        for i, row in enumerate(history):
+            if row["state"] != "handover":
+                continue
+            gen = row["generation"]
+            rest = [r for r in history[i+1:] if r["generation"] == gen]
+            grant = next((r for r in rest if r["state"] == "running"), None)
+            end = next((r for r in rest if r["state"] not in ("handover", "claimed", "running")), None)
+            # Include unresolved older requests and any closing in this window.
+            if end and end["at"] < since:
+                continue
+            requests.setdefault((task, gen), (row, rest, grant, end))
+
+    def classify(item):
+        row, rest, grant, end = item
+        name, gen = row["task"], row["generation"]
+        tag = short(name) + " g" + str(gen)
+        evidence, exits, missing = 0, [], False
+        for victim, g in (row["victims"] or {}).items():
+            head = by_task.get(victim, [])
+            if not any(r["generation"] == g and r["state"] == "running"
+                       and r["at"] <= row["at"] and r["owner"] == row["owner"] for r in head):
+                missing = True
+                continue
+            after = next((r for r in head if r["generation"] == g and r["at"] >= row["at"]
+                          and r["state"] not in ("handover", "claimed", "running")), None)
+            if after:
+                exits.append(after["at"])
+            if after and after["reason"] in ("priority_yield", "cooperative_yield"):
+                ack = read(attempts/digest(victim)/str(g)/"yield-ack.json", {}).get("request", {})
+                matched = (ack.get("task"), ack.get("generation"), ack.get("owner"),
+                           ack.get("borrower_generation")) == (name, gen, row["owner"], g)
+                if not matched:
+                    missing = True
+                else:
+                    evidence += 1
+        if not row["victims"] or missing:
+            return "unknown", tag
+        elapsed = round(now-row["at"])
+        if grant:
+            if end and end["state"] == "accepted":
+                return "accepted", tag
+            if end:
+                return "interrupted", tag + " 获准后结束 " + str(end["reason"] or end["state"])
+            step = read(attempts/digest(name)/str(gen)/"progress-r0.json", {}).get("step")
+            if type(step) is int and step > 0:
+                if grant["at"] < since:
+                    return "older", tag
+                return "step", tag
+            age = round(now-grant["at"])
+            return ("no_step" if age >= 600 and not name.startswith("confirmation-") else "starting",
+                    f"{tag} 获准{age}s 尚无步号")
+        if end:
+            if end["state"] in ("withdrawn", "deferred"):
+                return "control", tag
+            if end["reason"] == "lost_participant":
+                return "lost", tag + " 开工前会话失联"
+            why = end["reason"] or end["state"]
+            later = any(r["generation"] > gen and r["state"] == "running"
+                        and not r["inspection"] for r in by_task[name])
+            label = "后代已获准" if later else "后代未见许可"
+            return ("miss" if evidence else "other", f"{tag} {why} {label}")
+        if len(exits) < len(row["victims"]):
+            return ("partial" if evidence else "saving", f"{tag} 已等{elapsed}s 旧代未全退")
+        age = round(now-max(exits))
+        phase = "已派待许可" if any(r["state"] == "claimed" for r in rest) else "待派单"
+        return ("late" if age >= 300 else "waiting", f"{tag} 旧代全退{age}s {phase}")
+
+    def check(item):
+        try:
+            return classify(item)
+        except (OSError, TypeError, ValueError, KeyError, AttributeError):
+            return "unknown", short(item[0]["task"])
+
+    with ThreadPoolExecutor(6) as pool:
+        results = [r for r in pool.map(check, requests.values()) if r[0] != "older"]
+    c = Counter(x for x, _ in results)
+    print(f"交接 近{minutes}分及未结{len(results)}笔  已让未接且已关闭{c['miss']}  全退待接{c['waiting']+c['late']}"
+          f"（超5分{c['late']}） 原组未全退{c['saving']+c['partial']}  见步号或完成{c['accepted']+c['step']}")
+    if c['no_step'] or c['interrupted'] or c['lost'] or c['other'] or c['unknown'] or bad or c['control'] or c['starting']:
+        print(f"另计 获准待步号{c['starting']} 超10分未见步号{c['no_step']} 获准后中断{c['interrupted']}"
+              f" 开工前失联{c['lost']} 人工停止{c['control']} 其他关闭{c['other']} 缺证{c['unknown']} 账本缺损{len(bad)}")
+    order = ("miss", "late", "no_step", "partial", "other", "lost", "interrupted", "unknown", "saving")
+    details = sorted((order.index(status), line) for status, line in results if status in order)
+    for _, line in details[:3]:
+        print("复核", line)
+    return c
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=root_here(), help="含 job.py 的目录")
     parser.add_argument("--watch", type=int, default=0, help="间隔秒数，建议 60。只查活跃索引")
+    parser.add_argument("--audit", nargs="?", const=60, type=int, metavar="分钟",
+                        help="按双方代次查交接，默认最近 60 分钟及未结请求，会读取全批小账本")
     args = parser.parse_args()
+    if args.audit is not None and args.audit < 1:
+        parser.error("--audit 需要正整数分钟")
     if args.watch < 0:
         parser.error("--watch 需要非负整数")
     root = args.root.expanduser().resolve()
@@ -152,6 +284,9 @@ def main():
     pulse = summary(state)
     if args.watch:
         watch(state, attempts, pulse, args.watch)
+    if args.audit:
+        print("正在配对交接记录，慢挂载机需要一些时间…", flush=True)
+        audit(state, attempts, args.audit)
 
 
 if __name__ == "__main__":

@@ -45,3 +45,64 @@ def test_old_owner_and_generation_change(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "增长1 不变1 换代或已结束1 缺证1" in out
     assert "旧训练版1" in out and "r8 prior g2 未见近期会话 步3→3" in out
+
+
+def test_audit_tracks_same_generation_and_crossing_window(tmp_path, capsys):
+    attempts = tmp_path / "attempts"
+    def event(task, rev, state, at, **extra):
+        publish(tmp_path/"transitions"/(now.digest(task)+"."+str(rev)),
+                dict(dict(task=task, state=state, generation=1, revision=rev,
+                          at=at, owner="host"), **extra))
+    event("old", 1, "running", 1)
+    event("new", 1, "handover", 2, victims={"old": 1})
+    event("old", 2, "pending", 13, reason="cooperative_yield")
+    ack = attempts/now.digest("old")/"1/yield-ack.json"
+    vote = dict(task="new", generation=1, owner="host", borrower_generation=1)
+    publish(ack, dict(request=dict(vote, generation=2)))
+    assert now.audit(tmp_path, attempts, 1, now=400)["unknown"] == 1
+    publish(ack, dict(request=vote))
+    assert now.audit(tmp_path, attempts, 1, now=400)["late"] == 1
+    event("new", 2, "pending", 410, reason="handover_timeout")
+    event("new", 3, "running", 412, generation=2)
+    assert now.audit(tmp_path, attempts, 1, now=425)["miss"] == 1
+    assert "后代已获准" in capsys.readouterr().out
+    assert not now.audit(tmp_path, attempts, 1, now=800)
+
+
+def test_audit_separates_permit_and_step(tmp_path):
+    def event(task, rev, state, **extra):
+        publish(tmp_path/"transitions"/(now.digest(task)+"."+str(rev)),
+                dict(task=task, state=state, generation=1, revision=rev,
+                     at=rev, owner="host", **extra))
+    event("old", 1, "running")
+    event("new", 1, "handover", victims={"old": 1})
+    event("old", 2, "accepted")
+    event("new", 2, "claimed")
+    event("new", 3, "running")
+    attempts = tmp_path/"attempts"
+    assert now.audit(tmp_path, attempts, 15, now=700)["no_step"] == 1
+    assert now.audit(tmp_path, attempts, 1, now=700)["no_step"] == 1
+    publish(attempts/now.digest("new")/"1/progress-r0.json", dict(step=1))
+    assert now.audit(tmp_path, attempts, 15, now=700)["step"] == 1
+    assert not now.audit(tmp_path, attempts, 1, now=700)
+
+
+def test_audit_multi_task_release_and_exclusions(tmp_path):
+    def event(task, rev, state, at, **extra):
+        publish(tmp_path/"transitions"/(now.digest(task)+"."+str(rev)),
+                dict(task=task, state=state, generation=1, revision=rev,
+                     at=at, owner="host", **extra))
+    attempts = tmp_path/"attempts"
+    for task in ("a", "b"):
+        event(task, 1, "running", 1)
+    event("new", 1, "handover", 2, victims={"a": 1, "b": 1})
+    publish(attempts/now.digest("a")/"1/yield-ack.json",
+            dict(request=dict(task="new", generation=1, owner="host", borrower_generation=1)))
+    event("a", 2, "pending", 15, reason="cooperative_yield")
+    assert now.audit(tmp_path, attempts, 1, now=400)["partial"] == 1
+    event("b", 2, "accepted", 401)
+    assert now.audit(tmp_path, attempts, 1, now=430)["waiting"] == 1
+    event("new", 2, "pending", 440, reason="lost_participant")
+    assert now.audit(tmp_path, attempts, 1, now=450) == {"lost": 1}
+    event("new", 2, "withdrawn", 440, reason="operator_withdrawal")
+    assert now.audit(tmp_path, attempts, 1, now=450) == {"control": 1}
