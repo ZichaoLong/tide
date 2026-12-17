@@ -103,7 +103,12 @@ class Workers:
     def yield_requested(self):
         if os.environ.get("TIDE_SITE_ALLOW_YIELD") != "1":
             return False
-        return self.rank == 0 and Path(os.environ["RUNQ_YIELD_REQUEST"]).is_file()
+        if self.rank != 0 or not Path(os.environ["RUNQ_YIELD_REQUEST"]).is_file():
+            return False
+        if os.environ.get("RUNQ_COORDINATED") != "1":
+            return True
+        from runqlib.work_ledger import yield_requested
+        return yield_requested(journal(self.task), self.task, self.generation, self.area)
 
     def checkpoint(self, payload, step, metrics, yield_requested):
         from site_metrics import native_directory, share_native

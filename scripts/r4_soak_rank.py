@@ -50,7 +50,7 @@ def train(steps, delay, size, *, group=False):
     atomic_json(area / f"payload-{rank}.json", dict(start=start, pid=os.getpid(), owner=head["owner"], at=time.time()))
     saves = []
 
-    def save_step(step, value):
+    def save_step(step, value, recall=False):
         def upload(out):
             header = struct.pack(">I32s", step, value)
             out.write(header)
@@ -67,12 +67,13 @@ def train(steps, delay, size, *, group=False):
             # A cluster-wide slow window affects simultaneous independent uploads.
             time.sleep(.65 if int(time.monotonic()) % 90 < 15 else .04)
         began = time.monotonic()
-        response = save(j, head, rank, world, step, writer=upload, pin=False, yield_back=False,
+        response = save(j, head, rank, world, step, writer=upload, pin=False, yield_back=recall,
                         **({"mode": "group"} if group else {}))
         if group:
             if not response["complete"] or response["step"] != step:
                 raise ValueError("unpublished group checkpoint")
             saves.append(dict(step=step, seconds=time.monotonic()-began, **response["timing"]))
+        return response.get("yielded")
 
     # The R4 trainer republishes the endpoint in its own generation when only evaluation remained.
     if start == steps:
@@ -83,8 +84,13 @@ def train(steps, delay, size, *, group=False):
         if task == "interrupt-compute" and gen == 1 and step == 3:
             atomic_json(area / f"computing-{rank}.json", dict(step=step))
             time.sleep(360)
-        if step in {2, 4, steps}:
-            save_step(step, value)
+        recall = False
+        if task.startswith("relay-") and step < steps and (area / "yield.json").is_file():
+            from runqlib.work_ledger import yield_requested
+            recall = yield_requested(j, task, gen, area)
+        if recall or step in {2, 4, steps}:
+            if save_step(step, value, recall):
+                return
     result = dict(step=steps, value=value.hex(), resumed=start, generation=gen)
     if group:
         result["group_saves"] = saves

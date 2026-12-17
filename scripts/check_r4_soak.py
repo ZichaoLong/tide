@@ -27,6 +27,10 @@ def io_options(cfg):
     return dict(checkpoint_slots=32, checkpoint_workers=16) if cfg["revision"] >= 7 else {}
 
 
+def relays(cfg):
+    return cfg["revision"] >= 9 and cfg["seconds"] >= 3600 and cfg["floor"] >= 5
+
+
 def read(path, default=None):
     try:
         return json.loads(path.read_bytes())
@@ -162,6 +166,8 @@ def worker(root, number, slot):
     cfg = read(root / "config.json")
     role = CASES[slot] if slot < len(CASES) else "bulk"
     chips = 2 if role != "bulk" else (1, 2, 4, 8)[slot % 4]
+    if relays(cfg) and slot == 3:
+        role, chips = "relay", 1
     local = root / "allocations" / str(number)
     local.mkdir(parents=True)
     shim = fixture_driver(local / "bin", chips)
@@ -214,6 +220,7 @@ class Exercise:
         self.storage = {}
         self.visited = set()
         self.steps = 8
+        self.relays = []
         self.state = root / "state"
         self.grant_seq = {}
         self.wait_bound = max(120, min(600, cfg["seconds"] * .2))
@@ -225,6 +232,8 @@ class Exercise:
         initial = [self.task(kind + "-" + case, case if kind == "interrupt" else "bulk", 2)
                    for case in CASES for kind in ("interrupt", "reference")]
         initial += self.bulk(self.cfg["floor"] * 2)
+        if relays(self.cfg):
+            initial.append(self.donor())
         self.j = Journal(self.state, dict(schema="runq.workload.v1", id="mount-wall-clock", rolling=True,
                           lease_seconds=self.lease, admission_seconds=180, io_slots=4, tasks=initial))
 
@@ -243,6 +252,26 @@ class Exercise:
                                    argv=[sys.executable, str(SCRIPT.with_name("r4_soak_rank.py")),
                                          *(["--group"] if io_options(self.cfg) else []),
                                          str(self.steps), str(delay), str(size)])])
+
+    def donor(self):
+        name = f"relay-{len(self.relays)}"
+        self.relays.append(name)
+        task = self.task(name, "relay", 1)
+        task.update(priority=1, allow_yield=True)
+        v = task["variants"][0]
+        v.update(save_seconds=5, restore_seconds=5, seconds=600)
+        v["argv"][-2] = "72"
+        return task
+
+    def relay(self, heads, remaining):
+        name = self.relays[-1]
+        h = heads.get(name, {})
+        urgent = "urgent-" + name
+        if h.get("state") == "running" and time.time()-h["started_at"] > 125 and urgent not in heads:
+            self.revise([self.task(urgent, "relay", 1)])
+        elif (h.get("state") == "accepted" and heads.get(urgent, {}).get("state") == "accepted"
+              and remaining >= 1000):
+            self.revise([self.donor()])
 
     def bulk(self, count):
         batch = []
@@ -474,6 +503,8 @@ class Exercise:
             heads = self.j.refresh().copy()
             heads.update({k: self.j.get(k) for k in self.j.config["tasks"] if k not in heads})
             self.named_faults(heads)
+            if self.relays and not self.paused_until:
+                self.relay(heads, duration - t)
             pulse = read(self.state / "authority/status.json", {})
             draining = t >= duration - min(duration*.12, 360)
             counts, item = self.examine(heads, pulse, draining)
@@ -522,10 +553,24 @@ class Exercise:
         if not set(self.workers) <= self.visited:
             raise AssertionError("surviving allocation was never observed")
         summary, shard_bytes = self.verify_outputs(heads)
+        transfers = []
+        for name in self.relays:
+            donor = heads[name]
+            receiver = heads["urgent-" + name]
+            if (donor.get("yield_count") != 1 or donor["generation"] != 2 or receiver["generation"] != 1
+                    or not receiver.get("promoted_at") or receiver.get("victims") != {name: 1}):
+                raise AssertionError(f"unmatched handover {name}")
+            area = self.j.attempt(donor)
+            ack = read(area.parent / "1/yield-ack.json")
+            step = read(self.state / ack["manifest"])["step"]
+            if not step or read(area / "result-0.json")["resumed"] != step:
+                raise AssertionError(f"wrong return step {name}")
+            transfers.append(dict(task=name, resume_step=step,
+                           request_start_s=round(receiver["started_at"]-receiver["claimed_at"], 2)))
         sizes = [p.stat().st_size for p in self.state.glob("attempts/*/*/checkpoints/*/tmp*") if p.is_file()]
         delays = sorted(self.max_wait.values())
         return dict(status="passed", elapsed_s=round(time.monotonic()-self.start,2), accepted_once=len(heads),
-                    recovered=summary, epochs=sorted(self.epochs), allocations=self.number, peak=self.peak_fleet,
+                    recovered=summary, handovers=transfers, epochs=sorted(self.epochs), allocations=self.number, peak=self.peak_fleet,
                     observed_allocations=len(self.visited), released=len(self.workers),
                     claim_to_payload_session_max_s=round(max(self.start_wait.values(), default=0), 2), revisions=self.wave, max_permits=self.max_permits,
                     max_pending=self.max_pending, final_io_mailboxes_empty=True, final_shard_bytes_verified=shard_bytes,
