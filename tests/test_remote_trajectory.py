@@ -321,7 +321,8 @@ class Native(unittest.TestCase):
         first = self.invoke(borrower)
         ack = json.loads((first/"yield-ack.json").read_bytes())
         ck = latest_checkpoint(first,protect=True)
-        self.assertEqual((ack["manifest"],ck["step"]), (ck["manifest"],3))
+        # Receipt paths are relative to the journal. Lookup is local to this mount.
+        self.assertEqual((ack["manifest"], ck["step"]), (str(Path(ck["manifest"]).relative_to(self.state)), 3))
         self.assertFalse((first/"result-r0.json").exists())
         self.assertTrue(self.journal.transition(borrower,"pending",checkpoint=ck,loan=None))
         self.assertTrue(self.journal.start_group(self.journal.transition(wide,"claimed")))

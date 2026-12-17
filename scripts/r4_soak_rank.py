@@ -73,7 +73,7 @@ def train(steps, delay, size, *, group=False):
             if not response["complete"] or response["step"] != step:
                 raise ValueError("unpublished group checkpoint")
             saves.append(dict(step=step, seconds=time.monotonic()-began, **response["timing"]))
-        return response.get("yielded")
+        return recall and response.get("yielded")
 
     # The R4 trainer republishes the endpoint in its own generation when only evaluation remained.
     if start == steps:

@@ -34,12 +34,12 @@ def plan(state):
             for t in rows for v in t["variants"]}
 
 
-def capacity(events, duration):
-    """Include enrollment time and preemptions. The three dedicated fault-test slots never take bulk work."""
+def capacity(events, duration, *, relay=False):
+    """Count only bulk hosts, excluding dedicated fault and relay hosts."""
     hosts = {}
     killed = {}
     for event in events:
-        if event["event"] == "allocate" and event["slot"] >= 3:
+        if event["event"] == "allocate" and event["slot"] >= (4 if relay else 3):
             hosts[event["allocation"]] = (event["elapsed_s"], (1, 2, 4, 8)[event["slot"] % 4])
         elif event["event"] == "hard_preempt" and event["why"] == "fleet":
             killed[event["allocation"]] = event["elapsed_s"]
@@ -56,7 +56,8 @@ def report(root):
     # Both versions write config just before starting the monotonic timer.
     origin = (root/"config.json").stat().st_mtime
     samples = [e for e in events if e["event"] == "sample" and e["elapsed_s"] <= window]
-    available, killed = capacity(events, window)
+    relay = cfg["revision"] >= 9 and cfg["seconds"] >= 3600 and cfg["floor"] >= 5
+    available, killed = capacity(events, window, relay=relay)
     specs = plan(state)
     history = defaultdict(list)
     for path in (state/"transitions").iterdir():

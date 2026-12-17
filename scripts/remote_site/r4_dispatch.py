@@ -88,7 +88,8 @@ def summarize(tasks, states, design, readings):
             reading = readings.get((key, row.get("generation")))
             if reading and row["state"] == "running":
                 tokens, rate = reading
-                point = max(tokens, point)
+                if start <= tokens <= end:
+                    point = max(tokens, point)
                 if rate and start <= tokens <= end:
                     seconds = (end - start) / rate
                     basis = "live"
@@ -122,8 +123,8 @@ class Hints:
     def __call__(self, tasks, states, now):
         live = {(key, row["generation"]) for key, row in states.items()
                 if row["state"] == "running" and r4(tasks[key])}
-        while_done = [key for key, f in self.futures.items() if f.done()]
-        for key in while_done:
+        completed = [key for key, f in self.futures.items() if f.done()]
+        for key in completed:
             sample = self.futures.pop(key).result()
             if key not in live or sample is None:
                 continue

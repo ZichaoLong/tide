@@ -101,3 +101,4 @@ def test_soak_capacity_and_release_settings(monkeypatch):
     ]
     assert capacity(events, 2) == (8, {2:3})
     assert capacity(events, 10) == (8*6 + 3, {2:3})
+    assert capacity(events, 10, relay=True) == (3, {2:3})

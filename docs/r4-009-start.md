@@ -6,7 +6,7 @@
 
 ```bash
 python3 tide-r4-009.pyz --root ./tide
-python3 tide/tide-service.py status
+python3 tide/tide-service.py status --root ./tide
 python3 tide/job.py status --root ./tide --brief
 python3 tide/job.py errors --root ./tide
 ```
@@ -33,3 +33,17 @@ python3 tide/job.py pace --root ./tide --hours 6 --watch 60
 ## 交接和恢复
 
 优先用现成空位。大批失联、许可积压或近期交接反复失败时减少主动召回，并保护刚启动、刚让过卡、即将完成或能打开后续工作的任务。仍按显式优先级安排，自动提示只影响派发。旧任务让位后携完整检查点重新排队。已具备开工条件的预约不会因协调器晚到被超时丢弃。平台硬抢占仍可能导致末段重算。收到许可、实际观察到训练步、最终结果被接受是三种不同证据。
+
+## 现场短行速查
+
+| 行 | 读法 |
+|---|---|
+| DISPATCH | 协调器刚采到的优先交接在途数及上限。“收紧”限制新的主动让卡。近 15 分钟获准和未成是写者观测的近况，完整历史以 PAIR 为准。 |
+| KEY、TAKE | 近期参与排序的待派任务、正在交接的任务，上限分别为 3 和 4 条。KEY 的候选组来自已知输入，排序链可包含尚未决定的后继，不能用作正式剩余工期。 |
+| PACE、FIRST、LAST | 已接受项占当前已发布清单的比例和首尾两组成本。清单还会增长，不能直接折算卡时进度。用 `--brief` 跳过两组结果读取。 |
+| LIVE、PROGRAM、MOVE | 首读时按实际读取时间判断新旧。二读核对同任务、同代次和步号。r? 代表未读到训练版本，未必失联。 |
+| PAIR、FLOW、PHASE | PAIR 按同代请求追到许可、超时、其他退出或仍在途，含借位。FLOW 单看优先请求，分别统计匹配全部让位确认、账本旧代全退、派单、改派空组、许可及见到 rank 0 应用回执。各列可能重叠。原任务自然结束或改派空组时，许可可以多于让位确认。PHASE 分开显示派单前后两段延迟。 |
+| SWITCH、TIMEOUT | SWITCH 按窗口内的发起与关闭分别计数。TIMEOUT 核对窗口内发起且已超时的请求，已退指原代在账本中结束，不能证明物理卡当时已空。 |
+| EXIT、LOSS、LOST、YIELD、REDO | 心跳停止无法单独证明平台抢占。分别看许可前后失联、失联及让位后的再许可等待。REDO 由稀疏的进度和可恢复步估算可见回退，只涵盖有证据的训练卡时。 |
+
+如果多次看到 FLOW 已全退很多、同代许可很少，补抄 PHASE 和 TAKE。若主要是许可后失联，多看 EXIT、LOST。若许可正常但步号很久不动，优先检查单项日志和 `python3 tide/tide-io.py --minutes 120`。一次 MOVE 不变不足以断言卡死。

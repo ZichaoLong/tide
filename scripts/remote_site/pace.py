@@ -45,6 +45,10 @@ def attempt(attempts, row):
 
 def ledger(state, pool, now):
     folder = state / "transitions"
+    if not folder.exists() and (state / "view/batch.json").is_file():
+        return [], 0, 0
+    if not folder.exists():
+        raise ValueError("还没有本站账本，请核对 --root 并确认协调器已在此目录注册")
     names = [name for name in os.listdir(folder) if NAME.fullmatch(name)]
 
     def event(name):
@@ -377,11 +381,16 @@ def dispatch(status):
           f"5分失联{data.get('lost_sessions_5m')} 15分获准/未成={recent.get('start',0)}/{recent.get('miss',0)} "
           f"修复旧信号{data.get('repaired')} 进度{coverage.get('sampled',0)}/{coverage.get('running',0)} "
           f"速度样本{coverage.get('paired',0)}")
+    for active in data.get("transfers", [])[:3]:
+        label = "待交接" if active["state"] == "handover" else "已派待许可"
+        print(f"TAKE {short_code(active['task'])} g{active['generation']} {label} "
+              f"原组{active['victims']} 累计等待{active['wait_s']}s")
     for item in data.get("keys", [])[:3]:
         task = item["task"]
         stage = task.split("-", 1)[0]
+        basis = {"declared": "先验", "same_shape": "同形实测", "live": "同代步速"}.get(item["basis"], "缺测")
         print(f"KEY {short_code(task)} {SHORT.get(stage,stage)} 待派{item['wait_s']}s "
-              f"候选组{item['unlock']} 排序链约{item['path_s']/3600:.1f}h {item['basis']}")
+              f"候选组{item['unlock']} 排序链约{item['path_s']/3600:.1f}h {basis}")
 
 
 def flow(histories, since, attempts, pool):
@@ -419,13 +428,17 @@ def flow(histories, since, attempts, pool):
         delay = None
         if grant and not moved and ends and cleared == count and grant["at"] >= max(ends):
             delay = grant["at"] - max(ends)
-        return bool(count and linked == count), bool(count and cleared == count), bool(claim), bool(moved), bool(grant), seen, delay
+        return (bool(count and linked == count), bool(count and cleared == count), bool(claim),
+                bool(moved), bool(grant), seen, delay, claim["at"] - row["at"] if claim else None,
+                grant["at"] - claim["at"] if claim and grant else None)
 
     values = list(pool.map(pair, requests.values()))
     ack, closed, claimed, moved, running, app = [sum(v[i] for v in values) for i in range(6)]
-    delays = [v[-1] for v in values if v[-1] is not None]
+    delays, grants, starts = [[v[i] for v in values if v[i] is not None] for i in (6, 7, 8)]
     print(f"FLOW 优先{len(values)} 匹配全组保存{ack} 旧代全退{closed} 实际派单{claimed} 其中改派空组{moved} "
           f"同代获准{running} 见应用{app} 原地全退至许可中位/P95={times(delays)} 样本{len(delays)}")
+    if requests:
+        print(f"PHASE 请求至派单中位/P95={times(grants)} 派单至许可={times(starts)}")
 
 
 def report(args, state, attempts):
@@ -449,6 +462,13 @@ def report(args, state, attempts):
             cohort("LAST", done[-n:], data)
         before = live_progress(live, attempts, pool, now)
         sampled = time.monotonic()
+        def training_rev(row):
+            pin = load(attempt(attempts, row) / "site-program.json")
+            rev = pin.get("revision")
+            return str(rev) if type(rev) is int else "?"
+        versions = Counter(pool.map(training_rev, live))
+        if versions:
+            print("PROGRAM 训练代次 " + " ".join(f"r{k}={v}" for k,v in sorted(versions.items())))
         flow(histories, since, attempts, pool)
         switches(histories, since, state, attempts, pool, now)
         if args.watch and live:

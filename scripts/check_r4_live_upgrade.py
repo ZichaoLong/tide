@@ -24,7 +24,7 @@ def envelope(i):
                 labels={"program": "3", "release_picker": "1", "chip_model": "910B1"})
 
 
-def seed(state, base, claimed, survivors, revision):
+def seed(state, base, claimed, survivors, revision, refill=0):
     from runqlib import decision
     from runqlib.shared_io import atomic_json
     from runqlib.work_authority import singleton
@@ -50,6 +50,9 @@ def seed(state, base, claimed, survivors, revision):
         assert len(tasks) == 1114 and len(gates) == 12 and end + 5 <= min(len(others), 256)
         nodes = [envelope(i) for i in range(32)]
         grants = {n["id"]: [] for n in nodes}
+        priority = [k for i, k in enumerate(others[:50]) if i % 32 >= survivors][:refill]
+        if priority:
+            j.revise(dict(id="fixture-priorities", base=j.revision, priorities={k: 1000 for k in priority}))
         with j.scheduling_turn():
             for k in gates:
                 j.transition(j.get(k), "accepted", finished_at=time.time())
@@ -61,6 +64,11 @@ def seed(state, base, claimed, survivors, revision):
                 head = j.claim(j.get(k), node["id"], assignment)
                 if i < 50:
                     j.start_group(head)
+                    if k in priority:
+                        from runqlib.work_ledger import checkpoint
+                        source = state.parent / "sample"
+                        source.write_bytes(k.encode())
+                        checkpoint(j.attempt(head), 1, variant["id"], 0, 1, 7, source)
                 if i >= end:
                     for _ in range(2):
                         head = j.claim(j.transition(head, "pending"), node["id"], assignment)
@@ -79,7 +87,7 @@ def seed(state, base, claimed, survivors, revision):
                         dict(session=key, tasks=names, exit=False, dispatch="old"))
         atomic_json(state.parent / "fixture.json",
                     dict(prior_running=others[:50], claimed=others[50:end], blocked=others[end:end+5],
-                         survivors=survivors, revision=revision))
+                         survivors=survivors, revision=revision, priority=priority))
 
 
 def workers(state, timeout):
@@ -175,8 +183,14 @@ def surviving_workers(state, timeout, fixture):
     # The other half retain their last apparently live envelope; their sequence will never advance.
     seen, new_on, prepared, recovered = {}, set(), {}, set()
     reclaimed = set()
+    priority = set(fixture.get("priority", []))
+    extra = []
+    refill_at = None
     while time.monotonic() - started < timeout:
-        for node in nodes[:keep]:
+        if priority and not extra and recovered == lost | returned.keys():
+            extra = [envelope(32+i) for i in range(len(priority))]
+            refill_at = time.monotonic()
+        for node in nodes[:keep] + extra:
             key = node["id"]
             node["labels"]["program"] = str(fixture["revision"])
             grant = read_json(state / "authority/grants" / (key + ".json")) or {}
@@ -210,8 +224,14 @@ def surviving_workers(state, timeout, fixture):
             head = j.get(k)
             if head["generation"] > 1 or head["state"] == "pending":
                 recovered.add(k)
-        if (set(seen) == old_healthy and new_on == survivors and recovered == lost | returned.keys()
-                and all(j.get(k)["state"] == "running" for k in prior_live)):
+        if (set(seen) == old_healthy and survivors <= new_on and recovered == lost | returned.keys()
+                and priority <= reclaimed and all(j.get(k)["state"] == "running" for k in prior_live)):
+            for k in priority:
+                head = j.get(k)
+                assert head["owner"] not in removed and head["generation"] > 1
+                source = state / head["checkpoint"]["manifest"]
+                assert head["checkpoint"]["step"] == 7 and read_json(source)["generation"] == 1
+                assert (source.parent / read_json(source)["ranks"][0]["sha256"]).read_bytes() == k.encode()
             assert all(j.get(k)["state"] == "blocked" for k in fixture["blocked"])
             # Only the surviving processes can receive new grants. No dead generation acquired a start.
             for k in lost:
@@ -224,6 +244,8 @@ def surviving_workers(state, timeout, fixture):
                         returned_recovered=len(returned), fresh_grants_started_on=len(new_on),
                         healthy_old_starts=len(seen), last_healthy_start_s=round(max(seen.values()), 2),
                         reassigned_started=len(reclaimed), prior_live_running=len(prior_live),
+                        recovered_priority_started=len(priority),
+                        refill_to_priority_s=round(time.monotonic()-refill_at, 2) if refill_at else None,
                         loss_and_recovery_s=round(time.monotonic()-started, 2), blocked_preserved=5))
             return
         time.sleep(.25)
@@ -246,7 +268,7 @@ def exercise(args):
         with zipfile.ZipFile(args.program) as z:
             revision = json.loads(z.read("site-release.json"))["revision"]
         subprocess.run([*child, "seed", str(args.previous), str(state), str(args.base),
-                        str(args.claims), str(args.survivors), str(previous_revision)], check=True)
+                        str(args.claims), str(args.survivors), str(previous_revision), str(args.refill)], check=True)
         runq(args.program)
         from runqlib.container import read_json
         from runqlib.work_authority import Authority, singleton
@@ -344,7 +366,7 @@ if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] in ("seed", "workers"):
         runq(Path(sys.argv[2]))
         if sys.argv[1] == "seed":
-            seed(Path(sys.argv[3]), Path(sys.argv[4]), *map(int, sys.argv[5:8]))
+            seed(Path(sys.argv[3]), Path(sys.argv[4]), *map(int, sys.argv[5:9]))
         else:
             workers(Path(sys.argv[3]), int(sys.argv[4]))
     else:
@@ -357,5 +379,7 @@ if __name__ == "__main__":
         p.add_argument("--field-maintenance", action="store_true", help="run the shipped site status and scientific maintenance")
         p.add_argument("--claims", type=int, choices=range(16, 202), metavar="16..201", default=83)
         p.add_argument("--survivors", type=int, choices=(8, 32), default=32)
-        p.add_argument("--timeout", type=int, default=210)
+        p.add_argument("--refill", type=int, choices=(0, 4, 8), default=0,
+                       help="mark four or eight lost trajectories urgent and offer replacement sessions")
+        p.add_argument("--timeout", type=int, default=360)
         exercise(p.parse_args())
