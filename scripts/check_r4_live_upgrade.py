@@ -281,7 +281,7 @@ def exercise(args):
         class Done(Exception):
             pass
         max_permits = 0
-        frontier = maintenance = None
+        frontier = maintenance = hints = None
         maintenance_calls = 0
         if args.field_maintenance:
             sys.path.insert(0, str((root / "current").resolve()))
@@ -308,6 +308,11 @@ def exercise(args):
         try:
             with singleton(state):
                 options = dict(checkpoint_slots=32, checkpoint_workers=16) if revision >= 7 else {}
+                if args.field_maintenance and revision >= 9:
+                    from entry import rolling_authority
+                    from r4_dispatch import Hints
+                    Authority = rolling_authority(Authority)
+                    options["hints"] = hints = Hints(j, root)
                 manager = Authority(j, revision=revision, **options)
                 manager.tick(startup=True)
                 try:
@@ -331,6 +336,8 @@ def exercise(args):
             worker.wait()
             if frontier is not None:
                 frontier.close()
+            if hints is not None:
+                hints.close()
 
 
 if __name__ == "__main__":

@@ -235,6 +235,12 @@ def brief_line(report):
             authority += (f" 可发开工{coord['ready_waiting']} 最久{coord['oldest_ready_s']}s "
                           f"等会话{coord['ready_unconfirmed']} 退回待收尾{coord['ready_closing']} "
                           f"就绪读错{coord['ready_read_errors']} 节点回执读错{coord.get('attempt_read_errors', 0)} 检查点回执读错{coord.get('checkpoint_read_errors', 0)} 本次累计开工{coord['starts_committed']}")
+        policy = coord.get("dispatch") or {}
+        if policy:
+            recent = policy.get("outcomes_15m", {})
+            authority += (f" 优先交接{policy['active']}/{policy['cap']} "
+                          f"{'收紧' if policy['pressure'] else '常规'} 5分失联{policy['lost_sessions_5m']} "
+                          f"15分获准/未成={recent.get('start',0)}/{recent.get('miss',0)}")
         gates = field.get("waiting_for_gate", {})
         if gates:
             authority += " 等门禁任务 " + ",".join(f"{k}={n}" for k,n in sorted(gates.items()))

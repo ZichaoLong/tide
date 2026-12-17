@@ -561,6 +561,7 @@ def main():
             "coordinator",
             "status",
             "brief",
+            "pace",
             "apply",
             "snapshot",
             "seal",
@@ -597,6 +598,9 @@ def main():
     p.add_argument("--output", type=Path)
     p.add_argument("--stage", help="快照要求此阶段的全部成员和科研裁决均已完成")
     p.add_argument("--brief", action="store_true", help="显示作业变化、所需卡组、待恢复及交卡回执")
+    p.add_argument("--hours", type=float, default=6, help="pace 回看小时数，默认 6")
+    p.add_argument("--watch", type=int, default=0, help="pace 间隔秒数再看同代步号")
+    p.add_argument("--readers", type=int, choices=range(1, 17), default=6, help="pace 小文件读取并发")
     p.add_argument("--json", action="store_true")
     for flag in ("--data_url", "--train_url", "--ckpt_url"):
         p.add_argument(flag, help=argparse.SUPPRESS)
@@ -619,6 +623,12 @@ def main():
         p.error("--by-reason 用于 errors")
     if (a.reason is not None or a.yes) and (a.action != "retry" or a.args):
         p.error("--reason 和 --yes 用于按原因批量 retry")
+    if a.action == "pace":
+        if a.args or a.watch < 0 or not math.isfinite(a.hours) or a.hours <= 0 or a.json:
+            p.error("pace 使用 --hours 正数 [--watch 非负秒数] [--brief]，输出为文本")
+        from pace import report
+        state, _, attempts = paths(a, root)
+        return report(a, state, attempts)
     if a.action == "coordinator":
         from runqlib.work_authority import Authority, singleton, operator_turn
         from field_status import collect_events, collect_failures, maintain
@@ -630,6 +640,7 @@ def main():
             from coordinator_service import install
             return install(root, state, a)
         with singleton(state):
+            hints = None
             with operator_turn(state):
                 state, site, _ = paths(a, root, initialize=True)
                 j = register(root, state, site, program)
@@ -645,6 +656,9 @@ def main():
                         options = dict(checkpoint_slots=32, checkpoint_workers=16)
                         if program["revision"] >= 8 and j.control.rolling:
                             Authority = rolling_authority(Authority)
+                            if program["revision"] >= 9 and (root / "base/inputs/research.json").is_file():
+                                from r4_dispatch import Hints
+                                options["hints"] = hints = Hints(j, root)
                     manager = Authority(j, revision=program["revision"], **options)
                     manager.tick(startup=True)
                 else:
@@ -677,6 +691,8 @@ def main():
                 manager.serve(maintenance, lambda: service(state, checks))
             finally:
                 science_reader.close()
+                if hints:
+                    hints.close()
         return
     if a.by_reason or (a.action == "retry" and not a.args):
         from retry_reasons import run as retry_by_reason

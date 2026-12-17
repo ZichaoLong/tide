@@ -120,7 +120,7 @@ class Workers:
             j = journal(self.task)
             claim = j.get(self.task)
             if (claim["generation"] != self.generation or claim["variant"] != self.variant
-                    or j.attempt(claim) != self.area or not j.same_claim(claim)):
+                    or j.attempt(claim).resolve() != self.area or not j.same_claim(claim)):
                 raise ValueError("checkpoint belongs to a fenced attempt")
             # A single instance owns this generation. Multiple instances still use
             # the mount writer. The pinned training release selects one protocol for all ranks.
