@@ -262,3 +262,55 @@ def test_budget_winners_replay_both_development_rankings_separately_from_strict_
     changed = build_report(p, seal(site.body))["groups"]["best-b0"]
     assert any("排序" in reason for reason in changed["selection_issues"])
     assert changed["endpoints"]["formal96"]["status"] == "incomplete"
+
+
+@pytest.mark.parametrize("compressed", [True, False])
+def test_standalone_small_return(tmp_path, monkeypatch, compressed):
+    import hashlib
+    from scripts import r4_small as small
+
+    site = Station()
+    site.anchor()
+    body = site.body
+    body.update(sampled_at=1.5, coverage={"exploration24": {"accepted": 4, "total": 4}})
+    pending = next(k for k in body["tasks"] if k.startswith("confirmation"))
+    body["members"][pending].update(state="running", reason="/site/private")
+    del body["tasks"][pending]
+    for row in body["tasks"].values():
+        row.update(batches=[dict(first=1, last=2, batch=16, ranks=1)])
+    src = tmp_path / ("r4.json.gz" if compressed else "r4.json")
+    raw = json.dumps(seal(body)).encode()
+    src.write_bytes(gzip.compress(raw) if compressed else raw)
+    original = src.read_bytes()
+    monkeypatch.setattr(small, "CHUNK", 13)
+    data, batch_bytes, total = small.load_snapshot(src)
+    assert 0 < batch_bytes < total and all("batches" not in row for row in data["tasks"].values())
+    with pytest.raises(ValueError, match="本轮 R4"):
+        small.compact(data)
+    monkeypatch.setattr(small, "FIELD_BATCH", body["batch"])
+    with pytest.raises(ValueError, match="模型清单"):
+        small.compact(data)
+    monkeypatch.setattr(small, "CATALOG", hashlib.sha256(b"da\ndp\nm\nt").hexdigest())
+    summary, tiny = small.compact(data), small.compact(data, tiny=True)
+    assert tiny["results"] == [r[:len(tiny["columns"])] for r in summary["results"]]
+    assert len(summary["pending"]) == 1 and summary["pending"][0][-1] == "running"
+    assert summary["groups"][0][0] == "anchor"
+    assert "/site/private" not in json.dumps(summary) and pending not in json.dumps(summary)
+    ids = {i: k for i, k in enumerate(sorted(body["members"]), 1)}
+    assert len(summary["results"]) == len(body["tasks"])
+    for row in summary["results"]:
+        r = dict(zip(summary["columns"], row))
+        f = body["tasks"][ids[r["task"]]]["fields"]
+        assert r["nll"] == f["evaluation"]["nll"] and len(r["blocks"]) == 16
+        assert r["optimizer_steps"] == f["optimizer_steps"]
+        if r["stage"] == "confirmation":
+            assert ids[r["parent"]] == f["parent"]["task"]
+    out = tmp_path / "small.json.gz"
+    small.save(out, summary)
+    with pytest.raises(FileExistsError):
+        small.save(out, tiny)
+    assert json.loads(gzip.decompress(out.read_bytes())) == summary and src.read_bytes() == original
+    corrupted = tmp_path / "bad.json"
+    corrupted.write_bytes(raw.replace(b'"batch": 16', b'"batch": 17'))
+    with pytest.raises(ValueError, match="校验未通过"):
+        small.load_snapshot(corrupted)
