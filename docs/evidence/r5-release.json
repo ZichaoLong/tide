@@ -1,0 +1,67 @@
+{
+  "base": "8bda0e1fd09ec9efc726640e009bc1734afd3d2408c90bd099129f31ec61f160",
+  "batch": "tide-r5-bef756e404d4",
+  "datasets": {
+    "fineweb": "b4dc4ca4e210518121e800d68c591ce1d29ad9d4922e92d813b1dd04468d8b2f",
+    "wikitext": "1d253313712f7ebe3cb4db6a66a0f4eb5627ed7f6ab48ef583ed19a16d7544dd"
+  },
+  "field_installer": "tide-r5-010.pyz",
+  "files": {
+    "base.json": {
+      "bytes": 74211,
+      "sha256": "8bda0e1fd09ec9efc726640e009bc1734afd3d2408c90bd099129f31ec61f160"
+    },
+    "candidates.csv": {
+      "bytes": 32015,
+      "sha256": "98f23a56a814119c36a4724b5615b481557807e012f530d99e91ee3a8b2517ac"
+    },
+    "components/site-update-010.pyz": {
+      "bytes": 441847,
+      "sha256": "96bb1c895da2f28762061c3eea9ad4912d0e736de60e281870bd0eefe911c665"
+    },
+    "fineweb-manifest.json": {
+      "bytes": 4288,
+      "sha256": "5516324e06eff4a7c6bbbe853ed1b44932ffef3455f2bd3e23fc656683e9f34b"
+    },
+    "models.json": {
+      "bytes": 77971,
+      "sha256": "c5379f103edd5b620cb65061e5987ecadc37f0e03e0dab742f764ac4b85035bc"
+    },
+    "research.json": {
+      "bytes": 263840,
+      "sha256": "ea32afd4ddb9091d007ca47fe131df21c5c2f675943e19af636e3b4a8627e962"
+    },
+    "site-base.zip": {
+      "bytes": 864289354,
+      "sha256": "750c41697916eb03423e88944c2e6703502ca1b60c2ae5ce5dcc57829ffe64e9"
+    },
+    "task-map.json": {
+      "bytes": 63152,
+      "sha256": "32cad23ef58d277fe668ceb7cd4159ee6718a71701998d9c80b7a91602011de5"
+    },
+    "tide-r5-010.pyz": {
+      "bytes": 466004,
+      "sha256": "5ad663b7910c76c8d18c74a314d2c3adfed9eb79cbb8d4aced30c72ce3691a4c"
+    },
+    "tide-return.pyz": {
+      "bytes": 11259,
+      "sha256": "ad69c510449b495e72931e36c8a50fc34aa29ff39ccbe3559eeb8a29cc3462f6"
+    },
+    "wikitext-manifest.json": {
+      "bytes": 2679,
+      "sha256": "523c55bf5421096bbfb64fc0e257fa46aa7a1ccabc8dc37268f799bfd138c175"
+    },
+    "\u73b0\u573a\u64cd\u4f5c.md": {
+      "bytes": 8480,
+      "sha256": "aa26ebf829225341337bc0078925af2b1e264f84c1d36ab3ddf119519a2f06e7"
+    }
+  },
+  "foundation_commit": "8b230ab81789575f42f1dfa462e3c726d9c5ff12",
+  "implementation": "f99642b0a258b73b0b5fb0467a1486a310948cd3183d041e31a4ceb56faf4a65",
+  "initial_tasks": 536,
+  "lab_commit": "5cead2668423b73501b9647e42e6c09980d8f0a8",
+  "program": "components/site-update-010.pyz",
+  "revision": 10,
+  "runq_commit": "8086c35c4aba88ac20dfaed8be102e6cb20945e7",
+  "schema": "tide.r5.release.v1"
+}
