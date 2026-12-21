@@ -127,3 +127,21 @@ The internal NPU witness hit its capture bound, so an earliest causal divergence
 was not established. CPU formula and bounded AdamW/thread witnesses support their
 own local conclusions only. Performance recommendations retain their separate
 source and workload scope. Long experiments follow [execution](execution-flows.md).
+
+## Independent reception rows
+
+`tide.weighted_mean.set_reception_tile(n)` sets a work budget of `n * 2**20`
+elements in the current Python context. Omit the argument to restore the
+default of 32 Mi elements. Set the budget before the forward and retain it
+through any activation recomputation. Each weighted mean captures the same
+budget for its first-order backward, including when autograd uses another
+thread. A tile keeps whole feature and edge axes. A shared adjoint reduction
+can exceed that budget. This is a scratch-space control, not a byte limit.
+
+The model caches route indices, masks, and static owner rows by device.
+These immutable tensors are excluded from checkpoints. Values, strengths,
+activations, and private state still belong to their original forward.
+`checkpoint_reception` recomputes reception during backward.
+`checkpoint_regions` recomputes the containing region and suppresses nested
+reception recomputation. The application owns physical batch selection,
+error classification, and restart at a complete optimizer step.

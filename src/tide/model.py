@@ -237,6 +237,8 @@ class TideModel(nn.Module):
         self._routes = self._make_routes()
         self._reception_masks = {}
         self._static_owners = {}
+        self._device_routes = {}
+        self._static_rows = {}
         last_use = list(range(len(self.layer_nodes)))
         for region, (_, banks) in enumerate(self._routes):
             consumer = self.graph.nodes[self.graph.regions[region][0]].layer
@@ -278,10 +280,28 @@ class TideModel(nn.Module):
             return torch.ones_like(ticks, dtype=torch.bool)
         return ticks.remainder(self.graph.period) != 0
 
+    def _route_tensors(self, region, device):
+        # Only immutable metadata, never sender activations or autograd roots.
+        key = (region, torch.device(device))
+        if key not in self._device_routes:
+            classes, banks = self._routes[region]
+            with torch.inference_mode(False):
+                self._device_routes[key] = (classes.to(device), {
+                    layer: (idx.to(device), mask.to(device)) for layer, (idx, mask) in banks.items()
+                })
+        return self._device_routes[key]
+
+    def _static_row_index(self, values, device, dtype=torch.int64):
+        key = (tuple(values), torch.device(device), dtype)
+        if key not in self._static_rows:
+            with torch.inference_mode(False):
+                self._static_rows[key] = torch.tensor(key[0], device=device, dtype=dtype)
+        return self._static_rows[key]
+
     def _incoming(self,region,layers,pending,embedded,b,length,device,inject=True,*,routes=None,
                   return_constant_zero=False,silent_ingress=None):
         nodes = self.graph.regions[region]
-        classes,banks = self._routes[region] if routes is None else routes
+        classes,banks = self._route_tensors(region, device) if routes is None else routes
         if self.graph.nodes[nodes[0]].layer==0:
             content = torch.stack([embedded[self.graph.nodes[v].role] for v in nodes])[:,:,:,None,:]
             mass = content.new_ones((len(nodes),b,length,1))
@@ -293,9 +313,8 @@ class TideModel(nn.Module):
                 mass = mass.masked_fill(silent_ingress[None,None,:,None], 0)
             message = content, mass, classes.to(device)
             return (*message, None) if return_constant_zero else message
-        content = torch.zeros((len(nodes),b,length,classes.shape[1],self.config.d),
-                              device=device,dtype=embedded["D"].dtype)
-        mass = content[...,0]*0
+        content = mass = None
+        input_dtype = embedded["D"].dtype
         constant_zero = None
         for layer,(indices,mask) in banks.items():
             source = layers[layer]
@@ -317,11 +336,23 @@ class TideModel(nn.Module):
             else:
                 values,strengths = source.values,source.strengths
             ids,valid = indices.to(device),mask.to(device)
-            content = content + torch.where(valid[:,None,None,:,None], values[ids].permute(0,2,3,1,4), 0)
-            mass = mass + torch.where(valid[:,None,None,:], strengths[ids].permute(0,2,3,1), 0)
+            part = torch.where(valid[:,None,None,:,None], values[ids].permute(0,2,3,1,4), 0)
+            weight = torch.where(valid[:,None,None,:], strengths[ids].permute(0,2,3,1), 0)
+            if content is None:
+                # The first bank already supplies structural zeros. Preserve
+                # dtype promotion from the former zero-initialized buffers.
+                content = part.to(torch.promote_types(input_dtype, part.dtype))
+                mass = weight.to(torch.promote_types(input_dtype, weight.dtype))
+            else:
+                content = content + part
+                mass = mass + weight
+            del part, weight
             if face is not None:
                 routed = face[ids].permute(0,2,3,1) & valid[:,None,None,:]
                 constant_zero = routed if constant_zero is None else constant_zero | routed
+        if content is None:
+            content = embedded["D"].new_zeros((len(nodes),b,length,classes.shape[1],self.config.d))
+            mass = content[...,0] * 0
         if constant_zero is not None:
             # Project each routed mass before its consumers sum, normalize or
             # share its cotangent. Keep independently variable and positive roots.
@@ -404,7 +435,7 @@ class TideModel(nn.Module):
         """Static owner order is known here, before any dynamic Full packing."""
         ordered = tuple(ordered_ids)
         if self.config.parameter_indexing == "gather":
-            return NodeOwners(torch.tensor(ordered, dtype=torch.int64, device=device), ordered)
+            return NodeOwners(self._static_row_index(ordered, device), ordered)
         key = (ordered, torch.device(device))
         if key not in self._static_owners:
             # A metadata cache must remain usable by training after an
@@ -437,7 +468,7 @@ class TideModel(nn.Module):
             idx = [i for i,v in enumerate(members) if self.kinds[v]==kind]
             if not idx:
                 continue
-            sub = torch.tensor(idx,device=device)
+            sub = self._static_row_index(idx, device)
             possible = tuple(self.memory_ids[kind][members[i]] for i in idx)
             mids = self._owners(possible,device)
             previous = None if old is None else old[kind]
@@ -445,7 +476,7 @@ class TideModel(nn.Module):
             desc = [a.index_copy(0,sub,z.to(a.dtype)) for a,z in zip(desc,parts)]
             contexts[kind] = (sub,context)
             saved[kind] = updated
-        roles = torch.tensor([self.graph.nodes[v].role=="H" for v in members],device=device)
+        roles = self._static_row_index([self.graph.nodes[v].role=="H" for v in members], device, torch.bool)
         face = None
         if self.fixed_regions[region]:
             control = self._fixed_control(received)

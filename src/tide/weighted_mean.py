@@ -13,6 +13,7 @@ at the origin. Reception supplies structural membership separately from mass;
 the raw negative-mass clamp remains outside this helper.
 """
 
+from contextvars import ContextVar
 from itertools import product
 from math import prod
 
@@ -84,6 +85,20 @@ _FORWARD_BLOCK_ELEMENTS = 32 * 1024**2
 _BACKWARD_BLOCK_ELEMENTS = 32 * 1024**2
 
 
+_TILE_MIELEMENTS = ContextVar("reception_tile_mi", default=None)
+
+
+def set_reception_tile(mi_elements=None):
+    """Set independent-row work budget for subsequent forwards in this context.
+
+    The autograd node retains the backward budget even on a different worker
+    thread. None selects the defaults. Shared reductions are never split.
+    """
+    if mi_elements is not None and (type(mi_elements) is not int or mi_elements <= 0):
+        raise ValueError("expected a positive integral Mi-element budget")
+    _TILE_MIELEMENTS.set(mi_elements)
+
+
 def _row_blocks(shape, limit, mass_shape=None, value_shape=None):
     """Choose slices of independent reception rows, keeping edge and feature intact."""
     count = prod(shape)
@@ -106,8 +121,8 @@ def _row_blocks(shape, limit, mass_shape=None, value_shape=None):
             for starts in product(*ranges))
 
 
-def _backward_blocks(shape, mass_shape, value_shape):
-    return _row_blocks(shape, _BACKWARD_BLOCK_ELEMENTS, mass_shape, value_shape)
+def _backward_blocks(shape, mass_shape, value_shape, limit=None):
+    return _row_blocks(shape, _BACKWARD_BLOCK_ELEMENTS if limit is None else limit, mass_shape, value_shape)
 
 
 def _mass_adjoint(mass, values, mask, mean_m, mean_e, root_m, root_e, den_m, den_e, shape):
@@ -177,7 +192,9 @@ class _WeightedMean(torch.autograd.Function):
         v = values.expand(*shape, values.shape[-1])
         if mask is not None:
             m = m.masked_fill(~mask.expand(shape), 0)
-        blocks = _row_blocks(v.shape, _FORWARD_BLOCK_ELEMENTS)
+        tile = _TILE_MIELEMENTS.get()
+        ctx.backward_limit = _BACKWARD_BLOCK_ELEMENTS if tile is None else tile * 1024**2
+        blocks = _row_blocks(v.shape, _FORWARD_BLOCK_ELEMENTS if tile is None else tile * 1024**2)
         if blocks is None:
             total, mean, mean_m, mean_e = _forward_rows(m, v.to(dtype))
         else:
@@ -193,6 +210,7 @@ class _WeightedMean(torch.autograd.Function):
                 part = _forward_rows(m[rows], v[rows].to(dtype))
                 for dest, src in zip((total, mean, mean_m, mean_e), part):
                     dest[rows].copy_(src)
+                del part, src
         _finite("forward", total, mean)
         # Save the original inputs too: promotion/expansion must not hide a
         # caller's in-place source mutation between forward and backward.
@@ -220,7 +238,7 @@ class _WeightedMean(torch.autograd.Function):
         # several broadcast axes, and must finish those sums before conversion.
         mshape = (1,) * (len(shape) - original_mass.ndim) + ctx.mass_shape if need_mass else None
         vshape = (1,) * (len(shape) + 1 - original_values.ndim) + ctx.value_shape if need_values else None
-        blocks = _backward_blocks(values.shape, mshape, vshape)
+        blocks = _backward_blocks(values.shape, mshape, vshape, ctx.backward_limit)
         if values.numel() == 0:
             dm = torch.zeros_like(original_mass) if need_mass else None
             dv = torch.zeros_like(original_values) if need_values else None
@@ -246,6 +264,7 @@ class _WeightedMean(torch.autograd.Function):
                     mass_dest.copy_(mass_grad)
                 if need_values:
                     value_dest.copy_(value_grad)
+                del mass_grad, value_grad
             if need_mass:
                 dm = dm.reshape(ctx.mass_shape)
             if need_values:
