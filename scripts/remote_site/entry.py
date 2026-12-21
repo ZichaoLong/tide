@@ -642,8 +642,8 @@ def main():
             options.extend(["--through",a.through])
         if a.action=="service" and options not in (["status"],["logs"]):
             p.error("service 允许 status 或 logs")
-        subprocess.run([sys.executable,str(root/name),*options,"--root",str(root)],check=True)
-        return
+        result = subprocess.run([sys.executable, str(root / name), *options, "--root", str(root)])
+        raise SystemExit(result.returncode)
     if a.action in ("group","groups"):
         if len(a.args) != int(a.action=="group"):
             p.error("使用 groups 或 group E")

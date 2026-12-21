@@ -1,0 +1,4752 @@
+{
+  "batch": "tide-r5-bef756e404d4",
+  "cpu": {
+    "provisional_pairing": {
+      "E-d128-n32-two-settle": {
+        "dense_A": [
+          "A-match-d256-l6-w896-e0-k0"
+        ],
+        "dense_P": [
+          "A-match-d256-l7-w1024-e0-k0"
+        ],
+        "moe_joint": [
+          "A-match-d128-l11-w400-e4-k3"
+        ]
+      },
+      "H-d128-n16-cover": {
+        "dense_A": [
+          "A-d256-l6-f4-e0-k0",
+          "A-match-d256-l6-w896-e0-k0"
+        ],
+        "dense_P": [
+          "A-match-d256-l7-w1024-e0-k0"
+        ],
+        "moe_joint": [
+          "A-match-d256-l12-w160-e3-k2"
+        ]
+      }
+    },
+    "scope": "synthetic five positions, four targets, gradient plus exact before/after eval and observed edge identity",
+    "trials": {
+      "A-d128-l3-f1-e0-k0": {
+        "active": 344960.0,
+        "gradient": 0.13360120356082916,
+        "model": "A-d128-l3-f1-e0-k0"
+      },
+      "A-d128-l3-f1-e8-k1": {
+        "active": 348032.0,
+        "gradient": 0.13729090988636017,
+        "model": "A-d128-l3-f1-e8-k1"
+      },
+      "A-d128-l3-f1-e8-k2": {
+        "active": 495488.0,
+        "gradient": 0.12398649752140045,
+        "model": "A-d128-l3-f1-e8-k2"
+      },
+      "A-d128-l3-f2-e0-k0": {
+        "active": 492416.0,
+        "gradient": 0.11722525209188461,
+        "model": "A-d128-l3-f2-e0-k0"
+      },
+      "A-d128-l3-f2-e8-k1": {
+        "active": 495488.0,
+        "gradient": 0.18712924420833588,
+        "model": "A-d128-l3-f2-e8-k1"
+      },
+      "A-d128-l3-f2-e8-k2": {
+        "active": 790400.0,
+        "gradient": 0.14562340080738068,
+        "model": "A-d128-l3-f2-e8-k2"
+      },
+      "A-d128-l3-f4-e0-k0": {
+        "active": 787328.0,
+        "gradient": 0.12582115828990936,
+        "model": "A-d128-l3-f4-e0-k0"
+      },
+      "A-d128-l3-f4-e8-k1": {
+        "active": 790400.0,
+        "gradient": 0.17320217192173004,
+        "model": "A-d128-l3-f4-e8-k1"
+      },
+      "A-d128-l3-f4-e8-k2": {
+        "active": 1380224.0,
+        "gradient": 0.14629800617694855,
+        "model": "A-d128-l3-f4-e8-k2"
+      },
+      "A-d128-l6-f1-e0-k0": {
+        "active": 689792.0,
+        "gradient": 0.16874131560325623,
+        "model": "A-d128-l6-f1-e0-k0"
+      },
+      "A-d128-l6-f1-e16-k2": {
+        "active": 996992.0,
+        "gradient": 0.19714832305908203,
+        "model": "A-d128-l6-f1-e16-k2"
+      },
+      "A-d128-l6-f1-e8-k1": {
+        "active": 695936.0,
+        "gradient": 0.20950955152511597,
+        "model": "A-d128-l6-f1-e8-k1"
+      },
+      "A-d128-l6-f1-e8-k2": {
+        "active": 990848.0,
+        "gradient": 0.18958322703838348,
+        "model": "A-d128-l6-f1-e8-k2"
+      },
+      "A-d128-l6-f2-e0-k0": {
+        "active": 984704.0,
+        "gradient": 0.2209131419658661,
+        "model": "A-d128-l6-f2-e0-k0"
+      },
+      "A-d128-l6-f2-e16-k2": {
+        "active": 1586816.0,
+        "gradient": 0.1713898479938507,
+        "model": "A-d128-l6-f2-e16-k2"
+      },
+      "A-d128-l6-f2-e8-k1": {
+        "active": 990848.0,
+        "gradient": 0.25237032771110535,
+        "model": "A-d128-l6-f2-e8-k1"
+      },
+      "A-d128-l6-f2-e8-k2": {
+        "active": 1580672.0,
+        "gradient": 0.21793358027935028,
+        "model": "A-d128-l6-f2-e8-k2"
+      },
+      "A-d128-l6-f4-e0-k0": {
+        "active": 1574528.0,
+        "gradient": 0.17113149166107178,
+        "model": "A-d128-l6-f4-e0-k0"
+      },
+      "A-d128-l6-f4-e16-k2": {
+        "active": 2766464.0,
+        "gradient": 0.2043716162443161,
+        "model": "A-d128-l6-f4-e16-k2"
+      },
+      "A-d128-l6-f4-e8-k1": {
+        "active": 1580672.0,
+        "gradient": 0.20186781883239746,
+        "model": "A-d128-l6-f4-e8-k1"
+      },
+      "A-d128-l6-f4-e8-k2": {
+        "active": 2760320.0,
+        "gradient": 0.1871662139892578,
+        "model": "A-d128-l6-f4-e8-k2"
+      },
+      "A-d256-l3-f1-e0-k0": {
+        "active": 1378048.0,
+        "gradient": 0.41923248767852783,
+        "model": "A-d256-l3-f1-e0-k0"
+      },
+      "A-d256-l3-f1-e8-k1": {
+        "active": 1384192.0,
+        "gradient": 0.49479642510414124,
+        "model": "A-d256-l3-f1-e8-k1"
+      },
+      "A-d256-l3-f1-e8-k2": {
+        "active": 1974016.0,
+        "gradient": 0.4110097587108612,
+        "model": "A-d256-l3-f1-e8-k2"
+      },
+      "A-d256-l3-f2-e0-k0": {
+        "active": 1967872.0,
+        "gradient": 0.35833656787872314,
+        "model": "A-d256-l3-f2-e0-k0"
+      },
+      "A-d256-l3-f2-e8-k1": {
+        "active": 1974016.0,
+        "gradient": 0.4363684058189392,
+        "model": "A-d256-l3-f2-e8-k1"
+      },
+      "A-d256-l3-f2-e8-k2": {
+        "active": 3153664.0,
+        "gradient": 0.39855995774269104,
+        "model": "A-d256-l3-f2-e8-k2"
+      },
+      "A-d256-l3-f4-e0-k0": {
+        "active": 3147520.0,
+        "gradient": 0.39393848180770874,
+        "model": "A-d256-l3-f4-e0-k0"
+      },
+      "A-d256-l3-f4-e8-k1": {
+        "active": 3153664.0,
+        "gradient": 0.47889190912246704,
+        "model": "A-d256-l3-f4-e8-k1"
+      },
+      "A-d256-l3-f4-e8-k2": {
+        "active": 5512960.0,
+        "gradient": 0.39345216751098633,
+        "model": "A-d256-l3-f4-e8-k2"
+      },
+      "A-d256-l6-f1-e0-k0": {
+        "active": 2755840.0,
+        "gradient": 0.5921656489372253,
+        "model": "A-d256-l6-f1-e0-k0"
+      },
+      "A-d256-l6-f1-e16-k2": {
+        "active": 3960064.0,
+        "gradient": 0.6103196144104004,
+        "model": "A-d256-l6-f1-e16-k2"
+      },
+      "A-d256-l6-f1-e8-k1": {
+        "active": 2768128.0,
+        "gradient": 0.640656054019928,
+        "model": "A-d256-l6-f1-e8-k1"
+      },
+      "A-d256-l6-f1-e8-k2": {
+        "active": 3947776.0,
+        "gradient": 0.6227583885192871,
+        "model": "A-d256-l6-f1-e8-k2"
+      },
+      "A-d256-l6-f2-e0-k0": {
+        "active": 3935488.0,
+        "gradient": 0.5279709100723267,
+        "model": "A-d256-l6-f2-e0-k0"
+      },
+      "A-d256-l6-f2-e16-k2": {
+        "active": 6319360.0,
+        "gradient": 0.5359589457511902,
+        "model": "A-d256-l6-f2-e16-k2"
+      },
+      "A-d256-l6-f2-e8-k1": {
+        "active": 3947776.0,
+        "gradient": 0.7277847528457642,
+        "model": "A-d256-l6-f2-e8-k1"
+      },
+      "A-d256-l6-f2-e8-k2": {
+        "active": 6307072.0,
+        "gradient": 0.7037770748138428,
+        "model": "A-d256-l6-f2-e8-k2"
+      },
+      "A-d256-l6-f4-e0-k0": {
+        "active": 6294784.0,
+        "gradient": 0.5915440320968628,
+        "model": "A-d256-l6-f4-e0-k0"
+      },
+      "A-d256-l6-f4-e16-k2": {
+        "active": 11037952.0,
+        "gradient": 0.6207429766654968,
+        "model": "A-d256-l6-f4-e16-k2"
+      },
+      "A-d256-l6-f4-e8-k1": {
+        "active": 6307072.0,
+        "gradient": 0.6452638506889343,
+        "model": "A-d256-l6-f4-e8-k1"
+      },
+      "A-d256-l6-f4-e8-k2": {
+        "active": 11025664.0,
+        "gradient": 0.6444785594940186,
+        "model": "A-d256-l6-f4-e8-k2"
+      },
+      "A-match-d128-l11-w400-e4-k3": {
+        "active": 5798272.0,
+        "gradient": 0.2898414731025696,
+        "model": "A-match-d128-l11-w400-e4-k3"
+      },
+      "A-match-d256-l12-w160-e3-k2": {
+        "active": 6110464.0,
+        "gradient": 0.9000474810600281,
+        "model": "A-match-d256-l12-w160-e3-k2"
+      },
+      "A-match-d256-l6-w256-e5-k4": {
+        "active": 6302464.0,
+        "gradient": 0.5224915742874146,
+        "model": "A-match-d256-l6-w256-e5-k4"
+      },
+      "A-match-d256-l6-w432-e3-k2": {
+        "active": 5562112.0,
+        "gradient": 0.6668301224708557,
+        "model": "A-match-d256-l6-w432-e3-k2"
+      },
+      "A-match-d256-l6-w896-e0-k0": {
+        "active": 5704960.0,
+        "gradient": 0.6400477886199951,
+        "model": "A-match-d256-l6-w896-e0-k0"
+      },
+      "A-match-d256-l7-w1024-e0-k0": {
+        "active": 7343872.0,
+        "gradient": 0.6217321157455444,
+        "model": "A-match-d256-l7-w1024-e0-k0"
+      },
+      "B-d128-l3-exchange": {
+        "active": 788864.0,
+        "gradient": 0.12113042920827866,
+        "model": "B-d128-l3-exchange"
+      },
+      "B-d128-l3-hierarchy": {
+        "active": 789632.0,
+        "gradient": 0.1153653934597969,
+        "model": "B-d128-l3-hierarchy"
+      },
+      "B-d128-l3-home": {
+        "active": 788864.0,
+        "gradient": 0.1188029944896698,
+        "model": "B-d128-l3-home"
+      },
+      "B-d128-l3-lanes": {
+        "active": 641024.0,
+        "gradient": 0.06288376450538635,
+        "model": "B-d128-l3-lanes"
+      },
+      "B-d128-l3-memory": {
+        "active": 838016.0,
+        "gradient": 0.11375213414430618,
+        "model": "B-d128-l3-memory"
+      },
+      "B-d128-l3-neighbor": {
+        "active": 790400.0,
+        "gradient": 0.11998466402292252,
+        "model": "B-d128-l3-neighbor"
+      },
+      "B-d128-l6-exchange": {
+        "active": 1577600.0,
+        "gradient": 0.20056810975074768,
+        "model": "B-d128-l6-exchange"
+      },
+      "B-d128-l6-hierarchy": {
+        "active": 1579136.0,
+        "gradient": 0.15825477242469788,
+        "model": "B-d128-l6-hierarchy"
+      },
+      "B-d128-l6-home": {
+        "active": 1577600.0,
+        "gradient": 0.19130901992321014,
+        "model": "B-d128-l6-home"
+      },
+      "B-d128-l6-lanes": {
+        "active": 1281920.0,
+        "gradient": 0.07968514412641525,
+        "model": "B-d128-l6-lanes"
+      },
+      "B-d128-l6-memory": {
+        "active": 1675904.0,
+        "gradient": 0.1772293895483017,
+        "model": "B-d128-l6-memory"
+      },
+      "B-d128-l6-neighbor": {
+        "active": 1580672.0,
+        "gradient": 0.20494432747364044,
+        "model": "B-d128-l6-neighbor"
+      },
+      "B-d256-l3-exchange": {
+        "active": 3150592.0,
+        "gradient": 0.361316442489624,
+        "model": "B-d256-l3-exchange"
+      },
+      "B-d256-l3-hierarchy": {
+        "active": 3152128.0,
+        "gradient": 0.3703716993331909,
+        "model": "B-d256-l3-hierarchy"
+      },
+      "B-d256-l3-home": {
+        "active": 3150592.0,
+        "gradient": 0.3656873404979706,
+        "model": "B-d256-l3-home"
+      },
+      "B-d256-l3-lanes": {
+        "active": 2560000.0,
+        "gradient": 0.26938965916633606,
+        "model": "B-d256-l3-lanes"
+      },
+      "B-d256-l3-memory": {
+        "active": 3347200.0,
+        "gradient": 0.36974892020225525,
+        "model": "B-d256-l3-memory"
+      },
+      "B-d256-l3-neighbor": {
+        "active": 3153664.0,
+        "gradient": 0.37784332036972046,
+        "model": "B-d256-l3-neighbor"
+      },
+      "B-d256-l6-exchange": {
+        "active": 6300928.0,
+        "gradient": 0.5655525922775269,
+        "model": "B-d256-l6-exchange"
+      },
+      "B-d256-l6-hierarchy": {
+        "active": 6304000.0,
+        "gradient": 0.6047912836074829,
+        "model": "B-d256-l6-hierarchy"
+      },
+      "B-d256-l6-home": {
+        "active": 6300928.0,
+        "gradient": 0.5311460494995117,
+        "model": "B-d256-l6-home"
+      },
+      "B-d256-l6-lanes": {
+        "active": 5119744.0,
+        "gradient": 0.38093024492263794,
+        "model": "B-d256-l6-lanes"
+      },
+      "B-d256-l6-memory": {
+        "active": 6694144.0,
+        "gradient": 0.5512850880622864,
+        "model": "B-d256-l6-memory"
+      },
+      "B-d256-l6-neighbor": {
+        "active": 6307072.0,
+        "gradient": 0.541894257068634,
+        "model": "B-d256-l6-neighbor"
+      },
+      "C-d128-adjacent-local-private": {
+        "active": 3511832.0,
+        "gradient": 0.15280750393867493,
+        "model": "C-d128-adjacent-local-private"
+      },
+      "C-d128-adjacent-local-regional": {
+        "active": 5154104.0,
+        "gradient": 0.12596219778060913,
+        "model": "C-d128-adjacent-local-regional"
+      },
+      "C-d128-adjacent-none-private": {
+        "active": 3517464.0,
+        "gradient": 0.27336663007736206,
+        "model": "C-d128-adjacent-none-private"
+      },
+      "C-d128-adjacent-none-regional": {
+        "active": 5131576.0,
+        "gradient": 0.27452152967453003,
+        "model": "C-d128-adjacent-none-regional"
+      },
+      "C-d128-rewired-local-private": {
+        "active": 3489304.0,
+        "gradient": 0.09040626883506775,
+        "model": "C-d128-rewired-local-private"
+      },
+      "C-d128-rewired-local-regional": {
+        "active": 5080888.0,
+        "gradient": 0.09920255094766617,
+        "model": "C-d128-rewired-local-regional"
+      },
+      "C-d128-rewired-none-private": {
+        "active": 3509016.0,
+        "gradient": 0.3675414025783539,
+        "model": "C-d128-rewired-none-private"
+      },
+      "C-d128-rewired-none-regional": {
+        "active": 5041464.0,
+        "gradient": 0.24917569756507874,
+        "model": "C-d128-rewired-none-regional"
+      },
+      "C-d128-xor-local-private": {
+        "active": 3582232.0,
+        "gradient": 0.10754281282424927,
+        "model": "C-d128-xor-local-private"
+      },
+      "C-d128-xor-local-regional": {
+        "active": 5306168.0,
+        "gradient": 0.12996698915958405,
+        "model": "C-d128-xor-local-regional"
+      },
+      "C-d128-xor-none-private": {
+        "active": 3523096.0,
+        "gradient": 0.13385574519634247,
+        "model": "C-d128-xor-none-private"
+      },
+      "C-d128-xor-none-regional": {
+        "active": 5314616.0,
+        "gradient": 0.16347897052764893,
+        "model": "C-d128-xor-none-regional"
+      },
+      "C-d256-adjacent-local-private": {
+        "active": 10075056.0,
+        "gradient": 0.20843183994293213,
+        "model": "C-d256-adjacent-local-private"
+      },
+      "C-d256-adjacent-local-regional": {
+        "active": 14670928.0,
+        "gradient": 0.16599097847938538,
+        "model": "C-d256-adjacent-local-regional"
+      },
+      "C-d256-adjacent-none-private": {
+        "active": 10007472.0,
+        "gradient": 0.43053704500198364,
+        "model": "C-d256-adjacent-none-private"
+      },
+      "C-d256-adjacent-none-regional": {
+        "active": 14704720.0,
+        "gradient": 0.27531394362449646,
+        "model": "C-d256-adjacent-none-regional"
+      },
+      "C-d256-rewired-local-private": {
+        "active": 10131376.0,
+        "gradient": 0.2260412871837616,
+        "model": "C-d256-rewired-local-private"
+      },
+      "C-d256-rewired-local-regional": {
+        "active": 14321744.0,
+        "gradient": 0.18167290091514587,
+        "model": "C-d256-rewired-local-regional"
+      },
+      "C-d256-rewired-none-private": {
+        "active": 10114480.0,
+        "gradient": 0.5682128667831421,
+        "model": "C-d256-rewired-none-private"
+      },
+      "C-d256-rewired-none-regional": {
+        "active": 14254160.0,
+        "gradient": 0.6578506231307983,
+        "model": "C-d256-rewired-none-regional"
+      },
+      "C-d256-xor-local-private": {
+        "active": 10131376.0,
+        "gradient": 0.2515459358692169,
+        "model": "C-d256-xor-local-private"
+      },
+      "C-d256-xor-local-regional": {
+        "active": 14839888.0,
+        "gradient": 0.29909077286720276,
+        "model": "C-d256-xor-local-regional"
+      },
+      "C-d256-xor-none-private": {
+        "active": 10018736.0,
+        "gradient": 0.40522685647010803,
+        "model": "C-d256-xor-none-private"
+      },
+      "C-d256-xor-none-regional": {
+        "active": 14862416.0,
+        "gradient": 0.32846713066101074,
+        "model": "C-d256-xor-none-regional"
+      },
+      "D-d128-exchange-local": {
+        "active": 2896128.0,
+        "gradient": 0.13120993971824646,
+        "model": "D-d128-exchange-local"
+      },
+      "D-d128-exchange-narrow": {
+        "active": 2859264.0,
+        "gradient": 0.12268466502428055,
+        "model": "D-d128-exchange-narrow"
+      },
+      "D-d128-exchange-none": {
+        "active": 2892032.0,
+        "gradient": 0.2729167342185974,
+        "model": "D-d128-exchange-none"
+      },
+      "D-d128-exchange-stages": {
+        "active": 2916608.0,
+        "gradient": 0.22036629915237427,
+        "model": "D-d128-exchange-stages"
+      },
+      "D-d128-exchange-weighted": {
+        "active": 2892032.0,
+        "gradient": 0.27171313762664795,
+        "model": "D-d128-exchange-weighted"
+      },
+      "D-d128-exchange-whole": {
+        "active": 2892032.0,
+        "gradient": 0.27129510045051575,
+        "model": "D-d128-exchange-whole"
+      },
+      "D-d128-multiscale-local": {
+        "active": 3177036.0,
+        "gradient": 0.07214151322841644,
+        "model": "D-d128-multiscale-local"
+      },
+      "D-d128-multiscale-narrow": {
+        "active": 3185228.0,
+        "gradient": 0.12951472401618958,
+        "model": "D-d128-multiscale-narrow"
+      },
+      "D-d128-multiscale-none": {
+        "active": 3168844.0,
+        "gradient": 0.09515809267759323,
+        "model": "D-d128-multiscale-none"
+      },
+      "D-d128-multiscale-stages": {
+        "active": 3172940.0,
+        "gradient": 0.07798533141613007,
+        "model": "D-d128-multiscale-stages"
+      },
+      "D-d128-multiscale-weighted": {
+        "active": 3168844.0,
+        "gradient": 0.09521310776472092,
+        "model": "D-d128-multiscale-weighted"
+      },
+      "D-d128-multiscale-whole": {
+        "active": 3168844.0,
+        "gradient": 0.09526392817497253,
+        "model": "D-d128-multiscale-whole"
+      },
+      "D-d256-exchange-local": {
+        "active": 8649216.0,
+        "gradient": 0.27214479446411133,
+        "model": "D-d256-exchange-local"
+      },
+      "D-d256-exchange-narrow": {
+        "active": 8628736.0,
+        "gradient": 0.2889443039894104,
+        "model": "D-d256-exchange-narrow"
+      },
+      "D-d256-exchange-none": {
+        "active": 8659456.0,
+        "gradient": 0.38259604573249817,
+        "model": "D-d256-exchange-none"
+      },
+      "D-d256-exchange-stages": {
+        "active": 8669696.0,
+        "gradient": 0.23147821426391602,
+        "model": "D-d256-exchange-stages"
+      },
+      "D-d256-exchange-weighted": {
+        "active": 8659456.0,
+        "gradient": 0.3836441934108734,
+        "model": "D-d256-exchange-weighted"
+      },
+      "D-d256-exchange-whole": {
+        "active": 8659456.0,
+        "gradient": 0.3839721977710724,
+        "model": "D-d256-exchange-whole"
+      },
+      "D-d256-multiscale-local": {
+        "active": 10348120.0,
+        "gradient": 0.20727837085723877,
+        "model": "D-d256-multiscale-local"
+      },
+      "D-d256-multiscale-narrow": {
+        "active": 10368600.0,
+        "gradient": 0.1546092927455902,
+        "model": "D-d256-multiscale-narrow"
+      },
+      "D-d256-multiscale-none": {
+        "active": 10358360.0,
+        "gradient": 0.21124057471752167,
+        "model": "D-d256-multiscale-none"
+      },
+      "D-d256-multiscale-stages": {
+        "active": 10389080.0,
+        "gradient": 0.2005479782819748,
+        "model": "D-d256-multiscale-stages"
+      },
+      "D-d256-multiscale-weighted": {
+        "active": 10358360.0,
+        "gradient": 0.2109716385602951,
+        "model": "D-d256-multiscale-weighted"
+      },
+      "D-d256-multiscale-whole": {
+        "active": 10358360.0,
+        "gradient": 0.2107488512992859,
+        "model": "D-d256-multiscale-whole"
+      },
+      "E-d128-n16-bank-settle": {
+        "active": 4242534.0,
+        "gradient": 0.0989585891366005,
+        "model": "E-d128-n16-bank-settle"
+      },
+      "E-d128-n16-bank-timed": {
+        "active": 4484198.0,
+        "gradient": 0.13203087449073792,
+        "model": "E-d128-n16-bank-timed"
+      },
+      "E-d128-n16-binary-settle": {
+        "active": 4592800.0,
+        "gradient": 0.17909519374370575,
+        "model": "E-d128-n16-binary-settle"
+      },
+      "E-d128-n16-binary-timed": {
+        "active": 4916384.0,
+        "gradient": 0.16781002283096313,
+        "model": "E-d128-n16-binary-timed"
+      },
+      "E-d128-n16-none-settle": {
+        "active": 3213328.0,
+        "gradient": 0.2777805030345917,
+        "model": "E-d128-n16-none-settle"
+      },
+      "E-d128-n16-none-timed": {
+        "active": 3520528.0,
+        "gradient": 0.29232433438301086,
+        "model": "E-d128-n16-none-timed"
+      },
+      "E-d128-n16-two-settle": {
+        "active": 4147046.0,
+        "gradient": 0.14213500916957855,
+        "model": "E-d128-n16-two-settle"
+      },
+      "E-d128-n16-two-timed": {
+        "active": 4458342.0,
+        "gradient": 0.21864715218544006,
+        "model": "E-d128-n16-two-timed"
+      },
+      "E-d128-n32-bank-settle": {
+        "active": 5967360.0,
+        "gradient": 0.11224405467510223,
+        "model": "E-d128-n32-bank-settle"
+      },
+      "E-d128-n32-bank-timed": {
+        "active": 6487552.0,
+        "gradient": 0.12601597607135773,
+        "model": "E-d128-n32-bank-timed"
+      },
+      "E-d128-n32-binary-settle": {
+        "active": 6454900.0,
+        "gradient": 0.3429553806781769,
+        "model": "E-d128-n32-binary-settle"
+      },
+      "E-d128-n32-binary-timed": {
+        "active": 7085684.0,
+        "gradient": 0.13731923699378967,
+        "model": "E-d128-n32-binary-timed"
+      },
+      "E-d128-n32-none-settle": {
+        "active": 4604272.0,
+        "gradient": 0.21270564198493958,
+        "model": "E-d128-n32-none-settle"
+      },
+      "E-d128-n32-none-timed": {
+        "active": 5284208.0,
+        "gradient": 0.10826191306114197,
+        "model": "E-d128-n32-none-timed"
+      },
+      "E-d128-n32-two-settle": {
+        "active": 5632198.0,
+        "gradient": 0.31927067041397095,
+        "model": "E-d128-n32-two-settle"
+      },
+      "E-d128-n32-two-timed": {
+        "active": 6082758.0,
+        "gradient": 1.0193438529968262,
+        "model": "E-d128-n32-two-timed"
+      },
+      "E-d128-n64-bank-settle": {
+        "active": 8888628.0,
+        "gradient": 0.30389973521232605,
+        "model": "E-d128-n64-bank-settle"
+      },
+      "E-d128-n64-bank-timed": {
+        "active": 9949492.0,
+        "gradient": 0.7462239861488342,
+        "model": "E-d128-n64-bank-timed"
+      },
+      "E-d128-n64-binary-settle": {
+        "active": 9564700.0,
+        "gradient": 0.2662339508533478,
+        "model": "E-d128-n64-binary-settle"
+      },
+      "E-d128-n64-binary-timed": {
+        "active": 10605084.0,
+        "gradient": 0.16682450473308563,
+        "model": "E-d128-n64-binary-timed"
+      },
+      "E-d128-n64-none-settle": {
+        "active": 6870064.0,
+        "gradient": 0.3448297381401062,
+        "model": "E-d128-n64-none-settle"
+      },
+      "E-d128-n64-none-timed": {
+        "active": 7910448.0,
+        "gradient": 0.19116246700286865,
+        "model": "E-d128-n64-none-timed"
+      },
+      "E-d128-n64-two-settle": {
+        "active": 6579078.0,
+        "gradient": 0.12502090632915497,
+        "model": "E-d128-n64-two-settle"
+      },
+      "E-d128-n64-two-timed": {
+        "active": 6894470.0,
+        "gradient": 0.1754639446735382,
+        "model": "E-d128-n64-two-timed"
+      },
+      "E-d128-n8-bank-settle": {
+        "active": 3638169.0,
+        "gradient": 0.13478906452655792,
+        "model": "E-d128-n8-bank-settle"
+      },
+      "E-d128-n8-bank-timed": {
+        "active": 3761049.0,
+        "gradient": 0.16073624789714813,
+        "model": "E-d128-n8-bank-timed"
+      },
+      "E-d128-n8-binary-settle": {
+        "active": 3577782.0,
+        "gradient": 0.20278210937976837,
+        "model": "E-d128-n8-binary-settle"
+      },
+      "E-d128-n8-binary-timed": {
+        "active": 3725238.0,
+        "gradient": 0.18462780117988586,
+        "model": "E-d128-n8-binary-timed"
+      },
+      "E-d128-n8-none-settle": {
+        "active": 2536288.0,
+        "gradient": 0.07266464829444885,
+        "model": "E-d128-n8-none-settle"
+      },
+      "E-d128-n8-none-timed": {
+        "active": 2577248.0,
+        "gradient": 0.08799051493406296,
+        "model": "E-d128-n8-none-timed"
+      },
+      "E-d128-n8-two-settle": {
+        "active": 3281590.0,
+        "gradient": 0.14735457301139832,
+        "model": "E-d128-n8-two-settle"
+      },
+      "E-d128-n8-two-timed": {
+        "active": 3547830.0,
+        "gradient": 0.1623253971338272,
+        "model": "E-d128-n8-two-timed"
+      },
+      "E-d256-n16-bank-settle": {
+        "active": 14331954.0,
+        "gradient": 0.2566739022731781,
+        "model": "E-d256-n16-bank-settle"
+      },
+      "E-d256-n16-bank-timed": {
+        "active": 15202354.0,
+        "gradient": 0.3895324170589447,
+        "model": "E-d256-n16-bank-timed"
+      },
+      "E-d256-n16-binary-settle": {
+        "active": 14384044.0,
+        "gradient": 0.38072314858436584,
+        "model": "E-d256-n16-binary-settle"
+      },
+      "E-d256-n16-binary-timed": {
+        "active": 15233964.0,
+        "gradient": 0.3658143877983093,
+        "model": "E-d256-n16-binary-timed"
+      },
+      "E-d256-n16-none-settle": {
+        "active": 9897664.0,
+        "gradient": 0.2487972229719162,
+        "model": "E-d256-n16-none-settle"
+      },
+      "E-d256-n16-none-timed": {
+        "active": 10593984.0,
+        "gradient": 0.1893632560968399,
+        "model": "E-d256-n16-none-timed"
+      },
+      "E-d256-n16-two-settle": {
+        "active": 12551730.0,
+        "gradient": 0.3187914490699768,
+        "model": "E-d256-n16-two-settle"
+      },
+      "E-d256-n16-two-timed": {
+        "active": 13135410.0,
+        "gradient": 1.138308048248291,
+        "model": "E-d256-n16-two-timed"
+      },
+      "E-d256-n32-bank-settle": {
+        "active": 16872716.0,
+        "gradient": 0.3105468451976776,
+        "model": "E-d256-n32-bank-settle"
+      },
+      "E-d256-n32-bank-timed": {
+        "active": 18418956.0,
+        "gradient": 0.4236520528793335,
+        "model": "E-d256-n32-bank-timed"
+      },
+      "E-d256-n32-binary-settle": {
+        "active": 18011136.0,
+        "gradient": 0.3473939895629883,
+        "model": "E-d256-n32-binary-settle"
+      },
+      "E-d256-n32-binary-timed": {
+        "active": 19577856.0,
+        "gradient": 0.3066757023334503,
+        "model": "E-d256-n32-binary-timed"
+      },
+      "E-d256-n32-none-settle": {
+        "active": 12714016.0,
+        "gradient": 0.26095277070999146,
+        "model": "E-d256-n32-none-settle"
+      },
+      "E-d256-n32-none-timed": {
+        "active": 14506016.0,
+        "gradient": 0.20446141064167023,
+        "model": "E-d256-n32-none-timed"
+      },
+      "E-d256-n32-two-settle": {
+        "active": 14745490.0,
+        "gradient": 0.5562907457351685,
+        "model": "E-d256-n32-two-settle"
+      },
+      "E-d256-n32-two-timed": {
+        "active": 15554450.0,
+        "gradient": 0.42097699642181396,
+        "model": "E-d256-n32-two-timed"
+      },
+      "E-d256-n64-bank-settle": {
+        "active": 23264960.0,
+        "gradient": 0.696265459060669,
+        "model": "E-d256-n64-bank-settle"
+      },
+      "E-d256-n64-bank-timed": {
+        "active": 25599680.0,
+        "gradient": 1.3323643207550049,
+        "model": "E-d256-n64-bank-timed"
+      },
+      "E-d256-n64-binary-settle": {
+        "active": 24865960.0,
+        "gradient": 0.23796579241752625,
+        "model": "E-d256-n64-binary-settle"
+      },
+      "E-d256-n64-binary-timed": {
+        "active": 27190440.0,
+        "gradient": 0.26287075877189636,
+        "model": "E-d256-n64-binary-timed"
+      },
+      "E-d256-n64-none-settle": {
+        "active": 18387680.0,
+        "gradient": 0.584032416343689,
+        "model": "E-d256-n64-none-settle"
+      },
+      "E-d256-n64-none-timed": {
+        "active": 21654240.0,
+        "gradient": 0.3659135103225708,
+        "model": "E-d256-n64-none-timed"
+      },
+      "E-d256-n64-two-settle": {
+        "active": 20746834.0,
+        "gradient": 0.2849498987197876,
+        "model": "E-d256-n64-two-settle"
+      },
+      "E-d256-n64-two-timed": {
+        "active": 22626898.0,
+        "gradient": 0.24262019991874695,
+        "model": "E-d256-n64-two-timed"
+      },
+      "E-d256-n8-bank-settle": {
+        "active": 12191173.0,
+        "gradient": 0.268524706363678,
+        "model": "E-d256-n8-bank-settle"
+      },
+      "E-d256-n8-bank-timed": {
+        "active": 12590533.0,
+        "gradient": 0.277940958738327,
+        "model": "E-d256-n8-bank-timed"
+      },
+      "E-d256-n8-binary-settle": {
+        "active": 12186498.0,
+        "gradient": 0.4123494029045105,
+        "model": "E-d256-n8-binary-settle"
+      },
+      "E-d256-n8-binary-timed": {
+        "active": 12718978.0,
+        "gradient": 0.33085712790489197,
+        "model": "E-d256-n8-binary-timed"
+      },
+      "E-d256-n8-none-settle": {
+        "active": 8110608.0,
+        "gradient": 0.1774764060974121,
+        "model": "E-d256-n8-none-settle"
+      },
+      "E-d256-n8-none-timed": {
+        "active": 8192528.0,
+        "gradient": 0.2080213874578476,
+        "model": "E-d256-n8-none-timed"
+      },
+      "E-d256-n8-two-settle": {
+        "active": 10707330.0,
+        "gradient": 0.42347967624664307,
+        "model": "E-d256-n8-two-settle"
+      },
+      "E-d256-n8-two-timed": {
+        "active": 10932610.0,
+        "gradient": 0.2474426031112671,
+        "model": "E-d256-n8-two-timed"
+      },
+      "F-exchange-adapters": {
+        "active": 2585344.0,
+        "gradient": 0.08992227166891098,
+        "model": "F-exchange-adapters"
+      },
+      "F-exchange-encoded": {
+        "active": 2552384.0,
+        "gradient": 0.08221280574798584,
+        "model": "F-exchange-encoded"
+      },
+      "F-exchange-ffn": {
+        "active": 2285824.0,
+        "gradient": 0.08795635402202606,
+        "model": "F-exchange-ffn"
+      },
+      "F-exchange-kv": {
+        "active": 2244864.0,
+        "gradient": 0.07978194952011108,
+        "model": "F-exchange-kv"
+      },
+      "F-exchange-private": {
+        "active": 1818880.0,
+        "gradient": 0.1412602812051773,
+        "model": "F-exchange-private"
+      },
+      "F-exchange-receive": {
+        "active": 2488576.0,
+        "gradient": 0.06513480097055435,
+        "model": "F-exchange-receive"
+      },
+      "F-exchange-regional": {
+        "active": 2863168.0,
+        "gradient": 0.09858597069978714,
+        "model": "F-exchange-regional"
+      },
+      "F-exchange-uniform": {
+        "active": 2343168.0,
+        "gradient": 0.05641875043511391,
+        "model": "F-exchange-uniform"
+      },
+      "F-lattice-adapters": {
+        "active": 3185952.0,
+        "gradient": 0.09317858517169952,
+        "model": "F-lattice-adapters"
+      },
+      "F-lattice-encoded": {
+        "active": 3218800.0,
+        "gradient": 0.07563293725252151,
+        "model": "F-lattice-encoded"
+      },
+      "F-lattice-ffn": {
+        "active": 2898208.0,
+        "gradient": 0.08499393612146378,
+        "model": "F-lattice-ffn"
+      },
+      "F-lattice-kv": {
+        "active": 2734368.0,
+        "gradient": 0.0825950875878334,
+        "model": "F-lattice-kv"
+      },
+      "F-lattice-private": {
+        "active": 2182944.0,
+        "gradient": 0.07216915488243103,
+        "model": "F-lattice-private"
+      },
+      "F-lattice-receive": {
+        "active": 3060000.0,
+        "gradient": 0.06892769038677216,
+        "model": "F-lattice-receive"
+      },
+      "F-lattice-regional": {
+        "active": 3542384.0,
+        "gradient": 0.056373242288827896,
+        "model": "F-lattice-regional"
+      },
+      "F-lattice-uniform": {
+        "active": 2924832.0,
+        "gradient": 0.06493508815765381,
+        "model": "F-lattice-uniform"
+      },
+      "F-multi-adapters": {
+        "active": 3031440.0,
+        "gradient": 0.08691584318876266,
+        "model": "F-multi-adapters"
+      },
+      "F-multi-encoded": {
+        "active": 2894586.0,
+        "gradient": 0.06580441445112228,
+        "model": "F-multi-encoded"
+      },
+      "F-multi-ffn": {
+        "active": 2956176.0,
+        "gradient": 0.07121632248163223,
+        "model": "F-multi-ffn"
+      },
+      "F-multi-kv": {
+        "active": 2831248.0,
+        "gradient": 0.05490367114543915,
+        "model": "F-multi-kv"
+      },
+      "F-multi-private": {
+        "active": 2298768.0,
+        "gradient": 0.07871109992265701,
+        "model": "F-multi-private"
+      },
+      "F-multi-receive": {
+        "active": 3033104.0,
+        "gradient": 0.07647950202226639,
+        "model": "F-multi-receive"
+      },
+      "F-multi-regional": {
+        "active": 3167994.0,
+        "gradient": 0.06921160966157913,
+        "model": "F-multi-regional"
+      },
+      "F-multi-uniform": {
+        "active": 2664080.0,
+        "gradient": 0.07080047577619553,
+        "model": "F-multi-uniform"
+      },
+      "G-moe-s0-fixed": {
+        "active": 658560.0,
+        "gradient": 0.19063502550125122,
+        "model": "G-moe-s0-fixed"
+      },
+      "G-moe-s0-growing": {
+        "active": 1051776.0,
+        "gradient": 0.18395882844924927,
+        "model": "G-moe-s0-growing"
+      },
+      "G-moe-s1-fixed": {
+        "active": 658560.0,
+        "gradient": 0.16174177825450897,
+        "model": "G-moe-s1-fixed"
+      },
+      "G-moe-s1-growing": {
+        "active": 1051776.0,
+        "gradient": 0.14619967341423035,
+        "model": "G-moe-s1-growing"
+      },
+      "G-moe-s2-fixed": {
+        "active": 658560.0,
+        "gradient": 0.14121438562870026,
+        "model": "G-moe-s2-fixed"
+      },
+      "G-moe-s2-growing": {
+        "active": 1838208.0,
+        "gradient": 0.13675136864185333,
+        "model": "G-moe-s2-growing"
+      },
+      "G-moe-s3-fixed": {
+        "active": 658560.0,
+        "gradient": 0.13854630291461945,
+        "model": "G-moe-s3-fixed"
+      },
+      "G-moe-s3-growing": {
+        "active": 1838208.0,
+        "gradient": 0.13092392683029175,
+        "model": "G-moe-s3-growing"
+      },
+      "G-multi-s0-fixed": {
+        "active": 2646604.0,
+        "gradient": 0.10369909554719925,
+        "model": "G-multi-s0-fixed"
+      },
+      "G-multi-s0-growing": {
+        "active": 2789964.0,
+        "gradient": 0.08036401867866516,
+        "model": "G-multi-s0-growing"
+      },
+      "G-multi-s1-fixed": {
+        "active": 4561548.0,
+        "gradient": 0.10829243063926697,
+        "model": "G-multi-s1-fixed"
+      },
+      "G-multi-s1-growing": {
+        "active": 4741772.0,
+        "gradient": 0.07388634979724884,
+        "model": "G-multi-s1-growing"
+      },
+      "G-multi-s2-fixed": {
+        "active": 7380788.0,
+        "gradient": 0.09735114127397537,
+        "model": "G-multi-s2-fixed"
+      },
+      "G-multi-s2-growing": {
+        "active": 7855924.0,
+        "gradient": 0.08957170695066452,
+        "model": "G-multi-s2-growing"
+      },
+      "G-multi-s3-fixed": {
+        "active": 10314780.0,
+        "gradient": 0.1678403615951538,
+        "model": "G-multi-s3-fixed"
+      },
+      "G-multi-s3-growing": {
+        "active": 10732572.0,
+        "gradient": 0.12533731758594513,
+        "model": "G-multi-s3-growing"
+      },
+      "G-tree-s0-fixed": {
+        "active": 931056.0,
+        "gradient": 0.07447943836450577,
+        "model": "G-tree-s0-fixed"
+      },
+      "G-tree-s0-growing": {
+        "active": 931056.0,
+        "gradient": 0.07482646405696869,
+        "model": "G-tree-s0-growing"
+      },
+      "G-tree-s1-fixed": {
+        "active": 2309912.0,
+        "gradient": 0.13009761273860931,
+        "model": "G-tree-s1-fixed"
+      },
+      "G-tree-s1-growing": {
+        "active": 2360600.0,
+        "gradient": 0.13853268325328827,
+        "model": "G-tree-s1-growing"
+      },
+      "G-tree-s2-fixed": {
+        "active": 5025384.0,
+        "gradient": 0.086268350481987,
+        "model": "G-tree-s2-fixed"
+      },
+      "G-tree-s2-growing": {
+        "active": 5078888.0,
+        "gradient": 0.09261712431907654,
+        "model": "G-tree-s2-growing"
+      },
+      "G-tree-s3-fixed": {
+        "active": 10442248.0,
+        "gradient": 0.07732970267534256,
+        "model": "G-tree-s3-fixed"
+      },
+      "G-tree-s3-growing": {
+        "active": 10549256.0,
+        "gradient": 0.07457748800516129,
+        "model": "G-tree-s3-growing"
+      },
+      "H-d128-n16-cover": {
+        "active": 6213376.0,
+        "gradient": 4.16304349899292,
+        "model": "H-d128-n16-cover"
+      },
+      "H-d128-n16-fc": {
+        "active": 2527232.0,
+        "gradient": 0.07385485619306564,
+        "model": "H-d128-n16-fc"
+      },
+      "H-d128-n16-repeat": {
+        "active": 5306176.0,
+        "gradient": 0.44978442788124084,
+        "model": "H-d128-n16-repeat"
+      },
+      "H-d128-n16-short": {
+        "active": 4253789.0,
+        "gradient": 0.11206204444169998,
+        "model": "H-d128-n16-short"
+      },
+      "H-d128-n16-stride": {
+        "active": 5404480.0,
+        "gradient": 0.17315712571144104,
+        "model": "H-d128-n16-stride"
+      },
+      "H-d128-n8-cover": {
+        "active": 4136816.0,
+        "gradient": 0.07465020567178726,
+        "model": "H-d128-n8-cover"
+      },
+      "H-d128-n8-fc": {
+        "active": 1723616.0,
+        "gradient": 0.07278594374656677,
+        "model": "H-d128-n8-fc"
+      },
+      "H-d128-n8-repeat": {
+        "active": 3829616.0,
+        "gradient": 0.11236747354269028,
+        "model": "H-d128-n8-repeat"
+      },
+      "H-d128-n8-short": {
+        "active": 3580845.0,
+        "gradient": 0.1508045494556427,
+        "model": "H-d128-n8-short"
+      },
+      "H-d128-n8-stride": {
+        "active": 4054896.0,
+        "gradient": 0.08260003477334976,
+        "model": "H-d128-n8-stride"
+      },
+      "H-d128-w256-dense": {
+        "active": 656512.0,
+        "gradient": 0.15006285905838013,
+        "model": "H-d128-w256-dense"
+      },
+      "H-d128-w256-kv": {
+        "active": 932032.0,
+        "gradient": 0.07474156469106674,
+        "model": "H-d128-w256-kv"
+      },
+      "H-d128-w256-moe": {
+        "active": 1053824.0,
+        "gradient": 0.1473764032125473,
+        "model": "H-d128-w256-moe"
+      },
+      "H-d128-w512-dense": {
+        "active": 656512.0,
+        "gradient": 0.15006285905838013,
+        "model": "H-d128-w512-dense"
+      },
+      "H-d128-w512-kv": {
+        "active": 932032.0,
+        "gradient": 0.07474156469106674,
+        "model": "H-d128-w512-kv"
+      },
+      "H-d128-w512-moe": {
+        "active": 1053824.0,
+        "gradient": 0.1473764032125473,
+        "model": "H-d128-w512-moe"
+      },
+      "H-d256-n16-cover": {
+        "active": 18387776.0,
+        "gradient": 1.1453545093536377,
+        "model": "H-d256-n16-cover"
+      },
+      "H-d256-n16-fc": {
+        "active": 7299520.0,
+        "gradient": 0.2014009654521942,
+        "model": "H-d256-n16-fc"
+      },
+      "H-d256-n16-repeat": {
+        "active": 15595232.0,
+        "gradient": 1.8812541961669922,
+        "model": "H-d256-n16-repeat"
+      },
+      "H-d256-n16-short": {
+        "active": 13983453.0,
+        "gradient": 0.2579059302806854,
+        "model": "H-d256-n16-short"
+      },
+      "H-d256-n16-stride": {
+        "active": 15523552.0,
+        "gradient": 0.5197970867156982,
+        "model": "H-d256-n16-stride"
+      },
+      "H-d256-n8-cover": {
+        "active": 13145872.0,
+        "gradient": 0.2992219626903534,
+        "model": "H-d256-n8-cover"
+      },
+      "H-d256-n8-fc": {
+        "active": 5510816.0,
+        "gradient": 0.14193712174892426,
+        "model": "H-d256-n8-fc"
+      },
+      "H-d256-n8-repeat": {
+        "active": 13145872.0,
+        "gradient": 0.3198812007904053,
+        "model": "H-d256-n8-repeat"
+      },
+      "H-d256-n8-short": {
+        "active": 12288557.0,
+        "gradient": 0.2740640640258789,
+        "model": "H-d256-n8-short"
+      },
+      "H-d256-n8-stride": {
+        "active": 13504272.0,
+        "gradient": 0.16205719113349915,
+        "model": "H-d256-n8-stride"
+      },
+      "H-d256-w256-dense": {
+        "active": 2623744.0,
+        "gradient": 0.4566994905471802,
+        "model": "H-d256-w256-dense"
+      },
+      "H-d256-w256-kv": {
+        "active": 3434880.0,
+        "gradient": 0.13085967302322388,
+        "model": "H-d256-w256-kv"
+      },
+      "H-d256-w256-moe": {
+        "active": 4204800.0,
+        "gradient": 0.47811248898506165,
+        "model": "H-d256-w256-moe"
+      },
+      "H-d256-w512-dense": {
+        "active": 2623744.0,
+        "gradient": 0.4566994905471802,
+        "model": "H-d256-w512-dense"
+      },
+      "H-d256-w512-kv": {
+        "active": 3434880.0,
+        "gradient": 0.13085967302322388,
+        "model": "H-d256-w512-kv"
+      },
+      "H-d256-w512-moe": {
+        "active": 4204800.0,
+        "gradient": 0.47811248898506165,
+        "model": "H-d256-w512-moe"
+      }
+    }
+  },
+  "foundation": "8b230ab8",
+  "npu": {
+    "caveat": "trial1/matrix stopped before completing the mixed precision matrix. The local expert index_add dtype was fixed and rechecked in trial2. Reserved peaks may include prior cases.",
+    "device_seconds": 639,
+    "scope": "synthetic four steps and restore. trial4 uses one whole update on the frozen FineWeb data with 512 targets in evaluation. Development sources before packaging.",
+    "trials": {
+      "trial1/matrix/rank-0.jsonl": [
+        {
+          "length": 128,
+          "losses": [
+            9.026095390319824,
+            8.872591018676758,
+            8.757146835327148,
+            8.6575927734375
+          ],
+          "micro": 1,
+          "name": "dense",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 128.0,
+          "rows": 4,
+          "seconds": [
+            0.39007845520973206,
+            0.05740727111697197,
+            0.05595233663916588,
+            0.0556381419301033
+          ],
+          "spec": {
+            "d": 128,
+            "family": "transformer",
+            "ffn_width": 256,
+            "heads": 4,
+            "layers": 4,
+            "window": 128
+          },
+          "tokens_s": 9150.645545008516,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.02609634399414,
+            8.872591018676758,
+            8.757146835327148,
+            8.6575927734375
+          ],
+          "micro": 2,
+          "name": "dense",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 170.0,
+          "rows": 4,
+          "seconds": [
+            0.060137636959552765,
+            0.03198445588350296,
+            0.03407425433397293,
+            0.031867075711488724
+          ],
+          "spec": {
+            "d": 128,
+            "family": "transformer",
+            "ffn_width": 256,
+            "heads": 4,
+            "layers": 4,
+            "window": 128
+          },
+          "tokens_s": 16007.775835388868,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.026097297668457,
+            8.872591018676758,
+            8.757148742675781,
+            8.657593727111816
+          ],
+          "micro": 4,
+          "name": "dense",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 220.0,
+          "rows": 4,
+          "seconds": [
+            0.02152799628674984,
+            0.019833030179142952,
+            0.018836000934243202,
+            0.01875631883740425
+          ],
+          "spec": {
+            "d": 128,
+            "family": "transformer",
+            "ffn_width": 256,
+            "heads": 4,
+            "layers": 4,
+            "window": 128
+          },
+          "tokens_s": 27181.990582151735,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.026113510131836,
+            8.872650146484375,
+            8.757137298583984,
+            8.657766342163086
+          ],
+          "micro": 2,
+          "name": "dense",
+          "precision": "bf16",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 220.0,
+          "rows": 4,
+          "seconds": [
+            0.5137152075767517,
+            0.034450680017471313,
+            0.03385833278298378,
+            0.03447259962558746
+          ],
+          "spec": {
+            "d": 128,
+            "family": "transformer",
+            "ffn_width": 256,
+            "heads": 4,
+            "layers": 4,
+            "window": 128
+          },
+          "tokens_s": 14861.825651637193,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.035918235778809,
+            8.84424114227295,
+            8.703186988830566,
+            8.576874732971191
+          ],
+          "micro": 1,
+          "name": "moe",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.3238998055458069,
+            0.2311045080423355,
+            0.22574162483215332,
+            0.2197294533252716
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 2268.0797144996613,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.035918235778809,
+            8.844242095947266,
+            8.703187942504883,
+            8.576873779296875
+          ],
+          "micro": 2,
+          "name": "moe",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.1329723298549652,
+            0.12841376662254333,
+            0.12627966701984406,
+            0.1270652413368225
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 4029.4261012167644,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.035920143127441,
+            8.844240188598633,
+            8.703187942504883,
+            8.576875686645508
+          ],
+          "micro": 4,
+          "name": "moe",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.08500614017248154,
+            0.0804949402809143,
+            0.07957879453897476,
+            0.0768255740404129
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 6433.8747899635655,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.035909652709961,
+            8.844199180603027,
+            8.703194618225098,
+            8.57690143585205
+          ],
+          "micro": 2,
+          "name": "moe",
+          "precision": "bf16",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.17500081658363342,
+            0.1576397716999054,
+            0.15059275925159454,
+            0.14898838102817535
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 3399.8978605910543,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.024259567260742,
+            8.82895565032959,
+            8.6836576461792,
+            8.550735473632812
+          ],
+          "micro": 1,
+          "name": "memory",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.267071396112442,
+            0.24288126826286316,
+            0.24463717639446259,
+            0.24001210927963257
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "memory",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 2108.0258830247776,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.024259567260742,
+            8.82895565032959,
+            8.683656692504883,
+            8.550735473632812
+          ],
+          "micro": 2,
+          "name": "memory",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.11924514919519424,
+            0.125199094414711,
+            0.1252501904964447,
+            0.12594066560268402
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "memory",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 4087.8181340134042,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.024258613586426,
+            8.828953742980957,
+            8.683656692504883,
+            8.550734519958496
+          ],
+          "micro": 4,
+          "name": "memory",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 296.0,
+          "rows": 4,
+          "seconds": [
+            0.0723969116806984,
+            0.07894302904605865,
+            0.07563142478466034,
+            0.07663114368915558
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "memory",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 6681.356630626086,
+          "torch": "2.12.0+cpu"
+        }
+      ],
+      "trial1/matrix2/rank-0.jsonl": [
+        {
+          "length": 128,
+          "losses": [
+            9.049710273742676,
+            8.921316146850586,
+            8.815557479858398,
+            8.7289400100708
+          ],
+          "micro": 1,
+          "name": "lattice",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 1038.0,
+          "rows": 4,
+          "seconds": [
+            4.357264995574951,
+            3.6314196586608887,
+            3.626702070236206,
+            3.6322596073150635
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "S",
+              "sharing": "region_shared",
+              "topology": {
+                "depth": 2,
+                "kind": "lattice",
+                "n": 16
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 140.99169143915566,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.04970932006836,
+            8.921327590942383,
+            8.815183639526367,
+            8.72252082824707
+          ],
+          "micro": 2,
+          "name": "lattice",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 1848.0,
+          "rows": 4,
+          "seconds": [
+            2.0998165607452393,
+            1.9505949020385742,
+            1.924806833267212,
+            1.9538671970367432
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "S",
+              "sharing": "region_shared",
+              "topology": {
+                "depth": 2,
+                "kind": "lattice",
+                "n": 16
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 262.4840244711533,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.04970932006836,
+            8.921320915222168,
+            8.815179824829102,
+            8.725776672363281
+          ],
+          "micro": 4,
+          "name": "lattice",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 3658.0,
+          "rows": 4,
+          "seconds": [
+            1.2855252027511597,
+            1.2754486799240112,
+            1.1855422258377075,
+            1.189828634262085
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "S",
+              "sharing": "region_shared",
+              "topology": {
+                "depth": 2,
+                "kind": "lattice",
+                "n": 16
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 430.31406814102706,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.046035766601562,
+            8.914466857910156,
+            8.812294960021973,
+            8.724940299987793
+          ],
+          "micro": 2,
+          "name": "lattice",
+          "precision": "bf16",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 3874.0,
+          "rows": 4,
+          "seconds": [
+            2.3054275512695312,
+            2.0949652194976807,
+            2.08207368850708,
+            2.1143550872802734
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "S",
+              "sharing": "region_shared",
+              "topology": {
+                "depth": 2,
+                "kind": "lattice",
+                "n": 16
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 244.39546548785404,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.043914794921875,
+            8.91956901550293,
+            8.813289642333984,
+            8.71771240234375
+          ],
+          "micro": 1,
+          "name": "stages",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 3874.0,
+          "rows": 4,
+          "seconds": [
+            3.260660171508789,
+            3.3098669052124023,
+            3.198554277420044,
+            3.1802968978881836
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "X",
+              "residual": "stages",
+              "scoring": "private",
+              "sharing": "region_shared",
+              "topology": {
+                "depth": 1,
+                "kind": "exchange",
+                "n": 8,
+                "rounds": 2
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 160.07231880178676,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.043915748596191,
+            8.91956901550293,
+            8.813288688659668,
+            8.717713356018066
+          ],
+          "micro": 2,
+          "name": "stages",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 3874.0,
+          "rows": 4,
+          "seconds": [
+            1.6444228887557983,
+            1.7618348598480225,
+            1.7391852140426636,
+            1.7087637186050415
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "X",
+              "residual": "stages",
+              "scoring": "private",
+              "sharing": "region_shared",
+              "topology": {
+                "depth": 1,
+                "kind": "exchange",
+                "n": 8,
+                "rounds": 2
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 294.3907272589314,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.043915748596191,
+            8.919568061828613,
+            8.813287734985352,
+            8.717713356018066
+          ],
+          "micro": 4,
+          "name": "stages",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 3874.0,
+          "rows": 4,
+          "seconds": [
+            0.8686404228210449,
+            0.9248290061950684,
+            0.90787273645401,
+            0.8942707777023315
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "X",
+              "residual": "stages",
+              "scoring": "private",
+              "sharing": "region_shared",
+              "topology": {
+                "depth": 1,
+                "kind": "exchange",
+                "n": 8,
+                "rounds": 2
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 563.9556949355933,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.044057846069336,
+            8.918427467346191,
+            8.810677528381348,
+            8.716171264648438
+          ],
+          "micro": 2,
+          "name": "stages",
+          "precision": "bf16",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 3874.0,
+          "rows": 4,
+          "seconds": [
+            1.8148521184921265,
+            1.8375483751296997,
+            1.8464713096618652,
+            1.7726483345031738
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "X",
+              "residual": "stages",
+              "scoring": "private",
+              "sharing": "region_shared",
+              "topology": {
+                "depth": 1,
+                "kind": "exchange",
+                "n": 8,
+                "rounds": 2
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 278.6321203455999,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.037862777709961,
+            8.898043632507324,
+            8.7823486328125,
+            8.671213150024414
+          ],
+          "micro": 1,
+          "name": "timed",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 3874.0,
+          "rows": 4,
+          "seconds": [
+            10.529558181762695,
+            10.50395393371582,
+            10.720052719116211,
+            10.90870475769043
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "X",
+              "sharing": "region_shared",
+              "topology": {
+                "hubs": 2,
+                "kind": "multiscale",
+                "n": 8,
+                "period": 6,
+                "profile": "compact-5-dd4",
+                "timing": "timed"
+              }
+            },
+            "family": "tide",
+            "readout_policy": "timed_last_nonempty_tick_in_period_v1"
+          },
+          "tokens_s": 47.76095914966831,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.037862777709961,
+            8.898043632507324,
+            8.7823486328125,
+            8.671195983886719
+          ],
+          "micro": 2,
+          "name": "timed",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 4360.0,
+          "rows": 4,
+          "seconds": [
+            5.534114360809326,
+            5.4955220222473145,
+            5.715642929077148,
+            5.708532333374023
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "X",
+              "sharing": "region_shared",
+              "topology": {
+                "hubs": 2,
+                "kind": "multiscale",
+                "n": 8,
+                "period": 6,
+                "profile": "compact-5-dd4",
+                "timing": "timed"
+              }
+            },
+            "family": "tide",
+            "readout_policy": "timed_last_nonempty_tick_in_period_v1"
+          },
+          "tokens_s": 89.69030393445854,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.037862777709961,
+            8.898043632507324,
+            8.7823486328125,
+            8.671194076538086
+          ],
+          "micro": 4,
+          "name": "timed",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 7572.0,
+          "rows": 4,
+          "seconds": [
+            2.9765284061431885,
+            2.896005153656006,
+            2.8787739276885986,
+            2.924888849258423
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "X",
+              "sharing": "region_shared",
+              "topology": {
+                "hubs": 2,
+                "kind": "multiscale",
+                "n": 8,
+                "period": 6,
+                "profile": "compact-5-dd4",
+                "timing": "timed"
+              }
+            },
+            "family": "tide",
+            "readout_policy": "timed_last_nonempty_tick_in_period_v1"
+          },
+          "tokens_s": 176.79526548964716,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.037721633911133,
+            8.895249366760254,
+            8.790019989013672,
+            8.680082321166992
+          ],
+          "micro": 2,
+          "name": "timed",
+          "precision": "bf16",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 7572.0,
+          "rows": 4,
+          "seconds": [
+            5.787594318389893,
+            5.797440528869629,
+            6.099817276000977,
+            6.150457859039307
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "X",
+              "sharing": "region_shared",
+              "topology": {
+                "hubs": 2,
+                "kind": "multiscale",
+                "n": 8,
+                "period": 6,
+                "profile": "compact-5-dd4",
+                "timing": "timed"
+              }
+            },
+            "family": "tide",
+            "readout_policy": "timed_last_nonempty_tick_in_period_v1"
+          },
+          "tokens_s": 83.9369405399084,
+          "torch": "2.12.0+cpu"
+        }
+      ],
+      "trial1/paired/rank-0.jsonl": [
+        {
+          "length": 128,
+          "losses": [
+            9.026094436645508,
+            8.872591018676758,
+            8.757147789001465,
+            8.657591819763184
+          ],
+          "micro": 1,
+          "name": "dense",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 2,
+          "reserved_MiB": 128.0,
+          "rows": 4,
+          "seconds": [
+            1.282283902168274,
+            0.03957808017730713,
+            0.03376752510666847,
+            0.03250136226415634
+          ],
+          "spec": {
+            "d": 128,
+            "family": "transformer",
+            "ffn_width": 256,
+            "heads": 4,
+            "layers": 4,
+            "window": 128
+          },
+          "tokens_s": 15162.497055459042,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.024259567260742,
+            8.828954696655273,
+            8.683656692504883,
+            8.550735473632812
+          ],
+          "micro": 1,
+          "name": "memory",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 2,
+          "reserved_MiB": 218.0,
+          "rows": 4,
+          "seconds": [
+            0.29864054918289185,
+            0.14961324632167816,
+            0.13836096227169037,
+            0.13932164013385773
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "memory",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 3674.9495592219528,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.022953987121582,
+            8.908888816833496,
+            8.815364837646484,
+            8.728862762451172
+          ],
+          "micro": 1,
+          "name": "xor",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 2,
+          "reserved_MiB": 822.0,
+          "rows": 4,
+          "seconds": [
+            2.387103319168091,
+            1.6661401987075806,
+            1.6926722526550293,
+            1.6914278268814087
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "S",
+              "residual": "local",
+              "scoring": "private",
+              "sharing": "region_shared",
+              "topology": {
+                "depth": 2,
+                "kind": "lattice",
+                "n": 16,
+                "neighbor": "xor"
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 302.70283594896654,
+          "torch": "2.12.0+cpu"
+        }
+      ],
+      "trial1/paired/rank-1.jsonl": [
+        {
+          "length": 128,
+          "losses": [
+            9.026094436645508,
+            8.872591018676758,
+            8.757147789001465,
+            8.657591819763184
+          ],
+          "micro": 1,
+          "name": "dense",
+          "precision": "fp32",
+          "rank": 1,
+          "ranks": 2,
+          "reserved_MiB": 128.0,
+          "rows": 4,
+          "seconds": [
+            1.282283902168274,
+            0.03957808017730713,
+            0.03376752510666847,
+            0.03250136226415634
+          ],
+          "spec": {
+            "d": 128,
+            "family": "transformer",
+            "ffn_width": 256,
+            "heads": 4,
+            "layers": 4,
+            "window": 128
+          },
+          "tokens_s": 15162.497055459042,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.024259567260742,
+            8.828954696655273,
+            8.683656692504883,
+            8.550735473632812
+          ],
+          "micro": 1,
+          "name": "memory",
+          "precision": "fp32",
+          "rank": 1,
+          "ranks": 2,
+          "reserved_MiB": 218.0,
+          "rows": 4,
+          "seconds": [
+            0.29864054918289185,
+            0.14961324632167816,
+            0.13836096227169037,
+            0.13932164013385773
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "memory",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 3674.9495592219528,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.022953987121582,
+            8.908888816833496,
+            8.815364837646484,
+            8.728862762451172
+          ],
+          "micro": 1,
+          "name": "xor",
+          "precision": "fp32",
+          "rank": 1,
+          "ranks": 2,
+          "reserved_MiB": 840.0,
+          "rows": 4,
+          "seconds": [
+            2.387103319168091,
+            1.6661401987075806,
+            1.6926722526550293,
+            1.6914278268814087
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "S",
+              "residual": "local",
+              "scoring": "private",
+              "sharing": "region_shared",
+              "topology": {
+                "depth": 2,
+                "kind": "lattice",
+                "n": 16,
+                "neighbor": "xor"
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 302.70283594896654,
+          "torch": "2.12.0+cpu"
+        }
+      ],
+      "trial1/singles/rank-0.jsonl": [
+        {
+          "length": 128,
+          "losses": [
+            9.026095390319824,
+            8.872591018676758,
+            8.757146835327148,
+            8.6575927734375
+          ],
+          "micro": 1,
+          "name": "dense",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 128.0,
+          "rows": 4,
+          "seconds": [
+            0.6206318736076355,
+            0.056038785725831985,
+            0.052593473345041275,
+            0.05247468128800392
+          ],
+          "spec": {
+            "d": 128,
+            "family": "transformer",
+            "ffn_width": 256,
+            "heads": 4,
+            "layers": 4,
+            "window": 128
+          },
+          "tokens_s": 9735.048237658817,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.035918235778809,
+            8.844242095947266,
+            8.703187942504883,
+            8.576874732971191
+          ],
+          "micro": 1,
+          "name": "moe",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 218.0,
+          "rows": 4,
+          "seconds": [
+            0.40992212295532227,
+            0.22781911492347717,
+            0.21848179399967194,
+            0.21497368812561035
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 2343.444689953291,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.035106658935547,
+            8.839308738708496,
+            8.692453384399414,
+            8.559480667114258
+          ],
+          "micro": 1,
+          "name": "home",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 218.0,
+          "rows": 4,
+          "seconds": [
+            0.2802329361438751,
+            0.22558730840682983,
+            0.2229531705379486,
+            0.21912774443626404
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "home",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 2296.4463737592514,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.034079551696777,
+            8.839042663574219,
+            8.689659118652344,
+            8.558697700500488
+          ],
+          "micro": 1,
+          "name": "exchange",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 218.0,
+          "rows": 4,
+          "seconds": [
+            0.23313605785369873,
+            0.22432661056518555,
+            0.24736259877681732,
+            0.25542548298835754
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "exchange",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 2069.8359514808926,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.03403377532959,
+            8.843477249145508,
+            8.700319290161133,
+            8.574246406555176
+          ],
+          "micro": 1,
+          "name": "neighbor",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 218.0,
+          "rows": 4,
+          "seconds": [
+            0.22546431422233582,
+            0.2572944164276123,
+            0.25337567925453186,
+            0.26181212067604065
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "neighbor",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 1989.9382470433322,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.042960166931152,
+            8.886465072631836,
+            8.77011489868164,
+            8.67010498046875
+          ],
+          "micro": 1,
+          "name": "hierarchy",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 218.0,
+          "rows": 4,
+          "seconds": [
+            0.2482123225927353,
+            0.27727994322776794,
+            0.25757884979248047,
+            0.23164847493171692
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "hierarchy",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 1987.7408429010964,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.040539741516113,
+            8.943017959594727,
+            8.847046852111816,
+            8.753381729125977
+          ],
+          "micro": 1,
+          "name": "lanes",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 218.0,
+          "rows": 4,
+          "seconds": [
+            0.29274770617485046,
+            0.2628396153450012,
+            0.25412121415138245,
+            0.25944405794143677
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "lanes",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 1973.450477387968,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.024258613586426,
+            8.82895565032959,
+            8.683656692504883,
+            8.550735473632812
+          ],
+          "micro": 1,
+          "name": "memory",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 218.0,
+          "rows": 4,
+          "seconds": [
+            0.26634320616722107,
+            0.27555179595947266,
+            0.26916512846946716,
+            0.26484787464141846
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "memory",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 1902.1780529719654,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.049711227416992,
+            8.921316146850586,
+            8.815557479858398,
+            8.728920936584473
+          ],
+          "micro": 1,
+          "name": "lattice",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 972.0,
+          "rows": 4,
+          "seconds": [
+            4.104285717010498,
+            3.4866414070129395,
+            3.4556467533111572,
+            3.475515842437744
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "S",
+              "sharing": "region_shared",
+              "topology": {
+                "depth": 2,
+                "kind": "lattice",
+                "n": 16
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 147.3162613009068,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.022954940795898,
+            8.908888816833496,
+            8.815364837646484,
+            8.728863716125488
+          ],
+          "micro": 1,
+          "name": "xor",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 972.0,
+          "rows": 4,
+          "seconds": [
+            3.0678277015686035,
+            3.017791509628296,
+            3.0167675018310547,
+            3.387377977371216
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "S",
+              "residual": "local",
+              "scoring": "private",
+              "sharing": "region_shared",
+              "topology": {
+                "depth": 2,
+                "kind": "lattice",
+                "n": 16,
+                "neighbor": "xor"
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 169.6604945591697,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.043914794921875,
+            8.91956901550293,
+            8.813288688659668,
+            8.717713356018066
+          ],
+          "micro": 1,
+          "name": "stages",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 972.0,
+          "rows": 4,
+          "seconds": [
+            2.2795658111572266,
+            2.209306478500366,
+            2.1432690620422363,
+            2.1905691623687744
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "X",
+              "residual": "stages",
+              "scoring": "private",
+              "sharing": "region_shared",
+              "topology": {
+                "depth": 1,
+                "kind": "exchange",
+                "n": 8,
+                "rounds": 2
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 233.72921010462332,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.035901069641113,
+            8.903409957885742,
+            8.793777465820312,
+            8.69399356842041
+          ],
+          "micro": 1,
+          "name": "narrow",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 972.0,
+          "rows": 4,
+          "seconds": [
+            3.8669421672821045,
+            3.827029228210449,
+            3.8012874126434326,
+            3.8541975021362305
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "X",
+              "residual": "narrow",
+              "scoring": "private",
+              "sharing": "region_shared",
+              "topology": {
+                "hubs": 2,
+                "kind": "multiscale",
+                "n": 8,
+                "profile": "compact-5-dd4"
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 133.78523378548,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.037863731384277,
+            8.898043632507324,
+            8.7823486328125,
+            8.671213150024414
+          ],
+          "micro": 1,
+          "name": "timed",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 2250.0,
+          "rows": 4,
+          "seconds": [
+            10.768752098083496,
+            10.93395709991455,
+            10.656967163085938,
+            10.727734565734863
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "X",
+              "sharing": "region_shared",
+              "topology": {
+                "hubs": 2,
+                "kind": "multiscale",
+                "n": 8,
+                "period": 6,
+                "profile": "compact-5-dd4",
+                "timing": "timed"
+              }
+            },
+            "family": "tide",
+            "readout_policy": "timed_last_nonempty_tick_in_period_v1"
+          },
+          "tokens_s": 47.72675879168039,
+          "torch": "2.12.0+cpu"
+        }
+      ],
+      "trial2/matrix/rank-0.jsonl": [
+        {
+          "length": 128,
+          "losses": [
+            9.024258613586426,
+            8.82895565032959,
+            8.6836576461792,
+            8.550735473632812
+          ],
+          "micro": 1,
+          "name": "memory",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 218.0,
+          "rows": 4,
+          "seconds": [
+            0.8178772926330566,
+            0.2753260135650635,
+            0.2651192247867584,
+            0.26125282049179077
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "memory",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 1931.20661246582,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.024259567260742,
+            8.828956604003906,
+            8.683656692504883,
+            8.550735473632812
+          ],
+          "micro": 2,
+          "name": "memory",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 254.0,
+          "rows": 4,
+          "seconds": [
+            0.16581213474273682,
+            0.14819711446762085,
+            0.14403478801250458,
+            0.14281593263149261
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "memory",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 3554.6967997450033,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.024259567260742,
+            8.82895565032959,
+            8.6836576461792,
+            8.550736427307129
+          ],
+          "micro": 4,
+          "name": "memory",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 296.0,
+          "rows": 4,
+          "seconds": [
+            0.10282496362924576,
+            0.09091872721910477,
+            0.09298671782016754,
+            0.08713171631097794
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "memory",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 5631.4030745957625,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.024291038513184,
+            8.829054832458496,
+            8.683597564697266,
+            8.550872802734375
+          ],
+          "micro": 2,
+          "name": "memory",
+          "precision": "bf16",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 296.0,
+          "rows": 4,
+          "seconds": [
+            0.30394840240478516,
+            0.17578136920928955,
+            0.1674334555864334,
+            0.17284426093101501
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "memory",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 2962.204225018195,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.022954940795898,
+            8.90888786315918,
+            8.815364837646484,
+            8.728863716125488
+          ],
+          "micro": 1,
+          "name": "xor",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 824.0,
+          "rows": 4,
+          "seconds": [
+            3.9039011001586914,
+            3.180285930633545,
+            3.053126811981201,
+            3.0375611782073975
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "S",
+              "residual": "local",
+              "scoring": "private",
+              "sharing": "region_shared",
+              "topology": {
+                "depth": 2,
+                "kind": "lattice",
+                "n": 16,
+                "neighbor": "xor"
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 167.69693220431895,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.022953033447266,
+            8.90888786315918,
+            8.8153657913208,
+            8.728863716125488
+          ],
+          "micro": 2,
+          "name": "xor",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 1554.0,
+          "rows": 4,
+          "seconds": [
+            1.804710030555725,
+            1.7125991582870483,
+            1.7055559158325195,
+            1.714129090309143
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "S",
+              "residual": "local",
+              "scoring": "private",
+              "sharing": "region_shared",
+              "topology": {
+                "depth": 2,
+                "kind": "lattice",
+                "n": 16,
+                "neighbor": "xor"
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 298.9607915678911,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.022954940795898,
+            8.908886909484863,
+            8.815366744995117,
+            8.728864669799805
+          ],
+          "micro": 4,
+          "name": "xor",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 3114.0,
+          "rows": 4,
+          "seconds": [
+            1.1799346208572388,
+            1.0678378343582153,
+            1.090678334236145,
+            1.072519063949585
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "S",
+              "residual": "local",
+              "scoring": "private",
+              "sharing": "region_shared",
+              "topology": {
+                "depth": 2,
+                "kind": "lattice",
+                "n": 16,
+                "neighbor": "xor"
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 477.3807918290459,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.022945404052734,
+            8.910772323608398,
+            8.811107635498047,
+            8.72374153137207
+          ],
+          "micro": 2,
+          "name": "xor",
+          "precision": "bf16",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 3194.0,
+          "rows": 4,
+          "seconds": [
+            1.8127212524414062,
+            1.8082785606384277,
+            1.8062105178833008,
+            1.8045051097869873
+          ],
+          "spec": {
+            "config": {
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "S",
+              "residual": "local",
+              "scoring": "private",
+              "sharing": "region_shared",
+              "topology": {
+                "depth": 2,
+                "kind": "lattice",
+                "n": 16,
+                "neighbor": "xor"
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 283.4664037944,
+          "torch": "2.12.0+cpu"
+        }
+      ],
+      "trial2/pair/rank-0.jsonl": [
+        {
+          "length": 128,
+          "losses": [
+            9.035107612609863,
+            8.839308738708496,
+            8.692453384399414,
+            8.559480667114258
+          ],
+          "micro": 1,
+          "name": "home",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 218.0,
+          "rows": 4,
+          "seconds": [
+            0.7080301642417908,
+            0.22948329150676727,
+            0.22458603978157043,
+            0.2241947203874588
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "home",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 2279.749892281661,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.035106658935547,
+            8.83930778503418,
+            8.692453384399414,
+            8.559480667114258
+          ],
+          "micro": 2,
+          "name": "home",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 254.0,
+          "rows": 4,
+          "seconds": [
+            0.14030613005161285,
+            0.1307608038187027,
+            0.12602630257606506,
+            0.12498899549245834
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "home",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 4062.6439841077995,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.03510856628418,
+            8.839309692382812,
+            8.692453384399414,
+            8.559481620788574
+          ],
+          "micro": 4,
+          "name": "home",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.09117817133665085,
+            0.08034858107566833,
+            0.07993864268064499,
+            0.07743716239929199
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "home",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 6404.91235315867,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.035070419311523,
+            8.839056015014648,
+            8.692285537719727,
+            8.559289932250977
+          ],
+          "micro": 2,
+          "name": "home",
+          "precision": "bf16",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.2704901695251465,
+            0.149822399020195,
+            0.14472709596157074,
+            0.14468206465244293
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "home",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 3537.6927630466025,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.034079551696777,
+            8.839042663574219,
+            8.689659118652344,
+            8.558698654174805
+          ],
+          "micro": 1,
+          "name": "exchange",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.21998685598373413,
+            0.22441735863685608,
+            0.22122687101364136,
+            0.22554980218410492
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "exchange",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 2281.463444316264,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.034078598022461,
+            8.839040756225586,
+            8.689659118652344,
+            8.558698654174805
+          ],
+          "micro": 2,
+          "name": "exchange",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.1207166314125061,
+            0.12538348138332367,
+            0.12322759628295898,
+            0.12322872877120972
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "exchange",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 4154.875288461306,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.034078598022461,
+            8.839043617248535,
+            8.689659118652344,
+            8.558697700500488
+          ],
+          "micro": 4,
+          "name": "exchange",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.07207725197076797,
+            0.07511557638645172,
+            0.07381467521190643,
+            0.07379009574651718
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "exchange",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 6936.290087711631,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.034042358398438,
+            8.839216232299805,
+            8.689553260803223,
+            8.558900833129883
+          ],
+          "micro": 2,
+          "name": "exchange",
+          "precision": "bf16",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.13680197298526764,
+            0.14641819894313812,
+            0.14335104823112488,
+            0.14317983388900757
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "exchange",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 3571.6515945841043,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.03403377532959,
+            8.843478202819824,
+            8.700319290161133,
+            8.57424545288086
+          ],
+          "micro": 1,
+          "name": "neighbor",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.22597382962703705,
+            0.22887730598449707,
+            0.22587963938713074,
+            0.22470363974571228
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "neighbor",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 2266.693896754869,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.034032821655273,
+            8.843477249145508,
+            8.700318336486816,
+            8.574246406555176
+          ],
+          "micro": 2,
+          "name": "neighbor",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.12424585223197937,
+            0.1248115748167038,
+            0.12285000830888748,
+            0.12325756996870041
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "neighbor",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 4153.903083843171,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.034032821655273,
+            8.843477249145508,
+            8.700318336486816,
+            8.574243545532227
+          ],
+          "micro": 4,
+          "name": "neighbor",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.07407961040735245,
+            0.076766736805439,
+            0.07544252276420593,
+            0.07687879353761673
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "neighbor",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 6669.555347879843,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.034017562866211,
+            8.843406677246094,
+            8.700218200683594,
+            8.573904991149902
+          ],
+          "micro": 2,
+          "name": "neighbor",
+          "precision": "bf16",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.13906173408031464,
+            0.14504459500312805,
+            0.14560842514038086,
+            0.14232617616653442
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "neighbor",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 3529.9488408303537,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.042961120605469,
+            8.886465072631836,
+            8.77011489868164,
+            8.67010498046875
+          ],
+          "micro": 1,
+          "name": "hierarchy",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.23000112175941467,
+            0.2272786647081375,
+            0.22967775166034698,
+            0.2389855831861496
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "hierarchy",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 2229.2102578449044,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.042960166931152,
+            8.886463165283203,
+            8.770113945007324,
+            8.67010498046875
+          ],
+          "micro": 2,
+          "name": "hierarchy",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.12940271198749542,
+            0.13389745354652405,
+            0.13088488578796387,
+            0.13093189895153046
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "hierarchy",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 3910.4298043484173,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.042960166931152,
+            8.88646411895752,
+            8.770115852355957,
+            8.670104026794434
+          ],
+          "micro": 4,
+          "name": "hierarchy",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.07519543915987015,
+            0.07715889066457748,
+            0.07861151546239853,
+            0.07788753509521484
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "hierarchy",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 6573.5807324509315,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.042993545532227,
+            8.886443138122559,
+            8.770030975341797,
+            8.669937133789062
+          ],
+          "micro": 2,
+          "name": "hierarchy",
+          "precision": "bf16",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.14451391994953156,
+            0.14841017127037048,
+            0.14709730446338654,
+            0.14786386489868164
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "hierarchy",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 3462.6445098728445,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.04054069519043,
+            8.94301700592041,
+            8.847046852111816,
+            8.75338077545166
+          ],
+          "micro": 1,
+          "name": "lanes",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.2592678368091583,
+            0.23725849390029907,
+            0.23619210720062256,
+            0.23687729239463806
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "lanes",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 2161.4566547265617,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.04054069519043,
+            8.943016052246094,
+            8.847047805786133,
+            8.753381729125977
+          ],
+          "micro": 2,
+          "name": "lanes",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.14719848334789276,
+            0.1323702186346054,
+            0.13233552873134613,
+            0.13112153112888336
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "lanes",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 3868.9534466545965,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.040539741516113,
+            8.943017959594727,
+            8.847049713134766,
+            8.753379821777344
+          ],
+          "micro": 4,
+          "name": "lanes",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.10548765957355499,
+            0.08040954172611237,
+            0.0809665247797966,
+            0.0787661150097847
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "lanes",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 6367.403532082711,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.04058837890625,
+            8.94291877746582,
+            8.847054481506348,
+            8.753440856933594
+          ],
+          "micro": 2,
+          "name": "lanes",
+          "precision": "bf16",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 294.0,
+          "rows": 4,
+          "seconds": [
+            0.17414307594299316,
+            0.15138618648052216,
+            0.1455158144235611,
+            0.1466212421655655
+          ],
+          "spec": {
+            "d": 128,
+            "experts": 8,
+            "family": "moe",
+            "ffn_width": 256,
+            "group_size": 4,
+            "heads": 4,
+            "layers": 4,
+            "local": "lanes",
+            "top_k": 2,
+            "window": 128
+          },
+          "tokens_s": 3491.9906040752735,
+          "torch": "2.12.0+cpu"
+        }
+      ],
+      "trial3/registry/rank-0.jsonl": [
+        {
+          "length": 128,
+          "losses": [
+            9.060789108276367,
+            8.916553497314453,
+            8.789705276489258,
+            8.690946578979492
+          ],
+          "micro": 1,
+          "name": "E-d128-n32-binary-settle",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 1296.0,
+          "rows": 2,
+          "seconds": [
+            2.807152271270752,
+            1.9688619375228882,
+            2.0577499866485596,
+            2.0745744705200195
+          ],
+          "spec": {
+            "config": {
+              "aggregation": "source_residual",
+              "allocation": "quad",
+              "budget": 2,
+              "checkpoint_reception": true,
+              "clock": {
+                "kv_window": 768,
+                "position_origin": "absolute",
+                "position_period": 6,
+                "short_decay": 0.014440566261665526,
+                "ssd_stride": 6
+              },
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "X",
+              "sharing": "region_shared",
+              "topology": {
+                "hub_tree": true,
+                "hubs": 8,
+                "kind": "multiscale",
+                "n": 32,
+                "partition": "group",
+                "period": 6,
+                "probes": [
+                  1,
+                  1,
+                  1
+                ],
+                "profile": "compact-5-dd4",
+                "timing": "settle"
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 124.40772769336526,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.05160903930664,
+            8.894309997558594,
+            8.791716575622559,
+            8.703128814697266
+          ],
+          "micro": 1,
+          "name": "E-d128-n32-binary-timed",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 7118.0,
+          "rows": 2,
+          "seconds": [
+            5.049923896789551,
+            4.609437942504883,
+            4.600175857543945,
+            4.674877643585205
+          ],
+          "spec": {
+            "config": {
+              "aggregation": "source_residual",
+              "allocation": "quad",
+              "budget": 2,
+              "checkpoint_reception": true,
+              "clock": {
+                "kv_window": 768,
+                "position_origin": "absolute",
+                "position_period": 6,
+                "short_decay": 0.014440566261665526,
+                "ssd_stride": 6
+              },
+              "d": 128,
+              "ffn_width": 256,
+              "memory": "X",
+              "sharing": "region_shared",
+              "topology": {
+                "hub_tree": true,
+                "hubs": 8,
+                "kind": "multiscale",
+                "n": 32,
+                "partition": "group",
+                "period": 6,
+                "probes": [
+                  1,
+                  1,
+                  1
+                ],
+                "profile": "compact-5-dd4",
+                "timing": "timed"
+              }
+            },
+            "family": "tide",
+            "readout_policy": "timed_last_nonempty_tick_in_period_v1"
+          },
+          "tokens_s": 55.53822465844572,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.043987274169922,
+            8.722482681274414,
+            8.486095428466797,
+            8.262517929077148
+          ],
+          "micro": 1,
+          "name": "E-d256-n64-binary-timed",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 21962.0,
+          "rows": 2,
+          "seconds": [
+            10.724788665771484,
+            10.067631721496582,
+            10.03676986694336,
+            10.027905464172363
+          ],
+          "spec": {
+            "config": {
+              "aggregation": "source_residual",
+              "allocation": "quad",
+              "budget": 2,
+              "checkpoint_reception": true,
+              "clock": {
+                "kv_window": 768,
+                "position_origin": "absolute",
+                "position_period": 6,
+                "short_decay": 0.014440566261665526,
+                "ssd_stride": 6
+              },
+              "d": 256,
+              "ffn_width": 512,
+              "memory": "X",
+              "sharing": "region_shared",
+              "topology": {
+                "hub_tree": true,
+                "hubs": 16,
+                "kind": "multiscale",
+                "n": 64,
+                "partition": "group",
+                "period": 6,
+                "probes": [
+                  1,
+                  1,
+                  1
+                ],
+                "profile": "compact-5-dd4",
+                "timing": "timed"
+              }
+            },
+            "family": "tide",
+            "readout_policy": "timed_last_nonempty_tick_in_period_v1"
+          },
+          "tokens_s": 25.506213990533922,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.047048568725586,
+            8.932050704956055,
+            8.82309341430664,
+            8.720078468322754
+          ],
+          "micro": 1,
+          "name": "F-lattice-receive",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 21962.0,
+          "rows": 2,
+          "seconds": [
+            1.8836588859558105,
+            1.882286548614502,
+            1.8861265182495117,
+            1.8463486433029175
+          ],
+          "spec": {
+            "config": {
+              "aggregation": "incoming_light_64",
+              "allocation": "quad",
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "kv_width": 64,
+              "memory": "K",
+              "residual": "local",
+              "scoring": "private",
+              "sharing": "region_shared",
+              "topology": {
+                "depth": 2,
+                "kind": "lattice",
+                "n": 8
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 136.00479703179857,
+          "torch": "2.12.0+cpu"
+        },
+        {
+          "length": 128,
+          "losses": [
+            9.050605773925781,
+            8.914628982543945,
+            8.78948974609375,
+            8.672905921936035
+          ],
+          "micro": 1,
+          "name": "F-lattice-uniform",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 1,
+          "reserved_MiB": 21962.0,
+          "rows": 2,
+          "seconds": [
+            1.0115076303482056,
+            1.0094414949417114,
+            1.004079818725586,
+            1.0571823120117188
+          ],
+          "spec": {
+            "config": {
+              "aggregation": "source_residual",
+              "allocation": "quad",
+              "budget": 2,
+              "d": 128,
+              "ffn_width": 256,
+              "kv_width": 64,
+              "memory": "K",
+              "residual": "local",
+              "scoring": "uniform",
+              "sharing": "region_shared",
+              "topology": {
+                "depth": 2,
+                "kind": "lattice",
+                "n": 8
+              }
+            },
+            "family": "tide"
+          },
+          "tokens_s": 253.60558415996394,
+          "torch": "2.12.0+cpu"
+        }
+      ],
+      "trial4/actual/rank-0.jsonl": [
+        {
+          "activity": {
+            "content": 589824.0,
+            "memory": 393216.0,
+            "other": 1664.0
+          },
+          "eval_nll": 9.049495597369969,
+          "gradient": {
+            "l2": {
+              "content": 0.3454206585884094,
+              "memory": 1.1208174228668213,
+              "other": 0.011823667213320732,
+              "vocabulary": 0.5502572059631348
+            },
+            "tokens": 2048
+          },
+          "hbm": {
+            "allocated_mib": 116.9228515625,
+            "reserved_mib": 178.0
+          },
+          "micro": 4,
+          "name": "A-d128-l6-f2-e0-k0",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 2,
+          "step": {
+            "grad_norm": 1.2955577373504639,
+            "lr": 5.859375e-07,
+            "nll": 9.04296875,
+            "recall": false,
+            "rows": 17
+          },
+          "step_seconds": 1.3513458050001645,
+          "torch": "2.12.0+cpu",
+          "update": 2048
+        },
+        {
+          "activity": {
+            "content": 1179648.0,
+            "control": 6144.0,
+            "memory": 393216.0,
+            "other": 1664.0
+          },
+          "eval_nll": 9.020820066332817,
+          "gradient": {
+            "l2": {
+              "content": 0.2173747420310974,
+              "control": 0.008751277811825275,
+              "memory": 1.3795738220214844,
+              "other": 0.013060178607702255,
+              "vocabulary": 0.5529879331588745
+            },
+            "tokens": 2048
+          },
+          "hbm": {
+            "allocated_mib": 169.68212890625,
+            "reserved_mib": 236.0
+          },
+          "micro": 4,
+          "name": "A-d128-l6-f2-e8-k2",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 2,
+          "step": {
+            "grad_norm": 1.502171277999878,
+            "lr": 5.859375e-07,
+            "nll": 9.030355453491211,
+            "recall": false,
+            "rows": 17
+          },
+          "step_seconds": 0.46671206700557377,
+          "torch": "2.12.0+cpu",
+          "update": 2048
+        },
+        {
+          "activity": {
+            "content": 1179648.0,
+            "control": 3072.0,
+            "memory": 491520.0,
+            "other": 1664.0
+          },
+          "eval_nll": 9.0196613939479,
+          "gradient": {
+            "l2": {
+              "content": 0.23562876880168915,
+              "control": 0.009077852591872215,
+              "memory": 1.383363962173462,
+              "other": 0.012211908586323261,
+              "vocabulary": 0.5653047561645508
+            },
+            "tokens": 2048
+          },
+          "hbm": {
+            "allocated_mib": 216.13916015625,
+            "reserved_mib": 302.0
+          },
+          "micro": 4,
+          "name": "B-d128-l6-memory",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 2,
+          "step": {
+            "grad_norm": 1.5129499435424805,
+            "lr": 5.859375e-07,
+            "nll": 9.035850524902344,
+            "recall": false,
+            "rows": 17
+          },
+          "step_seconds": 0.6519938410056056,
+          "torch": "2.12.0+cpu",
+          "update": 2048
+        },
+        {
+          "activity": {
+            "content": 1330260.0,
+            "control": 20480.0,
+            "memory": 1736800.0,
+            "other": 128.0,
+            "reception": 409760.0,
+            "representation": 16384.0
+          },
+          "eval_nll": 9.045541340485215,
+          "gradient": {
+            "l2": {
+              "content": 0.11016447097063065,
+              "control": 0.0866236463189125,
+              "memory": 0.21711724996566772,
+              "other": 0.00987688172608614,
+              "reception": 0.23176616430282593,
+              "representation": 0.3636104166507721,
+              "vocabulary": 0.9950242042541504
+            },
+            "tokens": 2048
+          },
+          "hbm": {
+            "allocated_mib": 1138.55322265625,
+            "reserved_mib": 1234.0
+          },
+          "micro": 2,
+          "name": "C-d128-xor-local-private",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 2,
+          "step": {
+            "grad_norm": 1.1148446798324585,
+            "intervention": {
+              "coverage": "2ebc0dccbc1e64cc5c6abf51a39eaefd686028d0ba17e629c3bef38bb970a17e",
+              "nll_change": {
+                "flat_scores": -0.005461692810058594,
+                "mute_dd": 0.008215904235839844,
+                "no_carrier": 0.026818275451660156
+              },
+              "reference": 9.022892951965332,
+              "split": "selection",
+              "tokens": 32
+            },
+            "lr": 5.859375e-07,
+            "nll": 9.048978805541992,
+            "recall": false,
+            "rows": 17
+          },
+          "step_seconds": 4.605486633998225,
+          "torch": "2.12.0+cpu",
+          "update": 2048
+        },
+        {
+          "activity": {
+            "content": 2529030.0,
+            "control": 1146728.0,
+            "memory": 2757334.0,
+            "other": 128.0,
+            "reception": 580112.0,
+            "representation": 32768.0
+          },
+          "eval_nll": 9.01536544971168,
+          "gradient": {
+            "l2": {
+              "content": 0.7056617736816406,
+              "control": 1.1646572351455688,
+              "memory": 1.0981471538543701,
+              "other": 0.0086454963311553,
+              "reception": 1.3539377450942993,
+              "representation": 1.7232540845870972,
+              "vocabulary": 4.550271511077881
+            },
+            "tokens": 2048
+          },
+          "hbm": {
+            "allocated_mib": 6151.55224609375,
+            "reserved_mib": 6548.0
+          },
+          "micro": 1,
+          "name": "E-d128-n32-binary-timed",
+          "precision": "fp32",
+          "rank": 0,
+          "ranks": 2,
+          "step": {
+            "grad_norm": 5.344913959503174,
+            "intervention": {
+              "coverage": "2ebc0dccbc1e64cc5c6abf51a39eaefd686028d0ba17e629c3bef38bb970a17e",
+              "nll_change": {
+                "flat_scores": 0.01761150360107422,
+                "mute_dd": 0.02339458465576172,
+                "mute_hub": 0.04178333282470703
+              },
+              "reference": 9.046526908874512,
+              "split": "selection",
+              "tokens": 32
+            },
+            "lr": 5.859375e-07,
+            "nll": 9.031027793884277,
+            "recall": false,
+            "rows": 17
+          },
+          "step_seconds": 20.639465271990048,
+          "torch": "2.12.0+cpu",
+          "update": 2048
+        }
+      ],
+      "trial4/actual/rank-1.jsonl": [
+        {
+          "activity": {
+            "content": 589824.0,
+            "memory": 393216.0,
+            "other": 1664.0
+          },
+          "eval_nll": 9.049495597369969,
+          "gradient": {
+            "l2": {
+              "content": 0.3454206585884094,
+              "memory": 1.1208174228668213,
+              "other": 0.011823667213320732,
+              "vocabulary": 0.5502572059631348
+            },
+            "tokens": 2048
+          },
+          "hbm": {
+            "allocated_mib": 116.9228515625,
+            "reserved_mib": 178.0
+          },
+          "micro": 4,
+          "name": "A-d128-l6-f2-e0-k0",
+          "precision": "fp32",
+          "rank": 1,
+          "ranks": 2,
+          "step": {
+            "grad_norm": 1.2955577373504639,
+            "lr": 5.859375e-07,
+            "nll": 9.04296875,
+            "recall": false,
+            "rows": 17
+          },
+          "step_seconds": 1.3513181550079025,
+          "torch": "2.12.0+cpu",
+          "update": 2048
+        },
+        {
+          "activity": {
+            "content": 1179648.0,
+            "control": 6144.0,
+            "memory": 393216.0,
+            "other": 1664.0
+          },
+          "eval_nll": 9.020820066332817,
+          "gradient": {
+            "l2": {
+              "content": 0.2173747420310974,
+              "control": 0.008751277811825275,
+              "memory": 1.3795738220214844,
+              "other": 0.013060178607702255,
+              "vocabulary": 0.5529879331588745
+            },
+            "tokens": 2048
+          },
+          "hbm": {
+            "allocated_mib": 169.681640625,
+            "reserved_mib": 236.0
+          },
+          "micro": 4,
+          "name": "A-d128-l6-f2-e8-k2",
+          "precision": "fp32",
+          "rank": 1,
+          "ranks": 2,
+          "step": {
+            "grad_norm": 1.502171277999878,
+            "lr": 5.859375e-07,
+            "nll": 9.030355453491211,
+            "recall": false,
+            "rows": 17
+          },
+          "step_seconds": 0.4663990550034214,
+          "torch": "2.12.0+cpu",
+          "update": 2048
+        },
+        {
+          "activity": {
+            "content": 1179648.0,
+            "control": 3072.0,
+            "memory": 491520.0,
+            "other": 1664.0
+          },
+          "eval_nll": 9.0196613939479,
+          "gradient": {
+            "l2": {
+              "content": 0.23562876880168915,
+              "control": 0.009077852591872215,
+              "memory": 1.383363962173462,
+              "other": 0.012211908586323261,
+              "vocabulary": 0.5653047561645508
+            },
+            "tokens": 2048
+          },
+          "hbm": {
+            "allocated_mib": 216.13916015625,
+            "reserved_mib": 302.0
+          },
+          "micro": 4,
+          "name": "B-d128-l6-memory",
+          "precision": "fp32",
+          "rank": 1,
+          "ranks": 2,
+          "step": {
+            "grad_norm": 1.5129499435424805,
+            "lr": 5.859375e-07,
+            "nll": 9.035850524902344,
+            "recall": false,
+            "rows": 17
+          },
+          "step_seconds": 0.6529028600052698,
+          "torch": "2.12.0+cpu",
+          "update": 2048
+        },
+        {
+          "activity": {
+            "content": 1330260.0,
+            "control": 20480.0,
+            "memory": 1736800.0,
+            "other": 128.0,
+            "reception": 409760.0,
+            "representation": 16384.0
+          },
+          "eval_nll": 9.045541340485215,
+          "gradient": {
+            "l2": {
+              "content": 0.11016447097063065,
+              "control": 0.0866236463189125,
+              "memory": 0.21711724996566772,
+              "other": 0.00987688172608614,
+              "reception": 0.23176616430282593,
+              "representation": 0.3636104166507721,
+              "vocabulary": 0.9950242042541504
+            },
+            "tokens": 2048
+          },
+          "hbm": {
+            "allocated_mib": 1136.19091796875,
+            "reserved_mib": 1228.0
+          },
+          "micro": 2,
+          "name": "C-d128-xor-local-private",
+          "precision": "fp32",
+          "rank": 1,
+          "ranks": 2,
+          "step": {
+            "grad_norm": 1.1148446798324585,
+            "intervention": {
+              "coverage": "2ebc0dccbc1e64cc5c6abf51a39eaefd686028d0ba17e629c3bef38bb970a17e",
+              "nll_change": {
+                "flat_scores": -0.0054607391357421875,
+                "mute_dd": 0.00821685791015625,
+                "no_carrier": 0.02681732177734375
+              },
+              "reference": 9.022891998291016,
+              "split": "selection",
+              "tokens": 32
+            },
+            "lr": 5.859375e-07,
+            "nll": 9.048978805541992,
+            "recall": false,
+            "rows": 17
+          },
+          "step_seconds": 4.602336142997956,
+          "torch": "2.12.0+cpu",
+          "update": 2048
+        },
+        {
+          "activity": {
+            "content": 2529030.0,
+            "control": 1146728.0,
+            "memory": 2757334.0,
+            "other": 128.0,
+            "reception": 580112.0,
+            "representation": 32768.0
+          },
+          "eval_nll": 9.01536544971168,
+          "gradient": {
+            "l2": {
+              "content": 0.7056617736816406,
+              "control": 1.1646572351455688,
+              "memory": 1.0981471538543701,
+              "other": 0.0086454963311553,
+              "reception": 1.3539377450942993,
+              "representation": 1.7232540845870972,
+              "vocabulary": 4.550271511077881
+            },
+            "tokens": 2048
+          },
+          "hbm": {
+            "allocated_mib": 6143.54541015625,
+            "reserved_mib": 6598.0
+          },
+          "micro": 1,
+          "name": "E-d128-n32-binary-timed",
+          "precision": "fp32",
+          "rank": 1,
+          "ranks": 2,
+          "step": {
+            "grad_norm": 5.344913959503174,
+            "intervention": {
+              "coverage": "2ebc0dccbc1e64cc5c6abf51a39eaefd686028d0ba17e629c3bef38bb970a17e",
+              "nll_change": {
+                "flat_scores": 0.017610549926757812,
+                "mute_dd": 0.02339458465576172,
+                "mute_hub": 0.041782379150390625
+              },
+              "reference": 9.046526908874512,
+              "split": "selection",
+              "tokens": 32
+            },
+            "lr": 5.859375e-07,
+            "nll": 9.031027793884277,
+            "recall": false,
+            "rows": 17
+          },
+          "step_seconds": 20.646198346003075,
+          "torch": "2.12.0+cpu",
+          "update": 2048
+        }
+      ]
+    }
+  },
+  "runq": "8086c35c4aba88ac20dfaed8be102e6cb20945e7",
+  "schema": "tide.r5.local.checks.v1",
+  "soak": {
+    "accepted_once": 1110,
+    "allocations": 235,
+    "claim_to_payload_session_max_s": 24.54,
+    "elapsed_s": 279.37,
+    "final_io_mailboxes_empty": true,
+    "final_shard_bytes_verified": 284557312,
+    "handovers": [],
+    "interrupted_temp_bytes": 8228,
+    "interrupted_temp_files": 1,
+    "max_pending": 1,
+    "max_permits": 0,
+    "observed_allocations": 235,
+    "peak": 200,
+    "recovered": {
+      "compute": {
+        "generation": 2,
+        "restored_steps": [
+          2,
+          2
+        ],
+        "task": "interrupt-compute"
+      },
+      "ready": {
+        "generation": 2,
+        "restored_steps": [
+          0,
+          0
+        ],
+        "task": "interrupt-ready"
+      },
+      "upload": {
+        "generation": 2,
+        "restored_steps": [
+          2,
+          2
+        ],
+        "task": "interrupt-upload"
+      }
+    },
+    "released": 64,
+    "revisions": 7,
+    "scope": "real shipped runq commit, local files, simulated ranks and real saves, no cross-site link or NPU",
+    "seed": 5711,
+    "session_max_wait_p95_max_s": [
+      37.6,
+      48.8
+    ],
+    "status": "passed",
+    "writer_epochs": 2
+  }
+}

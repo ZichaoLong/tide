@@ -153,9 +153,15 @@ def tables(plan, packet):
     for key, decision in packet["decisions"].items():
         if key not in plan["design"]["core"] or not decision["members"]:
             continue
-        primary = decision["members"][0]["model"]
-        for member in decision["members"][1:]:
+        # If the anchor was withdrawn, never promote a surviving control.
+        if key.startswith("match-"):
+            primary = plan["design"]["match"]["panel-" + key[-1]]
+        else:
+            primary = plan["design"]["fixed_groups"][key][0]
+        for member in decision["members"]:
             other = member["model"]
+            if other == primary:
+                continue
             differences = []
             for seed in plan["formal_seeds"]:
                 l, r = formal.get((primary, seed)), formal.get((other, seed))

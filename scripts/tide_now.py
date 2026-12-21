@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R4 挂载机只读三行简报。--watch 60 核对同代步号和版本，--audit 查让卡后是否接上。"""
+"""挂载机只读三行简报。--watch 60 核对同代步号和版本，--audit 查让卡后是否接上。"""
 
 import argparse
 from collections import Counter
@@ -21,7 +21,7 @@ def read(path, default=None):
 
 def root_here():
     folder = Path(__file__).resolve().parent
-    for p in (Path.cwd() / "tide", Path.cwd(), folder, folder / "tide"):
+    for p in (folder, Path.cwd(), Path.cwd() / "tide", folder / "tide"):
         if (p / "job.py").is_file() and (p / "locations.json").is_file():
             return p
     return Path("./tide")
@@ -156,8 +156,17 @@ def audit(state, attempts, minutes, now=None):
         except (OSError, KeyError, TypeError, ValueError, AttributeError):
             return token, None
 
-    names = [p.name for p in directory.iterdir() if re.fullmatch(r"[a-f0-9]{64}\.[1-9][0-9]*", p.name)]
+    try:
+        names = [p.name for p in directory.iterdir() if re.fullmatch(r"[a-f0-9]{64}\.[1-9][0-9]*", p.name)]
+    except FileNotFoundError:
+        names = []
     if not names:
+        report = read(state / "coordinator-brief.json", {})
+        counts = report.get("counts", {})
+        if counts and counts.get("pending", 0) == report.get("total") and not any(
+                v for k, v in counts.items() if k != "pending"):
+            print("交接 尚无开工或让位记录")
+            return Counter()
         print("交接 核对不到账本，请查路径和权限")
         return
     by_task, bad = {}, set()

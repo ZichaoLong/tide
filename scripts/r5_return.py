@@ -91,8 +91,16 @@ def show(view, group=None):
 def gate(body, group, through):
     if not through:
         return
+    # Matched controls belong to cohort A and may serve multiple panels.
+    # Include exactly the tasks named by the requested comparison.
+    extra = set()
+    if group in ("E", "H") and through in ("formal96", "confirmation"):
+        extra.update(body["decisions"].get("match-" + group, {}).get("tasks", []))
+        if extra - body["members"].keys():
+            raise ValueError("正式对照缺少已登记的成员")
     selected = [
-        m for m in body["members"].values() if (not group or group == m["group"]) and through == m["stage"]
+        m for k, m in body["members"].items()
+        if (not group or group == m["group"] or k in extra) and through == m["stage"]
     ]
     if not selected:
         raise ValueError("没有已登记的组或阶段")
@@ -307,7 +315,9 @@ def main():
                 cmd = [sys.executable, str(a.root / "job.py"), "snapshot", "--output", str(src)]
                 if a.through and not a.group:
                     cmd += ["--stage", a.through]
-                subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
+                result = subprocess.run(cmd, stdout=subprocess.DEVNULL)
+                if result.returncode:
+                    raise SystemExit(result.returncode)
             raw, _, _ = load_snapshot(src)
             data = compact(raw, a.group, a.through)
     else:

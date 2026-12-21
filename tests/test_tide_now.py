@@ -47,6 +47,26 @@ def test_old_owner_and_generation_change(tmp_path, monkeypatch, capsys):
     assert "旧训练版1" in out and "r8 prior g2 未见近期会话 步3→3" in out
 
 
+def test_empty_registered_fleet_and_missing_ledger(tmp_path, capsys):
+    report = tmp_path / "coordinator-brief.json"
+    publish(report, dict(total=536, counts=dict(pending=536)))
+    assert now.audit(tmp_path, tmp_path / "attempts", 60) == {}
+    assert "尚无开工或让位记录" in capsys.readouterr().out
+    (tmp_path / "transitions").mkdir()
+    publish(report, dict(total=536, counts=dict(pending=535, accepted=1)))
+    assert now.audit(tmp_path, tmp_path / "attempts", 60) is None
+    assert "核对不到账本" in capsys.readouterr().out
+
+
+def test_root_prefers_own_site_to_other_batch(tmp_path, monkeypatch):
+    for name in ("tide", "r5"):
+        publish(tmp_path / name / "locations.json", {})
+        (tmp_path / name / "job.py").touch()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(now, "__file__", str(tmp_path / "r5" / "tide-now.py"))
+    assert now.root_here() == tmp_path / "r5"
+
+
 def test_audit_tracks_same_generation_and_crossing_window(tmp_path, capsys):
     attempts = tmp_path / "attempts"
     def event(task, rev, state, at, **extra):

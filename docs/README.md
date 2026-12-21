@@ -1,6 +1,10 @@
 # 实验仓导航
 
-Stage A 已通过。当前可在本机准备 25 个长后段模型的有限校准，再将一次合成的 v6 运行包带到目标共享卷。[当前交接](STATUS.md) · [本机窗口](r3-local-window.md) · [目标站操作](r3-target-window.md)
+R5 010 已冻结，可在独立目录初装。按组查看和滚动带回见 [现场操作卡](r5-field.md)。研究问题、对照、预算与更改工作集见 [研究设计](r5-research.md) 和 [候选表](evidence/r5/candidates.csv)。
+
+[当前交接](STATUS.md) · [当前待办](ROADMAP.md) · [现有 R4 操作](r4-field.md) · [R4 独立带回](r5-field.md#先拿回正在运行的-r4)
+
+以下为既有 R3 及早期实验的定位资料。[R3 结案报告](reports/r3-stage-b-results.md) · [本机窗口](r3-local-window.md) · [旧站操作](r3-target-window.md)
 
 ## 查状态
 

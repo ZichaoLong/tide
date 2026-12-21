@@ -15,7 +15,7 @@ from pilotlab.r5_models import baseline
 from pilotlab.r5_diagnostics import enable_attribution, active_categories
 from scripts import r4_decisions as choices
 from scripts import r5_return as packets
-from scripts import r5_policy
+from scripts import r5_policy, r5_report
 from scripts.remote_site.research_groups import summarize
 
 BASE = Path(__file__).resolve().parents[1] / "docs/evidence/r5"
@@ -207,6 +207,29 @@ def test_return_conflicts_and_policy(tmp_path):
     (tmp_path / "plain").write_bytes(corrupt)
     with pytest.raises(ValueError):
         packets.read(tmp_path / "plain")
+
+
+def test_group_gate_and_missing_anchor():
+    data = sample()
+    data["decisions"] = {"match-E": dict(tasks=["primary", "control"])}
+    done = dict(group="E", stage="confirmation", state="accepted", control="active")
+    data["members"] = {
+        "primary": done,
+        "control": dict(done, group="A", state="running"),
+        "unrelated": dict(done, group="A", state="pending"),
+    }
+    with pytest.raises(ValueError, match="1 项未接受"):
+        packets.gate(data, "E", "confirmation")
+    data["members"]["control"]["state"] = "accepted"
+    packets.gate(data, "E", "confirmation")
+    ids = PLAN["design"]["fixed_groups"]["panel-C"]
+    data["decisions"] = {"panel-C": dict(
+        status="incomplete", members=[dict(model=m, role="fixed") for m in ids[1:]],
+        details=dict(missing_roles=[ids[0]]),
+    )}
+    panels = r5_report.tables(PLAN, data)["registered_panels"]
+    assert len(panels) == 3
+    assert all(p["primary"] == ids[0] and not p["registered_complete"] for p in panels)
 
 
 def test_view_and_append():
