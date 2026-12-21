@@ -179,6 +179,8 @@ class Field(unittest.TestCase):
         with (self.app / "score.py").open("a") as f:
             f.write("\n# compatible edit\n")
         common = [PY, PACK, "--project", self.app, "--output", self.out]
+        if self.env.get("TIDE_SITE_TEST_RUNQ_MANIFEST"):
+            common += ["--runq-manifest", self.env["TIDE_SITE_TEST_RUNQ_MANIFEST"]]
         self.call(*common, "--revision", 2, "--base-manifest", self.out / "base.json")
         msg = self.call(PY, self.out / "site-update-002.pyz", "--root", self.root, ok=False)
         self.assertIn("current=test-trajectory", msg)
