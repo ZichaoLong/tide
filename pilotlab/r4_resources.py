@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import math
+import json
 from statistics import median
 
 
@@ -9,7 +10,13 @@ def observations(descriptor, state, result):
     case = descriptor["metadata"]["r4"]["case"]
     usage = result["resources"]
     samples = state.get("observations", [])
-    if usage.get("microbatch_rows_per_rank", case["microbatch_rows"]) != case["microbatch_rows"]:
+    actual = usage.get("microbatch_rows_per_rank", case["microbatch_rows"])
+    profile = usage.get("execution_profile")
+    if descriptor.get("capacity"):
+        granted = next((v for v in descriptor["variants"] if v["id"] == state.get("variant")), None)
+        if not granted or not profile or profile != json.loads(granted["env"]["TIDE_EXECUTION"]):
+            return None
+    elif actual != case["microbatch_rows"]:
         return None
     observed = [
         o
@@ -48,7 +55,7 @@ def observations(descriptor, state, result):
         corpus=case["corpus"],
         update=case["update_tokens"],
         labels=hardware,
-        rows=case["microbatch_rows"],
+        rows=actual, profile=profile,
         length=case["sequence_length"],
         world=world,
         source=descriptor["id"],
@@ -75,13 +82,15 @@ def calibrate(descriptor, samples):
             c["model_id"],
             c["corpus"],
             c["update_tokens"],
-            c["microbatch_rows"],
             c["sequence_length"],
             variant["chips"],
         )
         groups = {}
         for s in samples:
-            if tuple(s[k] for k in ("model", "corpus", "update", "rows", "length", "world")) == scope:
+            profile = json.loads(variant.get("env", {}).get("TIDE_EXECUTION", "null"))
+            if s.get("profile") != profile or (not profile and s["rows"] != c["microbatch_rows"]):
+                continue
+            if tuple(s[k] for k in ("model", "corpus", "update", "length", "world")) == scope:
                 groups.setdefault(tuple(sorted(s["labels"].items())), []).append(s)
         for labels, obs in sorted(groups.items()):
             bound = max(o["bound_mib"] for o in obs)
@@ -129,6 +138,7 @@ def calibrate(descriptor, samples):
         for v in variants:
             durations = [
                 w["seconds"] for w in extra if w["chips"] == v["chips"] and w.get("max_workers", 1) == 1
+                and w.get("env") == v.get("env")
             ]
             if durations:
                 v["seconds"] = max(durations)

@@ -95,6 +95,8 @@ def prepare(datasets):
         ),
         milestones_mi=[1, 4, 12, 24, 48, 96, 128, 192, 384],
     )
+    from .r5_execution import VERSION
+    plan["execution"] = VERSION
     plan["batch"] = "tide-r5-" + digest(plan)[:12]
     return plan, models
 
@@ -186,6 +188,16 @@ def dispatch(plan, desc, row):
                 / (24 * MI)
                 / v["chips"] ** 0.75,
             )
+        from .r5_execution import VERSION, apply_profiles
+        if plan.get("execution") == VERSION:
+            apply_profiles(desc, row)
+            if meta["stage"] == "exploration24":
+                # Put likely stragglers alongside long training, below startup gates.
+                # Later site policy can still override the initial priority.
+                single = next(v for v in desc["variants"] if v["chips"] == 1 and v["memory_level"] == 0)
+                if single["seconds"] >= 96 * 3600:
+                    desc["priority"] = 40
+            return desc
     return desc
 
 

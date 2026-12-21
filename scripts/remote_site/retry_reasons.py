@@ -14,6 +14,7 @@ import sys
 
 
 LABELS = {
+    "capacity_exhausted": "当前硬件的显存回退档或重试预算用尽，需先核实卡型和执行方案",
     "coordinator_start_timeout": "开工前退回，等待协调器或认领失效",
     "barrier_or_claim_expired": "整组就绪或认领过期",
     "dependency_failed": "前置任务阻塞",
@@ -92,6 +93,8 @@ def diagnose(state, attempts, row, *, tiled=False):
 
     task, generation = row["task"], row["generation"]
     ledger = str(row.get("reason") or "")
+    if ledger == "capacity_exhausted":
+        return ledger, LABELS[ledger]
     if ledger == "dependency_failed" or ledger.startswith("checkpoint verification:"):
         return ("dependency_failed" if ledger == "dependency_failed" else "CHECKPOINT"), ledger
 

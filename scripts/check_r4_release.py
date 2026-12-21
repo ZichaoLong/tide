@@ -190,11 +190,11 @@ def run(update, runtime, directory):
         "--output",
         package,
         "--revision",
-        "10" if r5 else "1",
+        str(release["revision"]) if r5 else "1",
     )
     cmd(
         sys.executable,
-        package / ("site-update-010.pyz" if r5 else "site-update-001.pyz"),
+        package / (f"site-update-{release['revision']:03d}.pyz" if r5 else "site-update-001.pyz"),
         "--base",
         package / "site-base.zip",
         "--root",

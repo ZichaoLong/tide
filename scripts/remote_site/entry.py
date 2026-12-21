@@ -412,6 +412,21 @@ def describe(state, attempts, row, nodes, *, detail=False):
     area = attempts / key(row["task"]) / str(row["generation"])
     if detail and row["generation"] > 0:
         row["attempt_dir"] = str(area)
+    if detail and row.get("revision") is not None:
+        # A single immutable revision is sufficient, even on a slow remote mount.
+        head = read(state / "transitions" / f"{key(row['task'])}.{row['revision']}", {})
+        if head.get("capacity_failures"):
+            row["capacity_history"] = [
+                f"g{v['generation']} {v['variant']} {v['kind']}" for v in head["capacity_failures"]
+            ]
+        if mode == "accepted":
+            usage = read(area / "result-r0.json", {}).get("resources", {})
+            profile = usage.get("execution_profile")
+            if profile:
+                row["execution"] = dict(micro=usage["microbatch_rows_per_rank"], mode=profile["mode"],
+                    tile=profile["tile"], tier=profile["tier"], evaluation_rows=usage["evaluation_rows"],
+                    scaled_steps=sum(v["scaled_steps"] for v in usage["execution_segments"]
+                                     if v["key"][0] == row["task"]))
     if mode == "pending" or mode == "accepted":
         if detail and row.get("attempt_dir") and (area / "rank-0.log").is_file():
             row["rank_log"] = str(area / "rank-0.log")
@@ -523,6 +538,16 @@ def task_line(row):
     if row.get("progress"):
         progress = row["progress"]
         fields += [f"{k}={progress[k]}" for k in ("step", "tokens") if k in progress]
+    profile = row.get("execution") or row.get("progress") or {}
+    if "tier" in profile:
+        mode = {"none": "无", "reception": "接收", "regions": "区域"}.get(profile["mode"], "?")
+        fields.append(f"档{profile['tier']} 微批上限{profile['micro']} 重算={mode} 块={profile['tile']}Mi")
+        for field, title in (("retries", "数值重试"), ("evaluation_rows", "评估微批上限"),
+                             ("scaled_steps", "本段缩放步")):
+            if field in profile:
+                fields.append(f"{title}={profile[field]}")
+    if row.get("capacity_history"):
+        fields.append("显存回退=" + " → ".join(row["capacity_history"]))
     if row.get("attempt_dir"):
         fields.append("现场目录=" + row["attempt_dir"])
     if row.get("rank_log"):

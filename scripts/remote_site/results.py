@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from rank import read
-from result_contract import accepted_fields, read_fields, validate_contract
+from result_contract import accepted_fields, check_execution, read_fields, validate_contract
 from site_metrics import write
 
 
@@ -202,6 +202,7 @@ def accepted_row(j, task, descriptor, s, attempts, site):
             or peer.get("rc") != 0
             or peer.get("phase") != "finished"
             or peer.get("diagnostic")
+            or peer.get("execution_profile") != receipt.get("execution_profile")
             or any(
                 peer.get(k) != receipt[k]
                 for k in (
@@ -219,9 +220,16 @@ def accepted_row(j, task, descriptor, s, attempts, site):
             raise ValueError(f"{task} 缺少同代 rank {i} 成功回执")
     meta = descriptor["metadata"]
     fields = read_fields(meta, area / "result-r0.json")
+    if descriptor.get("capacity") and meta.get("r4"):
+        expected = check_execution(descriptor, fields, grant["id"], s["generation"], world)
+        if receipt.get("execution_profile") != expected:
+            raise ValueError(f"{task} execution differs from the declared variant")
     if meta.get("r4"):
         for i in range(1, world):
             peer_result = read_fields(meta, area / f"result-r{i}.json")
+            if descriptor.get("capacity") and any(peer_result["resources"].get(k) != fields["resources"].get(k)
+                    for k in ("execution_profile", "execution_segments", "row_trials", "microbatch_rows_per_rank", "evaluation_rows")):
+                raise ValueError(f"{task} inconsistent rank execution history")
             for name in ("model_id", "plan_sha256", "seed", "tokens", "steps", "evaluation", "checkpoint"):
                 if name in fields and peer_result.get(name) != fields[name]:
                     raise ValueError(f"{task} rank {i} 的全局科研字段 {name} 与 rank 0 不符")

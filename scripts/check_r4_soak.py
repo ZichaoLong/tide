@@ -232,6 +232,13 @@ class Exercise:
         initial = [self.task(kind + "-" + case, case if kind == "interrupt" else "bulk", 2)
                    for case in CASES for kind in ("interrupt", "reference")]
         initial += self.bulk(self.cfg["floor"] * 2)
+        if self.cfg["revision"] >= 11:
+            trial = self.task("capacity-regression", "bulk", 1)
+            ids = ["fast", "recompute", "small"]
+            trial.update(capacity=dict(key="capacity-regression", attempts=5, concurrent=1, instance_labels=["allocation"]), max_attempts=1,
+                         variants=[dict(trial["variants"][0], id=k, restore_from=ids, memory_level=i,
+                                        hbm_mib="whole") for i, k in enumerate(ids)])
+            initial.append(trial)
         if relays(self.cfg):
             initial.append(self.donor())
         self.j = Journal(self.state, dict(schema="runq.workload.v1", id="mount-wall-clock", rolling=True,
@@ -553,6 +560,10 @@ class Exercise:
         if not set(self.workers) <= self.visited:
             raise AssertionError("surviving allocation was never observed")
         summary, shard_bytes = self.verify_outputs(heads)
+        fallback = heads.get("capacity-regression", {})
+        if self.cfg["revision"] >= 11 and (fallback.get("variant") != "small" or fallback["failures"]
+                or len(fallback.get("capacity_failures", [])) != 2):
+            raise AssertionError("independent capacity retries missing")
         transfers = []
         for name in self.relays:
             donor = heads[name]
@@ -570,7 +581,7 @@ class Exercise:
         sizes = [p.stat().st_size for p in self.state.glob("attempts/*/*/checkpoints/*/tmp*") if p.is_file()]
         delays = sorted(self.max_wait.values())
         return dict(status="passed", elapsed_s=round(time.monotonic()-self.start,2), accepted_once=len(heads),
-                    recovered=summary, handovers=transfers, epochs=sorted(self.epochs), allocations=self.number, peak=self.peak_fleet,
+                    recovered=summary, capacity=fallback.get("capacity_failures"), handovers=transfers, epochs=sorted(self.epochs), allocations=self.number, peak=self.peak_fleet,
                     observed_allocations=len(self.visited), released=len(self.workers),
                     claim_to_payload_session_max_s=round(max(self.start_wait.values(), default=0), 2), revisions=self.wave, max_permits=self.max_permits,
                     max_pending=self.max_pending, final_io_mailboxes_empty=True, final_shard_bytes_verified=shard_bytes,

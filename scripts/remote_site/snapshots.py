@@ -140,6 +140,12 @@ def export(root, state, attempts, output, *, stage=None, final=False):
                    contract=contract(descriptor))
         if head.get("reason"):
             rec["reason"] = str(head["reason"])[:400]
+        if head.get("capacity_failures"):
+            rec["capacity_failures"] = [
+                dict(generation=e["generation"], variant=e["variant"], tier=e["level"], kind=e["kind"],
+                     chip=e["labels"].get("chip_model"), capacity_mib=e["labels"].get("chip_capacity_mib"))
+                for e in head["capacity_failures"]
+            ]
         if head["state"] == "blocked":
             error = read(state / "errors" / key(task) / f"{head['generation']}.json", {})
             if error:

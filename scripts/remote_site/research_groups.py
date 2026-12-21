@@ -58,6 +58,7 @@ def display(root, state, group, as_json):
                     counts=view,
                     questions=questions,
                     decisions_pending=saved.get("scientific_pending"),
+                    capacity=saved.get("capacity"),
                 ),
                 ensure_ascii=False,
             )
@@ -67,6 +68,10 @@ def display(root, state, group, as_json):
         print(
             f"清单 r{saved['revision']}  状态变动时采样 {time.strftime('%F %T', time.localtime(saved['at']))}  服务存活另看 now"
         )
+        cap = saved.get("capacity")
+        if cap:
+            print(f"全站显存失败 {cap['events']} 次/{cap['tasks']} 项  其中已接受 {cap['accepted']} 项"
+                  f"  容量用尽阻塞 {cap['exhausted']} 项")
     else:
         print("尚无协调器分组简报，显示初始冻结定义。")
     print("组/阶段  接受/登记  运行 已领 可派 阻塞 暂缓 撤项  已接受/已登记训练 Mi")

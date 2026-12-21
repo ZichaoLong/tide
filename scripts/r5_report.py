@@ -22,6 +22,12 @@ def tables(plan, packet):
         raise ValueError("the supplied plan belongs to another study")
     rows = []
     curves = []
+    intervals = []
+    capacity = []
+    for k, member in packet["members"].items():
+        for event in member.get("capacity_failures", []):
+            capacity.append(dict(task=k, model=member["case"]["model_id"], stage=member["stage"],
+                                 state=member["state"], **event))
     group = defaultdict(list)
     for k, item in sorted(packet["tasks"].items()):
         entry = packet["members"][k]
@@ -50,6 +56,19 @@ def tables(plan, packet):
         ):
             raise ValueError("document totals differ")
         usage = item["usage"]
+        profile = usage.get("execution_profile") or {}
+        segments = [s for s in usage.get("execution_segments", []) if s["key"][0] == k]
+        for s in segments:
+            _, gen, variant, rows_limit = s["key"]
+            trial = usage["row_trials"][s["trial"]]
+            intervals.append(dict(task=k, model=name, stage=entry["stage"], generation=gen, variant=variant,
+                                  chip=trial.get("chip"), capacity_mib=trial.get("capacity_mib"),
+                                  ranks=s["world"], start=s["start"], tokens=s["tokens"], updates=s["updates"],
+                                  seconds=s["seconds"], tokens_per_second=s["tokens"]/s["seconds"],
+                                  tier=s["profile"]["tier"], mode=s["profile"]["mode"], tile=s["profile"]["tile"],
+                                  rows_limit=rows_limit, actual_max_rows=s["max_rows"], selected=trial["selected"],
+                                  trial_rates=json.dumps(trial["samples"]), divisor8=s["divisor8"],
+                                  divisor16=s["divisor16"]))
         w = item["work"]
         ticks = w.get("physical_forward_counts") or {}
         slots = ticks.get("candidate_slots", 0)
@@ -67,6 +86,14 @@ def tables(plan, packet):
             update_tokens=c["update_tokens"],
             context=c["sequence_length"],
             optimizer_steps=item["optimizer_steps"],
+            ranks=usage.get("world"),
+            capacity_tier=profile.get("tier"),
+            capacity_failures=len(entry.get("capacity_failures", [])),
+            scaled_steps=sum(s["scaled_steps"] for s in segments),
+            eval_rows=usage.get("evaluation_rows"),
+            eval_retries=max((r.get("eval_oom_retries", 0) for r in item["ranks_work"]), default=0),
+            chip_hours_segment=sum(s["seconds"] * s["world"] for s in segments) / 3600
+                if profile and usage["backend"] == "npu" else None,
             trained_tokens=item["tokens"],
             corpus=c["corpus"],
             split=ev["split"],
@@ -193,6 +220,8 @@ def tables(plan, packet):
         if point["at"] > m["case"]["start_tokens"]
     ]
     return dict(
+        execution_segments=intervals,
+        capacity_failures=capacity,
         provisional_curves=previews,
         endpoints=rows,
         selection_curves=curves,

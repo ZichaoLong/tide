@@ -1,6 +1,6 @@
 # 实验仓导航
 
-R5 010 已冻结，可在独立目录初装。按组查看和滚动带回见 [现场操作卡](r5-field.md)。研究问题、对照、预算与更改工作集见 [研究设计](r5-research.md) 和 [候选表](evidence/r5/candidates.csv)。
+R5 011 已冻结，可在独立目录初装。按组查看和滚动带回见 [现场操作卡](r5-field.md)。研究问题、对照、预算与更改工作集见 [研究设计](r5-research.md) 和 [候选表](evidence/r5/candidates.csv)。
 
 [当前交接](STATUS.md) · [当前待办](ROADMAP.md) · [现有 R4 操作](r4-field.md) · [R4 独立带回](r5-field.md#先拿回正在运行的-r4)
 

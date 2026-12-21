@@ -128,7 +128,7 @@ class Training:
         if self.rank == 0 and time.monotonic() - self.progress_at >= 30:
             write(
                 self.area / "progress-r0.json",
-                dict(step=step, tokens=end_token, at=time.time()),
+                dict(step=step, tokens=end_token, at=time.time(), **getattr(self, "execution", {})),
             )
             self.progress_at = time.monotonic()
         if self.limit and self.steps + (self.prefix.steps if self.prefix else 0) >= self.limit:

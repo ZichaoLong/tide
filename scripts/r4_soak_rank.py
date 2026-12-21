@@ -84,6 +84,12 @@ def train(steps, delay, size, *, group=False):
         if task == "interrupt-compute" and gen == 1 and step == 3:
             atomic_json(area / f"computing-{rank}.json", dict(step=step))
             time.sleep(360)
+        if (task == "capacity-regression" and step == 3
+                and os.environ["RUNQ_VARIANT"] != "small"):
+            import subprocess
+            subprocess.run([os.environ["RUNQ_CLI"], "mark", os.environ["RUNQ_JOB_ID"], "phase", "--data",
+                            json.dumps(dict(phase="backward", observation="oom", rank=rank))], check=True)
+            raise RuntimeError("injected capacity failure after a complete checkpoint")
         recall = False
         if task.startswith("relay-") and step < steps and (area / "yield.json").is_file():
             from runqlib.work_ledger import yield_requested

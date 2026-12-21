@@ -33,6 +33,7 @@ APP = [
 R5_APP = [
     *APP,
     "pilotlab/r5_models.py",
+    "pilotlab/r5_execution.py",
     "pilotlab/r5_campaign.py",
     "pilotlab/local_moe.py",
     "pilotlab/r5_diagnostics.py",

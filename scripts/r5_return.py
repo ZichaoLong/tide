@@ -173,7 +173,10 @@ def compact(snapshot, group=None, through=None):
         c = meta["case"]
         if c["id"] != k:
             raise ValueError("任务与配方不符 " + k)
-        member = pick(m, "state control revision generation priority error provisional_curve")
+        member = pick(m, "state control revision generation priority error provisional_curve capacity_failures")
+        reason = m.get("reason", "")
+        if reason and len(reason) <= 64 and reason.replace("_", "").isalnum():
+            member["reason"] = reason
         member.update(group=group_id(meta), stage=meta["stage"], line=meta.get("line"), case=c)
         out["members"][k] = member
         if (m["state"] == "accepted") != (k in snapshot["tasks"]):
@@ -186,6 +189,10 @@ def compact(snapshot, group=None, through=None):
         a = f["activity"]
         w = f["work"]
         u = f["resources"]
+        if u.get("execution_profile") and c.get("parent_task"):
+            parent = snapshot["tasks"][c["parent_task"]]["fields"]["resources"]["execution_segments"]
+            if u["execution_segments"][:len(parent)] != parent:
+                raise ValueError("接续任务的执行历史与父任务不符 " + k)
         if (
             r["generation"] != m["generation"]
             or f["plan_sha256"] != digest(c)
@@ -239,7 +246,7 @@ def compact(snapshot, group=None, through=None):
             traffic=traffic.get("by_layer_and_distance"),
             usage=pick(
                 u,
-                "model_source_sha256 restored_model_source_sha256 world backend precision train_seconds chip_seconds train_nll_sum microbatch_rows_per_rank torch_version",
+                "model_source_sha256 restored_model_source_sha256 world backend precision train_seconds chip_seconds train_nll_sum microbatch_rows_per_rank torch_version execution_profile evaluation_rows execution_segments row_trials",
             ),
             ranks_work=[
                 dict(
@@ -247,7 +254,7 @@ def compact(snapshot, group=None, through=None):
                     eval_s=v["eval_seconds"],
                     **pick(
                         v.get("train_work", {}),
-                        "checkpoint_seconds successful_checkpoint_calls checkpoint_blob_bytes curve_seconds input_seconds forward_loss_seconds backward_seconds gradient_sync_seconds sampled_steps",
+                        "checkpoint_seconds successful_checkpoint_calls checkpoint_blob_bytes curve_seconds input_seconds forward_loss_seconds backward_seconds gradient_sync_seconds sampled_steps range_retries eval_oom_retries eval_backoffs",
                     ),
                 )
                 for v in u["ranks"]

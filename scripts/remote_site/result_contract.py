@@ -1,8 +1,10 @@
 """The project's declared distinction between an execution and a scientific result."""
 
 import json
+import math
 import os
 import stat
+import statistics
 
 
 def validate_contract(meta):
@@ -86,3 +88,78 @@ def read_fields(meta, path):
     except FileNotFoundError:
         product = None
     return accepted_fields(meta, product)
+
+
+def check_execution(descriptor, fields, variant, generation, world):
+    """Check all productive R5 intervals, including a resumed, evaluation-only endpoint."""
+    grants = {v["id"]: v for v in descriptor["variants"]}
+    granted = grants[variant]
+    profile = json.loads(granted["env"]["TIDE_EXECUTION"])
+    case = descriptor["metadata"]["r4"]["case"]
+    usage = fields["resources"]
+    trials = usage["row_trials"]
+    intervals = usage["execution_segments"]
+
+    def widths(p):
+        return {p["rows"], max(1, p["rows"] // 2)} if p["compare"] else {p["rows"]}
+
+    allowed_eval = {profile["eval"]}
+    while min(allowed_eval) > 1:
+        allowed_eval.add(min(allowed_eval) // 2)
+    if (usage.get("execution_profile") != profile or usage.get("world") != world
+            or world != granted["chips"] or usage["evaluation_rows"] not in allowed_eval
+            or usage["microbatch_rows_per_rank"] not in widths(profile)
+            or len(usage["ranks"]) != world or usage["update_tokens"] != case["update_tokens"]):
+        raise ValueError("execution profile differs from grant")
+    cursor = steps = previous = 0
+    counts = dict.fromkeys(trials, 0)
+    for segment in intervals:
+        task, gen, name, rows = segment["key"]
+        p = segment["profile"]
+        info = trials[segment["trial"]]
+        size = segment["tokens"]
+        start = counts[segment["trial"]]
+        end = start + segment["updates"]
+        counts[segment["trial"]] = end
+        if p["compare"]:
+            for left, right, expected in ((0, 3, p["rows"]), (3, 6, p["rows"] // 2),
+                                          (6, end, info["selected"])):
+                if max(start, left) < min(end, right) and rows != expected:
+                    raise ValueError("execution differs from microbatch trial")
+        if (segment["start"] != cursor or size <= 0 or segment["updates"] * case["update_tokens"] != size
+                or not math.isfinite(segment["seconds"]) or segment["seconds"] <= 0
+                or info["world"] != segment["world"] or info["profile"] != p
+                or not 1 <= segment["max_rows"] <= rows or rows not in widths(p)
+                or not 0 <= segment["scaled_steps"] <= segment["updates"]
+                or min(segment["divisor8"], segment["divisor16"]) < 0
+                or segment["scaled_steps"] != segment["divisor8"] + segment["divisor16"]):
+            raise ValueError("invalid physical training interval")
+        if cursor < case["start_tokens"]:
+            if cursor + size > case["start_tokens"] or task == descriptor["id"]:
+                raise ValueError("execution segment crosses parent boundary")
+        else:
+            grant = grants.get(name)
+            if (task != descriptor["id"] or not grant or not max(1, previous) <= gen <= generation
+                    or segment["world"] != grant["chips"] or p != json.loads(grant["env"]["TIDE_EXECUTION"])
+                    or (gen == generation and name != variant)):
+                raise ValueError("execution segment outside task grant")
+            previous = gen
+        cursor += size
+        steps += segment["updates"]
+    for key, trial in trials.items():
+        p = trial["profile"]
+        samples = trial["samples"]
+        n = min(counts[key], 6) if p["compare"] else 0
+        if (len(samples) != n or any(not math.isfinite(x) or x <= 0 for x in samples)):
+            raise ValueError("invalid microbatch sample history")
+        selected = None if p["compare"] else p["rows"]
+        if n == 6:
+            faster = statistics.mean(samples[1:3]) > 1.05 * statistics.mean(samples[4:6])
+            selected = p["rows"] if faster else p["rows"] // 2
+        if trial["selected"] != selected:
+            raise ValueError("wrong microbatch decision")
+    if cursor != case["target_tokens"] or steps != fields["optimizer_steps"]:
+        raise ValueError("incomplete execution history")
+    if previous == generation and intervals[-1]["key"][-1] != usage["microbatch_rows_per_rank"]:
+        raise ValueError("last training microbatch differs from receipt")
+    return profile

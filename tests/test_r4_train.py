@@ -86,7 +86,7 @@ def test_top1_router_gradient_from_language_loss_alone(gate, moves):
 
 
 class Station:
-    def __init__(self, path, cases, monkeypatch):
+    def __init__(self, path, cases, monkeypatch, *, tasks=None):
         installed = shutil.which("runq")
         if not installed:
             pytest.skip("local integration needs a runq installation")
@@ -96,7 +96,7 @@ class Station:
         self.root = path / "work"
         self.inputs = path / "inputs"
         dataset(self.inputs / "data" / "fineweb")
-        tasks = [dict(id=name, restart="checkpoint", checkpoint_keep=2, variants=[
+        tasks = tasks or [dict(id=name, restart="checkpoint", checkpoint_keep=2, variants=[
             dict(id="cpu", backend="cpu", threads=1, ram_mib=1000, argv=["true"])],
             metadata={"r4": {"case": case}}) for name, case in cases.items()]
         self.j = Journal(self.root, dict(schema="runq.workload.v1", id="r4-test", tasks=tasks))
@@ -122,7 +122,7 @@ class Station:
         for rank in range(world):
             env = dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, paths)), TORCH_DEVICE_BACKEND_AUTOLOAD="0",
                        RUNQ_DEVICE="cpu", RUNQ_THREADS="1", RUNQ_CLI=str(self.cli), RUNQ_TASK=key,
-                       RUNQ_VARIANT="cpu", RUNQ_WORKLOAD=str(self.root), RUNQ_ATTEMPT_DIR=str(area),
+                       RUNQ_VARIANT=claim["variant"], RUNQ_WORKLOAD=str(self.root), RUNQ_ATTEMPT_DIR=str(area),
                        RUNQ_GENERATION=str(claim["generation"]), RUNQ_RANK=str(rank), RUNQ_WORLD_SIZE=str(world),
                        RUNQ_YIELD_REQUEST=str(area / "yield.json"), TIDE_SITE_ALLOW_YIELD="1" if loan else "0",
                        TIDE_SITE_INPUTS=str(self.inputs), TIDE_SITE_RESULT=str(area / f"result-r{rank}.json"),

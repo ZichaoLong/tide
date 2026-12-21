@@ -12,7 +12,7 @@ import time
 
 from site_metrics import write
 from task_codes import short_code
-from result_contract import publish_access, read_fields
+from result_contract import check_execution, publish_access, read_fields
 
 HERE = Path(__file__).resolve().parent
 sys.path.append(str(HERE / "runq"))
@@ -27,6 +27,14 @@ def read(path, default=None):
 
 def key(text):
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def device_failure(text):
+    """Do not spend a capacity tier on a host allocation failure or a generic signal."""
+    low = text.lower()
+    return bool(re.search(r"out of memory[^\n]*\bnpu\s*\d+", low)) or any(s in low for s in (
+        "npu out of memory", "npuoutofmemory", "cuda out of memory",
+        "acl_error_rt_memory_allocation", "torch.outofmemoryerror", "torch.accelerator.outofmemoryerror"))
 
 
 def inspection(env, state, task, generation, area):
@@ -83,6 +91,9 @@ def classify(text):
         ),
         "application",
     )
+    explicit = re.findall(r"^tide_failure_phase=([a-z_]+)$", low, re.M)
+    if explicit:
+        stage = explicit[-1]
     if "561103" in low or "failed to parsedynamickernels" in low:
         return (
             "OPERATOR",
@@ -91,7 +102,7 @@ def classify(text):
             + "op="
             + ("Embedding" if "embedding" in low else "unknown"),
         )
-    if any(w in low for w in ("out of memory", "outofmemory", "oom ")):
+    if any(w in low for w in ("out of memory", "outofmemory", "oom ", "acl_error_rt_memory_allocation")):
         need = number(r"(?:allocate|need=)\s*([\d.]+\s*[kmgt]i?b)")
         free = number(r"([\d.]+\s*[kmgt]i?b)\s+free")
         return (
@@ -106,7 +117,7 @@ def classify(text):
             "non-finite",
             "floatingpointerror",
             "nan detected",
-            "overflowerror",
+            "overflowerror", "gradientrangeerror", "arithmeticerror",
         )
     ):
         return (
@@ -145,6 +156,11 @@ def main(argv):
     app = HERE / "app"
     config = read(state / "descriptors" / (key(task) + ".json"))["task"]
     meta = config.get("metadata", {})
+    profile = None
+    if config.get("capacity") and meta.get("r4"):
+        granted = next(v for v in config["variants"] if v["id"] == env["RUNQ_VARIANT"])
+        env["TIDE_EXECUTION"] = granted["env"]["TIDE_EXECUTION"]
+        profile = json.loads(env["TIDE_EXECUTION"])
     receipt = area / f"application-r{rank}.json"
     trace = area / f"rank-{rank}.log"
     result = area / f"result-r{rank}.json"
@@ -190,7 +206,7 @@ def main(argv):
         executor_commits=sorted({p["labels"]["executor"] for p in json.loads(env.get("RUNQ_PARTICIPANTS", "[]"))
                                  if p.get("labels", {}).get("executor")}),
         at=time.time(),
-        diagnostic=bool(diag or invalid_claim),
+        diagnostic=bool(diag or invalid_claim), execution_profile=profile,
     )
     try:
         opened_log = trace.open("xb")
@@ -245,8 +261,10 @@ def main(argv):
         try:
             publish_access(result)
             if rank == 0 or meta.get("r4"):
-                read_fields(meta, result)
-        except (ValueError, TypeError, OSError) as exc:
+                fields = read_fields(meta, result)
+                if profile:
+                    check_execution(config, fields, record["variant"], generation, world)
+        except (ValueError, TypeError, KeyError, OSError) as exc:
             invalid_result = str(exc)[:180]
             with trace.open("ab") as f:
                 f.write(("\n" + invalid_result + "\n").encode())
@@ -254,7 +272,8 @@ def main(argv):
     if rc or diag:
         with trace.open("rb") as f:
             f.seek(max(0, trace.stat().st_size - 65536))
-            category, phase, fact = classify(f.read().decode(errors="replace"))
+            tail = f.read().decode(errors="replace")
+            category, phase, fact = classify(tail)
         if invalid_claim:
             category, phase, fact = "DIAGNOSTIC", "admission", invalid_claim
         elif invalid_result:
@@ -278,7 +297,7 @@ def main(argv):
             elapsed=elapsed,
             rc=rc,
         )
-        if category == "OOM" and not diag:
+        if category == "OOM" and not diag and (not profile or device_failure(tail)):
             try:
                 mark = subprocess.run(
                     [env["RUNQ_CLI"], "mark", env["RUNQ_JOB_ID"], "phase", "--data",

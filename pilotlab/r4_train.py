@@ -5,10 +5,12 @@ import argparse
 import hashlib
 from contextlib import nullcontext
 import importlib.util
+import json
 import math
 import os
 from pathlib import Path
 import random
+import re
 import resource
 import time
 
@@ -121,25 +123,14 @@ def minibatches(rows, workers, size):
         yield assigned[start:start + size]
 
 
-def training_step(model, optimizer, workers, stream, c, cursor, count, timing):
+def _accumulate(model, workers, stream, rows, c, count, timing, tick, stamp, measured, divisor):
     import torch
     from torch.nn import functional as F
     from tide.precision import precision_context
-    model.train()
-    def stamp():
-        workers.synchronize()
-        return time.monotonic()
-    measured = timing["sampled_steps"] < c["timing_sample_steps"]
-    if measured:
-        tick = stamp()
-    optimizer.zero_grad(set_to_none=True)
-    lr = lr_at(c, cursor + count)
-    for group in optimizer.param_groups:
-        group["lr"] = lr
-    rows = list(stream.windows(cursor, count))
     running = torch.zeros((), device=workers.device)
     local_count = 0
     for chunk in minibatches(rows, workers, c["microbatch_rows"]):
+        timing["phase"] = "input"
         x, y = stream.tensors(chunk, workers.device)
         timing["physical_input_slots"] += x.numel()
         timing["token_table_bytes_requested"] += sum(r.stop + r.stop - r.first for r in chunk) * stream.tokens.dtype.itemsize
@@ -148,6 +139,7 @@ def training_step(model, optimizer, workers, stream, c, cursor, count, timing):
             timing["input_seconds"] += start - tick
         n = sum(r.stop - r.first for r in chunk)
         local_count += n
+        timing["phase"] = "forward"
         with precision_context(workers.device, c["precision"]):
             output = model(x, target_mask=(y != -100))
             ce = F.cross_entropy(output.logits.float().flatten(0, 1), y.flatten(), reduction="sum", ignore_index=-100)
@@ -156,18 +148,86 @@ def training_step(model, optimizer, workers, stream, c, cursor, count, timing):
         if measured:
             backward = stamp()
             timing["forward_loss_seconds"] += backward - start
-        (objective / count).backward()
+        timing["phase"] = "backward"
+        (objective / (count * divisor)).backward()
         if measured:
             tick = stamp()
             timing["backward_seconds"] += tick - backward
         running += ce.detach()
         del output, objective, ce, aux
+    return running, local_count, tick
+
+
+def _any_rank(workers, failed):
+    import torch
+    if workers.world == 1:
+        return bool(failed)
+    return bool(workers.reduce(torch.tensor([int(failed)], device=workers.device, dtype=torch.int32)).item())
+
+
+def _guarded_backward(model, optimizer, workers, stream, rows, c, count, timing, tick, stamp, measured):
+    """No collectives in the local accumulation. All ranks retry before gradient sync."""
+    from tide.scaled_arithmetic import GradientRangeError
+    from .r4_train_state import rng_state, restore_rng
+
+    guarded = c.get("study") == "R5" and model.family == "tide"
+    divisors = (1, 8, 16) if guarded else (1,)
+    if guarded:
+        state = rng_state(workers.device)
+        counters = getattr(model.core, "_pool_counts", None)
+        saved = vars(counters).copy() if counters is not None else {}
+    for divisor in divisors:
+        optimizer.zero_grad(set_to_none=True)
+        failed = False
+        try:
+            result = _accumulate(model, workers, stream, rows, c, count, timing, tick, stamp, measured, divisor)
+        except GradientRangeError:
+            if not guarded or timing.get("phase") != "backward":
+                raise
+            failed = True
+        if not guarded or not _any_rank(workers, failed):
+            return (*result, divisor)
+        optimizer.zero_grad(set_to_none=True)
+        if not failed:
+            del result
+        restore_rng(state, workers.device)
+        if counters is not None:
+            vars(counters).update(saved)
+        if divisor == divisors[-1]:
+            raise GradientRangeError("backward range exhausted at divisor 16")
+        timing["range_retries"] = timing.get("range_retries", 0) + 1
+        if measured:
+            tick = stamp()
+
+
+def training_step(model, optimizer, workers, stream, c, cursor, count, timing):
+    import torch
+    model.train()
+    def stamp():
+        workers.synchronize()
+        return time.monotonic()
+    measured = timing["sampled_steps"] < c["timing_sample_steps"]
+    tick = stamp() if measured else None
+    lr = lr_at(c, cursor + count)
+    for group in optimizer.param_groups:
+        group["lr"] = lr
+    rows = list(stream.windows(cursor, count))
+    running, local_count, tick, divisor = _guarded_backward(
+        model, optimizer, workers, stream, rows, c, count, timing, tick, stamp, measured)
+    timing["phase"] = "gradient_sync"
     params = list(model.parameters())
     calls = workers.collective_calls
     bytes_before = workers.collective_bytes
     if measured:
         start = stamp()
     workers.sync_gradients(params)
+    if divisor != 1:
+        with torch.no_grad():
+            for param in params:
+                if param.grad is not None:
+                    param.grad.mul_(divisor)
+        timing["last_range_divisor"] = divisor
+    timing["phase"] = "optimizer"
     timing["gradient_allreduce_calls"] += workers.collective_calls - calls
     timing["gradient_allreduce_operand_bytes"] += workers.collective_bytes - bytes_before
     if measured:
@@ -191,7 +251,14 @@ def training_step(model, optimizer, workers, stream, c, cursor, count, timing):
     if measured:
         timing["clip_status_optimizer_seconds"] += time.monotonic() - optim
         timing["sampled_steps"] += 1
-    return dict(nll=totals[0] / count, rows=len(rows), grad_norm=float(norm), lr=lr, recall=bool(totals[2]))
+    return dict(nll=totals[0] / count, rows=len(rows), grad_norm=float(norm), lr=lr, recall=bool(totals[2]), divisor=divisor)
+
+
+def is_device_oom(error):
+    import torch
+    text = str(error).lower()
+    return isinstance(error, torch.OutOfMemoryError) or bool(re.search(r"out of memory[^\n]*\bnpu\s*\d+", text)) or any(t in text for t in (
+        "npu out of memory", "cuda out of memory", "npuoutofmemory", "acl_error_rt_memory_allocation"))
 
 
 def evaluate(model, workers, corpus, c, timing):
@@ -210,48 +277,75 @@ def evaluate(model, workers, corpus, c, timing):
     if total > stream.size:
         raise ValueError("requested held-out targets exceed unique effective tokens")
     sample = min(total, c["activity_tokens"])
-    groups = [[0, 0.] for _ in range(16)]
-    usage = dict(tokens=0, active_sum=0., router_counts={}, empty_positions=0, input_slots=0, counters={})
     coverage = stream.coverage(stream.windows(0, total))
-    traffic = EdgeTraffic(model.core) if model.family == "tide" else None
     started = time.monotonic()
-    with torch.no_grad(), precision_context(workers.device, c["precision"]):
-        for start, n, measure in ((0, sample, True), (sample, total - sample, False)):
-            rows = list(stream.windows(start, n))
-            for chunk in minibatches(rows, workers, c["microbatch_rows"]):
-                x, y = stream.tensors(chunk, workers.device)
-                mask = y != -100
-                with traffic.measured(mask) if traffic and measure else nullcontext():
-                    out = model(x, record_work=measure, target_mask=mask)
-                losses = F.cross_entropy(out.logits.float().flatten(0, 1), y.flatten(), reduction="none",
-                                         ignore_index=-100).reshape_as(y).cpu().numpy()
-                for i, r in enumerate(chunk):
-                    g = groups[r.document % len(groups)]
-                    g[0] += r.stop - r.first
-                    g[1] += float(losses[i, r.first:r.stop].sum(dtype=np.float64))
-                if measure:
-                    work = out.work
-                    activity = work["activity"]
-                    unit = sum(r.stop - r.first for r in chunk)
-                    if not activity["qualified"] or activity["measured_external_tokens"] != unit:
-                        raise ValueError(f"incomplete parameter activity coverage: {activity}")
-                    if c.get("study") == "R5":
-                        from .r5_diagnostics import active_categories
-                        bins = usage.setdefault("categories", {})
-                        for k, v in active_categories(model, work).items():
-                            bins[k] = bins.get(k, 0.) + unit * v
-                    usage["tokens"] += unit
-                    usage["active_sum"] += activity["mean_active_backbone_parameters"] * unit
-                    usage["empty_positions"] += work["empty_output_positions"]
-                    usage["input_slots"] += work["input_positions"]
-                    for field in ("candidates", "candidate_slots", "positive_messages", "full", "attention_visible_pairs", "side_channel_elements"):
-                        if field in work:
-                            usage["counters"][field] = usage["counters"].get(field, 0) + int(work[field])
-                    for j, layer in enumerate(work.get("routing", ())):
-                        counts = layer["dispatch_rows_by_expert"]
-                        old = usage["router_counts"].setdefault(str(j), [0] * len(counts))
-                        usage["router_counts"][str(j)] = [a + b for a, b in zip(old, counts)]
-                del out
+    timing["phase"] = "evaluation"
+
+    def local_pass(size):
+        groups = [[0, 0.] for _ in range(16)]
+        usage = dict(tokens=0, active_sum=0., router_counts={}, empty_positions=0, input_slots=0, counters={})
+        traffic = EdgeTraffic(model.core) if model.family == "tide" else None
+        with torch.no_grad(), precision_context(workers.device, c["precision"]):
+            for start, n, measure in ((0, sample, True), (sample, total - sample, False)):
+                rows = list(stream.windows(start, n))
+                for chunk in minibatches(rows, workers, size):
+                    x, y = stream.tensors(chunk, workers.device)
+                    mask = y != -100
+                    with traffic.measured(mask) if traffic and measure else nullcontext():
+                        out = model(x, record_work=measure, target_mask=mask)
+                    losses = F.cross_entropy(out.logits.float().flatten(0, 1), y.flatten(), reduction="none",
+                                             ignore_index=-100).reshape_as(y).cpu().numpy()
+                    for i, r in enumerate(chunk):
+                        g = groups[r.document % len(groups)]
+                        g[0] += r.stop - r.first
+                        g[1] += float(losses[i, r.first:r.stop].sum(dtype=np.float64))
+                    if measure:
+                        work = out.work
+                        activity = work["activity"]
+                        unit = sum(r.stop - r.first for r in chunk)
+                        if not activity["qualified"] or activity["measured_external_tokens"] != unit:
+                            raise ValueError(f"incomplete parameter activity coverage: {activity}")
+                        if c.get("study") == "R5":
+                            from .r5_diagnostics import active_categories
+                            bins = usage.setdefault("categories", {})
+                            for k, v in active_categories(model, work).items():
+                                bins[k] = bins.get(k, 0.) + unit * v
+                        usage["tokens"] += unit
+                        usage["active_sum"] += activity["mean_active_backbone_parameters"] * unit
+                        usage["empty_positions"] += work["empty_output_positions"]
+                        usage["input_slots"] += work["input_positions"]
+                        for field in ("candidates", "candidate_slots", "positive_messages", "full", "attention_visible_pairs", "side_channel_elements"):
+                            if field in work:
+                                usage["counters"][field] = usage["counters"].get(field, 0) + int(work[field])
+                        for j, layer in enumerate(work.get("routing", ())):
+                            counts = layer["dispatch_rows_by_expert"]
+                            old = usage["router_counts"].setdefault(str(j), [0] * len(counts))
+                            usage["router_counts"][str(j)] = [a + b for a, b in zip(old, counts)]
+                    del out
+        return groups, usage, traffic
+
+    size = c.get("eval_rows", c["microbatch_rows"])
+    while True:
+        failure = None
+        try:
+            groups, usage, traffic = local_pass(size)
+        except RuntimeError as error:
+            if c.get("study") != "R5" or not is_device_oom(error):
+                raise
+            # Keep the message only. The traceback owns tensors from the failed pass.
+            failure = str(error)[-1500:]
+        if c.get("study") != "R5" or not _any_rank(workers, failure is not None):
+            break
+        if size == 1:
+            raise torch.OutOfMemoryError("evaluation at one row: " + (failure or "another rank failed"))
+        if failure is None:
+            del groups, usage, traffic
+        timing.setdefault("eval_backoffs", []).append(dict(split=split, targets=total, rows=size))
+        size = max(1, size // 2)
+        timing["eval_oom_retries"] = timing.get("eval_oom_retries", 0) + 1
+        if workers.device.type != "cpu":
+            getattr(torch, workers.device.type).empty_cache()
+    timing["evaluation_rows"] = size
     counts = parameter_counts(model)
     hbm = dict(allocated_mib=None, reserved_mib=None)
     if workers.device.type != "cpu":
@@ -311,7 +405,14 @@ def run(raw, inputs):
     from .r4_train_state import Workers, digest, load_group, restore_rng, rng_state
     from .r4_train_work import io_counters
     c = recipe(raw, inputs)
-    if "R4_MICROBATCH_ROWS" in os.environ:
+    profile = None
+    if c.get("study") == "R5" and os.getenv("TIDE_EXECUTION"):
+        from .r5_execution import decode, configure, RowTrial
+        from tide.weighted_mean import set_reception_tile
+        profile = decode(os.environ["TIDE_EXECUTION"])
+        set_reception_tile(profile["tile"])
+        c.update(microbatch_rows=profile["rows"], eval_rows=profile["eval"])
+    elif c.get("study") != "R5" and "R4_MICROBATCH_ROWS" in os.environ:
         override = int(os.environ["R4_MICROBATCH_ROWS"])
         if override <= 0:
             raise ValueError("variant microbatch_rows must be positive")
@@ -319,6 +420,7 @@ def run(raw, inputs):
     initial_io = io_counters()
     setup_started = time.monotonic()
     workers = Workers()
+    timing = dict(phase="setup")
     try:
         c_sha = digest(raw)
         corpus = Corpus(inputs / "data" / c["corpus"])
@@ -333,7 +435,7 @@ def run(raw, inputs):
         random.seed(c["seed"])
         np.random.seed(c["seed"] % (2**32))
         torch.manual_seed(c["seed"])
-        execution = execution_model(c["model"])
+        execution = configure(c["model"], profile) if profile else execution_model(c["model"])
         model = build_model(execution, corpus.vocab).to(workers.device)
         if c.get("study") == "R5":
             from .r5_diagnostics import enable_attribution
@@ -348,6 +450,7 @@ def run(raw, inputs):
                                 "forward_loss_seconds", "backward_seconds", "gradient_sync_seconds", "clip_status_optimizer_seconds",
                                 "gradient_allreduce_operand_bytes", "gradient_allreduce_calls", "successful_checkpoint_calls",
                                 "checkpoint_seconds", "checkpoint_blob_bytes")}
+        timing["phase"] = "restore"
         metrics = Training(max(1, c["target_tokens"]))
         if manifest:
             leader, shard, source = load_group(manifest, task, workers, contract, c_sha, mode)
@@ -381,10 +484,18 @@ def run(raw, inputs):
         if workers.device.type != "cpu":
             getattr(torch, workers.device.type).reset_peak_memory_stats(workers.device)
         stream = corpus.stream("train", c["data_seed"], c["sequence_length"])
+        trial = None
+        if profile:
+            participants = json.loads(os.getenv("RUNQ_PARTICIPANTS", "[]"))
+            labels = participants[0].get("labels", {}) if participants else {}
+            trial = RowTrial(profile, workers.world, labels, progress)
+            timing["execution_profile"] = profile
+            c["eval_rows"] = trial.entry.get("eval_rows", c["eval_rows"])
         saved = None
         last_saved_compute = progress["train_seconds"]
 
         def save(recall):
+            timing["phase"] = "checkpoint"
             begin = time.monotonic()
             payload = dict(schema="r4-training-shard-v1", task=workers.task, generation=workers.generation,
                            rank=workers.rank, world=workers.world, backend=workers.device.type, contract=contract,
@@ -417,11 +528,35 @@ def run(raw, inputs):
         while progress["tokens"] < c["target_tokens"]:
             cursor = progress["tokens"]
             count = min(c["update_tokens"], c["target_tokens"] - cursor)
+            if trial:
+                c["microbatch_rows"] = trial.next()
+            trial_complete = False
             tic = time.monotonic()
             step = training_step(model, opt, workers, stream, c, cursor, count, timing)
             duration = time.monotonic() - tic
             elapsed = workers.reduce(torch.tensor([duration], device=workers.device),
                                      torch.distributed.ReduceOp.MAX).item()
+            if trial:
+                trial_complete = trial.record(elapsed, count)
+                # All values here are global, including elapsed (MAX over ranks).
+                history = progress.setdefault("execution_segments", [])
+                identity = [workers.task, workers.generation, workers.variant, c["microbatch_rows"]]
+                if not history or history[-1]["key"] != identity:
+                    history.append(dict(key=identity, world=workers.world, start=cursor, tokens=0,
+                                        seconds=0., scaled_steps=0, profile=profile, trial=trial.key,
+                                        max_rows=0, updates=0, divisor8=0, divisor16=0))
+                interval = history[-1]
+                interval["tokens"] += count
+                interval["seconds"] += elapsed
+                interval["scaled_steps"] += int(step["divisor"] > 1)
+                interval["updates"] += 1
+                interval["max_rows"] = max(interval["max_rows"], min(c["microbatch_rows"],
+                                           math.ceil(step["rows"] / workers.world)))
+                if step["divisor"] > 1:
+                    interval["divisor" + str(step["divisor"])] += 1
+                metrics.execution = dict(micro=c["microbatch_rows"], mode=profile["mode"],
+                                         tile=profile["tile"], tier=profile["tier"],
+                                         retries=timing.get("range_retries", 0))
             progress["steps"] += 1
             progress["tokens"] += count
             progress["train_seconds"] += elapsed
@@ -444,6 +579,9 @@ def run(raw, inputs):
                         nll=assessment["nll"], tokens=assessment["tokens"], split="selection",
                         coverage=assessment["coverage_sha256"], active=usage["active_backbone_parameters"],
                         train_s=progress["train_seconds"], chip_s=progress["chip_seconds"]))
+                    if trial:
+                        c["eval_rows"] = min(c["eval_rows"], timing["evaluation_rows"])
+                        trial.entry["eval_rows"] = c["eval_rows"]
                     timing["curve_seconds"] = timing.get("curve_seconds", 0.) + time.monotonic()-before
                     if workers.rank == 0:
                         # Observations can precede a durable checkpoint. Consumers must fence by generation.
@@ -454,19 +592,22 @@ def run(raw, inputs):
                             print(f"curve preview unavailable: {error}", flush=True)
             # elapsed was reduced with MAX across the group, so all ranks enter this collective together.
             time_due = progress['train_seconds'] - last_saved_compute >= c['checkpoint_interval_seconds']
-            if step["recall"] or endpoint or time_due or progress["steps"] % c["checkpoint_steps"] == 0:
+            if step["recall"] or endpoint or time_due or trial_complete or progress["steps"] % c["checkpoint_steps"] == 0:
                 if save(step["recall"] and not endpoint):
                     return
                 saved = progress["steps"]
                 last_saved_compute = progress["train_seconds"]
         if saved != progress["steps"]:
             save(False)
+        opt.zero_grad(set_to_none=True)
+        del opt
         evaluation, activity, work, ranks = evaluate(model, workers, corpus, c, timing)
         if c.get("study") == "R5":
             if (workers.rank == 0 and model.family == "tide" and c["evaluation_split"] == "selection"
                     and c["target_tokens"] >= 2**20):
                 from .r5_diagnostics import probe
                 stream = corpus.stream("selection", c["eval_seed"], c["sequence_length"])
+                timing["phase"] = "intervention"
                 work["interventions"] = probe(model, stream, workers.device)
             work.update(quality_curve=progress.get("curve", []), gradients=progress.get("gradients", []))
         metrics.evaluated(progress["steps"], evaluation["tokens"], evaluation["nll"], evaluation["split"])
@@ -482,6 +623,9 @@ def run(raw, inputs):
                                      train_seconds=progress["train_seconds"], chip_seconds=progress["chip_seconds"],
                                      effective_train_tokens=progress["tokens"], train_nll_sum=progress["train_nll_sum"],
                                      update_tokens=c["update_tokens"], microbatch_rows_per_rank=c["microbatch_rows"],
+                                     execution_profile=profile, evaluation_rows=timing["evaluation_rows"],
+                                     execution_segments=progress.get("execution_segments", []),
+                                     row_trials=progress.get("row_trials", {}),
                                      torch_version=str(torch.__version__), model_source_sha256=contract["source"],
                                      restored_model_source_sha256=restored_source,
                                      checkpoint_reception=execution.get("config", {}).get("checkpoint_reception", False),
@@ -489,7 +633,13 @@ def run(raw, inputs):
                                      data_seed=contract["data_seed"], sequence_length=contract["sequence_length"],
                                      checkpoint_step_interval=c["checkpoint_steps"], checkpoint_compute_seconds=c["checkpoint_interval_seconds"]))
         write(Path(os.environ["TIDE_SITE_RESULT"]), result)
+    except Exception:
+        import sys
+        print("TIDE_FAILURE_PHASE=" + timing.get("phase", "setup"), file=sys.stderr, flush=True)
+        raise
     finally:
+        if profile:
+            set_reception_tile()
         workers.close()
 
 
