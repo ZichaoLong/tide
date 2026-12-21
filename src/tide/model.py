@@ -4,6 +4,7 @@ import torch
 from torch import nn
 
 from .config import ModelConfig
+from .residual import PrivateScore, Independent, Carriers, UniformScore
 from .topology import build_topology
 from .reception import Reception
 from .region import Description, RegionNetwork, all_real_inputs_constant_zero, region_control
@@ -181,7 +182,13 @@ class TideModel(nn.Module):
                                  qkv_backend=config.reception_qkv_backend)
         scored = [v.id for v in graph.nodes if not self.fixed_regions[v.region]]
         self.description_ids = {v:i for i,v in enumerate(scored)}
-        self.describe = Description(len(scored),d,None if groups is None else _number([gkeys[v] for v in scored]),config.adapter_rank)
+        if config.scoring == "private":
+            self.describe = PrivateScore(len(scored),d)
+        elif config.scoring == "uniform":
+            self.describe = UniformScore()
+        else:
+            ids = None if groups is None else _number([gkeys[v] for v in scored])
+            self.describe = Description(len(scored),d,ids,config.adapter_rank)
         self.memories = nn.ModuleDict()
         self.memory_ids = {}
         for kind in ("K","S"):
@@ -218,7 +225,7 @@ class TideModel(nn.Module):
         labels = _number(region_keys)
         iterator = iter(labels)
         self.region_group = [-1 if skip else next(iterator) for skip in fixed]
-        self.regional = nn.ModuleList(RegionNetwork(d,local_backend) for _ in set(labels))
+        self.regional = nn.ModuleList(RegionNetwork(d,local_backend) if config.scoring == "regional" else Independent() for _ in set(labels))
         self.receive.weak_log = self.weak_log
         for module in (*self.regional, *self.memories.values()):
             module.weak_log = self.weak_log
@@ -406,7 +413,7 @@ class TideModel(nn.Module):
                 self._static_owners[key] = NodeOwners.from_static(ordered, device=device)
         return self._static_owners[key]
 
-    def _evaluate_region(self, region, contents, masses, classes, time, old=None, record_work=False, constant_zero=None):
+    def _evaluate_region(self, region, contents, masses, classes, time, old=None, record_work=False, constant_zero=None, carrier=None):
         """Pure regional tensor work, with explicit input/state ownership.
 
         Keeping the call free of publication side effects permits non-reentrant
@@ -417,6 +424,8 @@ class TideModel(nn.Module):
         owners = self._owners(members,device)
         membership = self._reception_mask((region,),device)
         received,u = self._receive(contents,masses,classes,owners,membership,constant_zero)
+        if carrier is not None:
+            u = u + carrier
         # Unit FC ingress and the received lower budget imply every
         # node writes unit weight. Use that exact reachable-state identity.
         mass = self._memory_mass(received)
@@ -515,6 +524,9 @@ class TideModel(nn.Module):
         if x.ndim!=3 or x.shape[-1]!=(self.config.input_dim or self.config.d) or x.shape[1]==0:
             raise ValueError("input must be nonempty [B,L,input_dim]")
         placed = hasattr(self,"_placement_spec")
+        if placed and (self.config.residual != "none" or self.config.scoring != "regional"):
+            raise ValueError("new bindings currently support replicated placement")
+        carriers = None if self.config.residual == "none" else Carriers(self.graph,x,self.config.residual)
         if placed and self._placement_spec["kind"] == "hb-region-shards-1":
             from .region_placement import run_region_model
             return run_region_model(self, x, state, record_work=record_work, inject=inject)
@@ -589,6 +601,8 @@ class TideModel(nn.Module):
                 if placed and old is not None:
                     old = move_tensors(old,device,transport)
                 arguments = (region, contents, masses, classes, time, old, record_work, input_face)
+                if carriers is not None:
+                    arguments += (carriers.input(layer,self.graph.regions[region]),)
                 if self.config.checkpoint_regions and torch.is_grad_enabled():
                     from torch.utils.checkpoint import checkpoint
                     full, control, saved, measured, face = checkpoint(
@@ -601,6 +615,8 @@ class TideModel(nn.Module):
                 saved_regions[region] = saved
             newmem.extend(saved_regions[r] for r in regions)
             layers.append(LayerOutput.cat([outputs[r] for r in regions]))
+            if carriers is not None:
+                carriers.advance(layer,layers[-1])
             if not self.settle:
                 # A detached view would keep the entire window's storage alive.
                 # Clone retains the gradient edge while owning only one tick.
@@ -624,4 +640,9 @@ class TideModel(nn.Module):
         if record_work:
             measured = dict(zip(("candidates", "full", "positive_messages", "candidate_slots"),
                                 torch.stack([value.to(time.device) for value in work]).sum(0).tolist()))
+        if carriers is not None:
+            hidden = carriers.finish(final)
+            if record_work:
+                measured["side_channel_elements"] = carriers.work
+            return Result(hidden[None],torch.ones_like(hidden[None,...,0]),time,nextstate,measured)
         return Result(final.values,final.strengths,time,nextstate,measured)

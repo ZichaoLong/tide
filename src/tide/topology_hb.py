@@ -57,15 +57,18 @@ def _targets(widths, layer, position, span, modes):
     return tuple(sorted(targets))
 
 
-def lattice_edges(widths, n):
-    """The new comparison binding fixes binary addresses and offsets {0, 1}."""
+def lattice_edges(widths, n, neighbor="adjacent"):
+    """Change only the second neighbour, preserving source classes and degrees."""
     for layer, width in enumerate(widths[:-1]):
         for position in range(width):
             targets = ((2 * position, 2 * position + 1) if widths[layer + 1] > width
                        else (position // 2,))
             for target in targets:
                 for i in range(n):
-                    for j in sorted({i, (i + 1) % n}):
+                    shift = 1 << (layer % max(1,n.bit_length()-1))
+                    other = {"xor": i ^ shift, "stride": (i+shift)%n,
+                             "repeat": i ^ 1, "adjacent": (i+1)%n}[neighbor]
+                    for j in sorted({i, other}):
                         yield (layer, position, "D", i), (layer + 1, target, "D", j), "DDL"
 
 

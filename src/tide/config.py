@@ -79,8 +79,22 @@ class ModelConfig:
     # A missing field in an older checkpoint resolves to its original policy.
     shannon_support_policy: str = "strict"
     pool_support_policy: str = "strict"
+    residual: str = "none"
+    scoring: str = "regional"
 
     def __post_init__(self):
+        if self.scoring not in ("regional", "encoded", "private", "uniform"):
+            raise ValueError("unknown candidate score")
+        if self.residual not in ("none","whole","weighted","stages","local","narrow"):
+            raise ValueError("unknown residual")
+        if self.residual != "none":
+            if (self.topology.timing != "settle" or self.input_dim not in (None,self.d)
+                    or self.shannon_support_policy == "weak-log-v1" or self.topology.terminal_hubs):
+                raise ValueError("residual requires aligned Settle of equal width and ordinary output")
+            if self.residual == "narrow" and self.topology.n % 2:
+                raise ValueError("complementary carriers need an even number of ordinary nodes")
+        if self.region_batch_size != 1 and (self.scoring!="regional" or self.residual!="none"):
+            raise ValueError("extension requires unbatched regions")
         if type(self.checkpoint_regions) is not bool:
             raise ValueError("checkpoint_regions must be boolean")
         if type(self.checkpoint_reception) is not bool:
@@ -158,6 +172,14 @@ class ModelConfig:
 
     def to_dict(self):
         result = asdict(self)
+        if not self.topology.hub_tree:
+            del result["topology"]["hub_tree"]
+        if self.topology.neighbor == "adjacent":
+            del result["topology"]["neighbor"]
+        if self.scoring == "regional":
+            del result["scoring"]
+        if self.residual == "none":
+            del result["residual"]
         if self.topology.rewire_seed is None:
             del result["topology"]["rewire_seed"]
         if self.pool_support_policy == "strict":

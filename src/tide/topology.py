@@ -41,6 +41,8 @@ class TopologyConfig:
     probes: tuple[int, int, int] | None = None
     terminal_hubs: bool = False
     rewire_seed: int | None = None
+    neighbor: str = "adjacent"
+    hub_tree: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,9 +96,16 @@ def _resolve(config):
     if c.kind not in ("fc", "lattice", "exchange", "multiscale"):
         raise ValueError(f"unknown topology kind: {c.kind!r}")
     _integer("n", c.n)
+    if c.neighbor not in ("adjacent", "xor", "stride", "repeat"):
+        raise ValueError("unknown local neighbor schedule")
+    if c.neighbor != "adjacent" and (c.kind != "lattice" or c.n < 2 or c.n & (c.n-1) or c.rewire_seed is not None):
+        raise ValueError("bit schedules require unrewired lattice with power-of-two n >= 2")
     if c.rewire_seed is not None:
         _integer("rewire_seed", c.rewire_seed, 0)
     _integer("hubs", c.hubs, 0)
+    if type(c.hub_tree) is not bool or c.hub_tree and (
+            c.kind != "multiscale" or c.hubs < 2 or c.hubs & (c.hubs-1)):
+        raise ValueError("binary Hub exchange requires multiscale and power-of-two hubs >= 2")
     if type(c.terminal_hubs) is not bool:
         raise ValueError("terminal_hubs must be boolean")
     if c.terminal_hubs and (c.kind not in ("exchange", "multiscale") or not c.hubs):
@@ -249,13 +258,21 @@ def build_topology(config: TopologyConfig) -> Graph:
         spatial = (((l, 0, "D", i), (l + 1, 0, "D", j), "DD")
                    for l in range(c.layers - 1) for i in range(c.n) for j in range(c.n))
     elif c.kind == "lattice":
-        spatial = lattice_edges(widths, c.n)
+        spatial = lattice_edges(widths, c.n, c.neighbor)
     elif c.kind == "exchange":
         spatial = exchange_edges(widths, c.n, c.hubs)
     else:
         spatial = multiscale_edges(widths, c.n, c.hubs, c.probes, c.profile.endswith("dd4"))
     identities = set()
     for source, target, source_class in spatial:
+        if c.hub_tree and source_class == "HH1":
+            # Pair locally, then exchange summaries between progressively
+            # larger banks. Each ordinary one-hop Hub connection gains one peer.
+            bit = source[0] % (c.hubs.bit_length()-1)
+            target = (*target[:3],source[3])
+            other = (*target[:3],source[3] ^ (1 << bit))
+            if source in lookup and other in lookup:
+                identities.add((lookup[source],lookup[other],source_class))
         if source in lookup and target in lookup:
             identities.add((lookup[source], lookup[target], source_class))
     if c.rewire_seed is not None:

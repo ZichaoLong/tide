@@ -76,3 +76,5 @@ units exactly. The VJP uses the original unrounded normalization, including
 the right derivative of true zero priors. The default `strict` raises on
 support loss. Sampled work includes cumulative training-mode forward row
 and repair counts since model construction under `pool_support_training_forwards`.
+
+See [R5 experimental bindings](r5-bindings.md) for the opt-in scoring, residual and neighbourhood variants.
