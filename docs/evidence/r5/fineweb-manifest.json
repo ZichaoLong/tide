@@ -1,0 +1,136 @@
+{
+  "dataset_id": "b4dc4ca4e210518121e800d68c591ce1d29ad9d4922e92d813b1dd04468d8b2f",
+  "eos": 3,
+  "files": {
+    "confirmation.documents.jsonl": {
+      "bytes": 138145,
+      "sha256": "32ed31f489a9f204f1b304d40f90ca4cf7fda8589bc29946915b2c97cf9e2d4f"
+    },
+    "confirmation.documents.npy": {
+      "bytes": 12080,
+      "sha256": "df2a4079aa4b9cbddee7d5e6c06425b6a6bbbed0316692813fb40496017b93ca"
+    },
+    "confirmation.tokens.bin": {
+      "bytes": 2100404,
+      "sha256": "82e79ada385e3bdda609ee6c198ea238cb0d86d4cd500dae4859a76e6e08c4d5"
+    },
+    "reserve.documents.jsonl": {
+      "bytes": 147074,
+      "sha256": "6626822cec146b20aa7f8aa471338f0993453e3918c750ec9fe3c62efb7c2047"
+    },
+    "reserve.documents.npy": {
+      "bytes": 12864,
+      "sha256": "f2feeb4493cdb6aa23cf7a12ed222e2b1bbccd309fcfb86003b406d88291592a"
+    },
+    "reserve.tokens.bin": {
+      "bytes": 2099036,
+      "sha256": "84e32b31b7700f0a3a6f599c94b3ab26668fe89e63a9058e43aa0b2f1b857709"
+    },
+    "selection.documents.jsonl": {
+      "bytes": 155314,
+      "sha256": "1acd33953b0a49805e54d6eca913a605602776af1dc5ab798448734a4f6a01b8"
+    },
+    "selection.documents.npy": {
+      "bytes": 13536,
+      "sha256": "606faabfa52a5b13b99c436acde8df20f4dd453d71c145506caf143323c17708"
+    },
+    "selection.tokens.bin": {
+      "bytes": 2098856,
+      "sha256": "4a66fa644ca98b960360f8e9fc4274d1df0853ed82b1783c5b9327f6634bcb44"
+    },
+    "tokenizer.json": {
+      "bytes": 550678,
+      "sha256": "830de1c70c9bbdcc3e778446f7c2f6f0fa4366874facbf4bcba2521f184ee7b7"
+    },
+    "train.documents.jsonl": {
+      "bytes": 74827554,
+      "sha256": "00a697f31714da78edaa048304620063d3776a7ebecc8bcfd9ecb103bb343e0b"
+    },
+    "train.documents.npy": {
+      "bytes": 6476464,
+      "sha256": "39a5ec7c084e95900726067dfab06626bb9ae6f503ed2096d81070060e947bca"
+    },
+    "train.tokens.bin": {
+      "bytes": 1074557226,
+      "sha256": "d0827a7df8387293cd94664de3cb712001e3da48c39c9adec0b32cf12078e0c6"
+    }
+  },
+  "schema": "tide.r4.corpus.v1",
+  "source": {
+    "corpus": "FineWeb-Edu sample/10BT",
+    "dedup": "casefold/whitespace exact SHA256; bottom-24 word-anchored 64-byte passages, candidate via 4 minima, Jaccard >= 0.8; indexed WikiText holdout first",
+    "order": "round-robin 128 rows per sorted shard",
+    "parent": "81e5c9402d0aec1c14aa96cd57daad223afe75f603b974de045aca16c91e0729",
+    "prefix_tokens": 268436545,
+    "revision": "87f09149ef4734204d70ed1d046ddc9ca3f2b8f9",
+    "scanned": [
+      30464,
+      30464,
+      30464,
+      30464,
+      30464,
+      30464,
+      30464,
+      30464,
+      30464,
+      30464,
+      30464,
+      30464,
+      30464,
+      30464
+    ],
+    "shards": [
+      "000_00000.parquet",
+      "001_00000.parquet",
+      "002_00000.parquet",
+      "003_00000.parquet",
+      "004_00000.parquet",
+      "005_00000.parquet",
+      "006_00000.parquet",
+      "007_00000.parquet",
+      "008_00000.parquet",
+      "009_00000.parquet",
+      "010_00000.parquet",
+      "011_00000.parquet",
+      "012_00000.parquet",
+      "013_00000.parquet"
+    ],
+    "split": "R4 host buckets 0..5 dev, 6..8 confirmation, 9..11 reserve, others train. New holdouts after R4 scan."
+  },
+  "splits": {
+    "confirmation": {
+      "document_count": 747,
+      "document_ids": "confirmation.documents.jsonl",
+      "documents": "confirmation.documents.npy",
+      "effective_tokens": 1049455,
+      "token_count": 1050202,
+      "tokens": "confirmation.tokens.bin"
+    },
+    "reserve": {
+      "document_count": 796,
+      "document_ids": "reserve.documents.jsonl",
+      "documents": "reserve.documents.npy",
+      "effective_tokens": 1048722,
+      "token_count": 1049518,
+      "tokens": "reserve.tokens.bin"
+    },
+    "selection": {
+      "document_count": 838,
+      "document_ids": "selection.documents.jsonl",
+      "documents": "selection.documents.npy",
+      "effective_tokens": 1048590,
+      "token_count": 1049428,
+      "tokens": "selection.tokens.bin"
+    },
+    "train": {
+      "document_count": 404771,
+      "document_ids": "train.documents.jsonl",
+      "documents": "train.documents.npy",
+      "effective_tokens": 536873842,
+      "token_count": 537278613,
+      "tokens": "train.tokens.bin"
+    }
+  },
+  "token_dtype": "<u2",
+  "vocab_size": 8192
+}

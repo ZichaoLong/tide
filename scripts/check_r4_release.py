@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the shipped R4 program on a distinct miniature CPU batch with real optimizer steps."""
+
 import argparse
 from contextlib import contextmanager
 import json
@@ -26,7 +27,7 @@ def coordinator(mount, env, enabled):
         while not (mount / "state/authority/status.json").exists():
             if proc.poll() is not None or time.monotonic() >= until:
                 raise RuntimeError("mini batch coordinator did not start")
-            time.sleep(.2)
+            time.sleep(0.2)
         yield
     finally:
         proc.terminate()
@@ -89,12 +90,18 @@ def run(update, runtime, directory):
             config=dict(d=64, memory="S", budget=1, topology=dict(kind="lattice", n=2, depth=1)),
         ),
     }
+    r5 = (project / "pilotlab/r5_campaign.py").is_file()
+    if r5:
+        models["moe"].update(
+            experts=8, top_k=2, router_gate="selected-softmax", local="memory", group_size=4
+        )
+        models["tide"]["config"].update(scoring="private", residual="local")
     rows = {
         k: dict(
             family=s["family"],
             source="cpu-acceptance",
             model_sha256=digest(s),
-            backbone=exact_parameter_counts(s, 64)["backbone_total_parameters"],
+            backbone=1 if r5 else exact_parameter_counts(s, 64)["backbone_total_parameters"],
         )
         for k, s in models.items()
     }
@@ -102,7 +109,13 @@ def run(update, runtime, directory):
         schema="tide.r4.research.v1",
         rows=rows,
         design=dict(
-            budget_edges=[0], bins={}, core=[], crossover=[], bridge=[], fixed_groups={"anchor-1": ["tide"]}, development_pools=[]
+            budget_edges=[0],
+            bins={},
+            core=[],
+            crossover=[],
+            bridge=[],
+            fixed_groups={"anchor-1": ["tide"]},
+            development_pools=[],
         ),
         datasets={"fineweb": "r4-cpu-fixture-1931"},
         stages=dict(exploration24=32, long96=64, continue128=96),
@@ -119,7 +132,22 @@ def run(update, runtime, directory):
         default_lr=0.0003,
         matching={"parameter_relative": 0.1, "ratio_absolute": 0.02},
     )
-    plan["batch"]="tide-r4-"+digest(plan)[:12]
+    plan["batch"] = "tide-r4-" + digest(plan)[:12]
+    if r5:
+        from pilotlab.r5_models import describe
+
+        for key, specification in models.items():
+            rows[key].update(describe(specification, 64))
+            rows[key].update(window=8, cohort="C", seeds=1)
+        plan.update(
+            schema="tide.r5.research.v1",
+            formal_seeds=[30],
+            replicate_seed=32,
+            milestones_mi=[16 / 2**20, 32 / 2**20, 64 / 2**20],
+        )
+        plan["stages"].update(formal96=64)
+        plan["design"].update(core=["panel-C"], match={}, fixed_groups={"panel-C": ["tide"]})
+        plan["batch"] = "tide-r5-" + digest(plan)[:12]
     write(inputs / "research.json", plan)
     write(inputs / "models.json", models)
     spec = dest / "spec.json"
@@ -162,9 +190,16 @@ def run(update, runtime, directory):
         "--output",
         package,
         "--revision",
-        "1",
+        "10" if r5 else "1",
     )
-    cmd(sys.executable, package / "site-update-001.pyz", "--base", package / "site-base.zip", "--root", mount)
+    cmd(
+        sys.executable,
+        package / ("site-update-010.pyz" if r5 else "site-update-001.pyz"),
+        "--base",
+        package / "site-base.zip",
+        "--root",
+        mount,
+    )
     snap = dest / "mini.json.gz"
     with coordinator(mount, env, release.get("coordination") == "mount"):
         cmd(sys.executable, mount / "job.py", "run", "--cpu-only", "--idle-seconds", "12", limit=360)
@@ -174,13 +209,32 @@ def run(update, runtime, directory):
     from collections import Counter
 
     stats = Counter(m["contract"]["r4"]["stage"] for m in manifest["members"].values())
-    assert stats["confirmation"] >= 2 and stats["exploration24"] == 3
+    assert stats["confirmation"] >= (1 if r5 else 2) and stats["exploration24"] == 3
     moved = dest / "new-mount"
     mount.rename(moved)
     cmd(sys.executable, moved / "job.py", "status", "--brief")
     cmd(sys.executable, moved / "job.py", "import", snap, "--output", dest / "imported.json.gz")
-    cmd(sys.executable, moved/"current/app/r4_report.py", "--research", inputs/"research.json", "--input", dest/"imported.json.gz", "--output", dest/"research-report.json.gz")
-    cmd(sys.executable, moved/"current/app/r4_time.py", snap, "--cards", 8)
+    if r5:
+        cmd(sys.executable, moved / "job.py", "group", "C")
+        tool = ROOT / "scripts/r5_return.py"
+        small = dest / "compact.json.gz"
+        cmd(sys.executable, tool, "export", snap, "--output", small)
+        for _ in range(2):
+            cmd(sys.executable, tool, "import", small, "--output", dest / "checked.json.gz")
+        assert any(len(row["fields"]["work"]["quality_curve"]) == 3 for row in manifest["tasks"].values())
+        print("R5 mini success", stats, small.stat().st_size)
+        return
+    cmd(
+        sys.executable,
+        moved / "current/app/r4_report.py",
+        "--research",
+        inputs / "research.json",
+        "--input",
+        dest / "imported.json.gz",
+        "--output",
+        dest / "research-report.json.gz",
+    )
+    cmd(sys.executable, moved / "current/app/r4_time.py", snap, "--cards", 8)
     print(
         json.dumps(
             dict(

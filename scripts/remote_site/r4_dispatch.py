@@ -17,9 +17,24 @@ def groups(tasks, design):
         m = r4(task)
         if "stage" in m:
             by_stage[m["stage"]][m["model_id"]].append(k)
-    for models in [*design["fixed_groups"].values(), *design["development_pools"]]:
-        if all(m in by_stage["exploration24"] for m in models):
-            yield {k for m in models for k in by_stage["exploration24"][m]}
+    if design.get("questions") and design.get("match"):
+        trials = by_stage["exploration24"]
+        def case(k):
+            return r4(tasks[k])["case"]
+        first = {m: min(keys,key=lambda k:case(k)["seed"]) for m,keys in trials.items()}
+        for name, models in design["fixed_groups"].items():
+            if name.startswith("wild-"):
+                yield {k for m in models for k in trials[m] if case(k)["sequence_length"] == 128}
+            elif all(m in first for m in models):
+                yield {first[m] for m in models}
+        for anchor in design["match"].values():
+            controls = [anchor, *design["groups"]["A"]]
+            if all(m in first for m in controls):
+                yield {first[m] for m in controls}
+    else:
+        for models in [*design["fixed_groups"].values(), *design["development_pools"]]:
+            if all(m in by_stage["exploration24"] for m in models):
+                yield {k for m in models for k in by_stage["exploration24"][m]}
     for models in design["bins"].values():
         if all(m in by_stage["tune4"] for m in models):
             yield {k for m in models for k in by_stage["tune4"][m]}

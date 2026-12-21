@@ -238,13 +238,20 @@ class _TideActivity:
         if reasons:
             return dict(qualified=False, version=ACTIVITY_VERSION, **counts, reasons=reasons)
         active = torch.full((current["batch"] * current["length"],), self.always_count, dtype=torch.int64)
+        by_role = getattr(self, "always_by_role", {}).copy()
         for kind, leaves in self.dynamic.items():
             for module in leaves:
-                active += count_owner_activity(module, current["owners"][kind])
+                values = count_owner_activity(module, current["owners"][kind])
+                active += values
+                if by_role:
+                    if target_mask is not None:
+                        values = values[target_mask.detach().cpu().reshape(-1)]
+                    by_role[self.module_role[id(module)]] += values.double().mean().item()
         if target_mask is not None:
             active = active[target_mask.detach().cpu().reshape(-1)]
         return _activity(counts, active, extra={"method": "actual-finish-controls-with-explicit-parameter-coverage",
                          "always_active_backbone_parameters": self.always_count,
+                         **({"active_by_role": dict(by_role)} if by_role else {}),
                          "semantic_full_owner_tick_rows": current["full_rows"]})
 
 
@@ -499,6 +506,11 @@ def build_model(spec: dict, vocab_size: int, init_recipe: str = "default") -> nn
     # is the finite initial menu, and is part of the checkpoint identity.
     if init_recipe not in ("default", version):
         raise ValueError(f"unsupported initialization {init_recipe!r} for {family}")
+    if family == "moe" and "local" in spec:
+        from .local_moe import LocalMoE
+        model = LocalMoE(spec, vocab_size)
+        model.initialization_recipe = "local-moe-v1"
+        return model
     model = {"tide": TideLM, "transformer": TransformerLM, "moe": MoELM}[family](spec, vocab_size)
     model.initialization_recipe = version
     return model

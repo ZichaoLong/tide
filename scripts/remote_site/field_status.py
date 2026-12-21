@@ -136,6 +136,11 @@ def publish(state, journal, plan):
         path = state / "authority/horizon.json"
         if read(path) != horizon:
             write(path, horizon)
+    if any(d.get("metadata",{}).get("r4",{}).get("cohort") for d in journal.config["tasks"].values()):
+        from research_groups import summarize
+        value["research"] = summarize(journal.config["tasks"],journal.cache,plan["controls"])
+        if index and (state / "authority/host.json").exists():
+            value["scientific_pending"] = sorted(set(index["decisions"])-published)
     write(state / "site-brief.json", value)
     return value
 

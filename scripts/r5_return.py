@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""Read-only, compact R4/R5 research returns. Only the standard library is needed."""
+
+import argparse
+from collections import Counter, defaultdict
+import gzip
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+if __package__ and __package__ != "__main__":
+    from .r4_small import load_snapshot, encode
+else:
+    from r4_small import load_snapshot, encode
+
+FORMAT = "tide.study.compact.v2"
+
+
+def digest(x):
+    return hashlib.sha256(encode(x)).hexdigest()
+
+
+def pick(row, names):
+    return {k: row[k] for k in names.split() if k in row}
+
+
+def write(path, body):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = encode(dict(body, sha256=digest(body)))
+    if path.suffix == ".gz":
+        data = gzip.compress(data, compresslevel=6, mtime=0)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        p = Path(f.name)
+        try:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+            os.replace(p, path)
+        finally:
+            p.unlink(missing_ok=True)
+    return len(data)
+
+
+def read(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    value = json.loads(gzip.decompress(data) if data.startswith(b"\x1f\x8b") else data)
+    if value.pop("sha256", None) != digest(value) or value["schema"] != FORMAT:
+        raise ValueError("小表内容或版本校验失败")
+    return value
+
+
+def group_id(meta):
+    return meta.get("cohort") or meta.get("family") or "default"
+
+
+def count(members):
+    index = defaultdict(Counter)
+    for m in members.values():
+        for key in (m["group"] + "/" + m["stage"], "*/" + m["stage"], m["group"] + "/*"):
+            label = m["control"] if m["control"] != "active" and m["state"] != "accepted" else m["state"]
+            index[key][label] += 1
+            index[key]["total"] += 1
+    return dict(index)
+
+
+def show(view, group=None):
+    if group and group + "/*" not in view:
+        raise ValueError("无此组 " + group)
+    print("分组/阶段  已接受/登记  运行  已领  待领  阻塞  暂缓  撤项")
+    for key, c in sorted(view.items()):
+        g, s = key.split("/", 1)
+        if group and g != group or not group and "*" not in (g, s):
+            continue
+
+        def num(*k):
+            return sum(c.get(i, 0) for i in k)
+
+        print(
+            f"{key:18} {num('accepted')}/{c['total']}  {num('running')}  {num('claimed', 'handover')}  "
+            f"{num('pending', 'opening')}  {num('blocked')}  {num('deferred')}  {num('withdrawn')}"
+        )
+
+
+def gate(body, group, through):
+    if not through:
+        return
+    selected = [
+        m for m in body["members"].values() if (not group or group == m["group"]) and through == m["stage"]
+    ]
+    if not selected:
+        raise ValueError("没有已登记的组或阶段")
+    pending = [m for m in selected if m["control"] != "withdrawn" and m["state"] != "accepted"]
+    needed = set()
+    if body["batch"].startswith("tide-r5-"):
+        groups = [group] if group else list("ABCDEFGH")
+        for g in groups:
+            if through == "tune24":
+                needed.add("tune-" + g)
+            if through in ("long96", "continue128"):
+                needed.update(("panel-" + g, "wild-" + g))
+            if through in ("formal96", "confirmation"):
+                needed.add(("match-" if g in ("E", "H") else "panel-") + g)
+                # A controls can also be added by E/H matching decisions.
+                if g == "A":
+                    needed.update(("match-E", "match-H"))
+    elif body.get("complete_stage") != through and not body.get("final"):
+        raise ValueError("R4 严格带回请先用 snapshot --stage 取得此阶段的完整回执")
+    missing = needed - set(body["decisions"])
+    if pending or missing:
+        raise ValueError(f"{through} 尚有 {len(pending)} 项未接受，等待裁决 {sorted(missing)}")
+
+
+def compact(snapshot, group=None, through=None):
+    if snapshot.get("schema") != "tide.site.snapshot.v1":
+        raise ValueError("需要经过校验的累计快照")
+    plan = snapshot["plan"]
+    changes = plan["changes"]
+    if len(changes) != plan["revision"] or len(changes) != len(snapshot["records"]):
+        raise ValueError("清单修订不完整")
+    previous = None
+    for i, (change, record) in enumerate(zip(changes, snapshot["records"]), 1):
+        if (
+            record["previous"] != previous
+            or change["revision"] != i
+            or digest(record) != change["head"]
+            or digest(record["changes"]) != change["digest"]
+            or record["changes"]["id"] != change["id"]
+        ):
+            raise ValueError("清单修订摘要不符")
+        previous = change["head"]
+    if previous != plan["head"]:
+        raise ValueError("清单头不符")
+    policy_ids = [r["id"] for r in changes if r["id"].startswith("site-policy-")]
+    if policy_ids != [f"site-policy-{n}-{digest(step)}" for n,step in enumerate(snapshot["policies"],1)]:
+        raise ValueError("现场策略与修订链不符")
+    for identity, manifest in snapshot["programs"].items():
+        if (
+            hashlib.sha256(encode(manifest) + b"\n").hexdigest() != identity
+            or manifest["base"] != snapshot["baseline"]
+            or manifest["implementation"] != snapshot["implementation"]
+        ):
+            raise ValueError("程序与本批身份不同")
+    out = pick(snapshot, "batch baseline site implementation sampled_at final complete_stage")
+    out.update(
+        schema=FORMAT,
+        plan=pick(snapshot["plan"], "revision head sealed base_digest batch_id"),
+        lineage=[r["head"] for r in snapshot["plan"]["changes"]],
+        policies=[digest(p) for p in snapshot["policies"]],
+        decisions={},
+        members={},
+        tasks={},
+        models={},
+        programs={},
+        gate=dict(group=group, through=through),
+    )
+    for k, m in snapshot["members"].items():
+        meta = m["contract"]["r4"]
+        c = meta["case"]
+        if c["id"] != k:
+            raise ValueError("任务与配方不符 " + k)
+        member = pick(m, "state control revision generation priority error provisional_curve")
+        member.update(group=group_id(meta), stage=meta["stage"], line=meta.get("line"), case=c)
+        out["members"][k] = member
+        if (m["state"] == "accepted") != (k in snapshot["tasks"]):
+            raise ValueError("验收范围不符 " + k)
+    for k, r in snapshot["tasks"].items():
+        m = out["members"][k]
+        c = m["case"]
+        f = r["fields"]
+        ev = f["evaluation"]
+        a = f["activity"]
+        w = f["work"]
+        u = f["resources"]
+        if (
+            r["generation"] != m["generation"]
+            or f["plan_sha256"] != digest(c)
+            or f["model_id"] != c["model_id"]
+            or ev["split"] != c["evaluation_split"]
+            or f["tokens"] != c["target_tokens"]
+            or not a["qualified"]
+            or ev["tokens"] != c["evaluation_tokens"]
+            or not math.isfinite(ev["nll"])
+            or not math.isclose(ev["nll"] * ev["tokens"], ev["nll_sum"], rel_tol=1e-10)
+        ):
+            raise ValueError("结果与冻结配方不符 " + k)
+        model = c["model_id"]
+        traffic = w.get("tide_edge_traffic") or {}
+        frozen = dict(
+            model_sha256=u["model_sha256"],
+            family=f["family"],
+            graph=traffic.get("graph"),
+            p=a["backbone_parameters"],
+            full=a["whole_model_parameters"],
+        )
+        if out["models"].setdefault(model, frozen) != frozen:
+            raise ValueError("同名模型出现不同结构 " + model)
+        manifest = snapshot["programs"][r["release"]]
+        if (
+            r["implementation"] != snapshot["implementation"]
+            or r["program_revision"] != manifest["revision"]
+            or r["application_sha256"] != manifest["application_sha256"]
+            or r["runq_commit"] != manifest["runq"]
+        ):
+            raise ValueError("训练程序来源不符 " + k)
+        code = str(r["program_revision"])
+        program = pick(r, "runq_commit application_sha256 release")
+        if out["programs"].setdefault(code, program) != program:
+            raise ValueError("同一程序版本出现不同内容")
+        row = pick(
+            r,
+            "generation ranks variant program_revision wall_seconds previous_attempt_seconds previous_attempt_time_missing previous_accepted_training_seconds",
+        )
+        row.update(pick(f, "dataset_id optimizer_steps segment_steps tokens"))
+        row["training_curve"] = [[v["end_token"], v["tokens"], v["mean"]] for v in r.get("nll") or []]
+        row["metrics_partial"] = r.get("partial", False)
+        row.update(
+            evaluation=pick(ev, "nll nll_sum split tokens coverage_sha256"),
+            groups=[[g["group"], g["tokens"], g["nll_sum"]] for g in ev["groups"]],
+            activity=pick(a, "active_backbone_parameters active_ratio measured_tokens by_category"),
+            work=pick(
+                w,
+                "quality_curve gradients interventions physical_forward_counts router_counts sampled_input_slots empty_output_positions",
+            ),
+            traffic=traffic.get("by_layer_and_distance"),
+            usage=pick(
+                u,
+                "model_source_sha256 restored_model_source_sha256 world backend precision train_seconds chip_seconds train_nll_sum microbatch_rows_per_rank torch_version",
+            ),
+            ranks_work=[
+                dict(
+                    hbm=v["hbm"],
+                    eval_s=v["eval_seconds"],
+                    **pick(
+                        v.get("train_work", {}),
+                        "checkpoint_seconds successful_checkpoint_calls checkpoint_blob_bytes curve_seconds input_seconds forward_loss_seconds backward_seconds gradient_sync_seconds sampled_steps",
+                    ),
+                )
+                for v in u["ranks"]
+            ],
+        )
+        out["tasks"][k] = row
+    for v in snapshot["decisions"].values():
+        selected = pick(v, "key kind stage status members tasks details")
+        selected["evidence"] = sorted(v["evidence"])
+        if set(selected["evidence"]) - out["tasks"].keys():
+            raise ValueError("裁决缺少依据")
+        out["decisions"][v["key"]] = selected
+    if group and group not in {m["group"] for m in out["members"].values()}:
+        raise ValueError("无此组 " + group)
+    gate(out, group, through)
+    return out
+
+
+def combine(old, new):
+    if not old:
+        return new
+    if any(old[k] != new[k] for k in ("batch", "baseline", "site", "implementation")):
+        raise ValueError("不同批次、基线或站点")
+    if any(old["plan"].get(k) != new["plan"].get(k) for k in ("base_digest", "batch_id")):
+        raise ValueError("同一站点对应不同账本")
+    for k in ("lineage", "policies"):
+        if new[k][: len(old[k])] != old[k]:
+            raise ValueError("清单分叉或倒退")
+    for k in ("tasks", "models", "decisions", "programs"):
+        if any(new[k].get(i) != v for i, v in old[k].items()):
+            raise ValueError("已有记录缺失或冲突 " + k)
+    if old["final"] and not new["final"] or new["plan"]["revision"] < old["plan"]["revision"]:
+        raise ValueError("封存或清单修订倒退")
+    for k, before in old["members"].items():
+        after = new["members"].get(k)
+        if (
+            not after
+            or after["case"] != before["case"]
+            or after["revision"] < before["revision"]
+            or after["generation"] < before["generation"]
+        ):
+            raise ValueError("成员缺失、训练定义不同或代次倒退 " + k)
+    return new
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("action", choices=("export", "import", "show"))
+    p.add_argument("source", nargs="?", type=Path)
+    p.add_argument("--root", type=Path, default=Path(__file__).resolve().parent)
+    p.add_argument("--output", type=Path)
+    p.add_argument("--through")
+    p.add_argument("--group")
+    a = p.parse_args()
+    if a.action != "show" and not a.output:
+        p.error("需要 --output")
+    if a.action != "export" and not a.source:
+        p.error("请提供小表")
+    if a.source and a.output and a.source.resolve() == a.output.resolve():
+        p.error("请保留原件")
+    if a.action == "export":
+        with tempfile.TemporaryDirectory() as tmp:
+            src = a.source or Path(tmp) / "source.json.gz"
+            if not a.source:
+                cmd = [sys.executable, str(a.root / "job.py"), "snapshot", "--output", str(src)]
+                if a.through and not a.group:
+                    cmd += ["--stage", a.through]
+                subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
+            raw, _, _ = load_snapshot(src)
+            data = compact(raw, a.group, a.through)
+    else:
+        data = read(a.source)
+        if a.action == "import" and a.output.exists():
+            data = combine(read(a.output), data)
+    if a.action != "show":
+        size = write(a.output, data)
+        if read(a.output) != data:
+            raise ValueError("写入后校验失败")
+        print(f"{a.output}  {size} bytes")
+    print(
+        f"{data['batch']}  清单 r{data['plan']['revision']}  已接受 {len(data['tasks'])}/{len(data['members'])}  封存 {data['final']}"
+    )
+    show(count(data["members"]), a.group)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, KeyError, OSError) as exc:
+        sys.exit(f"RETURN {exc}")

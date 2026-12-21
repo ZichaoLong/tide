@@ -14,6 +14,9 @@ def load(path):
 
 
 def decision_names(plan):
+    if plan.get("schema") == "tide.r5.research.v1":
+        from pilotlab.r5_campaign import decision_names as names
+        return names(plan)
     design = plan["design"]
     return {
         **{"tune-" + k: "tune24" for k in design["bins"]},
@@ -39,10 +42,11 @@ def stage_pending(state, stage=None):
     if stage == "tune24":
         required = {k: v for k, v in required.items() if v == "tune24"}
     elif stage in stages:
+        core_only = stage.startswith("formal") or (stage == "confirmation" and "formal96" in required.values())
         required = {
             k: v
             for k, v in required.items()
-            if v == "long96" and (not stage.startswith("formal") or k in ix["core"])
+            if (k in ix["core"] if core_only else v == "long96")
         }
     return sorted(k for k in required if not (state / "r4-decisions" / (k + ".json")).is_file())
 
@@ -393,7 +397,11 @@ def prepare_advance(root, state, program_dir):
     for key, stage in index.items():
         if key in done:
             continue
-        outcome = decide_tuning(plan, ev, key[5:]) if stage == "tune24" else decide_group(plan, ev, done, key)
+        if plan.get("schema") == "tide.r5.research.v1":
+            from pilotlab.r5_campaign import decide
+            outcome = decide(plan, ev, key, ranked_recipes, match_score)
+        else:
+            outcome = decide_tuning(plan, ev, key[5:]) if stage == "tune24" else decide_group(plan, ev, done, key)
         if outcome is None:
             continue
         rec = decision_record(key, stage, outcome)
@@ -474,7 +482,10 @@ def validate_return(plan, snapshot):
     members = snapshot["members"]
     if plan["batch"] != snapshot["batch"]:
         raise ValueError("returned research batch differs")
-    if snapshot["tasks"]:
+    if plan.get("schema") == "tide.r5.research.v1":
+        from pilotlab.r5_campaign import validate_facts
+        validate_facts(plan, snapshot)
+    elif snapshot["tasks"]:
         verify_sources(snapshot, {snapshot["site"]: snapshot}, dict.fromkeys(snapshot["tasks"], snapshot["site"]))
     for filename, rec in snapshot["decisions"].items():
         key = rec["key"]
@@ -529,6 +540,8 @@ def validate_return(plan, snapshot):
         required = set(expected)
     elif stage == "tune24":
         required = {k for k, s in expected.items() if s == "tune24"}
+    elif stage == "confirmation" and "formal96" in expected.values():
+        required = set(plan["design"]["core"])
     elif stage in ("long96", "continue128", "confirmation"):
         required = {k for k, s in expected.items() if s == "long96"}
     elif stage in ("formal96", "formal128"):

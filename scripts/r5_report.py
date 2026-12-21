@@ -1,0 +1,215 @@
+"""Generate offline research tables from a checked R5 compact return."""
+
+import argparse
+from collections import defaultdict
+import csv
+import json
+import math
+from pathlib import Path
+from statistics import mean
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from pilotlab.r4_campaign import digest
+from scripts.r5_return import read
+from scripts.r4_decisions import match_score
+
+
+def tables(plan, packet):
+    if packet["batch"] != plan["batch"]:
+        raise ValueError("the supplied plan belongs to another study")
+    rows = []
+    curves = []
+    group = defaultdict(list)
+    for k, item in sorted(packet["tasks"].items()):
+        entry = packet["members"][k]
+        c = entry["case"]
+        name = c["model_id"]
+        facts = packet["models"][name]
+        model = plan["rows"].get(name)
+        if not model:
+            if digest(c["model"]) != facts["model_sha256"]:
+                raise ValueError("appendix model drift " + name)
+            model = {}
+        else:
+            if model["model_sha256"] != facts["model_sha256"] or model["backbone"] != facts["p"]:
+                raise ValueError("frozen model differs " + name)
+            if model.get("graph"):
+                for h in ("edges_sha256", "degree_sha256"):
+                    if facts["graph"][h] != model["graph"][h]:
+                        raise ValueError("measured graph differs " + name)
+        ev = item["evaluation"]
+        a = item["activity"]
+        if item["dataset_id"] != plan["datasets"][c["corpus"]]:
+            raise ValueError("dataset differs")
+        if (
+            not math.isclose(sum(g[2] for g in item["groups"]), ev["nll_sum"], rel_tol=1e-8)
+            or sum(g[1] for g in item["groups"]) != ev["tokens"]
+        ):
+            raise ValueError("document totals differ")
+        usage = item["usage"]
+        w = item["work"]
+        ticks = w.get("physical_forward_counts") or {}
+        slots = ticks.get("candidate_slots", 0)
+        row = dict(
+            task=k,
+            group=entry["group"],
+            stage=entry["stage"],
+            status=entry["control"],
+            model=name,
+            family=facts["family"],
+            width=model.get("width"),
+            layers=model.get("layers"),
+            seed=c["seed"],
+            lr=c["lr"],
+            update_tokens=c["update_tokens"],
+            context=c["sequence_length"],
+            optimizer_steps=item["optimizer_steps"],
+            trained_tokens=item["tokens"],
+            corpus=c["corpus"],
+            split=ev["split"],
+            targets=ev["tokens"],
+            nll=ev["nll"],
+            p=facts["p"],
+            a=a["active_backbone_parameters"],
+            ratio=a["active_ratio"],
+            full_fraction=ticks.get("full", 0) / slots if slots else None,
+            chip_hours_cumulative=usage["chip_seconds"] / 3600,
+            reserved_mib=max((r["hbm"]["reserved_mib"] or 0 for r in item["ranks_work"]), default=0)
+            or None,
+        )
+        for label, components in (("p", model.get("parameters", {})), ("a", a.get("by_category", {}))):
+            row.update({label + "_" + role: v for role, v in components.items() if role != "vocabulary"})
+        row.update(
+            {
+                "change_" + mode: v
+                for mode, v in (w.get("interventions") or {}).get("nll_change", {}).items()
+            }
+        )
+        rows.append(row)
+        for point in w.get("quality_curve", []):
+            if c["start_tokens"] < point["at"] <= c["target_tokens"]:
+                curves.append(dict(task=k, model=name, seed=c["seed"], stage=entry["stage"], **point))
+        if entry["control"] != "withdrawn" and entry["stage"] in (
+            "exploration24",
+            "formal96",
+            "confirmation",
+        ):
+            key = (
+                entry["stage"],
+                ev["coverage_sha256"],
+                item["dataset_id"],
+                ev["split"],
+                c["target_tokens"],
+                c["lr"],
+                c["seed"],
+                c["update_tokens"],
+                c["sequence_length"],
+                c["warmup_tokens"],
+                c["precision"],
+            )
+            group[key].append(row)
+    matches = []
+    for pool in group.values():
+        for primary in pool:
+            if primary["family"] != "tide":
+                continue
+            for role in ("dense_P", "dense_A", "moe_joint"):
+                family = "moe" if role == "moe_joint" else "transformer"
+                others = [o for o in pool if o["family"] == family and o["group"] == "A"]
+                eligible = [(match_score(primary, o, role, plan["matching"]), o) for o in others]
+                eligible = sorted(
+                    [(score, o) for score, o in eligible if score is not None],
+                    key=lambda item: (item[0], item[1]["model"]),
+                )
+                pair = dict(
+                    stage=primary["stage"],
+                    seed=primary["seed"],
+                    primary=primary["model"],
+                    role=role,
+                    possible=len(others),
+                    eligible=len(eligible),
+                )
+                if eligible:
+                    best = eligible[0][1]
+                    pair.update(
+                        other=best["model"],
+                        delta=primary["nll"] - best["nll"],
+                        same_width=primary["width"] == best["width"],
+                        dp=best["p"] / primary["p"] - 1,
+                        da=best["a"] / primary["a"] - 1,
+                        dr=best["ratio"] - primary["ratio"],
+                    )
+                matches.append(pair)
+    # Frozen confirmation decisions and exploratory rematching are separate outputs.
+    confirmed = []
+    formal = {
+        (r["model"], r["seed"]): r
+        for r in rows
+        if r["stage"] == "confirmation" and r["status"] != "withdrawn"
+    }
+    for key, decision in packet["decisions"].items():
+        if key not in plan["design"]["core"] or not decision["members"]:
+            continue
+        primary = decision["members"][0]["model"]
+        for member in decision["members"][1:]:
+            other = member["model"]
+            differences = []
+            for seed in plan["formal_seeds"]:
+                l, r = formal.get((primary, seed)), formal.get((other, seed))
+                if not l or not r:
+                    continue
+                left, right = (packet["tasks"][row["task"]] for row in (l, r))
+                if left["evaluation"]["coverage_sha256"] != right["evaluation"]["coverage_sha256"]:
+                    raise ValueError("confirmation coverage differs")
+                differences.append(l["nll"] - r["nll"])
+            valid = decision["status"] == "qualified" and len(differences) == len(plan["formal_seeds"])
+            confirmed.append(
+                dict(
+                    panel=key,
+                    primary=primary,
+                    other=other,
+                    role=member["role"],
+                    registered_complete=valid,
+                    seeds=len(differences),
+                    mean_delta=mean(differences) if valid else None,
+                    paired_deltas=json.dumps(differences),
+                    missing_roles=json.dumps(decision["details"].get("missing_roles", [])),
+                )
+            )
+    previews = [
+        dict(task=k, model=m["case"]["model_id"], generation=m["generation"], **point)
+        for k, m in packet["members"].items()
+        if m["state"] == "running"
+        for point in m.get("provisional_curve", [])
+        if point["at"] > m["case"]["start_tokens"]
+    ]
+    return dict(
+        provisional_curves=previews,
+        endpoints=rows,
+        selection_curves=curves,
+        descriptive_matches=matches,
+        registered_panels=confirmed,
+    )
+
+
+def report(plan, packet, out):
+    results = tables(plan, packet)
+    out.mkdir(parents=True, exist_ok=False)
+    for table, rows in results.items():
+        with (out / (table + ".csv")).open("w", newline="", encoding="utf-8-sig") as f:
+            writer = csv.DictWriter(f, fieldnames=list(dict.fromkeys(k for row in rows for k in row)))
+            writer.writeheader()
+            writer.writerows(rows)
+        print(table, len(rows))
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("snapshot", type=Path)
+    p.add_argument("--research", type=Path, default=ROOT / "docs/evidence/r5/research.json")
+    p.add_argument("--output", type=Path, required=True)
+    a = p.parse_args()
+    report(json.loads(a.research.read_bytes()), read(a.snapshot), a.output)

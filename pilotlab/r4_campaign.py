@@ -15,6 +15,7 @@ STAGES = (
     "tune24",
     "batch12",
     "batch48",
+    "batch96",
     "bridge12",
     "long96",
     "continue128",
@@ -30,6 +31,7 @@ PRIORITY = dict(
     tune24=40,
     batch12=15,
     batch48=15,
+    batch96=18,
     bridge12=15,
     long96=40,
     formal96=40,
@@ -142,6 +144,10 @@ def task(
     )
     if stage in ("probe", "restore"):
         case.update(evaluation_tokens=min(case["evaluation_tokens"], 512), checkpoint_steps=1)
+    r5 = plan.get("schema") == "tide.r5.research.v1"
+    if r5:
+        from .r5_campaign import task_options
+        task_options(plan, row, case, stage)
     key = f'{stage}-{digest([plan["batch"],stage,case])[:22]}'
     case["id"] = key
     fields = [
@@ -188,7 +194,7 @@ def task(
         case=case,
         line="formal" if seed in plan["formal_seeds"] else "development",
     )
-    return dict(
+    desc = dict(
         id=key,
         after=sorted(set(after) | ({parent["id"]} if parent else set())),
         priority=PRIORITY[stage],
@@ -211,6 +217,11 @@ def task(
         variants=variants(plan, model, stage, target - start + case["evaluation_tokens"], update),
     )
 
+    if r5:
+        from .r5_campaign import dispatch
+        return dispatch(plan, desc, row)
+    return desc
+
 
 def following(plan, parent, stage, **kw):
     c = parent["metadata"]["r4"]["case"]
@@ -228,6 +239,9 @@ def following(plan, parent, stage, **kw):
 
 
 def initial_tasks(plan):
+    if plan.get("schema") == "tide.r5.research.v1":
+        from .r5_campaign import initial
+        return initial(plan)
     design = plan["design"]
     rows = plan["rows"]
     gates = {}

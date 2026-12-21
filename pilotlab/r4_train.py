@@ -95,6 +95,8 @@ def model_source():
     from .r4_train_state import digest
     here = Path(__file__).parent
     paths = {f"pilotlab/{p}": sha256(here / p) for p in ("models.py", "models3.py")}
+    if (here / "local_moe.py").is_file():
+        paths["pilotlab/local_moe.py"] = sha256(here / "local_moe.py")
     source = importlib.util.find_spec("tide")
     if source is None or not source.submodule_search_locations:
         raise ImportError("R4 requires its frozen Tide model source")
@@ -171,6 +173,14 @@ def training_step(model, optimizer, workers, stream, c, cursor, count, timing):
     if measured:
         optim = stamp()
         timing["gradient_sync_seconds"] += optim - start
+    if c.get("study") == "R5" and (not cursor or cursor+count in c.get("curve_points", ())):
+        from .r5_models import category
+        values = {}
+        for name, p in model.named_parameters():
+            if p.grad is not None:
+                values.setdefault(category(name), []).append(p.grad.detach().float().norm())
+        timing["gradient_before_clip"] = dict(tokens=cursor+count,
+            l2={k:float(torch.stack(v).norm()) for k,v in values.items()})
     norm = torch.nn.utils.clip_grad_norm_(params, c["grad_clip"], error_if_nonfinite=True, foreach=False)
     totals = workers.reduce(torch.stack([running, running.new_tensor(local_count),
                                          running.new_tensor(int(workers.yield_requested()))])).cpu().tolist()
@@ -225,11 +235,16 @@ def evaluate(model, workers, corpus, c, timing):
                     unit = sum(r.stop - r.first for r in chunk)
                     if not activity["qualified"] or activity["measured_external_tokens"] != unit:
                         raise ValueError(f"incomplete parameter activity coverage: {activity}")
+                    if c.get("study") == "R5":
+                        from .r5_diagnostics import active_categories
+                        bins = usage.setdefault("categories", {})
+                        for k, v in active_categories(model, work).items():
+                            bins[k] = bins.get(k, 0.) + unit * v
                     usage["tokens"] += unit
                     usage["active_sum"] += activity["mean_active_backbone_parameters"] * unit
                     usage["empty_positions"] += work["empty_output_positions"]
                     usage["input_slots"] += work["input_positions"]
-                    for field in ("candidates", "candidate_slots", "positive_messages", "full", "attention_visible_pairs"):
+                    for field in ("candidates", "candidate_slots", "positive_messages", "full", "attention_visible_pairs", "side_channel_elements"):
                         if field in work:
                             usage["counters"][field] = usage["counters"].get(field, 0) + int(work[field])
                     for j, layer in enumerate(work.get("routing", ())):
@@ -275,6 +290,10 @@ def evaluate(model, workers, corpus, c, timing):
                       document_groups="frozen_split_document_index_mod_16", coverage_sha256=coverage)
     activity = dict(qualified=True, active_backbone_parameters=active, backbone_parameters=backbone,
                     active_ratio=active/backbone, measured_tokens=sampled, **counts)
+    if c.get("study") == "R5":
+        categories = [p["usage"].get("categories", {}) for p in peers]
+        activity["by_category"] = {k:math.fsum(b.get(k,0) for b in categories)/sampled
+                                   for k in sorted(set().union(*categories))}
     work = dict(measured_on=split, sampled_effective_tokens=sampled, sampled_input_slots=sum(p["usage"]["input_slots"] for p in peers),
                 empty_output_positions=sum(p["usage"]["empty_positions"] for p in peers),
                 router_counts=layers, router_gate=c["model"].get("router_gate"), readout_policy=model.readout_policy,
@@ -307,11 +326,18 @@ def run(raw, inputs):
                         seed=c["seed"], dataset_id=corpus.id, corpus=c["corpus"], data_seed=c["data_seed"],
                         sequence_length=c["sequence_length"], stream="document-order-v1", precision=c["precision"],
                         optimizer="AdamW", betas=c["betas"], eps=c["eps"])
+        if c.get("study") == "R5":
+            contract["recipe"] = {k:c[k] for k in ("lr","lr_schedule","warmup_tokens","update_tokens",
+                                                 "weight_decay","grad_clip","aux_weight")}
+            c["curve_points"] = [round(n*2**20) for n in c["observe_mi"]]
         random.seed(c["seed"])
         np.random.seed(c["seed"] % (2**32))
         torch.manual_seed(c["seed"])
         execution = execution_model(c["model"])
         model = build_model(execution, corpus.vocab).to(workers.device)
+        if c.get("study") == "R5":
+            from .r5_diagnostics import enable_attribution
+            enable_attribution(model)
         opt = torch.optim.AdamW(model.parameters(), lr=c["lr"], betas=tuple(c["betas"]), eps=c["eps"],
                                 weight_decay=c["weight_decay"], foreach=False)
         manifest, task, mode = workers.restore_group(c)
@@ -404,6 +430,28 @@ def run(raw, inputs):
             metrics.record(step=progress["steps"], end_token=progress["tokens"], tokens=count, nll=step["nll"],
                            batch=step["rows"], seconds=elapsed, scope="global", context=str(cursor))
             endpoint = progress["tokens"] == c["target_tokens"]
+            if c.get("study") == "R5":
+                if timing.get("gradient_before_clip", {}).get("tokens") == progress["tokens"]:
+                    progress.setdefault("gradients", []).append(timing["gradient_before_clip"])
+                if progress["tokens"] in c["curve_points"]:
+                    state = rng_state(workers.device)
+                    before = time.monotonic()
+                    sampled = dict(c, evaluation_split="selection", evaluation_tokens=min(16384, c["evaluation_tokens"]))
+                    assessment, usage, _, _ = evaluate(model, workers, corpus, sampled, timing)
+                    workers.barrier()
+                    restore_rng(state, workers.device)
+                    progress.setdefault("curve", []).append(dict(at=progress["tokens"], step=progress["steps"],
+                        nll=assessment["nll"], tokens=assessment["tokens"], split="selection",
+                        coverage=assessment["coverage_sha256"], active=usage["active_backbone_parameters"],
+                        train_s=progress["train_seconds"], chip_s=progress["chip_seconds"]))
+                    timing["curve_seconds"] = timing.get("curve_seconds", 0.) + time.monotonic()-before
+                    if workers.rank == 0:
+                        # Observations can precede a durable checkpoint. Consumers must fence by generation.
+                        try:
+                            write(workers.area / "metrics" / "preview.json", dict(task=workers.task,
+                                  generation=workers.generation, plan_sha256=c_sha, curve=progress["curve"]))
+                        except OSError as error:
+                            print(f"curve preview unavailable: {error}", flush=True)
             # elapsed was reduced with MAX across the group, so all ranks enter this collective together.
             time_due = progress['train_seconds'] - last_saved_compute >= c['checkpoint_interval_seconds']
             if step["recall"] or endpoint or time_due or progress["steps"] % c["checkpoint_steps"] == 0:
@@ -414,6 +462,13 @@ def run(raw, inputs):
         if saved != progress["steps"]:
             save(False)
         evaluation, activity, work, ranks = evaluate(model, workers, corpus, c, timing)
+        if c.get("study") == "R5":
+            if (workers.rank == 0 and model.family == "tide" and c["evaluation_split"] == "selection"
+                    and c["target_tokens"] >= 2**20):
+                from .r5_diagnostics import probe
+                stream = corpus.stream("selection", c["eval_seed"], c["sequence_length"])
+                work["interventions"] = probe(model, stream, workers.device)
+            work.update(quality_curve=progress.get("curve", []), gradients=progress.get("gradients", []))
         metrics.evaluated(progress["steps"], evaluation["tokens"], evaluation["nll"], evaluation["split"])
         metrics.save()
         group = workers.area / "checkpoints" / str(progress["steps"]) / "complete.json"

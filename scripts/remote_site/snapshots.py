@@ -145,6 +145,15 @@ def export(root, state, attempts, output, *, stage=None, final=False):
             if error:
                 rec["error"] = {k: error[k] for k in ("category", "short", "rank", "phase", "revision")
                                 if k in error}
+        case = rec["contract"]["r4"].get("case") or {}
+        if head["state"] == "running" and isinstance(case,dict) and case.get("study") == "R5":
+            try:
+                preview = read(journal.attempt(head) / "metrics/preview.json", {})
+                if (preview.get("task") == task and preview.get("generation") == head["generation"]
+                        and preview.get("plan_sha256") == digest(case) and isinstance(preview.get("curve"),list)):
+                    rec["provisional_curve"] = preview["curve"]
+            except (OSError,ValueError,AttributeError):
+                pass
         members[task] = rec
         if head["state"] == "accepted":
             rows[task] = accepted_row(journal, task, descriptor, head, attempts, site)

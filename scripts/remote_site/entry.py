@@ -561,6 +561,7 @@ def main():
             "coordinator",
             "status",
             "brief",
+            "now", "groups", "group", "resources", "io", "handovers", "service", "export",
             "pace",
             "apply",
             "snapshot",
@@ -596,6 +597,8 @@ def main():
     p.add_argument("--yes", action="store_true", help="retry --reason 执行本次匹配的清单")
     p.add_argument("--page", type=int, default=0)
     p.add_argument("--output", type=Path)
+    p.add_argument("--through", help="导出前要求此阶段定员并完成，可配合 --group")
+    p.add_argument("--group", help="研究组，例如 E")
     p.add_argument("--stage", help="快照要求此阶段的全部成员和科研裁决均已完成")
     p.add_argument("--brief", action="store_true", help="显示作业变化、所需卡组、待恢复及交卡回执")
     p.add_argument("--hours", type=float, default=6, help="pace 回看小时数，默认 6")
@@ -611,7 +614,7 @@ def main():
     # Check each actual parent at publication, including directories repaired after startup.
     os.environ["RUNQ_SHARED_PUBLIC"] = "1"
     program = read(HERE / "identity.json")
-    if a.action in ("snapshot", "seal", "import") and not a.output:
+    if a.action in ("snapshot", "seal", "import", "export") and not a.output:
         p.error(a.action + " 需要 --output 文件")
     if a.stage is not None and a.action != "snapshot":
         p.error("--stage 仅用于 snapshot")
@@ -623,6 +626,32 @@ def main():
         p.error("--by-reason 用于 errors")
     if (a.reason is not None or a.yes) and (a.action != "retry" or a.args):
         p.error("--reason 和 --yes 用于按原因批量 retry")
+    if a.action != "export" and (a.through or a.group):
+        p.error("--through 和 --group 用于 export，查看分组请用 group E")
+    if a.action in ("now","io","handovers","service","export"):
+        name,options = {
+            "now":("tide-now.py",["--watch",str(a.watch)]),
+            "io":("tide-io.py",["--minutes",str(max(1,round(a.hours*60)))]),
+            "handovers":("tide-now.py",["--audit",str(max(1,round(a.hours*60)))]),
+            "service":("tide-service.py",a.args or ["status"]),
+            "export":("tide-return.pyz",["export","--output",str(a.output)]),
+        }[a.action]
+        if a.group:
+            options.extend(["--group",a.group])
+        if a.through:
+            options.extend(["--through",a.through])
+        if a.action=="service" and options not in (["status"],["logs"]):
+            p.error("service 允许 status 或 logs")
+        subprocess.run([sys.executable,str(root/name),*options,"--root",str(root)],check=True)
+        return
+    if a.action in ("group","groups"):
+        if len(a.args) != int(a.action=="group"):
+            p.error("使用 groups 或 group E")
+        from research_groups import display
+        state, _, _ = paths(a,root)
+        return display(root,state,a.args[0] if a.args else None,a.json)
+    if a.action=="resources":
+        a.action="status"
     if a.action == "pace":
         if a.args or a.watch < 0 or not math.isfinite(a.hours) or a.hours <= 0 or a.json:
             p.error("pace 使用 --hours 正数 [--watch 非负秒数] [--brief]，输出为文本")
@@ -874,6 +903,13 @@ def action(a, p, root, program):
             result = checked(load_return(a.output), SCHEMA)
             if not result["final"] or result["sha256"] != value["sha256"]:
                 raise ValueError("final snapshot readback differs")
+            # A quiescent final frontier can be sealed between two maintenance passes.
+            # Publish the terminal view while the command still owns the writer.
+            from runqlib.work_ledger import Journal
+            from field_status import publish
+            journal = Journal(state)
+            publish(state,journal,journal.plan())
+            write(state / "coordinator-brief.json", work_view.overview(state))
             batch_id = result["plan"]["batch_id"]
             atomic_json(state / "authority/closing.json", dict(batch_id=batch_id, token=batch_id,
                         snapshot=result["sha256"], accepted=value["tasks"]))

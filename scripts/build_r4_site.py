@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Build the R4 release using committed lab, foundation and runq sources and a fixed input directory."""
+"""Build an R4 or R5 release using committed lab, foundation and runq sources and a fixed input directory."""
+
 import argparse
 import hashlib
+import io
 import json
 from pathlib import Path
 import runpy
@@ -28,6 +30,15 @@ APP = [
 ]
 
 
+R5_APP = [
+    *APP,
+    "pilotlab/r5_models.py",
+    "pilotlab/r5_campaign.py",
+    "pilotlab/local_moe.py",
+    "pilotlab/r5_diagnostics.py",
+]
+
+
 def command(repo, *args):
     return subprocess.check_output(["git", "-C", str(repo), *args])
 
@@ -47,13 +58,19 @@ def checksum(path):
     return h.hexdigest()
 
 
-def field_installer(dest, program, entry, service, card, *, permissions=None, io_tool=None):
+def field_installer(dest, program, entry, service, card, *, permissions=None, io_tool=None, extras=None):
     """Make one deterministic, self-installing field delivery around the pinned program."""
-    contents = {"__main__.py": entry, "tide_service.py": service, "开跑.md": card, "program.pyz": program.read_bytes()}
+    contents = {
+        "__main__.py": entry,
+        "tide_service.py": service,
+        "开跑.md": card,
+        "program.pyz": program.read_bytes(),
+    }
     if permissions is not None:
         contents["tide-perms.py"] = permissions
     if io_tool is not None:
         contents["tide-io.py"] = io_tool
+    contents.update(extras or {})
     sums = {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
     contents["sha256.json"] = json.dumps(sums, ensure_ascii=False, sort_keys=True).encode()
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
@@ -77,7 +94,10 @@ def build(a):
     rq = command(a.runq, "rev-parse", a.runq_commit + "^{commit}").decode().strip()
     if not a.compatible_with and (not a.inputs or not a.spec):
         raise ValueError("initial release requires --inputs and --spec")
-    frozen = "docs/evidence/r4/"
+    r5 = getattr(a, "r5", False)
+    if r5 and a.revision < 10:
+        raise ValueError("R5 starts with coordinator revision 10")
+    frozen = "docs/evidence/r5/" if r5 else "docs/evidence/r4/"
     plan = json.loads(command(ROOT, "show", project + ":" + frozen + "research.json"))
     inputs = a.inputs.resolve() if a.inputs else None
     if a.compatible_with:
@@ -110,7 +130,12 @@ def build(a):
         app = tmp / "app"
         builder = tmp / "builder"
         bundle = tmp / "export"
-        pinned_copy(ROOT, project, [(p, Path(p).name if p.startswith("scripts/") else p) for p in APP], app)
+        pinned_copy(
+            ROOT,
+            project,
+            [(p, Path(p).name if p.startswith("scripts/") else p) for p in (R5_APP if r5 else APP)],
+            app,
+        )
         library = (
             command(a.foundation, "ls-tree", "-r", "--name-only", foundation, "src/tide")
             .decode()
@@ -142,7 +167,11 @@ def build(a):
             str(builder / "scripts/pack_site.py"),
             "--project",
             str(app),
-            *(["--coordinated"] if (builder / "scripts/remote_site/coordinator_service.py").exists() else []),
+            *(
+                ["--coordinated"]
+                if (builder / "scripts/remote_site/coordinator_service.py").exists()
+                else []
+            ),
             "--runq-manifest",
             str(bundle / "release.json"),
             "--revision",
@@ -158,11 +187,20 @@ def build(a):
         update = out / f"site-update-{a.revision:03d}.pyz"
         with zipfile.ZipFile(update) as z:
             manifest = json.loads(z.read("site-release.json"))
-        if a.revision >= 8:
+        if a.revision >= 8 and not r5:
             # Check against the report shipped in this exact application revision.
             report = runpy.run_path(str(app / "r4_report.py"))
-            if (manifest["batch"], manifest["base"], manifest["implementation"], report["program_source"](manifest)) != (
-                    report["FIELD_BATCH"], report["FIELD_BASE"], report["FIELD_IMPLEMENTATION"], report["TILED_SOURCE"]):
+            if (
+                manifest["batch"],
+                manifest["base"],
+                manifest["implementation"],
+                report["program_source"](manifest),
+            ) != (
+                report["FIELD_BATCH"],
+                report["FIELD_BASE"],
+                report["FIELD_IMPLEMENTATION"],
+                report["TILED_SOURCE"],
+            ):
                 raise ValueError("unapproved R4 base, contract or model implementation")
     # Researchers on another client can read these small inputs without unzipping the corpus.
     reports = [
@@ -172,17 +210,30 @@ def build(a):
         *(k + "-manifest.json" for k in plan["datasets"]),
     ]
     pinned_copy(ROOT, project, [(frozen + k, k) for k in reports], out)
-    pinned_copy(
-        ROOT,
-        project,
-        [
-            ("docs/r4-field.md", "现场操作.md"),
-            ("scripts/r4_report.py", "r4_report.py"),
-            ("scripts/r4_time.py", "r4_time.py"),
-        ],
-        out,
-    )
-    names = ["现场操作.md", "r4_report.py", "r4_time.py", *reports]
+    if r5:
+        pinned_copy(ROOT, project, [("docs/r5-field.md", "现场操作.md")], out)
+        helper = io.BytesIO()
+        with zipfile.ZipFile(helper, "w") as archive:
+            for src, dest in [("r5_return", "__main__"), ("r4_small", "r4_small")]:
+                archive.writestr(
+                    zipfile.ZipInfo(dest + ".py"),
+                    command(ROOT, "show", project + ":scripts/" + src + ".py"),
+                    compress_type=zipfile.ZIP_DEFLATED,
+                )
+        (out / "tide-return.pyz").write_bytes(helper.getvalue())
+        names = ["现场操作.md", "tide-return.pyz", *reports]
+    else:
+        pinned_copy(
+            ROOT,
+            project,
+            [
+                ("docs/r4-field.md", "现场操作.md"),
+                ("scripts/r4_report.py", "r4_report.py"),
+                ("scripts/r4_time.py", "r4_time.py"),
+            ],
+            out,
+        )
+        names = ["现场操作.md", "r4_report.py", "r4_time.py", *reports]
     delivery = {}
     if a.revision >= 3:
         component = out / "components" / update.name
@@ -191,23 +242,40 @@ def build(a):
             raise FileExistsError("累计程序同号而内容不同 " + str(component))
         update.replace(component)
         update = component
-        installer = out / f"tide-r4-{a.revision:03d}.pyz"
-        card = command(ROOT, "show", project + f":docs/r4-{a.revision:03d}-start.md")
+        installer = out / (f"tide-r5-{a.revision:03d}.pyz" if r5 else f"tide-r4-{a.revision:03d}.pyz")
+        card = command(
+            ROOT, "show", project + (":docs/r5-field.md" if r5 else f":docs/r4-{a.revision:03d}-start.md")
+        )
         perms = command(ROOT, "show", project + ":scripts/tide-perms.py") if a.revision >= 5 else None
         io_tool = None
         if command(ROOT, "ls-tree", "--name-only", project, "--", "scripts/tide_r4_io.py"):
             io_tool = command(ROOT, "show", project + ":scripts/tide_r4_io.py")
-        field_installer(installer, update, command(ROOT, "show", project + ":scripts/r4_field_install.py"),
-                        command(ROOT, "show", project + ":scripts/tide-service.py"), card,
-                        permissions=perms, io_tool=io_tool)
+        field_installer(
+            installer,
+            update,
+            command(ROOT, "show", project + ":scripts/r4_field_install.py"),
+            command(ROOT, "show", project + ":scripts/tide-service.py"),
+            card,
+            permissions=perms,
+            io_tool=io_tool,
+            extras={
+                "tide-now.py": command(ROOT, "show", project + ":scripts/tide_now.py"),
+                "tide-return.pyz": helper.getvalue(),
+            }
+            if r5
+            else None,
+        )
         names.append(installer.name)
         delivery = dict(field_installer=installer.name, program=update.relative_to(out).as_posix())
     names.append(update.relative_to(out).as_posix())
     if not a.compatible_with:
         names.extend(["site-base.zip", "base.json", "task-map.json"])
-    hashes = {name: {"bytes": (out / name).stat().st_size, "sha256": checksum(out / name)} for name in sorted(names)}
+    hashes = {
+        name: {"bytes": (out / name).stat().st_size, "sha256": checksum(out / name)}
+        for name in sorted(names)
+    }
     receipt = dict(
-        schema="tide.r4.release.v1",
+        schema="tide.r5.release.v1" if r5 else "tide.r4.release.v1",
         batch=plan["batch"],
         lab_commit=project,
         foundation_commit=foundation,
@@ -236,6 +304,7 @@ if __name__ == "__main__":
         p.add_argument("--" + arg, type=Path, required=True)
     for arg in ("project", "foundation", "runq"):
         p.add_argument("--" + arg + "-commit", default="HEAD")
+    p.add_argument("--r5", action="store_true")
     p.add_argument("--revision", type=int, default=1)
     p.add_argument("--compatible-with", type=Path)
     build(p.parse_args())
