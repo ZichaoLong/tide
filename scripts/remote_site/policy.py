@@ -2,10 +2,16 @@
 
 import hashlib
 import json
+from functools import lru_cache
 from pathlib import Path
 
+if __package__:
+    from .r5_groups import definitions, validate_sets, validate_promotion
+else:
+    from r5_groups import definitions, validate_sets, validate_promotion
+
 SCHEMA = "tide.site.policy.v1"
-OPERATIONS = {"add", "priorities", "prioritize_where", "defer", "resume", "withdraw", "withdraw_where"}
+OPERATIONS = {"add", "priorities", "prioritize_where", "defer", "resume", "withdraw", "withdraw_where", "worksets", "promotion"}
 SELECTORS = {"model_id", "stage", "cohort", "line", "case"}
 
 
@@ -28,12 +34,16 @@ def validate(package, *, batch, baseline, site):
         if isinstance(step, dict) and "seal" in step:
             raise ValueError("正式封存请用 job.py seal --output 文件，先完成验收及科研裁决")
         if not isinstance(step, dict) or not step or set(step) - OPERATIONS:
-            raise ValueError("策略变更接受 add/priorities/prioritize_where/defer/resume/withdraw/withdraw_where")
+            raise ValueError("未知策略操作")
         if "add" in step and not isinstance(step["add"], list):
             raise ValueError("add 需要完整任务数组")
         if any(not isinstance(t, dict) or not isinstance(t.get("id"), str) or not t["id"] or
                not isinstance(t.get("variants"), list) or not t["variants"] for t in step.get("add", [])):
             raise ValueError("每个新任务需要非空 id 和 variants")
+        if "worksets" in step:
+            validate_sets(step["worksets"])
+        if "promotion" in step:
+            validate_promotion(step["promotion"], step.get("add", []))
         for field in ("defer", "resume", "withdraw"):
             keys = step.get(field, [])
             if not isinstance(keys, list) or not all(isinstance(k, str) and k for k in keys) or len(set(keys)) != len(keys):
@@ -56,6 +66,7 @@ def validate(package, *, batch, baseline, site):
                 values = value if isinstance(value, list) else [value]
                 if not values or not all(isinstance(v, str) and v for v in values):
                     raise ValueError("撤项条件的值应为名称或非空名称列表")
+    definitions(steps)
     return steps
 
 
@@ -87,21 +98,23 @@ def future_priority(task, rules):
 
 
 def applied_policies(state, plan=None):
-    from rank import read
-    from runqlib.work_ledger import Journal
-
-    directory = Path(state) / "site-policy"
-    if not directory.exists():
-        return []
     if plan is None:
+        if not (Path(state) / "site-policy").exists():
+            return []
+        from runqlib.work_ledger import Journal
         plan = Journal(state).plan()
-    ids = {change["id"] for change in plan["changes"]}
-    policies = []
-    for path in sorted(directory.glob("*.request.json"), key=lambda p: int(p.name.split(".")[0])):
-        request = read(path)
-        if request["changes"]["id"] in ids:
-            policies.append(request["step"])
-    return policies
+    ids = [r["id"] for r in plan["changes"] if r["id"].startswith("site-policy-")]
+    return [_committed_step(Path(state), n, key) for n, key in enumerate(ids, 1)]
+
+
+@lru_cache(maxsize=None)
+def _committed_step(state, n, key):
+    # Read each immutable request once per controller, not once per status update.
+    path = state / "site-policy" / f"{n}.request.json"
+    rec = json.loads(path.read_bytes())
+    if rec["changes"]["id"] != key or key != f"site-policy-{n}-{digest(rec['step'])}":
+        raise ValueError("现场策略与清单修订不一致")
+    return rec["step"]
 
 
 def withdrawal_rules(state, plan=None):
@@ -140,6 +153,14 @@ def apply(root, state, source, program):
                 continue
             j.plan()  # A decision may have added members before this caller acquired the policy lock.
             change = dict(step)
+            change.pop("worksets", None)
+            change.pop("promotion", None)
+            if step.get("worksets") or step.get("add"):
+                groups = {t["metadata"].get("r4", {}).get("cohort") for t in
+                          [*j.config["tasks"].values(), *step.get("add", [])]}
+                sets, _ = definitions(steps[:number])
+                if groups.intersection(sets):
+                    raise ValueError("工作组名称与研究组重复")
             selectors = change.pop("withdraw_where", [])
             priorities = change.pop("prioritize_where", [])
             if priorities:

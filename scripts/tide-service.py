@@ -70,8 +70,10 @@ def select(root):
         return names[0]
     matches = [(u, config(u)[0]) for u in names]
     if root is not None:
+        # A retired batch can leave a disabled unit referring to this same mount path.
+        batch = load(state_dir(root) / "authority/host.json").get("batch")
         for unit, path in matches:
-            if path.resolve() == root:
+            if path.resolve() == root and (not batch or unit == f"tide-coordinator-{batch[:16]}.service"):
                 return unit
     if not matches:
         raise ValueError("当前用户没有已登记的 Tide 服务")

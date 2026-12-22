@@ -67,8 +67,11 @@ def summary(state):
     else:
         action = "继续观察"
     print(f"{action}  协调器 r{pulse.get('revision','?')} #{pulse['seq']} 距今{age}s  简报距今{sampled}s")
+    checks = (read(state/"site-brief.json", {}) or {}).get("probes") or {}
+    gates = (f"  探针{checks['probe']}/{checks['total']} 恢复{checks['restored']}/{checks['total']}"
+             if checks.get("total") and checks.get("restored") != checks["total"] else "")
     print(f"实例{report['recent_nodes']} 空卡{idle}/{cards}{percent}  已接受{counts.get('accepted',0)}/{report['total']}"
-          f"  账本运行{counts.get('running',0)} 阻塞{blocked}")
+          f"  账本运行{counts.get('running',0)} 阻塞{blocked}{gates}")
     if policy:
         print(f"优先交接 在途{policy['active']}  近15分获准{started} 未成{missed}  近5分失联会话{policy['lost_sessions_5m']}",
               flush=True)

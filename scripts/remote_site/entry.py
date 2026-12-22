@@ -586,7 +586,7 @@ def main():
             "coordinator",
             "status",
             "brief",
-            "now", "groups", "group", "resources", "io", "handovers", "service", "export",
+            "now", "probes", "groups", "group", "resources", "io", "handovers", "service", "export",
             "pace",
             "apply",
             "snapshot",
@@ -623,7 +623,8 @@ def main():
     p.add_argument("--page", type=int, default=0)
     p.add_argument("--output", type=Path)
     p.add_argument("--through", help="导出前要求此阶段定员并完成，可配合 --group")
-    p.add_argument("--group", help="研究组，例如 E")
+    p.add_argument("--group", help="研究组或工作组，例如 E")
+    p.add_argument("--only",action="store_true",help="仅导出指定组成员与本组结果")
     p.add_argument("--stage", help="快照要求此阶段的全部成员和科研裁决均已完成")
     p.add_argument("--brief", action="store_true", help="显示作业变化、所需卡组、待恢复及交卡回执")
     p.add_argument("--hours", type=float, default=6, help="pace 回看小时数，默认 6")
@@ -651,8 +652,14 @@ def main():
         p.error("--by-reason 用于 errors")
     if (a.reason is not None or a.yes) and (a.action != "retry" or a.args):
         p.error("--reason 和 --yes 用于按原因批量 retry")
+    if a.only and (a.action != "export" or not a.group):
+        p.error("--only 需要 export --group 组名")
     if a.action != "export" and (a.through or a.group):
         p.error("--through 和 --group 用于 export，查看分组请用 group E")
+    if a.action == "probes":
+        from research_groups import display_probes
+        state, _, _ = paths(a,root,initialize=False)
+        return display_probes(state,a.json)
     if a.action in ("now","io","handovers","service","export"):
         name,options = {
             "now":("tide-now.py",["--watch",str(a.watch)]),
@@ -661,6 +668,8 @@ def main():
             "service":("tide-service.py",a.args or ["status"]),
             "export":("tide-return.pyz",["export","--output",str(a.output)]),
         }[a.action]
+        if a.only:
+            options.append("--only")
         if a.group:
             options.extend(["--group",a.group])
         if a.through:

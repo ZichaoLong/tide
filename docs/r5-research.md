@@ -63,7 +63,61 @@ python3 scripts/r5_policy.py current.json.gz priority --group F --value 60 --pre
 
 导入在本机按先后次序单进程执行。输出的 endpoints、selection_curves、provisional_curves、descriptive_matches、registered_panels 分别是验收端点、同口径开发曲线、在途临时点、描述性近邻和正式组。NLL 差为主模型减对照。表内训练卡时包含继承前缀，累计成本须减父轨迹，评估任务不可重复计入。execution_segments.csv 只统计当前任务自身的有效训练段，含卡数、实用最大行数、测速样本、吞吐和缩放步数。capacity_failures.csv 列出当前账本仍保存的容量失败，手工重派后的旧记录可能已清空。失败代耗时、换卡和等待另查现场 pace。
 
-本机策略生成还支持 `defer`、`resume`、`withdraw`、`extend` 和 `append`。以小表中的完整任务键指定 `--task`，或组合 `--group`、`--stage`、`--model`。同一参数可重复。调序与撤项条件对未来匹配成员持续生效，暂缓和恢复只针对上次带回的具体成员。追加和延长前须拿到已应用策略的回执。extend 用已接受的 batch96 或 formal96 为父，生成两段。append 用 `--spec` 提供含 model_id、spec、group 的 JSON，spec 格式见 models.json。在新组和新模型名下生成探针、恢复、探索链。新增结构须在本机验证，运行时未支持的语义需要另发程序。策略不可原地变更已有任务的科学配方或默认影响已有作业源码。
+全站小表用于发布策略。可在上一份已回传的全站小表上连续编排，传最后一个累计策略即可。每步通过 `--previous` 保留原链，新表里的已应用步骤必须与链前缀一致。未回传的追加和分组变更在本机按顺序展开。现场可能已经完成任务或新增自动后继，应用时以现场账本为准。`extend` 仍要求全站小表中已有接受的 batch96 或 formal96 父任务，依次生成 192、384 Mi 两段。
+
+### 可改工作组
+
+固定 A 至 H 保持原分母和选方依据。另用工作组组织查看、控制或导出，名称不可与研究组重名。下面的 `sets.json` 定义两个有重叠的工作组。每组为多条取并集的条件，同一条内字段取交集，字段值可以是单值或列表。支持 cohort、stage、model_id、family、line 和 case，case 使用完整任务键。工作组随着登记的任务自动更新。用同名规则整体替换，设为 null 删除该工作组。删除不撤项。
+
+```json
+{
+  "heavy": [{"cohort": ["D", "E"], "stage": "exploration24"}],
+  "comparison": [{"cohort": "E"}, {"cohort": "A", "line": "formal"}]
+}
+```
+
+```bash
+python3 scripts/r5_policy.py current.json.gz worksets --spec sets.json --previous site-policy-002.json --output site-policy-003.json
+python3 scripts/r5_policy.py current.json.gz priority --group heavy --value 45 --previous site-policy-003.json --output site-policy-004.json
+```
+
+`priority` 的较大值优先。可组合 `--group`、`--stage`、`--model`、`--task`，同一项可重复。选到工作组时，调序、暂缓、恢复和撤项作用于本次选中的具体任务，重复成员只算一次，后续改组不会倒改指令。单用固定研究组及常规条件时，调序与撤项随匹配条件覆盖未来自动后继。`defer` 暂缓与 `resume` 恢复针对已知的可操作任务。`withdraw` 永久撤项，相关未完成依赖会级联撤项。自动调度让位后仍可继续，无需人为 resume。
+
+### 追加独立研究组
+
+`append` 支持批量模型和单个 `model_id/spec/group`。每个新模型使用唯一名称，先做自己的探针与恢复，再运行各开发种子的 24 Mi 探索。可用 `after` 列已登记且未撤项的完整任务键作为探索的额外依赖。lr、update_tokens、priority、seeds 和 after 可在单个模型上覆盖。请在本机核对具体 spec、开销和数据需求，使用运行时已经支持的语义。改变模型实现需要另发程序。下例 `panel.json` 仅演示同配方的开发选方，没有加入初始任务。
+
+```json
+{
+  "group": "X",
+  "models": [
+    {"model_id": "X-d128-4", "spec": {"family":"transformer","d":128,"layers":4,"heads":4,"ffn_width":256,"window":128}},
+    {"model_id": "X-d128-5", "spec": {"family":"transformer","d":128,"layers":5,"heads":4,"ffn_width":256,"window":128}}
+  ],
+  "lr": 0.0003, "update_tokens": 2048, "seeds": [5011, 5012], "priority": 45,
+  "promote": {"criterion": "mean_nll", "top": 1, "continue128": true}
+}
+```
+
+```bash
+python3 scripts/r5_policy.py current.json.gz append --spec panel.json --previous site-policy-004.json --output site-policy-005.json
+```
+
+现场慢机运行 `python3 "$R/job.py" apply site-policy-005.json`，可重复应用。只追加任务时省略 promote。使用 promote 时必须启用全新研究组并冻结候选池，窗口、配方、开发种子和评估覆盖一致。等探索全部验收或撤项后，只有种子齐备的模型参与排序。按平均 NLL 或平均活跃骨干参数量 `mean_activity` 取最小的 top 项，平分按 NLL 和模型名。每个入选模型从最小开发种子的 24 Mi 检查点接续至 96 Mi，可再登记 128 Mi。独立于原 26 项裁决，不自动使用正式确认集。
+
+### 按组带回和离线合并
+
+`export --group 组名 --only` 在核验全站后才裁剪。`--through 阶段` 可单独要求阶段验收，工作组按当前匹配成员检查，不保证未来不会再有新成员。只带回指定组时，跨组裁决或对照可能缺失。可按任意顺序向独立文件合并同站局部小表，重复记录去重，冲突和分叉拒绝。合并状态可能取自多个时刻。即使各组加起来覆盖全站，仍标记为局部，直到有足以覆盖它们的全站快照。全站小表按时间顺序导入。发布策略务必使用全站小表。
+
+```bash
+python3 scripts/r5_return.py import r5-e.json.gz --output panels.json.gz
+python3 scripts/r5_return.py import r5-a.json.gz --output panels.json.gz
+python3 scripts/r5_report.py panels.json.gz --output analysis-panels
+```
+
+`scope.json` 记录覆盖范围和工作组规则。`workset_members.csv` 中一项任务可属于多组，`endpoints.csv` 对每个接受端点只列一次，`appendix_selections.csv` 列追加组的选方与缺额。
+
+### 重建
 
 开发机生成与重建如下。使用带 PyTorch、NumPy、PyArrow、tokenizers 的 Python，PYTHONPATH 含本仓、scripts 和指定基座的 src。打包读取已提交的代码和数据清单。后续兼容累计版用上一版 components 内的程序作为 `--compatible-with`，省略 inputs 和 spec，递增 revision，不复用旧号。恢复合同会校验模型源码、模型参数、优化器与数据。改变语义时单开新批。
 
@@ -72,5 +126,5 @@ mkdir -p work/inputs
 python scripts/prepare_r5_data.py "$R4_BASE" "$FINEWEB_10BT" work/inputs/data
 python scripts/prepare_r5.py --inputs work/inputs --spec work/spec.json
 python scripts/check_r5_models.py work/inputs --workers 6
-python scripts/build_r4_site.py --r5 --revision 11 --foundation ../graph-execution-foundation --foundation-commit 2222a9c001a0c9bd7a53ac9ba692d857ad2511b0 --runq "$HOME/tools/runq" --runq-commit 7ae0c9e029a15112ba82955101b8b9f88a1f9088 --inputs work/inputs --spec work/spec.json --output work/release
+python scripts/build_r4_site.py --r5 --revision 12 --foundation ../graph-execution-foundation --foundation-commit 2222a9c001a0c9bd7a53ac9ba692d857ad2511b0 --runq "$HOME/tools/runq" --runq-commit 7ae0c9e029a15112ba82955101b8b9f88a1f9088 --inputs work/inputs --spec work/spec.json --output work/release
 ```

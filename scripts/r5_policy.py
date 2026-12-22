@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 from pathlib import Path
 import sys
 
@@ -9,33 +10,188 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from pilotlab.r4_campaign import task, following, write
-from scripts.remote_site.policy import digest, package_policy
 from scripts.r5_return import read
+from scripts.remote_site.policy import digest, package_policy
+from scripts.remote_site.r5_groups import matches, members_for, name_ok, validate_sets, values
+
+
+def append_group(plan, snap, spec):
+    """Build one immutable candidate panel. No remote imports of PyTorch are needed."""
+    from pilotlab.r5_models import describe
+
+    if not isinstance(spec, dict):
+        raise ValueError("append needs a group specification")
+    if "models" not in spec:
+        if set(spec) - {"group", "model_id", "spec"}:
+            raise ValueError("use models for a batch or custom recipes")
+        spec = dict(group=spec.get("group", "X"), models=[dict(model_id=spec["model_id"], spec=spec["spec"])])
+    if set(spec) - {"group", "models", "seeds", "lr", "update_tokens", "priority", "promote", "after"}:
+        raise ValueError("unknown append group option")
+    group = spec["group"]
+    if not name_ok(group) or group in snap.get("worksets", {}) or group in plan["design"]["groups"]:
+        raise ValueError("choose a separate research group")
+    if "append-" + group in snap.get("promotions", {}):
+        raise ValueError("this selection pool is frozen, use a new group")
+    existing = {m["case"]["model_id"] for m in snap["members"].values()} | set(plan["rows"])
+    if "promote" in spec and any(m["group"] == group for m in snap["members"].values()):
+        raise ValueError("automatic promotion requires a new group")
+    models = spec["models"]
+    if not isinstance(models, list) or not models:
+        raise ValueError("models must be a nonempty list")
+    rows, add, inputs = {}, [], []
+    for model in models:
+        if not isinstance(model, dict) or set(model) - {
+            "model_id",
+            "spec",
+            "lr",
+            "update_tokens",
+            "priority",
+            "seeds",
+            "after",
+        }:
+            raise ValueError("unknown candidate option")
+        key = model["model_id"]
+        if not isinstance(key, str) or not key or "/" in key or key in existing or key in rows:
+            raise ValueError("choose a fresh model id")
+        architecture = dict(model["spec"])
+        if architecture.get("family") == "moe":
+            top1 = architecture.get("top_k", 2) == 1
+            gate = architecture.setdefault(
+                "router_gate", "full-softmax-selected" if top1 else "selected-softmax"
+            )
+            if gate not in (
+                ("full-softmax-selected", "legacy-selected-softmax")
+                if top1
+                else ("full-softmax-selected", "selected-softmax")
+            ):
+                raise ValueError("invalid MoE gate for the selected top_k")
+        row = describe(architecture)
+        row.update(embedded_spec=architecture, cohort=group)
+        if type(row["window"]) is not int or not 1 <= row["window"] <= plan["default_update_tokens"]:
+            raise ValueError("sequence window exceeds the probe update budget")
+        opts = {**spec, **model}
+        update = opts.get("update_tokens", plan["default_update_tokens"])
+        lr = opts.get("lr", plan["default_lr"])
+        seeds = opts.get("seeds", [plan["exploration_seed"]])
+        after = opts.get("after", [])
+        priority = opts.get("priority")
+        targets = [plan["stages"][n] for n in ("exploration24", "long96", "continue128")]
+        if (
+            type(update) is not int
+            or update < row["window"]
+            or any(n % update for n in targets)
+            or type(lr) not in (int, float)
+            or not math.isfinite(lr)
+            or lr <= 0
+            or priority is not None
+            and type(priority) is not int
+        ):
+            raise ValueError("invalid lr, update_tokens or priority")
+        if (
+            not isinstance(seeds, list)
+            or not seeds
+            or any(type(v) is not int or not 0 <= v < 2**32 for v in seeds)
+            or len(set(seeds)) != len(seeds)
+            or set(seeds).intersection(plan["formal_seeds"])
+        ):
+            raise ValueError("use distinct development seeds outside the reserved formal seeds")
+        if not isinstance(after, list) or any(
+            t not in snap["members"] or snap["members"][t]["control"] == "withdrawn" for t in after
+        ):
+            raise ValueError("after must identify registered non-withdrawn tasks")
+        row["seeds"] = len(seeds)
+        rows[key] = row
+        extended = dict(plan, rows={**plan["rows"], key: row})
+        probe = task(extended, "probe", key)
+        recover = following(extended, probe, "restore")
+        add.extend([probe, recover])
+        for seed in seeds:
+            train = task(
+                extended, "exploration24", key, after=[recover["id"], *after], seed=seed, lr=lr, update=update
+            )
+            if priority is not None:
+                train["priority"] = priority
+            add.append(train)
+            inputs.append(train["id"])
+    step = dict(add=add)
+    if "promote" in spec:
+        rule = spec["promote"]
+        if not isinstance(rule, dict) or set(rule) - {"criterion", "top", "continue128"}:
+            raise ValueError("unknown promotion rule")
+        step["promotion"] = dict(
+            group=group,
+            inputs=sorted(inputs),
+            rows=rows,
+            criterion=rule.get("criterion", "mean_nll"),
+            top=rule.get("top", 1),
+            continue128=rule.get("continue128", False),
+        )
+    return step
+
+
+def projected(snap, steps):
+    """Replay as-yet unacknowledged client additions for conflict checks and selectors."""
+    members = {k: dict(v) for k, v in snap["members"].items()}
+    sets = dict(snap.get("worksets", {}))
+    promotions = dict(snap.get("promotions", {}))
+    for step in steps:
+        for name, rules in step.get("worksets", {}).items():
+            if rules is None:
+                sets.pop(name, None)
+            else:
+                sets[name] = rules
+        if "promotion" in step:
+            rule = step["promotion"]
+            promotions["append-" + rule["group"]] = rule
+        for d in step.get("add", []):
+            m = d["metadata"]["r4"]
+            if d["id"] in members:
+                raise ValueError("duplicate task in pending policy")
+            members[d["id"]] = dict(
+                group=m["cohort"],
+                family=m["family"],
+                stage=m["stage"],
+                case=m["case"],
+                line=m["line"],
+                state="pending",
+                control="active",
+            )
+        for action, status in (("defer", "deferred"), ("resume", "active"), ("withdraw", "withdrawn")):
+            for k in step.get(action, []):
+                members[k]["control"] = status
+        for rule in step.get("withdraw_where", []):
+            for k, m in members.items():
+                if matches(values(k, m), [rule]):
+                    m["control"] = "withdrawn"
+    return dict(snap, members=members, worksets=sets, promotions=promotions)
 
 
 def step_for(plan, snap, operation, where, value=None, embedded=None):
     if plan["batch"] != snap["batch"] or snap["final"] or snap["plan"]["sealed"]:
         raise ValueError("different or closed research batch")
+    if snap.get("partial"):
+        raise ValueError("发布策略请使用全站累计小表")
     if operation == "append":
-        from pilotlab.r5_models import describe
-
-        key = embedded["model_id"]
-        spec = embedded["spec"]
-        ids = {m["case"]["model_id"] for m in snap["members"].values()}
-        if key in plan["rows"] or key in ids or not key or "/" in key:
-            raise ValueError("choose a fresh model id")
-        row = describe(spec)
-        group = embedded.get("group", "X")
-        if group in plan["design"]["groups"] or not group.isalnum():
-            raise ValueError("appended specimens need their own group")
-        if row["window"] > plan["default_update_tokens"]:
-            raise ValueError("a complete window must fit one update")
-        row.update(embedded_spec=spec, cohort=group, seeds=1)
-        plan = dict(plan, rows={**plan["rows"], key: row})
-        probe = task(plan, "probe", key)
-        recover = following(plan, probe, "restore")
-        train = task(plan, "exploration24", key, after=[recover["id"]])
-        return dict(add=[probe, recover, train])
+        return append_group(plan, snap, embedded)
+    if operation == "worksets":
+        validate_sets(embedded)
+        if set(embedded).intersection(m["group"] for m in snap["members"].values()):
+            raise ValueError("工作组和研究组不能同名")
+        for name, rules in embedded.items():
+            if rules is None and name not in snap.get("worksets", {}):
+                raise ValueError("未知工作组 " + name)
+        return dict(worksets=embedded)
+    worksets = where.get("cohort", [])
+    dynamic = any(g in snap.get("worksets", {}) for g in worksets)
+    if dynamic:
+        ids = set()
+        for g in worksets:
+            group_ids = members_for(snap, g)
+            if not group_ids:
+                raise ValueError("未知或空组 " + g)
+            ids |= group_ids
+        where = {k: v for k, v in where.items() if k != "cohort"}
+        where["case"] = sorted(ids.intersection(where.get("case", ids)))
     if not where:
         raise ValueError("choose group, stage, model or task")
     selected = {}
@@ -48,8 +204,12 @@ def step_for(plan, snap, operation, where, value=None, embedded=None):
     if operation == "priority":
         if type(value) is not int:
             raise ValueError("priority needs --value")
+        if dynamic:
+            return dict(priorities={k: value for k in selected})
         return dict(prioritize_where=[dict(where=where, priority=value)])
     if operation == "withdraw":
+        if dynamic:
+            return dict(withdraw=sorted(selected))
         return dict(withdraw_where=[where])
     if operation in ("defer", "resume"):
         mode = "active" if operation == "defer" else "deferred"
@@ -83,12 +243,13 @@ def step_for(plan, snap, operation, where, value=None, embedded=None):
 
 
 def build(plan, snap, operation, where, value=None, embedded=None, previous=None):
+    if snap.get("partial"):
+        raise ValueError("发布策略请使用全站累计小表")
     old = (previous or {}).get("steps", [])
     hashes = [digest(s) for s in old]
     if hashes[: len(snap["policies"])] != snap["policies"]:
         raise ValueError("missing or divergent previous cumulative policy")
-    if operation in ("append", "extend") and len(hashes) != len(snap["policies"]):
-        raise ValueError("refresh the return before appending more work")
+    snap = projected(snap, old[len(snap["policies"]) :])
     changes = step_for(plan, snap, operation, where, value, embedded)
     return package_policy(
         changes, batch=snap["batch"], baseline=snap["baseline"], site=snap["site"], previous=previous
@@ -98,22 +259,24 @@ def build(plan, snap, operation, where, value=None, embedded=None, previous=None
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("snapshot", type=Path)
-    p.add_argument("action", choices=("append", "extend", "priority", "defer", "resume", "withdraw"))
+    p.add_argument(
+        "action", choices=("worksets", "append", "extend", "priority", "defer", "resume", "withdraw")
+    )
     for name in ("group", "stage", "model", "task"):
         p.add_argument("--" + name, action="append")
     p.add_argument("--research", type=Path, default=ROOT / "docs/evidence/r5/research.json")
-    p.add_argument("--spec", type=Path, help="new specimen, including model_id, spec and optional group")
+    p.add_argument("--spec", type=Path, help="JSON candidate panel or workset definitions")
     p.add_argument("--previous", type=Path)
     p.add_argument("--value", type=int)
     p.add_argument("--output", type=Path, required=True)
     a = p.parse_args()
-    if a.output.exists() or bool(a.spec) != (a.action == "append"):
-        p.error("use a fresh output and provide --spec only for append")
+    if a.output.exists() or bool(a.spec) != (a.action in ("append", "worksets")):
+        p.error("use a fresh output and provide --spec only for append and worksets")
     selectors = {
         k: v for k, v in dict(cohort=a.group, stage=a.stage, model_id=a.model, case=a.task).items() if v
     }
-    if a.action == "append" and selectors:
-        p.error("append uses only --spec")
+    if a.action in ("worksets", "append") and selectors:
+        p.error("this operation uses only --spec")
     policy = build(
         json.loads(a.research.read_bytes()),
         read(a.snapshot),

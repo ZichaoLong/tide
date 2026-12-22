@@ -16,12 +16,13 @@ def load(path):
 def decision_names(plan):
     if plan.get("schema") == "tide.r5.research.v1":
         from pilotlab.r5_campaign import decision_names as names
+
         return names(plan)
     design = plan["design"]
     return {
         **{"tune-" + k: "tune24" for k in design["bins"]},
         **{k: "long96" for k in design["fixed_groups"]},
-        **{f"development-{i+1}": "long96" for i in range(len(design["development_pools"]))},
+        **{f"development-{i + 1}": "long96" for i in range(len(design["development_pools"]))},
         **{f"best-b{i}": "long96" for i in range(len(design["budget_edges"]) - 1)},
     }
 
@@ -39,15 +40,25 @@ def stage_pending(state, stage=None):
         return ["等待本站注册科研清单"]
     ix = load(index)
     required = ix["decisions"]
+    promotions = {}
+    if (state / "site-policy").is_dir():
+        if __package__:
+            from .remote_site.policy import definitions, applied_policies
+        else:
+            from policy import definitions, applied_policies
+        _, promotions = definitions(applied_policies(state))
+        required.update(dict.fromkeys(promotions, "long96"))
     if stage == "tune24":
         required = {k: v for k, v in required.items() if v == "tune24"}
     elif stage in stages:
-        core_only = stage.startswith("formal") or (stage == "confirmation" and "formal96" in required.values())
-        required = {
-            k: v
-            for k, v in required.items()
-            if (k in ix["core"] if core_only else v == "long96")
-        }
+        if stage == "continue128" and promotions:
+            required = {
+                k: v for k, v in required.items() if k not in promotions or promotions[k]["continue128"]
+            }
+        core_only = stage.startswith("formal") or (
+            stage == "confirmation" and "formal96" in required.values()
+        )
+        required = {k: v for k, v in required.items() if (k in ix["core"] if core_only else v == "long96")}
     return sorted(k for k in required if not (state / "r4-decisions" / (k + ".json")).is_file())
 
 
@@ -349,9 +360,57 @@ def replay_intent(j, path, directory):
     return len(intent["outputs"]) or int(bool(intent.get("cascade")))
 
 
+def promote(plan, rule, by_id, evidence):
+    """Compare only complete development seed sets inside this immutable appendix."""
+    samples = defaultdict(list)
+    for k in rule["inputs"]:
+        samples[by_id[k]["metadata"]["r4"]["model_id"]].append(k)
+    if len({v["coverage"] for v in evidence.values()}) > 1:
+        raise ValueError("appendix selection requires identical selection coverage")
+    ranks = []
+    for model, keys in samples.items():
+        if all(k in evidence for k in keys):
+            nll = mean(evidence[k]["nll"] for k in keys)
+            active = mean(evidence[k]["a"] for k in keys)
+            ranks.append((nll if rule["criterion"] == "mean_nll" else active, nll, model, active))
+    members, tasks = [], []
+    plan = dict(plan, rows={**plan["rows"], **rule["rows"]})
+    for i, (_, nll, model, active) in enumerate(sorted(ranks)[: rule["top"]], 1):
+        parent = min(samples[model], key=lambda k: evidence[k]["seed"])
+        members.append(
+            dict(
+                model=model,
+                role=f"rank-{i}",
+                lr=evidence[parent]["lr"],
+                mean_nll=nll,
+                mean_activity=active,
+                parent=parent,
+            )
+        )
+        training = following(plan, by_id[parent], "long96")
+        tasks.append(training)
+        if rule["continue128"]:
+            tasks.append(following(plan, training, "continue128"))
+    missing = [f"rank-{j + 1}" for j in range(len(members), rule["top"])]
+    return (
+        "appendix",
+        members,
+        list(evidence.values()),
+        tasks,
+        dict(missing_roles=missing, criterion=rule["criterion"], group=rule["group"]),
+    )
+
+
 def prepare_advance(root, state, program_dir):
     """Read immutable accepted results outside the writer turn. Only derived caches are populated."""
-    from policy import withdrawal_rules, matches_withdrawal, priority_rules, future_priority
+    from policy import (
+        withdrawal_rules,
+        matches_withdrawal,
+        priority_rules,
+        future_priority,
+        applied_policies,
+        definitions,
+    )
     from pilotlab.r4_resources import calibrate
     from site_workload import project
     from runqlib.shared_io import atomic_json
@@ -369,6 +428,8 @@ def prepare_advance(root, state, program_dir):
         return dict(replay=True)
     if head["sealed"]:
         return 0
+    _, promotions = definitions(applied_policies(state, head))
+    index.update(dict.fromkeys(promotions, "long96"))
     rules = withdrawal_rules(state, head)
     priorities = priority_rules(state, head)
     site = load(state / "site.json")
@@ -388,8 +449,9 @@ def prepare_advance(root, state, program_dir):
             break
         orphans.update(new)
     if orphans:
-        changes = dict(id="r4-cascade-" + digest(sorted(orphans))[:24],
-                       base=head["revision"], withdraw=sorted(orphans))
+        changes = dict(
+            id="r4-cascade-" + digest(sorted(orphans))[:24], base=head["revision"], withdraw=sorted(orphans)
+        )
         return dict(base=head["revision"], changes=changes, outputs=[], cascade=True)
     outputs = []
     additions = {}
@@ -397,11 +459,20 @@ def prepare_advance(root, state, program_dir):
     for key, stage in index.items():
         if key in done:
             continue
-        if plan.get("schema") == "tide.r5.research.v1":
+        if key in promotions:
+            rule = promotions[key]
+            if not all(ev.terminal(ev.by_id[k]) for k in rule["inputs"]):
+                continue
+            evidence = {k: v for k in rule["inputs"] if (v := ev.get(ev.by_id[k]))}
+            outcome = promote(plan, rule, ev.by_id, evidence)
+        elif plan.get("schema") == "tide.r5.research.v1":
             from pilotlab.r5_campaign import decide
+
             outcome = decide(plan, ev, key, ranked_recipes, match_score)
         else:
-            outcome = decide_tuning(plan, ev, key[5:]) if stage == "tune24" else decide_group(plan, ev, done, key)
+            outcome = (
+                decide_tuning(plan, ev, key[5:]) if stage == "tune24" else decide_group(plan, ev, done, key)
+            )
         if outcome is None:
             continue
         rec = decision_record(key, stage, outcome)
@@ -477,16 +548,28 @@ def validate_return(plan, snapshot):
     else:
         from r4_report import verify_sources
 
+    if __package__:
+        from .remote_site.r5_groups import definitions, validate_promotion
+    else:
+        from r5_groups import definitions, validate_promotion
+    for step in snapshot.get("policies", []):
+        if "promotion" in step:
+            validate_promotion(step["promotion"], step["add"])
+    _, promotions = definitions(snapshot.get("policies", []))
     expected = decision_names(plan)
+    expected.update(dict.fromkeys(promotions, "long96"))
     seen = set()
     members = snapshot["members"]
     if plan["batch"] != snapshot["batch"]:
         raise ValueError("returned research batch differs")
     if plan.get("schema") == "tide.r5.research.v1":
         from pilotlab.r5_campaign import validate_facts
+
         validate_facts(plan, snapshot)
     elif snapshot["tasks"]:
-        verify_sources(snapshot, {snapshot["site"]: snapshot}, dict.fromkeys(snapshot["tasks"], snapshot["site"]))
+        verify_sources(
+            snapshot, {snapshot["site"]: snapshot}, dict.fromkeys(snapshot["tasks"], snapshot["site"])
+        )
     for filename, rec in snapshot["decisions"].items():
         key = rec["key"]
         seen.add(key)
@@ -527,6 +610,25 @@ def validate_return(plan, snapshot):
                 or any(reference.get(k) != v for k, v in facts.items())
             ):
                 raise ValueError("selection evidence differs from its accepted generation " + task_id)
+        if key in promotions:
+            rule = promotions[key]
+            if not set(rec["evidence"]) <= set(rule["inputs"]):
+                raise ValueError("unregistered appendix evidence " + key)
+            if any(k not in rec["evidence"] and members[k]["control"] != "withdrawn" for k in rule["inputs"]):
+                raise ValueError("missing appendix evidence " + key)
+            by_id = {k: dict(id=k, metadata=dict(r4=members[k]["contract"]["r4"])) for k in rule["inputs"]}
+            decision = promote(plan, rule, by_id, rec["evidence"])
+            expected_record = decision_record(key, "long96", decision)
+            skip = rec["details"].get("withdrawn", {})
+            if skip:
+                if not set(skip) <= set(expected_record["tasks"]):
+                    raise ValueError("invalid omitted appendix task")
+                expected_record["details"]["withdrawn"] = skip
+                expected_record["tasks"] = [t for t in expected_record["tasks"] if t not in skip]
+                expected_record["status"] = "incomplete"
+            if expected_record != rec:
+                raise ValueError("appendix selection differs from registered policy " + key)
+            continue
         if (
             len(rec["members"]) > 4
             or len({m["role"] for m in rec["members"]}) != len(rec["members"])
@@ -548,6 +650,8 @@ def validate_return(plan, snapshot):
         required = set(plan["design"]["core"])
     else:
         required = set()
+    if stage == "continue128" and not snapshot.get("final"):
+        required -= {k for k, r in promotions.items() if not r["continue128"]}
     if required - seen:
         raise ValueError(
             "declared complete with pending scientific decisions: " + str(sorted(required - seen))

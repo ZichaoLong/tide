@@ -215,7 +215,7 @@ def build(a):
         pinned_copy(ROOT, project, [("docs/r5-field.md", "现场操作.md")], out)
         helper = io.BytesIO()
         with zipfile.ZipFile(helper, "w") as archive:
-            for src, dest in [("r5_return", "__main__"), ("r4_small", "r4_small")]:
+            for src, dest in [("r5_return", "__main__"), ("r4_small", "r4_small"), ("remote_site/r5_groups","r5_groups")]:
                 archive.writestr(
                     zipfile.ZipInfo(dest + ".py"),
                     command(ROOT, "show", project + ":scripts/" + src + ".py"),

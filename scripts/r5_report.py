@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT))
 from pilotlab.r4_campaign import digest
 from scripts.r5_return import read
 from scripts.r4_decisions import match_score
+from scripts.remote_site.r5_groups import names_for
 
 
 def tables(plan, packet):
@@ -24,6 +25,19 @@ def tables(plan, packet):
     curves = []
     intervals = []
     capacity = []
+    sets = packet.get("worksets", {})
+    labels = {k: sorted(names_for(k, m, sets)) if sets else [] for k,m in packet["members"].items()}
+    memberships = [
+        dict(workset=label, task=k, model=m["case"]["model_id"], stage=m["stage"],
+             group=m["group"], state=m["state"], control=m["control"])
+        for k,m in sorted(packet["members"].items()) for label in labels[k]
+    ]
+    selections = [
+        dict(decision=key, status=rec["status"], criterion=rec["details"]["criterion"],
+             missing=json.dumps(rec["details"].get("missing_roles", [])), **winner)
+        for key,rec in packet["decisions"].items() if rec.get("kind")=="appendix"
+        for winner in rec["members"] or [{}]
+    ]
     for k, member in packet["members"].items():
         for event in member.get("capacity_failures", []):
             capacity.append(dict(task=k, model=member["case"]["model_id"], stage=member["stage"],
@@ -38,7 +52,10 @@ def tables(plan, packet):
         if not model:
             if digest(c["model"]) != facts["model_sha256"]:
                 raise ValueError("appendix model drift " + name)
-            model = {}
+            spec = c["model"]
+            widths = (facts.get("graph") or {}).get("widths")
+            model = dict(width=spec.get("d", spec.get("config", {}).get("d")),
+                         layers=spec.get("layers", len(widths) if widths else None))
         else:
             if model["model_sha256"] != facts["model_sha256"] or model["backbone"] != facts["p"]:
                 raise ValueError("frozen model differs " + name)
@@ -75,6 +92,8 @@ def tables(plan, packet):
         row = dict(
             task=k,
             group=entry["group"],
+            worksets=",".join(labels[k]),
+            partial=bool(packet.get("partial")),
             stage=entry["stage"],
             status=entry["control"],
             model=name,
@@ -220,6 +239,8 @@ def tables(plan, packet):
         if point["at"] > m["case"]["start_tokens"]
     ]
     return dict(
+        workset_members=memberships,
+        appendix_selections=selections,
         execution_segments=intervals,
         capacity_failures=capacity,
         provisional_curves=previews,
@@ -233,6 +254,11 @@ def tables(plan, packet):
 def report(plan, packet, out):
     results = tables(plan, packet)
     out.mkdir(parents=True, exist_ok=False)
+    if packet.get("partial"):
+        print("分组小表。统计只覆盖带回的成员，跨组比较与裁决可能不全。")
+    (out / "scope.json").write_text(json.dumps(dict(batch=packet["batch"], partial=bool(packet.get("partial")),
+                                    slices=packet.get("slices",[]),worksets=packet.get("worksets",{})),
+                                    ensure_ascii=False,indent=2)+"\n", encoding="utf-8")
     for table, rows in results.items():
         with (out / (table + ".csv")).open("w", newline="", encoding="utf-8-sig") as f:
             writer = csv.DictWriter(f, fieldnames=list(dict.fromkeys(k for row in rows for k in row)))

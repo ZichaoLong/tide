@@ -127,7 +127,11 @@ def publish(state, journal, plan):
                  ready_npu_shapes=dict(cards), waiting_for_gate=dict(gates), placement_examples=waiting, recover=recover, recover_count=recover_count,
                  awaiting_release=len(requested),
                  awaiting_release_examples=requested[:6], confirmed_release=len(released), released_examples=released[:6])
+    from policy import applied_policies, definitions
+    worksets,promotions=definitions(applied_policies(state,plan))
     index = read(state / "r4-decision-index.json")
+    if index:
+        index["decisions"].update(dict.fromkeys(promotions,"long96"))
     if index and (state / "authority/host.json").exists():
         # Each automatic R4 expansion is published before its corresponding decision receipt.
         published = {p.stem for p in (state / "r4-decisions").glob("*.json")}
@@ -137,8 +141,10 @@ def publish(state, journal, plan):
         if read(path) != horizon:
             write(path, horizon)
     if any(d.get("metadata",{}).get("r4",{}).get("cohort") for d in journal.config["tasks"].values()):
-        from research_groups import summarize
-        value["research"] = summarize(journal.config["tasks"],journal.cache,plan["controls"])
+        from research_groups import summarize, probe_summary
+        value["worksets"] = worksets
+        value["research"] = summarize(journal.config["tasks"],journal.cache,plan["controls"],worksets)
+        value["probes"] = probe_summary(journal.config["tasks"],journal.cache,plan["controls"])
         failures = [s for s in journal.cache.values() if s.get("capacity_failures")]
         value["capacity"] = dict(tasks=len(failures), events=sum(len(s["capacity_failures"]) for s in failures),
                                  accepted=sum(s["state"] == "accepted" for s in failures),

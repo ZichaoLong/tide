@@ -91,10 +91,9 @@ def run(update, runtime, directory):
         ),
     }
     r5 = (project / "pilotlab/r5_campaign.py").is_file()
+    groups = r5 and release["revision"] >= 12
     if r5:
-        models["moe"].update(
-            experts=8, top_k=2, router_gate="selected-softmax", local="memory", group_size=4
-        )
+        models["moe"].update(experts=8, top_k=2, router_gate="selected-softmax", local="memory", group_size=4)
         models["tide"]["config"].update(scoring="private", residual="local")
     rows = {
         k: dict(
@@ -146,6 +145,9 @@ def run(update, runtime, directory):
             milestones_mi=[16 / 2**20, 32 / 2**20, 64 / 2**20],
         )
         plan["stages"].update(formal96=64)
+        if groups:
+            plan["stages"].update(probe=16, restore=32)
+            plan["design"]["groups"] = {"C": list(models)}
         plan["design"].update(core=["panel-C"], match={}, fixed_groups={"panel-C": ["tide"]})
         plan["batch"] = "tide-r5-" + digest(plan)[:12]
     write(inputs / "research.json", plan)
@@ -202,14 +204,60 @@ def run(update, runtime, directory):
     )
     snap = dest / "mini.json.gz"
     with coordinator(mount, env, release.get("coordination") == "mount"):
+        if groups:
+            from scripts.r5_policy import build as policy
+            from scripts.r5_return import read
+
+            helper = ROOT / "scripts/r5_return.py"
+            cmd(sys.executable, mount / "job.py", "snapshot", "--output", dest / "initial.json.gz")
+            cmd(
+                sys.executable,
+                helper,
+                "export",
+                dest / "initial.json.gz",
+                "--output",
+                dest / "initial-small.json.gz",
+            )
+            before = read(dest / "initial-small.json.gz")
+            batch = dict(
+                group="X",
+                models=[
+                    dict(model_id="extra-a", spec=models["dense"]),
+                    dict(model_id="extra-b", spec=dict(models["dense"], ffn_width=48)),
+                ],
+                promote=dict(top=1, continue128=True),
+            )
+            first = policy(plan, before, "append", {}, embedded=batch)
+            second = policy(
+                plan,
+                before,
+                "worksets",
+                {},
+                embedded={
+                    "both": [dict(cohort=["C", "X"], stage="exploration24")],
+                    "new": [dict(cohort="X")],
+                },
+                previous=first,
+            )
+            package_policy = policy(plan, before, "priority", dict(cohort=["both"]), 52, previous=second)
+            write(dest / "panel.json", package_policy)
+            for _ in range(2):
+                cmd(sys.executable, mount / "job.py", "apply", dest / "panel.json")
+            cmd(sys.executable, mount / "job.py", "probes")
         cmd(sys.executable, mount / "job.py", "run", "--cpu-only", "--idle-seconds", "12", limit=360)
+        if groups:
+            cmd(sys.executable, mount / "job.py", "probes")
         cmd(sys.executable, mount / "job.py", "seal", "--output", snap)
     manifest = load_return(snap)
     assert manifest["final"] and len(manifest["tasks"]) >= 7
     from collections import Counter
 
     stats = Counter(m["contract"]["r4"]["stage"] for m in manifest["members"].values())
-    assert stats["confirmation"] >= (1 if r5 else 2) and stats["exploration24"] == 3
+    assert stats["confirmation"] >= (1 if r5 else 2) and stats["exploration24"] == (5 if groups else 3)
+    if groups:
+        assert len(manifest["tasks"]) == 15
+        assert manifest["decisions"]["append-X.json"]["status"] == "qualified"
+        assert len(manifest["decisions"]["append-X.json"]["tasks"]) == 2
     moved = dest / "new-mount"
     mount.rename(moved)
     cmd(sys.executable, moved / "job.py", "status", "--brief")
@@ -221,6 +269,28 @@ def run(update, runtime, directory):
         cmd(sys.executable, tool, "export", snap, "--output", small)
         for _ in range(2):
             cmd(sys.executable, tool, "import", small, "--output", dest / "checked.json.gz")
+        if groups:
+            for group, total in (("X", 8), ("both", 5), ("C", 7)):
+                section = dest / (group + ".json.gz")
+                cmd(
+                    sys.executable,
+                    tool,
+                    "export",
+                    snap,
+                    "--group",
+                    group,
+                    "--only",
+                    "--through",
+                    "exploration24",
+                    "--output",
+                    section,
+                )
+                assert len(read(section)["tasks"]) == total
+                cmd(sys.executable, tool, "import", section, "--output", dest / "mixed.json.gz")
+            assert len(read(dest / "mixed.json.gz")["tasks"]) == 15
+            assert read(dest / "mixed.json.gz")["partial"]
+            cmd(sys.executable, tool, "import", small, "--output", dest / "mixed.json.gz")
+            assert read(dest / "mixed.json.gz") == read(small)
         assert any(len(row["fields"]["work"]["quality_curve"]) == 3 for row in manifest["tasks"].values())
         print("R5 mini success", stats, small.stat().st_size)
         return
