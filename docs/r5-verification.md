@@ -1,19 +1,27 @@
-# R5 011 发布核验
+# R5 012 发布核验
 
-[现场操作](r5-field.md) · [研究设计](r5-research.md) · [发行清单](evidence/r5-release.json) · [本机测量和故障注入记录](evidence/r5-011-local.json)
+[现场操作](r5-field.md) · [研究设计](r5-research.md) · [发行清单](evidence/r5-release.json) · [沿用的 011 设备测量与故障注入](evidence/r5-011-local.json)
 
-本次供新目录初装，批次为 `tide-r5-bd31ac52f97f`。010 未部署，旧底包和旧安装器均停用。程序取自实验仓 `bd23123228a2`、基座 `2222a9c001a0` 和 runq `7ae0c9e029a1`。完整提交和输入身份见发行清单。后续的验收文档与测试提交不改变已打包的程序。运行端直接使用包内版本，无需开发树或另装 runq。
+供空目录初装。批次为 `tide-r5-bd31ac52f97f`，实验仓 `f4f3ed6d36e5`，基座 `2222a9c001a0`，runq `7ae0c9e029a1`。完整提交和输入身份见发行清单。目标站未部署 011，直接使用 012 外层包。无需开发树或另装 runq。
 
 | 交付文件 | 字节 | SHA-256 前 16 位 | 现场用途 |
 |---|---:|---|---|
-| tide-r5-011.zip | 864,920,045 | `3cdd74b17d31bedf` | 一次带走，解开外层即可 |
+| tide-r5-012.zip | 864,938,604 | `64ff5b4b0a45f269` | 个人空间一次带走，解开外层即可 |
 | site-base.zip | 864,418,145 | `8ede2db7fd17d960` | 保留为 zip，含语料、任务与冻结表 |
-| tide-r5-011.pyz | 478,779 | `69a3ef6cd5f7e68b` | 安装程序、协调器和工具 |
-| tide-return.pyz | 11,470 | `9cee6e2077285f69` | 可独立使用，支持 R4 完整快照和 R5 |
+| tide-r5-012.pyz | 489,831 | `c2f90bead12f1255` | 安装程序、协调器和工具 |
+| tide-return.pyz | 15,471 | `35b25f7c72ce8ff9` | 独立转换器，支持 R4 完整快照与 R5 |
 
-外层包还含现场操作卡和 SHA256SUMS。已核验各成员的 CRC、字节数和 SHA-256。完整外层摘要为 `3cdd74b17d31bedfbfd2aab0e37cccf3613b162762ac285a9ec54a1794ba40bf`。
+外层另含现场操作卡和 SHA256SUMS。已核验各成员的 CRC、字节数和 SHA-256。上传个人空间后通过 Bucketport 完整回读，外层摘要与本机一致，为 `64ff5b4b0a45f269fa3f564512eb7b1eb134be7e260022af219a3bdce0b7b76e`。
 
-## 模型与执行
+## 012 本机验证
+
+- 相关回归 101 项通过。与 011 对比，底包、任务表、模型和语料清单逐字节相同。程序内修改限定在站点入口、策略、分组、状态和科学裁决，外围同时更新操作卡、服务查询、简报及小表工具。训练源码、基座和 runq 未改。
+- 从空目录安装发布件，verify 通过 567 个底包文件与 114 个程序文件。前台协调器登记 536 项。初始 16 项探针可派，普通可派为 0。全站探索尚缺 384 项，E 组尚缺 64 项，严格检查均如期拒绝。只导出 E 组带回 81 条登记记录。另测状态新鲜度、阻塞、实例可见性、配对验收和扩容提示。
+- 在本机验收副本上完成 9 次清单修订。调序、追加、暂缓、恢复、撤项、累计策略跳版和重放、工作组替换与删除均通过。两个重叠组中的一组从 112 项改为 64 项，新增组的 4 条探索保留既定优先级。最终登记 547 项。分组回执乱序导入后，用覆盖它们的全站回执恢复完整视图。测试策略没有写入发行底包。
+- 取发布件中的模型、训练和裁决实现，在缩小的 CPU 数据和计划上完成 15 项。含 2 条探针、2 条恢复、5 条探索、2 条长训、2 条接续、1 条正式训练、1 次独立确认。追加组确实自动选出一条长训轨迹，完成封存、整体移动、重叠组导出和离线合并。在 Python 3.9、3.12 分别转换 R4、R5 小型原件和 R5 局部小表，同一输入结果一致。全站与局部分析各验收 15、8 个端点。
+- 012 本轮使用 CPU 与本机文件系统，未启动目标站或本机 NPU 训练。下方模型、设备性能与调度读数均来自相同研究计划和训练实现的 011 验收。现场仍须检查真实设备、容器权限和检查点恢复。
+
+## 沿用的 011 模型与执行证据
 
 176 个 Tide、70 个 MoE 和 18 个 Dense 在 CPU 各跑了 5 个位置、4 个有效目标的小样本，检查有限非零梯度、活跃参数分解。Tide 还核对图边、度数、诊断前后同一评估模式的输出一致性。模型表和候选表保持不变，基座在静态路由缓存、接收计算分块和中间张量分配上调整实现。
 
@@ -44,7 +52,7 @@
 
 缩小块有助于限制单次临时分配，未保证降低全程峰值。相同块下接收重算约慢 10%，区域重算约慢 40%。更大的 E-d256-n64-binary-timed 接收重算在单行、32 Mi 块时为 30.0 目标/秒、20,650 MiB，两行、16 Mi 块时为 33.4 目标/秒、39,546 MiB。两者同时改了块和行数，不能单独归因。现场优先保留吞吐，自动降档和数值恢复边界见[执行规则](r5-research.md#执行显存与异常)。
 
-## 回归、恢复与调度
+## 沿用的 011 回归、恢复与调度
 
 - **自动回归。** 实验仓相关测试 88 项通过，基座相关测试 207 项通过，runq 运行 129 项，其中 128 项通过、1 项跳过。实验仓首次整组回归时，一处测试漏传指定发行清单，尝试调用精简运行时导出源码。补齐测试参数后整组重跑通过。
 - **实际发行包。** 从空目录安装，复验 567 个底包文件和 113 个程序文件。前台协调器登记 536 项，初始可派 16 项。严格探索验收拒绝未完成的 384 项。调高 E 组探索优先级影响 64 项，重复应用只产生一条变更。另加一个测试模型的探针、恢复、探索，再暂缓、恢复和撤项，逐版导入累计小表。该模型只存在于验收副本。
@@ -55,15 +63,15 @@
 - **发行件复测。** 从最终程序解出 runq，重新进行 250.56 秒的合成调度与恢复验证。峰值 64 个实例，累计 91 个会话全部可见，727 项各接受一次。两次容量注入后降档成功。就绪时强杀后从零开始，计算中和上传中强杀后双 rank 均从第 2 步恢复。结束时收齐 32 个在线实例的释放回执，检查点通信目录无待处理项。
 - **小型完整流程。** 使用发行程序的模型与训练源码进行 7 项 CPU 验收，含 3 条探索、1 条长训、1 条接续、1 条正式训练、1 次独立确认。检查封存、整体移动目录、重复导入和报表。独立转换器在 Python 3.9、3.12 分别转换 R4 的 7 项小型原件和上述 R5 的 2 项 NPU 原件，同一输入的小表内容逐项一致。
 
-### 本机复核入口
+## 012 本机复核入口
 
 在实验仓使用[研究设计](r5-research.md#带回追加与复现)中固定的代码和数据。基座的 src、本仓和 scripts 放入 PYTHONPATH，站点测试的 TIDE_SITE_TEST_RUNQ_MANIFEST 指向指定 runq 提交生成的 release.json。打包时使用源码仓的打包工具，作业随包的精简运行时不含导出器。
 
 ```bash
 python scripts/check_r5_models.py work/inputs --workers 6
 python -m pytest -q tests/test_r5*.py tests/test_r4*.py tests/test_remote_site*.py tests/test_site_permissions.py tests/test_tide_now.py
-python scripts/check_r4_release.py work/release/components/site-update-011.pyz --runq-manifest "$TIDE_SITE_TEST_RUNQ_MANIFEST" --output work/cpu-mini
-python scripts/check_r4_soak.py --program work/release/components/site-update-011.pyz --out work/soak --seconds 245 --floor 8 --peak 32 --burst 64 --seed 57111
+python scripts/check_r4_release.py work/release/components/site-update-012.pyz --runq-manifest "$TIDE_SITE_TEST_RUNQ_MANIFEST" --output work/cpu-mini
+python scripts/check_r4_soak.py --program work/release/components/site-update-012.pyz --out work/soak --seconds 245 --floor 8 --peak 32 --burst 64 --seed 57111
 ```
 
 设备短测用 scripts/bench_r5_profiles.py 的 --registered 和 --steps 3，传入上表七个模型名。每次在已分配的单机环境内用 torch.distributed.run 启动，进程数分别为 1、2、4、8。注入测试入口为 scripts/check_r5_retry.py，使用两个进程。两个脚本都需要 --inputs、独立的 --out 和对应的 --device。运行前核对配额和设备授权，保留每个 rank 的输出。
