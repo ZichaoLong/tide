@@ -30,7 +30,7 @@
 - 正式共 8 个组。A/B/C/D/F/G 取固定组，E/H 按主种子实测匹配 A 组。Dense 分别要求 P 或 A 相对误差 ≤10%，MoE 需 P 和 A 各 ≤10% 且活跃比例差 ≤0.02。按最大归一化误差、误差和、标识依次选择。缺配标记 incomplete。不同角色命中同一模型时复用同一条正式轨迹，禁止重复计票。正式训练使用 5101、5102、5103 三个新种子从头至 96 Mi，各自接受后立即开启独立确认。确认结果不参与选择。共享对照带来相关性。
 - 26 项自动裁决。自动登记上限为 552 + 32 + 96 + 192 = 872 项，去重、缺配与撤项会改变实际数量。自动训练量上限 27,616 Mi，另计探针和恢复共 131,072 个训练目标。可经额外决策扩 8 条 batch96、12 条 formal96 到 192 和 384 Mi，预登记上限合计 33,376 Mi 加探针。附加模型属于另列增量预算。没有日期截止。
 - 科研工作集在实验仓定义。控制器把任务、已知阻塞链和观测送给随包 runq，系统运行时保留同一挂载机单写者。对未定的后继只按潜在解锁计算。首批 552 项的首档单卡估计累计约 9,110 卡时，E 组约 4,440 卡时。探针与恢复优先级 100。极长探索 50、45，其余长探索与 E 固定组 41，调参与长训、正式训练和独立确认 40，基线和锚点等 39，其余固定面板主种子 38，批量及采样两批 37、36，其余固定项 35。普通候选按 E、G、C、F、D、H、B 顺次为 21 至 15，桥接 15。低优先续训 128 Mi 为 −10。优先级在依赖和实际准入生效后排序，同层考虑解锁、等待、剩余时间与恢复。单个长任务可以在同实例选择 1、2、4、8 卡，受窗口、显存档和可恢复方案限制。参考[现场选择](r5-field.md#何时等大卡组何时加作业)。卡时折算忽略目标机差异、等待、抢占和后续追加，不能据此推算整批日期。
-- 存储估计按 FP32 模型与两份 AdamW 矩、两组副本，每参数约 24 字节。首批约 132 GiB，含自动扩项按大模型偏保守选取约 259 GiB。另计临时文件、失败代、额外长训和日志，不能把估计当作硬限。初装前查用户硬配额和卷剩余，二者取较小值。无硬配额时按卷剩余。探针和恢复每步保存。常规训练每 256 步、1 Mi 有效目标或约 900 至 1200 秒计算时间先到者保存，微批比较结束、到终点和收到协作让位也会保存。强杀可能无最后一次保存，按最后完整组恢复。
+- 存储估计按 FP32 模型与两份 AdamW 矩、每代两组副本，每参数每代约 24 字节。首批约 132 GiB，含自动扩项按大模型偏保守选取约 259 GiB。另计抢占后各历史代留下的权重、临时文件、额外长训和日志，不能把估计当作硬限。初装前查用户硬配额和卷剩余，二者取较小值。无硬配额时按卷剩余。探针和恢复每步保存。常规训练每 256 步、1 Mi 有效目标或约 900 至 1200 秒计算时间先到者保存，微批比较结束、到终点和收到协作让位也会保存。强杀可能无最后一次保存，按最后完整组恢复。
 
 ## Batch、更新次数与文档集中度
 
@@ -172,6 +172,14 @@ python3 scripts/r5_report.py panels.json.gz --output analysis-panels
 
 `scope.json` 记录覆盖范围和工作组规则。`workset_members.csv` 中一项任务可属于多组，`endpoints.csv` 对每个接受端点只列一次，`appendix_selections.csv` 列追加组的选方与缺额。
 
+### 磁盘占用的观测口径
+
+全站小表在已有采样时附带 `scheduling.storage`。离线报告的 `storage.csv`、`storage_groups.csv`、`storage_trend.csv` 分别给出全站估算、按主研究组拆分的检查点和近七天趋势。容量字段以字节为单位。分组不重复计重叠工作组。趋势在现场每 15 分钟取一点，带回时每四点取一条，缺测期间不插值。时间戳使用协调机采样时刻，可能早于导出或验收。局部导出省略这部分全站观测。
+
+- `checkpoints` 合计各代保留的分片文件，同一步内相同摘要只计一次。`history` 表示早于各任务最新账本代号的部分。`older` 指按同一任务有完整保存的代次倒序，排在前两代以外的观测值。仅认领、尚未存盘、连续空代均不会挤走较早的保存代。该数值只评估跨代积累，不能当作安全可回收空间。
+- `known` 与 `attempts` 是有读数的代次和登记代次。未读到最近的恢复点或已接受的终点时，按模型参数量粗估，列入 `inferred`，其他缺测可能使总量偏低。`residue` 是抽查发现的临时、未完成或清理中途遗留的字节数，部分可能仍在写入。`other` 按样本、代次与修订量估算。估算不包含站外文件和卷分配开销。参考配额见[现场操作](r5-field.md#看整个项目占用了多少盘)。
+- 单实例发布者在已有的保存回执中提供保留组，rank 0 在已有进度和 I/O 记录中附带绝对字节数。慢机按任务与代次覆盖，并独立抽查。摘要、样本索引和增长趋势均无需读取权重。失联代保留最后观测，缺读不直接冲销。重启按批次读缓存再逐步校准，最近两分钟的统计可能滞后。统计不参与开工、保存或删减恢复源。
+
 ### 重建
 
 开发机生成与重建如下。使用带 PyTorch、NumPy、PyArrow、tokenizers 的 Python，PYTHONPATH 含本仓、scripts 和指定基座的 src。打包读取已提交的代码和数据清单。首次交付只用输出目录中的 `tide-r5.zip`，清单中的修订号供安装器和协调器内部核对。后续兼容累计版用上一版 components 内的程序作为 `--compatible-with`，省略 inputs 和 spec，递增 revision，不复用旧号。恢复合同会校验模型源码、模型参数、优化器与数据。改变语义时单开新批。
@@ -181,5 +189,5 @@ mkdir -p work/inputs
 python scripts/prepare_r5_data.py "$R4_BASE" "$FINEWEB_10BT" work/inputs/data
 python scripts/prepare_r5.py --inputs work/inputs --spec work/spec.json
 python scripts/check_r5_models.py work/inputs --workers 6
-python scripts/build_r4_site.py --r5 --revision 14 --project-commit 9442b66eed1da62481d54434c71810c31970659c --foundation ../graph-execution-foundation --foundation-commit 2222a9c001a0c9bd7a53ac9ba692d857ad2511b0 --runq "$HOME/tools/runq" --runq-commit 7ae0c9e029a15112ba82955101b8b9f88a1f9088 --inputs work/inputs --spec work/spec.json --output work/release
+python scripts/build_r4_site.py --r5 --revision 16 --project-commit 8300e0ae6ad3984b243c4f6803d9f8529db723a7 --foundation ../graph-execution-foundation --foundation-commit 2222a9c001a0c9bd7a53ac9ba692d857ad2511b0 --runq "$HOME/tools/runq" --runq-commit 89facf42ce4fe795b0af7f4f55334944df379a69 --inputs work/inputs --spec work/spec.json --output work/release
 ```

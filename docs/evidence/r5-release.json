@@ -15,9 +15,9 @@
       "bytes": 32015,
       "sha256": "98f23a56a814119c36a4724b5615b481557807e012f530d99e91ee3a8b2517ac"
     },
-    "components/site-update-015.pyz": {
-      "bytes": 480705,
-      "sha256": "c5c61e087f22ca9ddf1bee6310174a745ac23502ae2c2faef730d22567ff0b71"
+    "components/site-update-016.pyz": {
+      "bytes": 488755,
+      "sha256": "d60b96c3dc00099b5a897287e47b1f41979a0166bfd1ec3815245c6c086d6175"
     },
     "fineweb-manifest.json": {
       "bytes": 4288,
@@ -40,12 +40,12 @@
       "sha256": "e245bfc2ef0a75cd4d7d3ddd8cfe1a7511bee83d22ea86078bd6de42d2da3f47"
     },
     "tide-r5.pyz": {
-      "bytes": 515974,
-      "sha256": "c2c54d494815d13fcdc5e80df73dfdbf0f1d9eec37e0b439c39b9ca7eeeb228a"
+      "bytes": 525156,
+      "sha256": "56d438925581e41fab81fb545a3b393477d7135def79f819ac586fe4fcaaace2"
     },
     "tide-r5.zip": {
-      "bytes": 864984403,
-      "sha256": "966b3130309ee5f66846d9fbd067268519408ef8c6b0858e65ea7e5186e2963a"
+      "bytes": 864995739,
+      "sha256": "0195722fdea256825aa6d8949074d14437939c7fd9913f775385657a9b69da17"
     },
     "tide-return.pyz": {
       "bytes": 18040,
@@ -56,16 +56,16 @@
       "sha256": "523c55bf5421096bbfb64fc0e257fa46aa7a1ccabc8dc37268f799bfd138c175"
     },
     "现场操作.md": {
-      "bytes": 19270,
-      "sha256": "2adbb35e1a27e095a7b35b2da536f17a18c009e7a5af2db1c3aace9e7d21cccd"
+      "bytes": 21424,
+      "sha256": "e83fd99fc3886c820f824b29f42ca381ce041c1be79a700997b99dbf1f9c5481"
     }
   },
   "foundation_commit": "2222a9c001a0c9bd7a53ac9ba692d857ad2511b0",
-  "implementation": "33c746ec7307b8f65e5a074c8ddcf3832e5d8961fd647d766f2fd2afe3f7ad0e",
+  "implementation": "f2cb54cb903bbd40baa67168f99e72323385781b25272bad1cb0d3c24810845f",
   "initial_tasks": 552,
-  "lab_commit": "b714664a97ecaf2a5aeb656c352b7821360c12f6",
-  "program": "components/site-update-015.pyz",
-  "revision": 15,
-  "runq_commit": "c6c4b8eeb55ae067e710876191c224d54d84e21e",
+  "lab_commit": "8300e0ae6ad3984b243c4f6803d9f8529db723a7",
+  "program": "components/site-update-016.pyz",
+  "revision": 16,
+  "runq_commit": "89facf42ce4fe795b0af7f4f55334944df379a69",
   "schema": "tide.r5.release.v1"
 }
