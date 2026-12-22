@@ -5,7 +5,7 @@
     "fineweb": "b4dc4ca4e210518121e800d68c591ce1d29ad9d4922e92d813b1dd04468d8b2f",
     "wikitext": "1d253313712f7ebe3cb4db6a66a0f4eb5627ed7f6ab48ef583ed19a16d7544dd"
   },
-  "field_installer": "tide-r5-012.pyz",
+  "field_installer": "tide-r5-013.pyz",
   "files": {
     "base.json": {
       "bytes": 74212,
@@ -15,9 +15,9 @@
       "bytes": 32015,
       "sha256": "98f23a56a814119c36a4724b5615b481557807e012f530d99e91ee3a8b2517ac"
     },
-    "components/site-update-012.pyz": {
-      "bytes": 459049,
-      "sha256": "e3f6ed8d70a77ee2d15c29c7d84e8c8ac168945dc90e1b1953c30c41df57892d"
+    "components/site-update-013.pyz": {
+      "bytes": 459848,
+      "sha256": "a3579581d200b95c7c7058bb450b75000aa48343f89bebab2015609bfb537b57"
     },
     "fineweb-manifest.json": {
       "bytes": 4288,
@@ -39,9 +39,9 @@
       "bytes": 215039,
       "sha256": "3724792883271a5a016fbb33787f002fda4f9566d38d8ba9b06551f44d65fed1"
     },
-    "tide-r5-012.pyz": {
-      "bytes": 489831,
-      "sha256": "c2f90bead12f1255a0c9d8f9a0324574e124c5f62b8f2a86b66401e5ca0fe875"
+    "tide-r5-013.pyz": {
+      "bytes": 491019,
+      "sha256": "73b7980a482f55a1d0d7f42aacbf1b60e392cdd52b054cf47e5079704bf168d1"
     },
     "tide-return.pyz": {
       "bytes": 15471,
@@ -52,16 +52,16 @@
       "sha256": "523c55bf5421096bbfb64fc0e257fa46aa7a1ccabc8dc37268f799bfd138c175"
     },
     "现场操作.md": {
-      "bytes": 14293,
-      "sha256": "71d9aa03f803e783039adf83d8b1f7b0939e45afb3d1588758b8096a6d2c8ff2"
+      "bytes": 15302,
+      "sha256": "1180a4059dcd61b48ee712bf80a2d54885d70ab1814779b6fb87ee8bd8075a0f"
     }
   },
   "foundation_commit": "2222a9c001a0c9bd7a53ac9ba692d857ad2511b0",
   "implementation": "8c7cf981e855d65116fc4975baf65600c8ff3b96477bba9211a24277b714ef0b",
   "initial_tasks": 536,
-  "lab_commit": "f4f3ed6d36e5f3eb0158383dc2734c30a5abde58",
-  "program": "components/site-update-012.pyz",
-  "revision": 12,
+  "lab_commit": "0bfa4746bc3c33bcc99798d7d569510452d91235",
+  "program": "components/site-update-013.pyz",
+  "revision": 13,
   "runq_commit": "7ae0c9e029a15112ba82955101b8b9f88a1f9088",
   "schema": "tide.r5.release.v1"
 }
