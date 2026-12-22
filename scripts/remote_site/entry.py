@@ -581,7 +581,7 @@ QUICK_HELP = """R5 常用命令    python3 job.py 命令 [参数]
   long                      最慢任务、建议卡数、扩卡与等待原因
   resize off 或 resize on   暂停或重开主动扩卡，限自管慢机
   running                   查看运行中和已认领的任务
-  errors --by-reason        按原因汇总阻塞，用 errors 查短码
+  errors --by-reason        阻塞原因，errors 查短码，oom 查显存失败与恢复
   task 短码                 查看现场、代次与日志路径
   startup                   查看最近的启动错误
   service                   慢机协调器状态，用 service logs 跟踪日志
@@ -615,6 +615,7 @@ def main():
             "groups",
             "group",
             "running",
+            "oom",
             "errors",
             "task",
             "startup",
@@ -743,6 +744,10 @@ def main():
         from research_groups import show_long
         state, _, _ = paths(a,root)
         return show_long(state, a.json)
+    if a.action == "oom":
+        from research_groups import display_oom
+        state, _, _ = paths(a, root)
+        return display_oom(state, a.json)
     if a.action == "probes":
         from research_groups import display_probes
         state, _, _ = paths(a,root,initialize=False)

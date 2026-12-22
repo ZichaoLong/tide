@@ -8,7 +8,16 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import sys
 import time
+
+if __package__:
+    from .remote_site.panel_table import capacity_cells, items, table
+elif (Path(__file__).parent / "current" / "panel_table.py").is_file():
+    sys.dont_write_bytecode = True
+    from current.panel_table import capacity_cells, items, table
+else:
+    from remote_site.panel_table import capacity_cells, items, table
 
 
 def read(path, default=None):
@@ -55,44 +64,58 @@ def summary(state):
     if min(age, sampled) < -5:
         action = "检查两台机器的时钟"
     elif max(age, sampled) > 180:
-        action = "简报较旧，先核对服务和序号"
+        action = "简报较旧，核对服务"
     elif blocked:
-        action = "查看 job.py errors，其他任务可继续"
+        action = "查看 job.py errors"
     elif counts.get("accepted", 0) == report["total"]:
-        action = "当前清单已接受，核对是否还有后续选方"
+        action = "清单已接受，核对选方"
     elif not cards:
-        action = "未见近期卡，查看平台分配和协调器"
+        action = "未见卡，查分配和服务"
     elif missed or idle/cards >= .2:
-        action = "复查趋势，持续异常再看 pace"
+        action = "复查趋势，必要时看 pace"
     else:
         action = "继续观察"
-    print(f"{action}  协调器 r{pulse.get('revision','?')} #{pulse['seq']} 距今{age}s  简报距今{sampled}s")
-    checks = (read(state/"site-brief.json", {}) or {}).get("probes") or {}
-    gates = (f"  探针{checks['probe']}/{checks['total']} 恢复{checks['restored']}/{checks['total']}"
-             if checks.get("total") and checks.get("restored") != checks["total"] else "")
-    print(f"实例{report['recent_nodes']} 空卡{idle}/{cards}{percent}  已接受{counts.get('accepted',0)}/{report['total']}"
-          f"  账本运行{counts.get('running',0)} 阻塞{blocked}{gates}")
+    saved = read(state/"site-brief.json", {}) or {}
+    checks = saved.get("probes") or {}
+    rows = [
+        ("协调器", f"r{pulse.get('revision','?')} #{pulse['seq']}", f"心跳距今 {age}s",
+         f"简报距今 {sampled}s", action),
+        ("全站", f"实例 {report['recent_nodes']}", f"空卡 {idle}/{cards}{percent}",
+         f"已接受 {counts.get('accepted',0)}/{report['total']}", f"账本运行 {counts.get('running',0)}  阻塞 {blocked}"),
+    ]
     if policy:
-        resize = pulse.get("resize") or {}
+        rows.append(("优先交接", f"在途 {policy['active']}", f"近15分获准{started} 未成{missed}",
+                     f"近5分失联会话 {policy['lost_sessions_5m']}", ""))
+    else:
+        rows.append(("优先交接", "无摘要", "核对协调器版本", "", ""))
+    if checks.get("total") and checks.get("restored") != checks["total"]:
+        rows.append(("首测", "", f"探针 {checks['probe']}/{checks['total']}",
+                     f"恢复 {checks['restored']}/{checks['total']}", ""))
+    cap = saved.get("capacity")
+    if cap and (cap["events"] or cap["exhausted"]):
+        rows.append(capacity_cells(cap))
+    resize = pulse.get("resize") or {}
+    if resize:
+        rows.append(("扩卡", f"推进 {resize.get('totals',{}).get('progress',0)}",
+                     f"在途 {len(resize.get('active',{}))}" if resize.get("enabled") else "已停", "", ""))
+    table(rows)
+    if policy and resize:
         focus = read(state/"authority/research-progress.json", {})
         fresh = -5 <= now-focus.get("at",0) <= 180
         panels = focus.get("board", {}) if fresh else {}
         ready = [f"{k}@{panels[k]['through']:g}" for k in ("baseline","mechanism","mix-first","mix","batch")
                  if panels.get(k,{}).get("through")]
-        detail = ("  扩卡推进" + str(resize.get("totals",{}).get("progress",0)) +
-                  (" 在途" + str(len(resize.get("active",{}))) if resize.get("enabled") else " 已停") +
-                  ("  可核验Mi " + " ".join(ready) if ready else "")) if resize else ""
-        print(f"优先交接 在途{policy['active']}  近15分获准{started} 未成{missed}  近5分失联会话{policy['lost_sessions_5m']}{detail}",
-              flush=True)
-    else:
-        print("没有优先交接摘要，请核对协调器版本", flush=True)
+        if ready:
+            items("可核验Mi ", ready)
     try:
         storage = read(state/"authority/storage.json")
         if storage:
             lag = round(now-storage["at"])
-            print(storage["brief"], f"  读数较旧 {lag}s" if lag > 180 or lag < -5 else "", flush=True)
+            brief = storage["brief"] + (f"  读数较旧 {lag}s" if lag > 180 or lag < -5 else "")
+            items("磁盘估算 ", brief.removeprefix("磁盘估算 ").split("  "))
     except (OSError, KeyError, TypeError, ValueError):
-        print("磁盘估算暂不可读", flush=True)
+        print("磁盘估算暂不可读")
+    sys.stdout.flush()
     return pulse
 
 

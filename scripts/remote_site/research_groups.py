@@ -1,16 +1,94 @@
 """One small coordinator view, also usable on the installation before the first worker."""
 
 from collections import Counter, defaultdict
-import time
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
+import re
+import time
 
 
 if __package__:
-    from .r5_groups import names_for, with_sampling, group_detail
+    from .panel_table import capacity_cells, items, table
+    from .r5_groups import PURPOSE, RESERVED, names_for, with_sampling, group_detail
     from .task_codes import short_code
 else:
-    from r5_groups import names_for, with_sampling, group_detail
+    from panel_table import capacity_cells, items, table
+    from r5_groups import PURPOSE, RESERVED, names_for, with_sampling, group_detail
     from task_codes import short_code
+
+
+LABELS = {
+    "pending": "等待", "running": "运行", "accepted": "通过", "blocked": "阻塞",
+    "claimed": "已领", "deferred": "暂缓", "withdrawn": "撤项", "opening": "等卡",
+    "handover": "交接",
+}
+
+
+def display_oom(state, as_json):
+    """Use error directories as hints, never count individual rank logs as OOMs."""
+    def read(path):
+        return json.loads(path.read_bytes())
+
+    def lookup(token):
+        try:
+            index = read(state / "view/tasks" / (token + ".json"))
+            task, revision = index["task"], index["revision"]
+            if hashlib.sha256(task.encode()).hexdigest() != token or not isinstance(revision, int):
+                return None
+            row = read(state / "transitions" / f"{token}.{revision}")
+            if any(row[k] != index[k] for k in ("task", "revision", "generation", "state")):
+                return None
+            events = row.get("capacity_failures")
+            if not events:
+                return {}
+            last = events[-1]
+            return dict(code=short_code(task), events=len(events), last_generation=last["generation"],
+                        last_variant=last["variant"], kind=last["kind"], state=row["state"],
+                        generation=row["generation"], variant=row.get("variant"))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return None
+
+    try:
+        cap = read(state / "site-brief.json").get("capacity")
+    except FileNotFoundError:
+        cap = None
+    try:
+        tokens = [p.name for p in (state / "errors").iterdir() if re.fullmatch("[0-9a-f]{64}", p.name)]
+    except FileNotFoundError:
+        tokens = []
+    with ThreadPoolExecutor(max_workers=4) as readers:
+        results = list(readers.map(lookup, tokens))
+    missing = results.count(None)
+    rows = sorted((r for r in results if r),
+                  key=lambda r: (r["state"] != "blocked", r["state"] == "accepted", -r["events"], r["code"]))
+    totals = (len(rows), sum(r["events"] for r in rows), sum(r["state"] == "accepted" for r in rows))
+    matched = cap is not None and totals == (cap["tasks"], cap["events"], cap["accepted"])
+    if as_json:
+        print(json.dumps(dict(capacity=cap, rows=rows, unreadable=missing, counts_match=matched)))
+        return
+    if cap:
+        table([capacity_cells(cap)])
+    if rows:
+        kinds = {"oom": "未见争用", "contended_oom": "有争用", "unobserved_oom": "采样不足"}
+        lines = [("任务短码", "次数", "上次OOM", "当时方案", "同卡情况", "代次", "现状", "当前方案")]
+        for r in rows:
+            active = r["state"] in ("running", "claimed", "handover")
+            lines.append((r["code"], r["events"], f"g{r['last_generation']}", r["last_variant"],
+                          kinds.get(r["kind"], "?"), f"g{r['generation']}",
+                          "已接受" if r["state"] == "accepted" else LABELS.get(r["state"], r["state"]),
+                          r["variant"] if active and r["variant"] else "-"))
+        table(lines, right=(1, 2, 5))
+        print("方案首段 n 是卡数，m 是每卡微批上限，末段 t 是显存回退档位。")
+        print("按代次计数。查失败现场用 python3 job.py task 短码 --generation 数字")
+    elif matched and not missing:
+        print("当前账本没有保留 OOM 记录。")
+    elif cap is None and not tokens:
+        print("等待协调器首次采样。")
+        return
+    if missing or not matched:
+        print(f"明细核对不完整，读到 {totals[0]} 项 {totals[1]} 次，未能核对 {missing} 个索引。"
+              "简报和任务更新时间可能不同，也可能缺少错误目录。")
 
 
 def state_of(k, states, controls):
@@ -164,17 +242,6 @@ def display_probes(state, as_json):
             f"近期实例 {report.get('recent_nodes', '?')}  可见卡 {report.get('visible_chips', '?')}  "
             f"全站阻塞 {report.get('counts', {}).get('blocked', 0)}"
         )
-    translations = {
-        "pending": "等待",
-        "running": "运行",
-        "accepted": "通过",
-        "blocked": "阻塞",
-        "claimed": "已领",
-        "deferred": "暂缓",
-        "withdrawn": "撤项",
-        "opening": "等卡",
-        "handover": "交接",
-    }
     done = [r for r in s["rows"] if r["probe"] == r["restore"] == "accepted"]
     if done:
         example = done[0]
@@ -185,12 +252,13 @@ def display_probes(state, as_json):
         (r for r in s["rows"] if not r["probe"] == r["restore"] == "accepted"),
         key=lambda r: "blocked" not in (r["probe"], r["restore"]),
     )
+    rows = []
     for row in waiting[:16]:
         p, r = row["probe"], row["restore"]
         key = row["restore_id"] if p == "accepted" else row["probe_id"]
-        print(
-            f"{row['group']} {row['model']}  探针 {translations.get(p, p)}  恢复 {translations.get(r, r)}  {key}"
-        )
+        rows.append((row["group"], row["model"], LABELS.get(p, p), LABELS.get(r, r), key))
+    if rows:
+        table([("组", "模型", "探针", "恢复", "待查短码"), *rows])
     if len(waiting) > 16:
         print(f"另有 {len(waiting) - 16} 对未通过，用 probes --json 查看全部")
 
@@ -219,9 +287,7 @@ def display(root, state, group, as_json):
     prefix = (group or "") + "/"
     if group and group + "/*" not in summary:
         raise ValueError("未知组 " + group)
-    from importlib import import_module
-    queries = import_module(".r5_groups", __package__) if __package__ else import_module("r5_groups")
-    questions = dict(questions, **queries.PURPOSE)
+    questions = dict(questions, **PURPOSE)
     focus = state / "authority/research-progress.json"
     live = read(focus) if focus.exists() else {}
     board = live.get("board", {}) if live.get("revision") == saved.get("revision") else {}
@@ -249,50 +315,65 @@ def display(root, state, group, as_json):
         )
         cap = saved.get("capacity")
         if cap:
-            print(
-                f"全站显存失败 {cap['events']} 次/{cap['tasks']} 项  其中已接受 {cap['accepted']} 项"
-                f"  容量用尽阻塞 {cap['exhausted']} 项"
-            )
+            table([capacity_cells(cap)])
+            if cap["events"]:
+                print("OOM 按失败代次计，同一项可多次，验收后仍保留。用 oom 看涉及任务的现状。")
     else:
         print("尚无协调器分组简报，显示初始冻结定义。")
     if panels:
-        print("里程碑按保存点估计，导出时复核。A–H 在此只看 24 Mi 探索。")
-        for name, info in sorted(panels.items(), key=lambda x:(x[0] not in queries.RESERVED, x[0])):
+        print("\n里程碑按保存点估计，导出时复核。A–H 在此只看 24 Mi 探索。")
+        rows = [("组名", "接受/登记", "可核验Mi", "下档Mi", "尚缺", "用途")]
+        for name, info in sorted(panels.items(), key=lambda x: (x[0] not in RESERVED, x[0])):
             level = info["through"]
-            next_target = f"下一档 {info['next']} Mi 缺 {info['missing']}" if "next" in info else ""
-            print(f"{name:12} {questions.get(name,'')}  接受 {info['accepted']}/{info['total']}  "
-                  + (f"可核验带回 {level:g} Mi  " if level else "可部分带回  ") + next_target)
-            if group:
-                for model, entries in sorted(live.get("detail", {}).get(name, {}).items()):
-                    print(" ", model, *[f"{k}={v}" for k,v in sorted(entries.items())], "Mi")
-                flag = f" --at-mi {int(level)}" if level >= 1 and level == int(level) else ""
-                print(f"python3 job.py export --group {name} --only{flag} --output {name}.json.gz")
-        if not group:
-            print("查看配对用 group 组名。全站随时可带回，执行 python3 job.py export --output r5-result.json.gz")
-    print("组/阶段  接受/登记  运行 已领 可派 阻塞 暂缓 撤项  已接受/已登记训练 Mi")
-    for k, v in view.items():
+            rows.append((name, f"{info['accepted']}/{info['total']}", f"{level:g}" if level else "部分",
+                         info.get("next", "-"), info.get("missing", "-"), questions.get(name, "")))
+        table(rows, right=(1, 2, 3, 4))
+        if group:
+            detail = live.get("detail", {}).get(group, {})
+            if detail:
+                order = {"sequential": 0, "mix1": 1, "mix4": 2}
+                arms = sorted({arm for entries in detail.values() for arm in entries},
+                              key=lambda a: (order.get(a, 3), a))
+                print("\n各配置进度（Mi）")
+                table([("模型与种子", *arms), *[
+                    (model, *(entries.get(a, "-") for a in arms)) for model, entries in sorted(detail.items())
+                ]], right=range(1, len(arms) + 1))
+            level = panels[group]["through"]
+            flag = f" --at-mi {int(level)}" if level >= 1 and level == int(level) else ""
+            print(f"python3 job.py export --group {group} --only{flag} --output {group}.json.gz")
+        else:
+            print("查看配对用 group 组名。全站导出用 python3 job.py export --output r5-result.json.gz")
 
-        def n(*names):
-            return sum(v.get(s, 0) for s in names)
-
-        print(
-            f"{k:18} {n('accepted')}/{n('total')}  {n('running')} {n('claimed', 'handover')} "
-            f"{n('ready')} {n('blocked')} {n('deferred')} {n('withdrawn')} "
-            f"{n('accepted_tokens') / 2**20:.2f}/{n('targets') / 2**20:.2f}  "
-            + (questions.get(k.split("/")[0], "") if k.endswith("/*") else "")
-        )
+    print()
+    rows = [("组/阶段", "接受/登记", "运行", "已领", "可派", "阻塞", "暂缓", "撤项", "训练Mi 接受/登记")]
+    for k, item in view.items():
+        v = Counter(item)
+        rows.append((
+            k, f"{v['accepted']}/{v['total']}", v["running"], v["claimed"] + v["handover"],
+            v["ready"], v["blocked"], v["deferred"], v["withdrawn"],
+            f"{v['accepted_tokens'] / 2**20:.2f}/{v['targets'] / 2**20:.2f}",
+        ))
+    table(rows, right=range(1, len(rows[0])))
+    # When the live milestone sample is absent, keep the purpose of each group visible.
+    missing = [(k[:-2], questions[k[:-2]]) for k in view
+               if k.endswith("/*") and k[:-2] in questions and k[:-2] not in panels]
+    if missing:
+        table([("组名", "用途"), *missing])
     if worksets:
-        print("工作组可重叠，不重复计入全站。", *sorted(worksets))
-    if group in worksets and group not in queries.RESERVED:
+        items("工作组可重叠，不重复计入全站。", sorted(worksets))
+    if group in worksets and group not in RESERVED:
         print("工作组定义", json.dumps(worksets[group], ensure_ascii=False))
     elif group and group in design.get("groups", {}):
-        print("预定长训", *design.get("fixed_groups", {}).get("panel-" + group, []))
-        print("调参", *design.get("bins", {}).get(group, []))
+        tuning = design.get("bins", {}).get(group, [])
+        panel = design.get("fixed_groups", {}).get("panel-" + group, [])
+        if tuning or panel:
+            table([("模型", "预定长训", "调参"), *[
+                (name, "是" if name in panel else "-", "是" if name in tuning else "-")
+                for name in dict.fromkeys(panel + tuning)
+            ]])
     if "scientific_pending" in saved and group not in worksets:
-        print(
-            "待裁决",
-            *[k for k in saved["scientific_pending"] if not group or k.endswith("-" + group)] or ["无"],
-        )
+        pending = [k for k in saved["scientific_pending"] if not group or k.endswith("-" + group)]
+        items("待裁决", pending or ["无"])
     print("训练量按已接受段计，不含在途进度和未来扩项。可派只计依赖满足，实际还需匹配资源。")
 
 
@@ -310,7 +391,7 @@ def show_long(state, as_json):
           "同实例空卡数×实例数", *[f"{n}×{v}" for n,v in sorted(live["idle"].items()) if n!="0"] or ["无"])
     if age > 180 or age < -5:
         print("采样过旧或时钟不符，先核对 service")
-    print("短码  模型 阶段 代次  优先级  当前/推荐卡  估计剩余  依据  安排")
+    lines = [("短码", "模型", "阶段", "代次", "优先级", "现/荐卡", "剩余", "依据", "安排")]
     reasons = {"waiting_for_wider_group":"有限等待更宽实例", "adequate":"卡数已合适", "pressure":"高波动或开工积压",
                "reserve":"目标待确认", "yield":"等源代交还", "claimed":"已领，等推进", "review":"待评估收益",
                "not_observed":"无近期原因", "capacity_trial_in_progress":"等待同型首测",
@@ -321,8 +402,10 @@ def show_long(state, as_json):
         source = {"declared":"先验","same_shape":"同型","live":"实测"}.get(r["basis"], "?")
         if r["sample_at"]:
             source += f'({round(time.time()-r["sample_at"])}s前)'
-        print(short_code(k), r["model"], r["stage"], f'g{r["generation"]}', r["priority"],
-              f'{r["current"]}/{r["prefer"]}', f'{r["remaining_s"]/3600:.1f}h', source,
-              reasons.get(r["reason"], r["reason"]))
+        lines.append((short_code(k), r["model"], r["stage"], f'g{r["generation"]}', r["priority"],
+                      f'{r["current"]}/{r["prefer"]}', f'{r["remaining_s"]/3600:.1f}h', source,
+                      reasons.get(r["reason"], r["reason"])))
+    if rows:
+        table(lines, right=(3, 4, 5, 6))
     if len(rows)>20:
         print("只列前 20 项，long --json 可看全部")
