@@ -152,12 +152,12 @@ python3 scripts/r5_report.py panels.json.gz --output analysis-panels
 
 ### 重建
 
-开发机生成与重建如下。使用带 PyTorch、NumPy、PyArrow、tokenizers 的 Python，PYTHONPATH 含本仓、scripts 和指定基座的 src。打包读取已提交的代码和数据清单。后续兼容累计版用上一版 components 内的程序作为 `--compatible-with`，省略 inputs 和 spec，递增 revision，不复用旧号。恢复合同会校验模型源码、模型参数、优化器与数据。改变语义时单开新批。
+开发机生成与重建如下。使用带 PyTorch、NumPy、PyArrow、tokenizers 的 Python，PYTHONPATH 含本仓、scripts 和指定基座的 src。打包读取已提交的代码和数据清单。首次交付只用输出目录中的 `tide-r5.zip`，清单中的修订号供安装器和协调器内部核对。后续兼容累计版用上一版 components 内的程序作为 `--compatible-with`，省略 inputs 和 spec，递增 revision，不复用旧号。恢复合同会校验模型源码、模型参数、优化器与数据。改变语义时单开新批。
 
 ```bash
 mkdir -p work/inputs
 python scripts/prepare_r5_data.py "$R4_BASE" "$FINEWEB_10BT" work/inputs/data
 python scripts/prepare_r5.py --inputs work/inputs --spec work/spec.json
 python scripts/check_r5_models.py work/inputs --workers 6
-python scripts/build_r4_site.py --r5 --revision 13 --foundation ../graph-execution-foundation --foundation-commit 2222a9c001a0c9bd7a53ac9ba692d857ad2511b0 --runq "$HOME/tools/runq" --runq-commit 7ae0c9e029a15112ba82955101b8b9f88a1f9088 --inputs work/inputs --spec work/spec.json --output work/release
+python scripts/build_r4_site.py --r5 --revision 14 --project-commit 9442b66eed1da62481d54434c71810c31970659c --foundation ../graph-execution-foundation --foundation-commit 2222a9c001a0c9bd7a53ac9ba692d857ad2511b0 --runq "$HOME/tools/runq" --runq-commit 7ae0c9e029a15112ba82955101b8b9f88a1f9088 --inputs work/inputs --spec work/spec.json --output work/release
 ```

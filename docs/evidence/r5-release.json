@@ -1,23 +1,23 @@
 {
-  "base": "db7bca3e6814123e5ca8a339ca11eab454e3a5b0e5dd92f44f613dc2d95d5f26",
-  "batch": "tide-r5-bd31ac52f97f",
+  "base": "56fa482a035e1cb0e9e51bc9695e1eed6cb2c9213264d45e4517c070e8eebc7c",
+  "batch": "tide-r5-b5f3c2163a99",
   "datasets": {
     "fineweb": "b4dc4ca4e210518121e800d68c591ce1d29ad9d4922e92d813b1dd04468d8b2f",
     "wikitext": "1d253313712f7ebe3cb4db6a66a0f4eb5627ed7f6ab48ef583ed19a16d7544dd"
   },
-  "field_installer": "tide-r5-013.pyz",
+  "field_installer": "tide-r5.pyz",
   "files": {
     "base.json": {
-      "bytes": 74212,
-      "sha256": "db7bca3e6814123e5ca8a339ca11eab454e3a5b0e5dd92f44f613dc2d95d5f26"
+      "bytes": 76292,
+      "sha256": "56fa482a035e1cb0e9e51bc9695e1eed6cb2c9213264d45e4517c070e8eebc7c"
     },
     "candidates.csv": {
       "bytes": 32015,
       "sha256": "98f23a56a814119c36a4724b5615b481557807e012f530d99e91ee3a8b2517ac"
     },
-    "components/site-update-013.pyz": {
-      "bytes": 459848,
-      "sha256": "a3579581d200b95c7c7058bb450b75000aa48343f89bebab2015609bfb537b57"
+    "components/site-update-014.pyz": {
+      "bytes": 463773,
+      "sha256": "ec4f9957fcc72f2e53c2d336dda48f24a6813887b6203cd85665aedceae19667"
     },
     "fineweb-manifest.json": {
       "bytes": 4288,
@@ -28,40 +28,44 @@
       "sha256": "c5379f103edd5b620cb65061e5987ecadc37f0e03e0dab742f764ac4b85035bc"
     },
     "research.json": {
-      "bytes": 263867,
-      "sha256": "a99ca02890e9d2acdc08a1098f5f65260220eb390f8872435c7b0eacda75e3c7"
+      "bytes": 264661,
+      "sha256": "dc2ef2e61259226f499016093ed0faa6d1c13213538b8489a1a1edfa3155f769"
     },
     "site-base.zip": {
-      "bytes": 864418145,
-      "sha256": "8ede2db7fd17d960cbd2eb39734ccfed29a69f0bdb6112c01006cf748ea2fc47"
+      "bytes": 864429674,
+      "sha256": "f84f053574da5e15328578bae3e84f5fdc7641c3c12b2fd2f528c88f5a304ae6"
     },
     "task-map.json": {
-      "bytes": 215039,
-      "sha256": "3724792883271a5a016fbb33787f002fda4f9566d38d8ba9b06551f44d65fed1"
+      "bytes": 221271,
+      "sha256": "e245bfc2ef0a75cd4d7d3ddd8cfe1a7511bee83d22ea86078bd6de42d2da3f47"
     },
-    "tide-r5-013.pyz": {
-      "bytes": 491019,
-      "sha256": "73b7980a482f55a1d0d7f42aacbf1b60e392cdd52b054cf47e5079704bf168d1"
+    "tide-r5.pyz": {
+      "bytes": 495245,
+      "sha256": "6da400192d6eb99fc0d688d5c1818c6f37d76c8c9791f28ec681dbf132dc855b"
+    },
+    "tide-r5.zip": {
+      "bytes": 864957378,
+      "sha256": "5f8befcfd710918c0ceca29fa9b12f06abf91421dc0887de4bde5e9cf0683c91"
     },
     "tide-return.pyz": {
-      "bytes": 15471,
-      "sha256": "35b25f7c72ce8ff95a441caa5f3c7de052eeb6a3d3e6d3fa865ae93346824e8b"
+      "bytes": 15859,
+      "sha256": "11e1b6274b3e17b9e4fec44a9f6e212c06b63a9ebe5c3be5de14feb2201ab9ac"
     },
     "wikitext-manifest.json": {
       "bytes": 2679,
       "sha256": "523c55bf5421096bbfb64fc0e257fa46aa7a1ccabc8dc37268f799bfd138c175"
     },
     "现场操作.md": {
-      "bytes": 15302,
-      "sha256": "1180a4059dcd61b48ee712bf80a2d54885d70ab1814779b6fb87ee8bd8075a0f"
+      "bytes": 15748,
+      "sha256": "38e0686b3667faeabddd13d994cda2c5f21aed5e707cc6c3ae211c2f9437bf5c"
     }
   },
   "foundation_commit": "2222a9c001a0c9bd7a53ac9ba692d857ad2511b0",
-  "implementation": "8c7cf981e855d65116fc4975baf65600c8ff3b96477bba9211a24277b714ef0b",
-  "initial_tasks": 536,
-  "lab_commit": "0bfa4746bc3c33bcc99798d7d569510452d91235",
-  "program": "components/site-update-013.pyz",
-  "revision": 13,
+  "implementation": "1c5de22648df430cd91e0bbe172ede6cffe28c0b0e364748bee0321b0616b3ec",
+  "initial_tasks": 552,
+  "lab_commit": "9442b66eed1da62481d54434c71810c31970659c",
+  "program": "components/site-update-014.pyz",
+  "revision": 14,
   "runq_commit": "7ae0c9e029a15112ba82955101b8b9f88a1f9088",
   "schema": "tide.r5.release.v1"
 }
