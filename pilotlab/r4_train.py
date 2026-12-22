@@ -540,8 +540,18 @@ def run(raw, inputs):
             from .r4_train_state import read
             group = read(workers.area / "checkpoints" / str(progress["steps"]) / "complete.json")
             timing["checkpoint_blob_bytes"] += group["ranks"][workers.rank]["bytes"]
+            if (workers.rank == 0 and c.get("study") == "R5" and
+                    progress["tokens"] in c["curve_points"] and progress.get("curve")):
+                # The acknowledged group, not preview publication, commits this measurement.
+                from site_metrics import write
+                write(workers.area / "metrics" / "milestones.json", dict(task=workers.task,
+                      generation=workers.generation, plan_sha256=c_sha, variant=workers.variant,
+                      world=workers.world, step=progress["steps"], parent=c.get("parent_task"),
+                      recorded_at=time.time(), manifest_sha256=digest(group), curve=progress["curve"]))
+                metrics.saved_tokens = progress["tokens"]
             return yielded
 
+        metrics.saved_tokens = progress["tokens"]
         while progress["tokens"] < c["target_tokens"]:
             cursor = progress["tokens"]
             count = min(c["update_tokens"], c["target_tokens"] - cursor)
@@ -593,7 +603,9 @@ def run(raw, inputs):
                     workers.barrier()
                     restore_rng(state, workers.device)
                     progress.setdefault("curve", []).append(dict(at=progress["tokens"], step=progress["steps"],
-                        nll=assessment["nll"], tokens=assessment["tokens"], split="selection",
+                        nll=assessment["nll"], nll_sum=assessment["nll_sum"], tokens=assessment["tokens"],
+                        generation=workers.generation, world=workers.world, variant=workers.variant,
+                        split="selection",
                         coverage=assessment["coverage_sha256"], active=usage["active_backbone_parameters"],
                         train_s=progress["train_seconds"], chip_s=progress["chip_seconds"]))
                     if trial:
@@ -609,7 +621,8 @@ def run(raw, inputs):
                             print(f"curve preview unavailable: {error}", flush=True)
             # elapsed was reduced with MAX across the group, so all ranks enter this collective together.
             time_due = progress['train_seconds'] - last_saved_compute >= c['checkpoint_interval_seconds']
-            if step["recall"] or endpoint or time_due or trial_complete or progress["steps"] % c["checkpoint_steps"] == 0:
+            milestone = progress["tokens"] in c.get("curve_points", ())
+            if milestone or step["recall"] or endpoint or time_due or trial_complete or progress["steps"] % c["checkpoint_steps"] == 0:
                 if save(step["recall"] and not endpoint):
                     return
                 saved = progress["steps"]

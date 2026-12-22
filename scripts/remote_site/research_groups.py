@@ -196,6 +196,8 @@ def display_probes(state, as_json):
 
 
 def display(root, state, group, as_json):
+    if group == "long":
+        return show_long(state, as_json)
     def read(path):
         return json.loads(path.read_bytes())
 
@@ -207,14 +209,23 @@ def display(root, state, group, as_json):
     summary = saved.get("research")
     if not summary:
         frozen = read(root / "base/workload.json")
-        worksets = with_sampling({}, (t["metadata"]["r4"]["case"] for t in frozen["tasks"]))
+        if __package__:
+            from .r5_groups import panel_models
+        else:
+            from r5_groups import panel_models
+        worksets = with_sampling({}, (t["metadata"]["r4"]["case"] for t in frozen["tasks"]), panel_models(design))
         summary = summarize({t["id"]: t for t in frozen["tasks"]}, {}, {}, worksets)
         saved = {}
     prefix = (group or "") + "/"
     if group and group + "/*" not in summary:
         raise ValueError("未知组 " + group)
-    if "mix" in worksets:
-        questions = dict(questions, mix="同批量采样对照，顺序、交错 1 窗、交错 4 窗")
+    from importlib import import_module
+    queries = import_module(".r5_groups", __package__) if __package__ else import_module("r5_groups")
+    questions = dict(questions, **queries.PURPOSE)
+    focus = state / "authority/research-progress.json"
+    live = read(focus) if focus.exists() else {}
+    board = live.get("board", {}) if live.get("revision") == saved.get("revision") else {}
+    panels = {k:v for k,v in board.items() if group is None or group==k}
     view = {k: v for k, v in sorted(summary.items()) if (k.startswith(prefix) if group else "*" in k)}
     if as_json:
         print(
@@ -222,7 +233,7 @@ def display(root, state, group, as_json):
                 dict(
                     at=saved.get("at"),
                     revision=saved.get("revision"),
-                    counts=view,
+                    counts=view, milestones=panels, detail=live.get("detail",{}).get(group,{}),
                     worksets=worksets,
                     questions=questions,
                     decisions_pending=saved.get("scientific_pending"),
@@ -244,6 +255,20 @@ def display(root, state, group, as_json):
             )
     else:
         print("尚无协调器分组简报，显示初始冻结定义。")
+    if panels:
+        print("里程碑按保存点估计，导出时复核。A–H 在此只看 24 Mi 探索。")
+        for name, info in sorted(panels.items(), key=lambda x:(x[0] not in queries.RESERVED, x[0])):
+            level = info["through"]
+            next_target = f"下一档 {info['next']} Mi 缺 {info['missing']}" if "next" in info else ""
+            print(f"{name:12} {questions.get(name,'')}  接受 {info['accepted']}/{info['total']}  "
+                  + (f"可核验带回 {level:g} Mi  " if level else "可部分带回  ") + next_target)
+            if group:
+                for model, entries in sorted(live.get("detail", {}).get(name, {}).items()):
+                    print(" ", model, *[f"{k}={v}" for k,v in sorted(entries.items())], "Mi")
+                flag = f" --at-mi {int(level)}" if level >= 1 and level == int(level) else ""
+                print(f"python3 job.py export --group {name} --only{flag} --output {name}.json.gz")
+        if not group:
+            print("查看配对用 group 组名。全站随时可带回，执行 python3 job.py export --output r5-result.json.gz")
     print("组/阶段  接受/登记  运行 已领 可派 阻塞 暂缓 撤项  已接受/已登记训练 Mi")
     for k, v in view.items():
 
@@ -258,7 +283,7 @@ def display(root, state, group, as_json):
         )
     if worksets:
         print("工作组可重叠，不重复计入全站。", *sorted(worksets))
-    if group in worksets:
+    if group in worksets and group not in queries.RESERVED:
         print("工作组定义", json.dumps(worksets[group], ensure_ascii=False))
     elif group and group in design.get("groups", {}):
         print("预定长训", *design.get("fixed_groups", {}).get("panel-" + group, []))
@@ -269,3 +294,35 @@ def display(root, state, group, as_json):
             *[k for k in saved["scientific_pending"] if not group or k.endswith("-" + group)] or ["无"],
         )
     print("训练量按已接受段计，不含在途进度和未来扩项。可派只计依赖满足，实际还需匹配资源。")
+
+
+def show_long(state, as_json):
+    path = state / "authority/research-progress.json"
+    if not path.exists():
+        print("{}" if as_json else "等待协调器首次采样")
+        return
+    live = json.loads(path.read_bytes())
+    if as_json:
+        print(json.dumps(live, ensure_ascii=False))
+        return
+    age = round(time.time()-live["at"])
+    print(f"采样距今 {age}s，预计剩余至少 2 小时的长任务 {len(live['long'])} 项。"
+          "同实例空卡数×实例数", *[f"{n}×{v}" for n,v in sorted(live["idle"].items()) if n!="0"] or ["无"])
+    if age > 180 or age < -5:
+        print("采样过旧或时钟不符，先核对 service")
+    print("短码  模型 阶段 代次  优先级  当前/推荐卡  估计剩余  依据  安排")
+    reasons = {"waiting_for_wider_group":"有限等待更宽实例", "adequate":"卡数已合适", "pressure":"高波动或开工积压",
+               "reserve":"目标待确认", "yield":"等源代交还", "claimed":"已领，等推进", "review":"待评估收益",
+               "not_observed":"无近期原因", "capacity_trial_in_progress":"等待同型首测",
+               "chip_width_hbm_or_occupancy":"宽度、显存或占用受限", "blocked":"阻塞", "deferred":"暂缓",
+               "pending":"待派或等依赖", "handover":"优先交接"}
+    rows = sorted(live["long"].items(), key=lambda x: -x[1]["remaining_s"])
+    for k,r in rows[:20]:
+        source = {"declared":"先验","same_shape":"同型","live":"实测"}.get(r["basis"], "?")
+        if r["sample_at"]:
+            source += f'({round(time.time()-r["sample_at"])}s前)'
+        print(short_code(k), r["model"], r["stage"], f'g{r["generation"]}', r["priority"],
+              f'{r["current"]}/{r["prefer"]}', f'{r["remaining_s"]/3600:.1f}h', source,
+              reasons.get(r["reason"], r["reason"]))
+    if len(rows)>20:
+        print("只列前 20 项，long --json 可看全部")

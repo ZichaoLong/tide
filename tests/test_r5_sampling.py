@@ -41,7 +41,7 @@ def test_complete_frozen_design():
         assert c["training_stream"] == sampling.ARMS[arm]
         assert c["target_tokens"] == 96 * MI and c["sequence_length"] == 128
         assert c["update_tokens"] == 2048 and c["data_seed"] == 62001 and c["lr"] == 0.0003
-        assert d["priority"] == 18 and len(d["after"]) == 1
+        assert d["priority"] == (37 if c["seed"] == 5041 else 36) and len(d["after"]) == 1
         eq = d["metadata"]["result_equals"]
         assert eq["resources.training_stream"] == c["training_stream"]
         assert eq["optimizer_steps"] == 49152

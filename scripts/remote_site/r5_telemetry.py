@@ -1,0 +1,280 @@
+"""Small observations for the field and the offline client. No scheduling authority here."""
+
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import hashlib
+import json
+import time
+
+
+def read(path):
+    try:
+        return json.loads(path.read_bytes())
+    except FileNotFoundError:
+        return {}
+
+
+def session(owner):
+    return hashlib.sha256(owner.encode()).hexdigest()[:12] if owner else None
+
+
+def when(t):
+    return round(t, 2) if t else None
+
+
+def short_reason(value):
+    if not value:
+        return None
+    if len(value) <= 48 and value.replace("_", "").isalnum():
+        return value
+    return "other_error"
+
+
+def generation_rows(j, key, revision):
+    """One bounded record per actual attempt. Read only through the snapshot's head."""
+    rows = {}
+    for number in range(1, revision + 1):
+        row = read(j.file(key, number))
+        if row.get("task") != key or row.get("revision") != number:
+            raise ValueError(f"缺少调度修订 {key} {number}")
+        g = row["generation"]
+        if not g:
+            continue
+        mode = row["state"]
+        if g not in rows and mode not in ("claimed", "handover"):
+            continue
+        if mode in ("claimed", "handover"):
+            d = row["decision"]
+            parts = row["parts"]
+            if g not in rows:
+                if rows:
+                    previous = rows[max(rows)]
+                    if "ended" not in previous:
+                        previous.update(ended=when(row["at"]), state="transferred", reason="queued_transfer")
+                cp = row.get("checkpoint") or {}
+                source = None
+                if cp.get("manifest"):
+                    source = int(Path(cp["manifest"]).parts[-4])
+                    if not 0 < source < g:
+                        raise ValueError("检查点来源代次异常 " + key)
+                rows[g] = dict(g=g, eligible=when(d.get("eligible_at")), claimed=when(row["claimed_at"]),
+                    restore=cp.get("step"), restore_g=source, priority=row.get("priority_at_claim"),
+                    revision=row.get("plan_at_claim"), prefer=d.get("preferred"), basis=d.get("basis"),
+                    predicted=when(d.get("seconds")), via="resize" if d.get("resize") else
+                    d.get("recall") or ("transfer" if row.get("from_owner") else
+                    "loan" if row.get("loan") else "normal"))
+            if row.get("victims"):
+                rows[g]["victims"] = row["victims"]
+            rows[g].update(session=session(row["owner"]), variant=row["variant"],
+                           cards=sum(len(p.get("slots", ())) for p in parts), state=mode,
+                           chip=parts[0].get("labels", {}).get("chip_model"))
+            if mode == "claimed":
+                rows[g]["granted"] = when(row["at"])
+        elif g in rows and mode == "running":
+            rows[g].update(started=when(row["started_at"]), state=mode,
+                           ready=when(row.get("ready_seen_at")), ack=when(row.get("grant_seen_at")))
+        elif g in rows and "ended" not in rows[g]:
+            rows[g].update(ended=when(row["at"]), state=mode,
+                           reason=short_reason(row.get("reason")), saved=(row.get("checkpoint") or {}).get("step"))
+    for g, item in rows.items():
+        area = j.attempt(dict(task=key, generation=g))
+        progress = read(area / "progress-r0.json")
+        if progress:
+            item.update(first=when(progress.get("first_at")), first_step=progress.get("first_step"),
+                        observed=when(progress.get("at")), step=progress.get("step"),
+                        compute=when(progress.get("compute_s")))
+        if item.get("ended") and item.get("state") != "accepted":
+            ack = read(area / "yield-ack.json")
+            if ack:
+                item["yield_kind"] = ack["request"].get("kind", "loan")
+                item["yield_step"] = int(ack["manifest"].split("/")[-2])
+        if item.get("ended") and item["state"] == "accepted":
+            item.pop("saved", None)  # previous recovery, not this generation's last save
+    return [{k:v for k,v in row.items() if v is not None} for row in rows.values()]
+
+
+def capture(j, members, accepted=None):
+    """Export-time parallel scan. Does not use the single writer's decision turn."""
+    from results import seal
+    from r5_groups import validate_point
+
+    def one(name):
+        m = members[name]
+        c = m["contract"]["r4"]["case"]
+        g = m["generation"]
+        if not g:
+            return
+        history = generation_rows(j, name, m["revision"])
+        if history:
+            m["schedule"] = history
+        head = read(j.file(name, m["revision"]))
+        if head.get("inspection") or history and history[-1].get("g") != g:
+            return
+        # A previous generation contributes only through the checkpoint actually selected.
+        seen = {}
+        for p in (accepted or {}).get(name, {}).get("fields", {}).get("work", {}).get("quality_curve", ()):
+            if p["at"] > c["start_tokens"]:
+                validate_point(p, c, g)
+                seen[p["at"]] = p
+        cutoff = c["target_tokens"] // c["update_tokens"]
+        if head["state"] not in ("running", "accepted"):
+            cutoff = (head.get("checkpoint") or {}).get("step", 0)
+        while g:
+            area = j.attempt(dict(task=name, generation=g))
+            note = read(area / "metrics/milestones.json")
+            if note:
+                if (note["task"] != name or note["generation"] != g or note["plan_sha256"] != seal(c)
+                        or note["parent"] != c.get("parent_task") or not note["manifest_sha256"]
+                        or note["step"] != note["curve"][-1]["step"]):
+                    raise ValueError("里程碑身份不同 " + name)
+                for p in note["curve"]:
+                    if p["step"] > cutoff or p["at"] <= c["start_tokens"]:
+                        continue
+                    validate_point(p, c, g)
+                    if seen.setdefault(p["at"], p) != p:
+                        raise ValueError("接续曲线冲突 " + name)
+                if note["step"] >= cutoff or seen:
+                    break
+            # Only follow the grant's recorded restore source, never a directory by recency.
+            source = next((r for r in reversed(history) if r["g"] == g), {})
+            if not source.get("restore"):
+                break
+            cutoff = min(cutoff, source["restore"])
+            g = source.get("restore_g")
+        if seen:
+            m["milestones"] = [seen[t] for t in sorted(seen)]
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(one, members))
+    area = j.path / "authority"
+    resizing = read(area / "resizes.json")
+    fleet = read(area / "fleet.json")
+    for k, m in members.items():
+        sampled = fleet.get("wait_samples", {}).get(k, {})
+        for a in m.get("schedule", ()):
+            if str(a["g"]) in sampled:
+                a["wait_samples"] = sampled[str(a["g"])]
+    waiting = read(area / "dispatch.json")
+    focus = read(area / "research-progress.json")
+    for k, stamp in waiting.get("waiting", {}).items():
+        if k in members and members[k]["state"] in ("pending", "opening"):
+            members[k]["eligible_since"] = when(stamp)
+    # Short-lived sessions can end between fleet samples. The final dispatch mailbox
+    # supplies a disposition, never the reason for an external platform decision.
+    sessions = fleet.get("sessions", {})
+    def disposition(path):
+        record = read(path)
+        key = session(path.stem)
+        if record.get("exit") and key:
+            row = sessions.setdefault(key, [None, None, None, None, None])
+            row[5:] = [short_reason(record.get("reason")), short_reason(record.get("disposition"))]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(disposition, (area / "grants").glob("*.json")))
+    return dict(schema=1, resize=resizing.get("history", []), totals=resizing.get("totals", {}),
+                fleet=fleet.get("series", []), sessions=sessions,
+                sampled=fleet.get("at"), long=sorted(set(focus.get("long", {})) & members.keys()),
+                waiting=focus.get("waiting", {}), coverage=fleet.get("coverage", {}))
+
+
+class Monitor:
+    """Sample active workers every 30 seconds. No scans of rank folders on the writer."""
+    def __init__(self, j):
+        self.j = j
+        self.area = j.path / "authority"
+        saved = read(self.area / "fleet.json")
+        self.sessions = saved.get("sessions", {})
+        self.wait_samples = saved.get("wait_samples", {})
+        self.series = saved.get("series", [])
+        self.coverage = saved.get("coverage", {})
+        self.next = 0
+        self.last = 0
+
+    def sample(self, manager):
+        from runqlib import scaling
+        from r5_groups import progress_board, with_sampling, panel_models
+        from site_metrics import write
+
+        now = time.time()
+        if now < self.next or not manager.policy:
+            return
+        self.next = now + 30
+        policy = manager.policy
+        j = self.j
+        heads = j.cache
+        tasks = j.config["tasks"]
+        reports = list(policy.reports.values())
+        widths, idle = Counter(), Counter()
+        for node in reports:
+            n = len(node["chips"])
+            empty = sum(1 for c in node["chips"] if c.get("observed") and not c["peers"]
+                        and not c.get("exclusive") and not c.get("unavailable"))
+            widths[n] += 1
+            idle[empty] += 1
+            labels = node.get("labels", {})
+            row = self.sessions.setdefault(session(node["id"]), [round(now), None, n,
+                        labels.get("chip_model"), labels.get("program")])
+            row[1] = round(now)
+        # One small row per five minutes. Gaps are missing observations, not zero capacity.
+        if not self.series or int(now/300) > self.series[-1][0]//300:
+            s = read(self.area / "status.json")
+            count = Counter(h["state"] for h in heads.values())
+            tails = [(s.get(field) or [None])[0] for field in ("poll_s", "read_to_writer_s",
+                        "observed_idle_to_grant_s", "grant_to_observed_ack_s", "observed_claim_to_ready_s")]
+            self.series.append([round(now), len(reports), sum(k*v for k,v in widths.items()),
+                         sum(k*v for k,v in idle.items()), *[idle[n] for n in (1,2,4,8)],
+                         len(policy.ready), count["claimed"], count["running"], count["accepted"],
+                         count["blocked"], policy.loss_rate, int(policy.pressure), *tails])
+            # Bound long-running installations. Per-attempt evidence is never truncated here.
+            self.series = self.series[-17856:]
+
+        eligible = {}
+        focus = {}
+
+        for k, task in tasks.items():
+            row = heads.get(k, {})
+            info = policy.hints.get(k, {})
+            stage = task["metadata"]["r4"]["stage"]
+            state = row.get("state", "pending")
+            if k in policy.ready:
+                last = policy.advice.get(k)
+                cause = "waiting_for_wider_group" if last and last[4]=="wait" and now-last[0]<90 else None
+                if not cause and k in manager.waits and manager.waits[k][0] == row.get("revision", 0):
+                    cause = next(iter(manager.waits[k][1].values()), None)
+                eligible[k] = short_reason(cause) or "not_observed"
+                # A sample of the last scheduling advice, not a reconstruction of every turn.
+                key = str(row.get("generation", 0) + 1)
+                hist = self.wait_samples.setdefault(k, {}).setdefault(key, {})
+                hist[eligible[k]] = hist.get(eligible[k], 0) + 1
+            if (not task.get("scale", {}).get("migrate") or state in ("accepted", "withdrawn")
+                    or info.get("remaining_s", 0) < 7200 and k not in manager.resize.active):
+                continue
+            current = next((v for v in task["variants"] if v["id"] == row.get("variant")), None)
+            level = (current or {}).get("memory_level", 0)
+            choices = dict(task, variants=[v for v in task["variants"] if v.get("memory_level",0)==level])
+            want = scaling.preferred(choices, info, len(policy.ready) > 2*len(reports))
+            if scaling.scarce(len(policy.ready), sum(k*v for k,v in widths.items())):
+                want = scaling.efficient(choices, info)
+            active = manager.resize.active.get(k, {})
+            have = current["chips"] if current and state in ("running","claimed","handover") else 0
+            reason = active.get("phase") or eligible.get(k) or state
+            if state == "running" and not active:
+                reason = "adequate" if have >= want else "pressure" if policy.pressure else "review"
+            focus[k] = dict(model=task["family"], stage=stage, generation=row.get("generation",0),
+                            state=state, current=have, prefer=want, priority=task["priority"],
+                            remaining_s=round(info.get("remaining_s", 0)), basis=info.get("basis"),
+                            sample_at=info.get("sample_at"), reason=reason)
+        if now-self.last >= 60:
+            self.last = now
+            self.coverage.update(first_fleet=self.series[0][0], interval_s=300, wait_sample_s=30)
+            write(self.area / "fleet.json", dict(at=now, sessions=self.sessions, series=self.series,
+                                             coverage=self.coverage, wait_samples=self.wait_samples))
+        coverage = getattr(policy.provider, "coverage_mi", {})
+        design = policy.provider.design
+        sets = read(j.path / "site-brief.json").get("worksets", {})
+        sets = with_sampling(sets, (t["metadata"]["r4"]["case"] for t in tasks.values()),
+                             panel_models(design), focus)
+        board, detail = progress_board(tasks, heads, j.control.controls, sets, coverage)
+        # Persist only durable progress, not the sampled NLL or rank telemetry.
+        write(self.area / "research-progress.json", dict(at=now, revision=j.revision, long=focus,
+             waiting=eligible, idle=dict(idle), widths=dict(widths), board=board, detail=detail))

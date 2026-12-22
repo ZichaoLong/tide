@@ -575,7 +575,9 @@ def rolling_authority(authority):
 QUICK_HELP = """R5 常用命令    python3 job.py 命令 [参数]
   now                       三行概览，查看心跳、空卡、进度与阻塞
   probes                    首批探针与恢复，查看能否扩容
-  groups                    各组、各阶段进度和可派数量
+  groups                    各组用途、进度、可带回的里程碑
+  long                      最慢任务、建议卡数、扩卡与等待原因
+  resize off 或 resize on   暂停或重开主动扩卡，限自管慢机
   group E                   展开 E 组，也可换成工作组名
   group mix                 展开顺序采样和两种跨文档交错采样
   running                   查看运行中和已认领的任务
@@ -588,6 +590,7 @@ QUICK_HELP = """R5 常用命令    python3 job.py 命令 [参数]
             handovers --hours 1 查让卡，io --hours 1 查保存
 带回结果    export --output r5-01.json.gz
 只带一组    export --group E --only --output r5-e.json.gz
+里程碑齐备  export --group mix-first --only --at-mi 12 --output mix12.json.gz
 
 平台作业用 python3 -u /挂载路径/tide/job.py，不带命令会启动实例。
 完整参数用 python3 job.py --help-all，部署和更新见同目录的开跑.md。"""
@@ -607,6 +610,8 @@ def main():
         default="run",
         choices=(
             "now",
+            "long",
+            "resize",
             "probes",
             "groups",
             "group",
@@ -657,6 +662,7 @@ def main():
     p.add_argument("--yes", action="store_true", help="retry --reason 执行本次匹配的清单")
     p.add_argument("--page", type=int, default=0)
     p.add_argument("--output", type=Path)
+    p.add_argument("--at-mi", type=int, help="指定工作组已确认的同一里程碑")
     p.add_argument("--through", help="导出前要求此阶段定员并完成，可配合 --group")
     p.add_argument("--group", help="研究组或工作组，例如 E")
     p.add_argument("--only",action="store_true",help="仅导出指定组成员与本组结果")
@@ -697,6 +703,25 @@ def main():
         p.error("--only 需要 export --group 组名")
     if a.action != "export" and (a.through or a.group):
         p.error("--through 和 --group 用于 export，查看分组请用 group E")
+    if a.at_mi is not None and (a.action != "export" or not a.group or a.through):
+        p.error("--at-mi 需要 export --group，不能与 --through 混用")
+    if a.action == "resize":
+        if a.args not in (["on"], ["off"]):
+            p.error("使用 resize on 或 resize off")
+        from runqlib.work_authority import operator_turn
+        state, _, _ = paths(a,root)
+        with operator_turn(state):
+            flag = state / "authority/pause-resize"
+            if a.args == ["off"]:
+                write(flag, dict(at=time.time()))
+            else:
+                flag.unlink(missing_ok=True)
+        print("已登记主动扩卡设置", a.args[0], "下一次维护生效，已交还的任务仍可恢复")
+        return
+    if a.action == "long":
+        from research_groups import show_long
+        state, _, _ = paths(a,root)
+        return show_long(state, a.json)
     if a.action == "probes":
         from research_groups import display_probes
         state, _, _ = paths(a,root,initialize=False)
@@ -709,6 +734,8 @@ def main():
             "service":("tide-service.py",a.args or ["status"]),
             "export":("tide-return.pyz",["export","--output",str(a.output)]),
         }[a.action]
+        if a.at_mi is not None:
+            options.extend(["--at-mi",str(a.at_mi)])
         if a.only:
             options.append("--only")
         if a.group:
@@ -764,6 +791,7 @@ def main():
                                 from r4_dispatch import Hints
                                 options["hints"] = hints = Hints(j, root)
                     manager = Authority(j, revision=program["revision"], **options)
+                    manager.resize_enabled = not (state / "authority/pause-resize").exists()
                     manager.tick(startup=True)
                 else:
                     manager = Authority(j)
@@ -771,9 +799,19 @@ def main():
                 print(f"READY coordinator rev={program['revision']} site={site} tasks={len(j.config['tasks'])}", flush=True)
             from decisions import ScientificReader
             science_reader = ScientificReader()
+            monitor = None
+            if hints and program["batch"].startswith("tide-r5-"):
+                from r5_telemetry import Monitor
+                monitor = Monitor(j)
             last_error = None
             def maintenance():
                 nonlocal last_error
+                if monitor:
+                    try:
+                        manager.resize_enabled = not (state / "authority/pause-resize").exists()
+                        monitor.sample(manager)
+                    except (KeyError, OSError, TypeError, IndexError, ValueError) as error:
+                        print(f"SITE coordinator 调度采样缺失 {error}", file=sys.stderr, flush=True)
                 try:
                     collect_events(state)
                     collect_failures(state)
@@ -983,7 +1021,7 @@ def action(a, p, root, program):
             from runqlib.work_ledger import Journal
             from field_status import publish
             journal = Journal(state)
-            publish(state,journal,journal.plan())
+            publish(state,journal,journal.plan(),root)
             write(state / "coordinator-brief.json", work_view.overview(state))
             batch_id = result["plan"]["batch_id"]
             atomic_json(state / "authority/closing.json", dict(batch_id=batch_id, token=batch_id,

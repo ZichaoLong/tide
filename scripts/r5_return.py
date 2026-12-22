@@ -15,14 +15,14 @@ import tempfile
 
 if __package__ and __package__ != "__main__":
     from .r4_small import load_snapshot, encode
-    from .remote_site.r5_groups import definitions, members_for, names_for, with_sampling, group_detail
+    from .remote_site.r5_groups import definitions, members_for, names_for, with_sampling, group_detail, validate_point, milestone_gate
 else:
     from r4_small import load_snapshot, encode
 
     if hasattr(__loader__, "archive"):
-        from r5_groups import definitions, members_for, names_for, with_sampling, group_detail
+        from r5_groups import definitions, members_for, names_for, with_sampling, group_detail, validate_point, milestone_gate
     else:
-        from remote_site.r5_groups import definitions, members_for, names_for, with_sampling, group_detail
+        from remote_site.r5_groups import definitions, members_for, names_for, with_sampling, group_detail, validate_point, milestone_gate
 
 FORMAT = "tide.study.compact.v2"
 
@@ -113,7 +113,7 @@ def gate(body, group, through):
     if not selected:
         raise ValueError("没有已登记的组或阶段")
     pending = [m for m in selected if m["control"] != "withdrawn" and m["state"] != "accepted"]
-    if group == "mix" and any(m["control"] == "withdrawn" for m in selected):
+    if group in ("mix", "mix-first", "batch", "baseline", "mechanism") and any(m["control"] == "withdrawn" for m in selected):
         raise ValueError("采样对照有撤项，无法完整配对。可去掉 --through 导出部分结果")
     needed = set()
     if body["batch"].startswith("tide-r5-"):
@@ -144,7 +144,7 @@ def gate(body, group, through):
         raise ValueError(f"{through} 尚有 {len(pending)} 项未接受，等待裁决 {sorted(missing)}")
 
 
-def compact(snapshot, group=None, through=None, only=False):
+def compact(snapshot, group=None, through=None, only=False, at_mi=None):
     if snapshot.get("schema") != "tide.site.snapshot.v1":
         raise ValueError("需要经过校验的累计快照")
     plan = snapshot["plan"]
@@ -188,7 +188,10 @@ def compact(snapshot, group=None, through=None, only=False):
         gate=dict(group=group, through=through),
     )
     sets, promotions = definitions(snapshot["policies"])
-    out["worksets"] = with_sampling(sets, (m["contract"]["r4"]["case"] for m in snapshot["members"].values()))
+    if snapshot.get("scheduling"):
+        out["scheduling"] = snapshot["scheduling"]
+    out["worksets"] = with_sampling(sets, (m["contract"]["r4"]["case"] for m in snapshot["members"].values()),
+                                     snapshot.get("panels", ()), snapshot.get("scheduling", {}).get("long", ()))
     out["promotions"] = {k: pick(v, "group criterion top continue128") for k, v in promotions.items()}
     for k, m in snapshot["members"].items():
         meta = m["contract"]["r4"]
@@ -196,7 +199,7 @@ def compact(snapshot, group=None, through=None, only=False):
         if c["id"] != k:
             raise ValueError("任务与配方不符 " + k)
         member = pick(
-            m, "state control revision generation priority error provisional_curve capacity_failures"
+            m, "state control revision generation priority error provisional_curve capacity_failures milestones schedule eligible_since"
         )
         reason = m.get("reason", "")
         if reason and len(reason) <= 64 and reason.replace("_", "").isalnum():
@@ -208,6 +211,8 @@ def compact(snapshot, group=None, through=None, only=False):
             family=meta.get("family"),
             case=c,
         )
+        for point in member.get("milestones", []):
+            validate_point(point, c, member["generation"])
         out["members"][k] = member
         if (m["state"] == "accepted") != (k in snapshot["tasks"]):
             raise ValueError("验收范围不符 " + k)
@@ -305,6 +310,11 @@ def compact(snapshot, group=None, through=None, only=False):
     if group and not members_for(out, group):
         raise ValueError("无此组 " + group)
     gate(out, group, through)
+    if at_mi is not None:
+        if through:
+            raise ValueError("里程碑和完整阶段请分别检查")
+        milestone_gate(out, group, at_mi)
+        out["gate"]["at_mi"] = at_mi
     return subset(out, group) if only else out
 
 
@@ -348,6 +358,9 @@ def subset(body, group):
         promotions={k: v for k, v in body.get("promotions", {}).items() if v["group"] == group},
         worksets={k: v for k, v in body.get("worksets", {}).items() if k == group},
     )
+    selected.pop("scheduling", None)
+    if "at_mi" in body["gate"]:
+        selected["slices"][0]["at_mi"] = body["gate"]["at_mi"]
     return selected
 
 
@@ -414,11 +427,12 @@ def merge_slices(a, b):
         gate=dict(group=None, through=None),
         control_revisions={k: r for k, r in controls.items() if r != new["plan"]["revision"]},
     )
+    out.pop("scheduling", None)
     out["slices"] = list({digest(x): x for v in (old, new) for x in v.get("slices", [])}.values())
     if old["plan"] == new["plan"]:
         for key in ("worksets", "promotions"):
             for name, rule in old.get(key, {}).items():
-                if name in new.get(key, {}) and new[key][name] != rule:
+                if name != "long" and name in new.get(key, {}) and new[key][name] != rule:
                     raise ValueError("同一修订组定义冲突")
             out[key] = {**old.get(key, {}), **new.get(key, {})}
     return out
@@ -431,6 +445,17 @@ def combine(old, new):
         raise ValueError("不同批次、基线或站点")
     if any(old["plan"].get(k) != new["plan"].get(k) for k in ("base_digest", "batch_id")):
         raise ValueError("同一站点对应不同账本")
+    for k in old["members"].keys() & new["members"].keys():
+        previous = {a["g"]: a for a in old["members"][k].get("schedule", ())}
+        for attempt in new["members"][k].get("schedule", ()):
+            base = previous.get(attempt["g"], {})
+            for field in ("claimed","session","variant","restore","restore_g","started","ended","priority"):
+                if field in base and field in attempt and base[field] != attempt[field]:
+                    raise ValueError("已记录的调度代次冲突 " + k)
+        prior = {p["at"]: p for p in old["members"][k].get("milestones", [])}
+        for p in new["members"][k].get("milestones", []):
+            if p["at"] in prior and prior[p["at"]] != p:
+                raise ValueError("已确认的里程碑冲突 " + k)
     if old.get("partial") or new.get("partial"):
         return merge_slices(old, new)
     for k in ("lineage", "policies"):
@@ -448,6 +473,8 @@ def combine(old, new):
             or after["case"] != before["case"]
             or after["revision"] < before["revision"]
             or after["generation"] < before["generation"]
+            or before["revision"] == after["revision"] and before["state"] != after["state"]
+            or {a["g"] for a in before.get("schedule", ())} - {a["g"] for a in after.get("schedule", ())}
         ):
             raise ValueError("成员缺失、训练定义不同或代次倒退 " + k)
     return new
@@ -460,6 +487,7 @@ def main():
     p.add_argument("--root", type=Path, default=Path(__file__).resolve().parent)
     p.add_argument("--output", type=Path)
     p.add_argument("--through")
+    p.add_argument("--at-mi", type=int)
     p.add_argument("--group")
     p.add_argument("--only", action="store_true", help="只保留指定组，单独导入或合并多组")
     a = p.parse_args()
@@ -482,7 +510,7 @@ def main():
                 if result.returncode:
                     raise SystemExit(result.returncode)
             raw, _, _ = load_snapshot(src)
-            data = compact(raw, a.group, a.through, a.only)
+            data = compact(raw, a.group, a.through, a.only, a.at_mi)
     else:
         data = read(a.source)
         if a.action == "import" and a.output.exists():

@@ -182,9 +182,21 @@ def dispatch(plan, desc, row):
             expected = plan["design"]["sampling"]["expected"][case["sampling_arm"]]
             equal.update({"work.document_batches." + k: v for k, v in expected.items()})
     if meta["stage"] == "exploration24":
-        desc["priority"] = (
-            35 if meta["model_id"] in plan["design"]["fixed_groups"].get("panel-" + cohort, []) else 15
-        )
+        design = plan["design"]
+        model = meta["model_id"]
+        fixed = model in design["fixed_groups"].get("panel-" + cohort, [])
+        # Stagger the inputs to long conditional branches. Keeping every wild
+        # pool open until the last ordinary exploration creates a long serial tail.
+        cohort_order = {"E": 21, "G": 20, "C": 19, "F": 18, "D": 17, "H": 16}
+        desc["priority"] = 35 if fixed else cohort_order.get(cohort, 15)
+        if fixed and case["seed"] == plan["exploration_seed"]:
+            desc["priority"] = 38
+        if cohort == "A" or model in design.get("match", {}).values() or model in design.get("crossover", ()):
+            desc["priority"] = 39
+        if cohort == "E" and fixed:
+            desc["priority"] = 41
+    if meta["stage"] == "batch96":
+        desc["priority"] = 37 if case["seed"] == plan["design"]["sampling"]["seeds"][0] else 36
     if plan["training_backend"] == "npu":
         # Conservative duration prior. This is a soft scheduling input, not a deadline.
         baseline = (
@@ -210,12 +222,14 @@ def dispatch(plan, desc, row):
         from .r5_execution import VERSION, apply_profiles
         if plan.get("execution") == VERSION:
             apply_profiles(desc, row)
-            if meta["stage"] == "exploration24":
-                # Put likely stragglers alongside long training, below startup gates.
-                # Later site policy can still override the initial priority.
-                single = next(v for v in desc["variants"] if v["chips"] == 1 and v["memory_level"] == 0)
-                if single["seconds"] >= 96 * 3600:
-                    desc["priority"] = 40
+            hours = desc["variants"][0]["seconds"] / 3600
+            extreme = cohort == "E" and row["width"] == 256 and row["n"] == 64 and row["timing"] == "timed"
+            if meta["stage"] == "exploration24" and hours > 72:
+                desc["priority"] = 50 if extreme else 45 if hours >= 96 else 41
+            if meta["stage"] not in ("probe", "restore") and case["mode"] == "train":
+                desc["scale"] = dict(migrate=hours >= 36, wait_s=1800 if hours >= 96 else 600 if hours >= 36 else 0)
+                if cohort == "E" and row["n"] >= 16:
+                    desc["scale"]["prefer"] = 8 if extreme or row["n"] >= 32 and hours >= 96 else 4
             return desc
     return desc
 

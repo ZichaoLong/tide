@@ -77,7 +77,7 @@ def test_width_estimates_distinguish_saturation_and_scaling():
     assert speedup(moe, c, 8) == speedup(moe, c, 1)
     assert speedup(moe, dict(c, update_tokens=8192), 8) > 1
     longest = task(PLAN, "exploration24", "E-d256-n64-binary-timed")
-    assert longest["priority"] == 40
+    assert longest["priority"] == 50
     assert longest["priority"] < task(PLAN, "probe", "E-d256-n64-binary-timed")["priority"]
 
 
@@ -240,3 +240,29 @@ def test_device_failure_evidence(monkeypatch):
     assert not device_failure("out of memory on host")
     assert classify("GradientRangeError: exhausted")[0] == "NUMERIC"
     assert classify("561103 aclnnEmbedding out of memory")[0] == "OPERATOR"
+
+
+@pytest.mark.parametrize("old,new", [(2, 4), (2, 8), (4, 8), (8, 2)])
+def test_mount_cross_width_hard_stop(tmp_path, monkeypatch, old, new):
+    from runqlib.work_authority import singleton
+    model = dict(family="transformer", d=16, heads=2, layers=1, ffn_width=24, window=8)
+    c = small(model, id="train", study="R5", observe_mi=[32/2**20, 64/2**20],
+              update_tokens=32, precision="fp32", mode="train", start_tokens=0,
+              target_tokens=96, checkpoint_steps=1)
+    station = Station(tmp_path, dict(train=c), monkeypatch)
+    monkeypatch.setenv("RUNQ_AUTHORITY_HOME", str(tmp_path / "host"))
+    monkeypatch.setenv("RUNQ_COORDINATED", "1")
+    local = tmp_path / "local"
+    local.mkdir()
+    monkeypatch.setenv("RUNQ_HOME", str(local))
+    with singleton(station.root):
+        for width, crash in [(old, True), (new, False)]:
+            parts = [dict(node="cpu", slots=[[i,i] for i in range(width)])]
+            station.grant["parts"] = parts
+            monkeypatch.setenv("RUNQ_PARTICIPANTS", json.dumps(parts))
+            out = station.launch("train", world=width, kill_after_save=crash)
+            if crash:
+                assert out["step"] == 1
+        assert out["steps"] == 3 and out["tokens"] == 96
+        assert [p["at"] for p in out["work"]["quality_curve"]] == [32, 64]
+        assert out["checkpoint"]["generation"] == 2

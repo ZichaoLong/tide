@@ -73,7 +73,16 @@ def summary(state):
     print(f"实例{report['recent_nodes']} 空卡{idle}/{cards}{percent}  已接受{counts.get('accepted',0)}/{report['total']}"
           f"  账本运行{counts.get('running',0)} 阻塞{blocked}{gates}")
     if policy:
-        print(f"优先交接 在途{policy['active']}  近15分获准{started} 未成{missed}  近5分失联会话{policy['lost_sessions_5m']}",
+        resize = pulse.get("resize") or {}
+        focus = read(state/"authority/research-progress.json", {})
+        fresh = -5 <= now-focus.get("at",0) <= 180
+        panels = focus.get("board", {}) if fresh else {}
+        ready = [f"{k}@{panels[k]['through']:g}" for k in ("baseline","mechanism","mix-first","mix","batch")
+                 if panels.get(k,{}).get("through")]
+        detail = ("  扩卡推进" + str(resize.get("totals",{}).get("progress",0)) +
+                  (" 在途" + str(len(resize.get("active",{}))) if resize.get("enabled") else " 已停") +
+                  ("  可核验Mi " + " ".join(ready) if ready else "")) if resize else ""
+        print(f"优先交接 在途{policy['active']}  近15分获准{started} 未成{missed}  近5分失联会话{policy['lost_sessions_5m']}{detail}",
               flush=True)
     else:
         print("没有优先交接摘要，请核对协调器版本", flush=True)

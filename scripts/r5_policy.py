@@ -154,8 +154,14 @@ def projected(snap, steps):
                 case=m["case"],
                 line=m["line"],
                 state="pending",
-                control="active",
+                control="active", priority=d.get("priority", 0),
             )
+        for k, priority in step.get("priorities", {}).items():
+            members[k]["priority"] = priority
+        for rule in step.get("prioritize_where", []):
+            for k, m in members.items():
+                if matches(values(k, m), [rule["where"]]):
+                    m["priority"] = rule["priority"]
         for action, status in (("defer", "deferred"), ("resume", "active"), ("withdraw", "withdrawn")):
             for k in step.get(action, []):
                 members[k]["control"] = status
@@ -268,9 +274,12 @@ if __name__ == "__main__":
     p.add_argument("--spec", type=Path, help="JSON candidate panel or workset definitions")
     p.add_argument("--previous", type=Path)
     p.add_argument("--value", type=int)
-    p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--preview", action="store_true", help="只预览影响，不生成策略文件")
+    p.add_argument("--output", type=Path)
     a = p.parse_args()
-    if a.output.exists() or bool(a.spec) != (a.action in ("append", "worksets")):
+    if a.preview == bool(a.output):
+        p.error("使用 --preview 或 --output 文件")
+    if a.output and a.output.exists() or bool(a.spec) != (a.action in ("append", "worksets")):
         p.error("use a fresh output and provide --spec only for append and worksets")
     selectors = {
         k: v for k, v in dict(cohort=a.group, stage=a.stage, model_id=a.model, case=a.task).items() if v
@@ -286,7 +295,37 @@ if __name__ == "__main__":
         json.loads(a.spec.read_bytes()) if a.spec else None,
         json.loads(a.previous.read_bytes()) if a.previous else None,
     )
-    write(a.output, policy)
+    snapshot = read(a.snapshot)
+    snapshot = projected(snapshot,policy["steps"][len(snapshot["policies"]):-1])
+    change = policy["steps"][-1]
+    direct = set(change.get("priorities",{}))
+    for op in ("withdraw","resume","defer"):
+        direct.update(change.get(op,()))
+    rules = change.get("withdraw_where", []) + [r["where"] for r in change.get("prioritize_where",[])]
+    from collections import Counter
+    direct.update(k for k,m in snapshot["members"].items() if matches(values(k,m),rules))
+    counts = Counter(snapshot["members"][k]["state"] for k in direct)
+    print("本次快照命中", len(direct), "项", dict(counts), "后续自动任务沿用条件" if rules else "按冻结成员")
+    if a.action == "priority":
+        tiers = Counter(snapshot["members"][k].get("priority") for k in direct)
+        print("当前优先级及项数",dict(tiers),"拟改为",a.value,"，已接受结果保持不变")
+    if change.get("add"):
+        print("追加", len(change["add"]), "项", dict(Counter(d["metadata"]["r4"]["stage"] for d in change["add"])))
+    if change.get("worksets"):
+        preview = projected(snapshot,[change])
+        for name,ruleset in change["worksets"].items():
+            print(name, "删除分组" if ruleset is None else f"当前覆盖 {len(members_for(preview,name))} 项")
+    if a.action == "withdraw":
+        descendants = set(direct)
+        while True:
+            new = {k for k,m in snapshot["members"].items() if m["case"].get("parent_task") in descendants
+                   and m["state"] != "accepted"} - descendants
+            if not new:
+                break
+            descendants.update(new)
+        print("另有已知父子依赖",len(descendants-direct),"项，完整依赖及新增成员以现场为准")
+    if a.output:
+        write(a.output, policy)
     print(
         "累计策略",
         len(policy["steps"]),

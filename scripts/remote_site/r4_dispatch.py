@@ -50,17 +50,18 @@ def read_progress(path):
             value = json.loads(stream.read(65536))
         if (type(value["tokens"]) is int and value["tokens"] >= 0 and type(value["step"]) is int
                 and value["step"] > 0 and type(value["at"]) in (int, float) and 0 < value["at"] < 1e12):
-            return value["tokens"], value["at"]
+            return value["tokens"], value["at"], value.get("saved_tokens", 0)
     except (OSError, KeyError, TypeError, ValueError, RecursionError):
         pass
     return None
 
 
-def scope(task, width):
+def scope(task, width, labels):
     c = r4(task)["case"]
     return tuple(c[k] for k in ("model_id", "corpus", "update_tokens", "sequence_length",
                                 "microbatch_rows", "precision", "evaluation_tokens")) + (
-                                    c["target_tokens"] - c["start_tokens"], width)
+                                    c["target_tokens"] - c["start_tokens"], width, labels.get("chip_model"),
+                                    labels.get("chip_capacity_mib"), c.get("sampling_arm"))
 
 
 def costs(tasks, states):
@@ -72,7 +73,8 @@ def costs(tasks, states):
         for obs in head.get("observations", ()):
             if (obs.get("phase") == "execution" and obs.get("coverage") == "complete"
                     and obs.get("seconds", 0) > 0 and not obs.get("peers")):
-                samples[scope(tasks[k], head["variant"])].append(obs["seconds"])
+                labels = obs.get("labels") or (head.get("parts") or [{}])[0].get("labels", {})
+                samples[scope(tasks[k], head["variant"], labels)].append(obs["seconds"])
     return {shape: median(values) for shape, values in samples.items()}
 
 
@@ -93,13 +95,15 @@ def summarize(tasks, states, design, readings):
             width = row["variant"]
             seconds = dict((w, t) for t, w in sizes).get(width, seconds)
         basis = "declared"
-        observed = samples.get(scope(task, width))
+        labels = (row.get("parts") or [{}])[0].get("labels", {})
+        observed = samples.get(scope(task, width, labels))
         if observed:
             seconds, basis = observed, "same_shape"
         fraction = 0
+        reading = None
         if end > start:
             # Progress is a global token position including the parent segment.
-            point = (row.get("checkpoint") or {}).get("step", 0)*case["update_tokens"]
+            point = (row.get("checkpoint") or {}).get("step", 0)*case.get("update_tokens", 0)
             reading = readings.get((key, row.get("generation")))
             if reading and row["state"] == "running":
                 tokens, rate = reading
@@ -109,7 +113,16 @@ def summarize(tasks, states, design, readings):
                     seconds = (end - start) / rate
                     basis = "live"
             fraction = min(1., max(0., (point - start)/(end - start)))
-        output[key] = dict(remaining_s=max(0, seconds*(1-fraction)), basis=basis, fraction=fraction)
+        info = output[key] = dict(remaining_s=max(0, seconds*(1-fraction)), basis=basis, fraction=fraction)
+        if "scale" in task:
+            # Scale unmeasured alternatives by the same speed correction as the current
+            # one. Absolute model error should not by itself create a migration opportunity.
+            correction = seconds / dict((w,t) for t,w in sizes)[width]
+            info["variant_s"] = {w: samples.get(scope(task, w, labels), t*correction) for t,w in sizes}
+            if row.get("state") == "running" and reading:
+                info.update(generation=row["generation"], step=reading[0] // case["update_tokens"])
+                if basis == "live":
+                    info["variant_s"][width] = seconds
     for group in groups(tasks, design):
         left = group & pending
         for k in left:
@@ -134,6 +147,8 @@ class Hints:
         self.futures = {}
         self.coverage = {}
         self.cursor = ""
+        self.rates = {}
+        self.coverage_mi = {}
 
     def __call__(self, tasks, states, now):
         live = {(key, row["generation"]) for key, row in states.items()
@@ -143,7 +158,9 @@ class Hints:
             sample = self.futures.pop(key).result()
             if key not in live or sample is None:
                 continue
-            tokens, stamp = sample
+            tokens, stamp, saved = sample
+            if type(saved) is int and 0 <= saved <= tokens:
+                self.coverage_mi[key[0]] = [key[1], saved]
             old = self.last.get(key)
             if old and stamp <= old[1]:
                 continue
@@ -151,17 +168,32 @@ class Hints:
             if old and tokens > old[0] and 15 <= stamp-old[1] <= 900:
                 speed = (tokens-old[0])/(stamp-old[1])
             self.last[key] = (tokens, stamp, now)
-            self.readings[key] = (tokens, speed)
+            rates = self.rates.setdefault(key, [])
+            if speed:
+                rates.append(speed)
+                del rates[:-7]
+            # Do not infer a live scaling ratio from one checkpoint or evaluation pause.
+            self.readings[key] = (tokens, median(rates) if len(rates) >= 3 else None)
         for key in list(self.last):
             if key not in live or now-self.last[key][2] > 300:
                 del self.last[key], self.readings[key]
+                self.rates.pop(key, None)
         for key in sorted(live-self.futures.keys(), key=lambda k: (k[0] <= self.cursor, k[0])):
             if len(self.futures) >= 64:
                 break
             self.cursor = key[0]
             self.futures[key] = self.pool.submit(read_progress,
                     self.journal.attempt(states[key[0]]) / "progress-r0.json")
+        for name, head in states.items():
+            case = r4(tasks[name]).get("case", {})
+            if head["state"] == "accepted":
+                self.coverage_mi[name] = [head["generation"], case.get("target_tokens", 0)]
+            elif head["state"] != "running" or self.coverage_mi.get(name, [0])[0] != head["generation"]:
+                self.coverage_mi[name] = [head["generation"], (head.get("checkpoint") or {}).get("step", 0) * case.get("update_tokens", 0)]
         result = summarize(tasks, states, self.design, self.readings)
+        for identity, (_, _, observed) in self.last.items():
+            if identity[0] in result:
+                result[identity[0]]["sample_at"] = observed
         self.coverage = dict(running=len(live), sampled=len(self.readings),
                              paired=sum(bool(v[1]) for v in self.readings.values()),
                              basis=dict(Counter(h["basis"] for h in result.values())))

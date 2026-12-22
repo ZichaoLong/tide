@@ -15,7 +15,8 @@ sys.path.insert(0, str(ROOT))
 from pilotlab.r4_campaign import digest, task
 from scripts.r5_return import read
 from scripts.r4_decisions import match_score
-from scripts.remote_site.r5_groups import names_for
+from scripts.remote_site.r5_groups import names_for, validate_point
+from scripts.r5_scheduling import scheduling_tables, summary
 
 
 def sampling_pairs(plan, packet):
@@ -52,6 +53,22 @@ def sampling_pairs(plan, packet):
                     or (kind, at) in points):
                 raise ValueError("invalid sampling measurement " + k)
             points[kind, at] = (coverage, targets, step, nll)
+    for k,m in packet["members"].items():
+        c = m.get("case", {})
+        if (m["stage"] != "batch96" or "sampling_arm" not in c or m["control"] == "withdrawn"
+                or not m.get("milestones")):
+            continue
+        model, seed, arm = c["model_id"], c["seed"], c["sampling_arm"]
+        declared = task(plan, "batch96", model, seed=seed, update=spec["update_tokens"], sampling_arm=arm)
+        if (model not in plan["design"]["crossover"] or seed not in spec["seeds"]
+                or declared["id"] != k or declared["metadata"]["r4"]["case"] != c):
+            raise ValueError("sampling milestone recipe changed " + k)
+        points = tracks.setdefault((model, seed), {}).setdefault(arm, {})
+        for p in m["milestones"]:
+            validate_point(p, c, m["generation"])
+            value = (p["coverage"],p["tokens"],p["step"],p["nll"])
+            if points.setdefault(("curve",p["at"]),value) != value:
+                raise ValueError("accepted curve and milestone differ")
     comparisons = []
     for (model, seed), arms in sorted(tracks.items()):
         base = arms.get("sequential", {})
@@ -298,9 +315,19 @@ def tables(plan, packet):
         for k, m in packet["members"].items()
         if m["state"] == "running"
         for point in m.get("provisional_curve", [])
-        if point["at"] > m["case"]["start_tokens"]
+        if point["at"] > m["case"]["start_tokens"] and not any(
+            t["at"] == point["at"] for t in m.get("milestones", []))
     ]
+    committed = []
+    for k,m in packet["members"].items():
+        for p in m.get("milestones", []):
+            c = m["case"]
+            validate_point(p, c, m["generation"])
+            committed.append(dict(task=k, model=c["model_id"], seed=c["seed"], stage=m["stage"],
+                             state=m["state"], update_tokens=c["update_tokens"], **p))
     return dict(
+        **scheduling_tables(packet),
+        committed_curves=committed,
         sampling_pairs=sampling_pairs(plan, packet),
         workset_members=memberships,
         appendix_selections=selections,
@@ -322,6 +349,9 @@ def report(plan, packet, out):
     (out / "scope.json").write_text(json.dumps(dict(batch=packet["batch"], partial=bool(packet.get("partial")),
                                     slices=packet.get("slices",[]),worksets=packet.get("worksets",{})),
                                     ensure_ascii=False,indent=2)+"\n", encoding="utf-8")
+    diagnostic = summary(results)
+    (out / "调度摘要.txt").write_text(diagnostic+"\n", encoding="utf-8")
+    print(diagnostic)
     for table, rows in results.items():
         with (out / (table + ".csv")).open("w", newline="", encoding="utf-8-sig") as f:
             writer = csv.DictWriter(f, fieldnames=list(dict.fromkeys(k for row in rows for k in row)))

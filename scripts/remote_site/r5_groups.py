@@ -1,5 +1,6 @@
 """Pure, portable R5 group definitions for the coordinator, client and return tool."""
 
+import math
 import hashlib
 import json
 import re
@@ -7,14 +8,31 @@ import re
 FIELDS = {"cohort", "stage", "model_id", "case", "line", "family", "sampling_arm"}
 
 
-def with_sampling(sets, cases):
+RESERVED = {"mix", "mix-first", "batch", "baseline", "mechanism", "long"}
+PURPOSE = {"baseline": "Dense 与 MoE 基线", "mechanism": "八组固定面板主种子",
+           "mix-first": "首种子采样对照", "mix": "双种子采样对照",
+           "batch": "批量与采样", "long": "近期长任务快照"}
+
+
+def with_sampling(sets, cases, panels=(), long=()):
     """Keep the original A/C membership and expose a separate, overlapping fixed view."""
+    cases = list(cases)
     arms = sorted({c["sampling_arm"] for c in cases if "sampling_arm" in c})
-    return dict(sets, mix=[dict(stage="batch96", sampling_arm=arms)]) if arms else sets
+    if not arms:
+        return sets
+    first = min(c["seed"] for c in cases if "sampling_arm" in c)
+    out = dict(sets, mix=[dict(stage="batch96", sampling_arm=arms)],
+               baseline=[dict(cohort="A", stage="exploration24")], batch=[dict(stage="batch96")])
+    out["mix-first"] = [dict(stage="batch96", sampling_arm=arms, seed=first)]
+    if panels:
+        out["mechanism"] = [dict(stage="exploration24", model_id=sorted(panels), seed=5011)]
+    if long:
+        out["long"] = [dict(case=sorted(long))]
+    return out
 
 
 def group_detail(name, member):
-    return member["case"]["sampling_arm"] if name == "mix" else member["stage"]
+    return member["case"]["sampling_arm"] if name in ("mix", "mix-first") else member["stage"]
 
 
 def name_ok(name):
@@ -22,7 +40,7 @@ def name_ok(name):
         isinstance(name, str)
         and bool(re.fullmatch(r"[\w][\w.-]{0,63}", name))
         and name not in set("ABCDEFGH")
-        and name != "mix"
+        and name not in RESERVED
     )
 
 
@@ -66,6 +84,7 @@ def values(task, member):
     case = member["case"]
     return dict(
         case=task,
+        seed=case.get("seed"),
         cohort=member["group"],
         model_id=case["model_id"],
         stage=member["stage"],
@@ -154,3 +173,85 @@ def validate_promotion(rule, additions):
         or any(len(s) != rows[k]["seeds"] for k, s in seeds.items())
     ):
         raise ValueError("组内自动选方需要相同配方、窗口及开发种子集合")
+
+
+def panel_models(design):
+    return sorted({m for name, members in design.get("fixed_groups", {}).items()
+                   if name.startswith("panel-") for m in members})
+
+
+def validate_point(p, case, generation):
+    if (p["at"] not in [round(n*2**20) for n in case["observe_mi"]]
+            or p["step"] * case["update_tokens"] != p["at"]
+            or not case["start_tokens"] < p["at"] <= case["target_tokens"]
+            or p["tokens"] != min(16384, case["evaluation_tokens"])
+            or p["split"] != "selection" or not p["coverage"]
+            or not 1 <= p["generation"] <= generation or p["world"] < 1
+            or not math.isfinite(p["nll"]) or not math.isclose(p["nll_sum"], p["nll"]*p["tokens"])):
+        raise ValueError("无效的里程碑 " + case["id"])
+
+
+def milestone_gate(body, group, mi):
+    if not group or type(mi) is not int or mi <= 0:
+        raise ValueError("请指定工作组和正整数 Mi")
+    ids = members_for(body, group)
+    if group in set("ABCDEFGH"):
+        ids = {k for k in ids if body["members"][k]["stage"] == "exploration24"}
+    if not ids:
+        raise ValueError("本组没有已登记的比较轨迹")
+    missing, coverage = [], {}
+    for k in sorted(ids):
+        m = body["members"][k]
+        p = next((p for p in m.get("milestones", []) if p["at"] == mi * 2**20), None)
+        if not p or m["control"] == "withdrawn":
+            missing.append(k)
+            continue
+        validate_point(p, m["case"], m["generation"])
+        pair = m["case"]["corpus"], m["case"]["sequence_length"], p["tokens"]
+        if coverage.setdefault(pair, p["coverage"]) != p["coverage"]:
+            raise ValueError("同口径里程碑评估覆盖不同")
+    if missing:
+        raise ValueError(f"{group} {mi} Mi 仍缺 {len(missing)}/{len(ids)} 项，去掉 --at-mi 可带回部分结果")
+
+
+def progress_board(tasks, heads, controls, sets, coverage):
+    """Field counts cover fixed exploration trajectories and the current working sets."""
+    board = {}
+    detail = {}
+    for key, task in tasks.items():
+        m = task["metadata"]["r4"]
+        c, group, stage = m["case"], m["cohort"], m["stage"]
+        names = names_for(key, dict(group=group, stage=stage, case=c, family=m["family"],
+                                    line=m.get("line")), sets)
+        if stage == "exploration24":
+            names.append(group)
+        row = heads.get(key, {})
+        cancelled = controls.get(key, {}).get("status") == "withdrawn"
+        g, saved = coverage.get(key, [0, 0])
+        if g != row.get("generation") or cancelled:
+            saved = 0
+        if row.get("state") == "accepted" and not cancelled:
+            saved = c["target_tokens"]
+        for name in names:
+            counts = board.setdefault(name, dict(total=0, withdrawn=0, accepted=0, points={}))
+            counts["total"] += 1
+            counts["withdrawn"] += int(cancelled)
+            counts["accepted"] += int(row.get("state") == "accepted" and not cancelled)
+            points = [mi for mi in c.get("observe_mi", ()) if c["start_tokens"] < mi*2**20 <= c["target_tokens"]
+                      and (mi*2**20) % c["update_tokens"] == 0]
+            for mi in points:
+                counts["points"][str(mi)] = counts["points"].get(str(mi), 0) + int(saved >= mi*2**20)
+            if name in ("mix", "mix-first", "batch", "mechanism", "baseline"):
+                arm = c.get("sampling_arm", str(c["update_tokens"]))
+                detail.setdefault(name, {}).setdefault(f'{c["model_id"]} s{c["seed"]}', {})[arm] = (
+                    "撤" if cancelled else max((mi for mi in points if saved >= mi*2**20), default=0))
+    for counts in board.values():
+        ps = counts["points"]
+        reached = [float(mi) for mi, n in ps.items() if n == counts["total"]]
+        counts["through"] = max(reached, default=0)
+        pending = [mi for mi in ps if float(mi) > counts["through"]]
+        if pending:
+            mi = min(pending, key=float)
+            counts["next"] = mi
+            counts["missing"] = counts["total"]-ps[mi]
+    return board, detail

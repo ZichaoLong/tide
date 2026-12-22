@@ -184,6 +184,11 @@ def export(root, state, attempts, output, *, stage=None, final=False):
     body = dict(schema=SCHEMA, batch=site["batch"], baseline=site["base"], site=site["site"],
                 implementation=site["implementation"], sampled_at=time.time(), complete_stage=stage, final=final,
                 coverage=counts, members=members, tasks=rows, decisions=decisions, policies=policies, programs=programs)
+    if site["batch"].startswith("tide-r5-"):
+        from r5_telemetry import capture
+        from r5_groups import panel_models
+        body["scheduling"] = capture(journal, members, rows)
+        body["panels"] = panel_models(read(root / "base/inputs/research.json")["design"])
     def attach_plan(plan):
         body["plan"] = {k: plan[k] for k in ("revision", "head", "sealed", "changes", "batch_id", "base_digest")}
         body["records"] = [read(state / "plan/revisions" / (r["head"] + ".json")) for r in plan["changes"]]
