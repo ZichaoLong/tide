@@ -186,8 +186,12 @@ def export(root, state, attempts, output, *, stage=None, final=False):
                 coverage=counts, members=members, tasks=rows, decisions=decisions, policies=policies, programs=programs)
     if site["batch"].startswith("tide-r5-"):
         from r5_telemetry import capture
+        from r5_storage import compact
         from r5_groups import panel_models
         body["scheduling"] = capture(journal, members, rows)
+        storage = compact(state)
+        if storage:
+            body["scheduling"]["storage"] = storage
         body["panels"] = panel_models(read(root / "base/inputs/research.json")["design"])
     def attach_plan(plan):
         body["plan"] = {k: plan[k] for k in ("revision", "head", "sealed", "changes", "batch_id", "base_digest")}

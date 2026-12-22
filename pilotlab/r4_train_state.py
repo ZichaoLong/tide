@@ -156,6 +156,13 @@ class Workers:
                 time.sleep(.15)
             if "timing" in response:
                 self.checkpoint_phases = dict(response["timing"], sync=time.monotonic() - syncing)
+            if self.rank == 0 and "retained_steps" in response:
+                # The publisher already knows which groups survived pruning.
+                # This observation must never participate in a recovery contract.
+                from runqlib.work_checkpoint_group import CheckpointUsage
+                if not hasattr(self, "_usage"):
+                    self._usage = CheckpointUsage()
+                metrics.retained = self._usage.observe(response)
         return yielded
 
     def restore_group(self, case):

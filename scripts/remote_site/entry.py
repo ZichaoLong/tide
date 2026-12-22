@@ -573,10 +573,11 @@ def rolling_authority(authority):
 
 
 QUICK_HELP = """R5 常用命令    python3 job.py 命令 [参数]
-  now                       三行概览，查看心跳、空卡、进度与阻塞
+  now                       查看心跳、空卡、进度、阻塞和磁盘估算
   probes                    首批探针与恢复，查看能否扩容
   groups                    各组用途、进度、可带回的里程碑
   group E                   展开 E 组，group mix 查看采样对照
+  storage                   项目估算与增长，--detail 看分组和历史代
   long                      最慢任务、建议卡数、扩卡与等待原因
   resize off 或 resize on   暂停或重开主动扩卡，限自管慢机
   running                   查看运行中和已认领的任务
@@ -589,7 +590,6 @@ QUICK_HELP = """R5 常用命令    python3 job.py 命令 [参数]
 带回结果    export --output r5-01.json.gz
 只带一组    export --group E --only --output r5-e.json.gz
 里程碑齐备  export --group mix-first --only --at-mi 12 --output mix12.json.gz
-
 平台作业用 python3 -u /挂载路径/tide/job.py，不带命令会启动实例。
 完整参数用 python3 job.py --help-all，部署和更新见同目录的开跑.md。"""
 
@@ -608,6 +608,7 @@ def main():
         default="run",
         choices=(
             "now",
+            "storage",
             "long",
             "resize",
             "probes",
@@ -670,6 +671,8 @@ def main():
     p.add_argument("--watch", type=int, default=0, help="now 或 pace 间隔指定秒数再看同代步号")
     p.add_argument("--readers", type=int, choices=range(1, 17), default=6, help="pace 小文件读取并发")
     p.add_argument("--json", action="store_true")
+    p.add_argument("--detail", action="store_true", help="storage 展开分组、较早保存和大项")
+    p.add_argument("--quota-gib", type=float, help="storage 设置项目参考配额，单位 GiB，默认按十进制 2 TB")
     for flag in ("--data_url", "--train_url", "--ckpt_url"):
         p.add_argument(flag, help=argparse.SUPPRESS)
     a = p.parse_args()
@@ -685,6 +688,14 @@ def main():
     # Check each actual parent at publication, including directories repaired after startup.
     os.environ["RUNQ_SHARED_PUBLIC"] = "1"
     program = read(HERE / "identity.json")
+    if a.action == "storage":
+        if a.args:
+            p.error("使用 storage [--detail] [--quota-gib 数字]")
+        from r5_storage import display
+        state, _, _ = paths(a, root)
+        return display(root, state, detail=a.detail, quota=a.quota_gib, as_json=a.json)
+    if a.detail or a.quota_gib is not None:
+        p.error("--detail 和 --quota-gib 只适用于 storage")
     if a.action in ("snapshot", "seal", "import", "export") and not a.output:
         p.error(a.action + " 需要 --output 文件")
     if a.stage is not None and a.action != "snapshot":
@@ -797,14 +808,20 @@ def main():
                 print(f"READY coordinator rev={program['revision']} site={site} tasks={len(j.config['tasks'])}", flush=True)
             from decisions import ScientificReader
             science_reader = ScientificReader()
-            monitor = None
+            monitor = storage = None
             if hints and program["batch"].startswith("tide-r5-"):
                 from r5_telemetry import Monitor
+                from r5_storage import Storage
                 monitor = Monitor(j)
+                storage = Storage(root, j)
             last_error = None
             def maintenance():
                 nonlocal last_error
                 if monitor:
+                    try:
+                        storage.sample(hints)
+                    except (KeyError, OSError, TypeError, IndexError, ValueError) as error:
+                        print(f"SITE coordinator 容量采样缺失 {error}", file=sys.stderr, flush=True)
                     try:
                         manager.resize_enabled = not (state / "authority/pause-resize").exists()
                         monitor.sample(manager)
@@ -831,6 +848,8 @@ def main():
                 manager.serve(maintenance, lambda: service(state, checks))
             finally:
                 science_reader.close()
+                if storage:
+                    storage.close()
                 if hints:
                     hints.close()
         return

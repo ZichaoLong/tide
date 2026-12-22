@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""挂载机只读三行简报。--watch 60 核对同代步号和版本，--audit 查让卡后是否接上。"""
+"""挂载机只读简报。--watch 60 核对同代步号和版本，--audit 查让卡后是否接上。"""
 
 import argparse
 from collections import Counter
@@ -86,6 +86,13 @@ def summary(state):
               flush=True)
     else:
         print("没有优先交接摘要，请核对协调器版本", flush=True)
+    try:
+        storage = read(state/"authority/storage.json")
+        if storage:
+            lag = round(now-storage["at"])
+            print(storage["brief"], f"  读数较旧 {lag}s" if lag > 180 or lag < -5 else "", flush=True)
+    except (OSError, KeyError, TypeError, ValueError):
+        print("磁盘估算暂不可读", flush=True)
     return pulse
 
 

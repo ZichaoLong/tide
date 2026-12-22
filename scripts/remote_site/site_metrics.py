@@ -131,7 +131,8 @@ class Training:
                 self.first_at = time.time()
             write(
                 self.area / "progress-r0.json",
-                dict(step=step, tokens=end_token, at=time.time(), first_at=self.first_at, first_step=step-self.steps+1, compute_s=self.seconds, saved_tokens=getattr(self, "saved_tokens", 0), **getattr(self, "execution", {})),
+                dict(step=step, tokens=end_token, at=time.time(), first_at=self.first_at, first_step=step-self.steps+1, compute_s=self.seconds, saved_tokens=getattr(self, "saved_tokens", 0),
+                     retained=getattr(self, "retained", None), **getattr(self, "execution", {})),
             )
             self.progress_at = time.monotonic()
         if self.limit and self.steps + (self.prefix.steps if self.prefix else 0) >= self.limit:

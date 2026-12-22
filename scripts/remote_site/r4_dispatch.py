@@ -50,7 +50,7 @@ def read_progress(path):
             value = json.loads(stream.read(65536))
         if (type(value["tokens"]) is int and value["tokens"] >= 0 and type(value["step"]) is int
                 and value["step"] > 0 and type(value["at"]) in (int, float) and 0 < value["at"] < 1e12):
-            return value["tokens"], value["at"], value.get("saved_tokens", 0)
+            return value["tokens"], value["at"], value.get("saved_tokens", 0), value.get("retained")
     except (OSError, KeyError, TypeError, ValueError, RecursionError):
         pass
     return None
@@ -140,7 +140,11 @@ class Hints:
     """Rotate a maximum of 64 files per sample. Never wait for a read on the writer."""
     def __init__(self, journal, root):
         self.journal = journal
-        self.design = json.loads((root / "base/inputs/research.json").read_bytes())["design"]
+        research = json.loads((root / "base/inputs/research.json").read_bytes())
+        self.design = research["design"]
+        self.shard_bytes = {k: 12 * row["full_parameters"] for k, row in research.get("rows", {}).items()
+                            if isinstance(row, dict) and type(row.get("full_parameters")) is int}
+        self.retained = {}
         self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="r4-progress")
         self.last = {}
         self.readings = {}
@@ -156,9 +160,11 @@ class Hints:
         completed = [key for key, f in self.futures.items() if f.done()]
         for key in completed:
             sample = self.futures.pop(key).result()
+            if sample and sample[3]:
+                self.retained[key] = sample[3]
             if key not in live or sample is None:
                 continue
-            tokens, stamp, saved = sample
+            tokens, stamp, saved, _ = sample
             if type(saved) is int and 0 <= saved <= tokens:
                 self.coverage_mi[key[0]] = [key[1], saved]
             old = self.last.get(key)

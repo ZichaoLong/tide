@@ -17,6 +17,7 @@ def elapsed(a,b):
 
 def scheduling_tables(packet):
     stats = packet.get("scheduling", {})
+    storage = stats.get("storage", {})
     attempts, waiting, resumes = [], [], []
     for key,m in sorted(packet["members"].items()):
         history = m.get("schedule", [])
@@ -79,6 +80,9 @@ def scheduling_tables(packet):
                     after_last_yield_s=elapsed(released,r.get("started")),
                     fully_yielded_without_start=bool(released and not r.get("started"))))
     return dict(attempts=attempts, resumptions=resumes, pending=waiting, handovers=handovers,
+                storage=[{k:v for k,v in storage.items() if k not in ("groups","series")}] if storage else [],
+                storage_groups=[dict(cohort=k, **v) for k,v in sorted(storage.get("groups", {}).items())],
+                storage_trend=[dict(zip(("at","total","history","older"), row)) for row in storage.get("series",[])],
                 fleet=[dict(zip(FLEET,r)) for r in stats.get("fleet",[])],
                 sessions=[dict(session=k,**dict(zip(SESSIONS,r))) for k,r in sorted(stats.get("sessions",{}).items())],
                 resizes=[dict(zip(("at","task","generation","phase","before","after"),r)) for r in stats.get("resize",[])])

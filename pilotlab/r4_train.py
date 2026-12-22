@@ -552,7 +552,8 @@ def run(raw, inputs):
                 try:
                     write(workers.area / "metrics" / f"io-r{workers.rank}.json",
                           dict(generation=workers.generation, step=progress["steps"], rank=workers.rank,
-                               seconds=duration, phases=workers.checkpoint_phases))
+                               seconds=duration, phases=workers.checkpoint_phases,
+                               retained=getattr(metrics, "retained", None)))
                 except OSError as error:
                     print(f"checkpoint timing unavailable: {error}", flush=True)
             from .r4_train_state import read
