@@ -91,6 +91,7 @@ def run(update, runtime, directory):
         ),
     }
     r5 = (project / "pilotlab/r5_campaign.py").is_file()
+    sampling = (project / "pilotlab/r5_sampling.py").is_file()
     groups = r5 and release["revision"] >= 12
     if r5:
         models["moe"].update(experts=8, top_k=2, router_gate="selected-softmax", local="memory", group_size=4)
@@ -148,10 +149,20 @@ def run(update, runtime, directory):
         if groups:
             plan["stages"].update(probe=16, restore=32)
             plan["design"]["groups"] = {"C": list(models)}
+        if sampling:
+            from pilotlab.r4_train_data import Corpus
+            from pilotlab.r5_sampling import ARMS, audit
+            plan["stages"]["batch96"] = 256
+            plan["design"]["crossover"] = ["dense"]
+            plan["design"]["sampling"] = dict(arms=ARMS, seeds=[23], update_tokens=16, block=256,
+                expected=audit(Corpus(corpus), 26, 8, 16, 256))
         plan["design"].update(core=["panel-C"], match={}, fixed_groups={"panel-C": ["tide"]})
         plan["batch"] = "tide-r5-" + digest(plan)[:12]
     write(inputs / "research.json", plan)
     write(inputs / "models.json", models)
+    tasks = [task(plan, "exploration24", k) for k in models]
+    if sampling:
+        tasks.extend(task(plan, "batch96", "dense", sampling_arm=arm) for arm in ARMS)
     spec = dest / "spec.json"
     write(
         spec,
@@ -159,7 +170,7 @@ def run(update, runtime, directory):
             schema="runq.workload.v1",
             rolling=True,
             id=plan["batch"],
-            tasks=[task(plan, "exploration24", k) for k in models],
+            tasks=tasks,
         ),
     )
     env = dict(
@@ -255,7 +266,9 @@ def run(update, runtime, directory):
     stats = Counter(m["contract"]["r4"]["stage"] for m in manifest["members"].values())
     assert stats["confirmation"] >= (1 if r5 else 2) and stats["exploration24"] == (5 if groups else 3)
     if groups:
-        assert len(manifest["tasks"]) == 15
+        assert len(manifest["tasks"]) == (18 if sampling else 15)
+        if sampling:
+            assert stats["batch96"] == 3
         assert manifest["decisions"]["append-X.json"]["status"] == "qualified"
         assert len(manifest["decisions"]["append-X.json"]["tasks"]) == 2
     moved = dest / "new-mount"
@@ -270,7 +283,11 @@ def run(update, runtime, directory):
         for _ in range(2):
             cmd(sys.executable, tool, "import", small, "--output", dest / "checked.json.gz")
         if groups:
-            for group, total in (("X", 8), ("both", 5), ("C", 7)):
+            sections = [("X", 8), ("both", 5), ("C", 10 if sampling else 7)]
+            if sampling:
+                cmd(sys.executable, moved / "job.py", "group", "mix")
+                sections.append(("mix", 3))
+            for group, total in sections:
                 section = dest / (group + ".json.gz")
                 cmd(
                     sys.executable,
@@ -281,13 +298,13 @@ def run(update, runtime, directory):
                     group,
                     "--only",
                     "--through",
-                    "exploration24",
+                    "batch96" if group == "mix" else "exploration24",
                     "--output",
                     section,
                 )
                 assert len(read(section)["tasks"]) == total
                 cmd(sys.executable, tool, "import", section, "--output", dest / "mixed.json.gz")
-            assert len(read(dest / "mixed.json.gz")["tasks"]) == 15
+            assert len(read(dest / "mixed.json.gz")["tasks"]) == (18 if sampling else 15)
             assert read(dest / "mixed.json.gz")["partial"]
             cmd(sys.executable, tool, "import", small, "--output", dest / "mixed.json.gz")
             assert read(dest / "mixed.json.gz") == read(small)

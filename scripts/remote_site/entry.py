@@ -577,6 +577,7 @@ QUICK_HELP = """R5 常用命令    python3 job.py 命令 [参数]
   probes                    首批探针与恢复，查看能否扩容
   groups                    各组、各阶段进度和可派数量
   group E                   展开 E 组，也可换成工作组名
+  group mix                 展开顺序采样和两种跨文档交错采样
   running                   查看运行中和已认领的任务
   errors --by-reason        按原因汇总阻塞，用 errors 查短码
   task 短码                 查看现场、代次与日志路径

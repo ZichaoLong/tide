@@ -7,6 +7,7 @@ import io
 import json
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,7 @@ R5_APP = [
     "pilotlab/r5_models.py",
     "pilotlab/r5_execution.py",
     "pilotlab/r5_campaign.py",
+    "pilotlab/r5_sampling.py",
     "pilotlab/local_moe.py",
     "pilotlab/r5_diagnostics.py",
 ]
@@ -57,6 +59,30 @@ def checksum(path):
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def initial_r5_archive(out):
+    """Keep the field delivery stable and separate from the numbered build components."""
+    names = ("site-base.zip", "tide-r5.pyz", "现场操作.md", "tide-return.pyz")
+    sums = "".join(f"{checksum(out / name)}  {name}\n" for name in names).encode()
+    dest = out / "tide-r5.zip"
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        stage = Path(tmp) / dest.name
+        with zipfile.ZipFile(stage, "x") as archive:
+            for name in (*names, "SHA256SUMS"):
+                info = zipfile.ZipInfo(name)
+                info.create_system = 3
+                info.external_attr = 0o100644 << 16
+                if name == "SHA256SUMS":
+                    archive.writestr(info, sums)
+                else:
+                    info.file_size = (out / name).stat().st_size
+                    with archive.open(info, "w") as target, (out / name).open("rb") as source:
+                        shutil.copyfileobj(source, target, length=1024**2)
+        if dest.exists() and checksum(stage) != checksum(dest):
+            raise FileExistsError("请为新冻结批次选择独立打包目录")
+        stage.replace(dest)
+    return dest.name
 
 
 def field_installer(dest, program, entry, service, card, *, permissions=None, io_tool=None, extras=None):
@@ -243,7 +269,7 @@ def build(a):
             raise FileExistsError("累计程序同号而内容不同 " + str(component))
         update.replace(component)
         update = component
-        installer = out / (f"tide-r5-{a.revision:03d}.pyz" if r5 else f"tide-r4-{a.revision:03d}.pyz")
+        installer = out / ("tide-r5.pyz" if r5 else f"tide-r4-{a.revision:03d}.pyz")
         card = command(
             ROOT, "show", project + (":docs/r5-field.md" if r5 else f":docs/r4-{a.revision:03d}-start.md")
         )
@@ -271,6 +297,8 @@ def build(a):
     names.append(update.relative_to(out).as_posix())
     if not a.compatible_with:
         names.extend(["site-base.zip", "base.json", "task-map.json"])
+        if r5:
+            names.append(initial_r5_archive(out))
     hashes = {
         name: {"bytes": (out / name).stat().st_size, "sha256": checksum(out / name)}
         for name in sorted(names)

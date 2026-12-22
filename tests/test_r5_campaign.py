@@ -32,9 +32,9 @@ def test_frozen_plan():
         A=48, B=24, C=24, D=24, E=64, F=24, G=24, H=32
     )
     assert Counter(t["metadata"]["r4"]["stage"] for t in TASKS) == dict(
-        probe=16, restore=16, exploration24=384, tune4=96, batch96=16, bridge12=8
+        probe=16, restore=16, exploration24=384, tune4=96, batch96=32, bridge12=8
     )
-    assert len(set(t["id"] for t in TASKS)) == 536
+    assert len(set(t["id"] for t in TASKS)) == 552
     assert len(choices.decision_names(PLAN)) == 26
     for desc in TASKS:
         case = desc["metadata"]["r4"]["case"]
@@ -47,7 +47,7 @@ def test_frozen_plan():
         + 32 * 20
         + 48 * 72
         + 48 * 32
-        + 16 * 96
+        + 32 * 96
         + 8 * 288
         + 96 * 96
         + 12 * 288

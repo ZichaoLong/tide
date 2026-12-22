@@ -105,12 +105,17 @@ def task(
     after=(),
     target=None,
     confirm=False,
+    sampling_arm=None,
 ):
     seed = plan["exploration_seed"] if seed is None else seed
     update = plan["default_update_tokens"] if update is None else update
     lr = plan["default_lr"] if lr is None else lr
     target = plan["stages"].get(stage) if target is None else target
     parent_case = parent["metadata"]["r4"]["case"] if parent else None
+    if parent_case is not None:
+        if sampling_arm is not None and sampling_arm != parent_case.get("sampling_arm"):
+            raise ValueError("cannot change sampling on a continuing trajectory")
+        sampling_arm = parent_case.get("sampling_arm")
     start = parent_case["target_tokens"] if parent else 0
     if target is None or start > target or (start == target and not confirm):
         raise ValueError(f"invalid {stage} transition {start} -> {target}")
@@ -148,6 +153,21 @@ def task(
     if r5:
         from .r5_campaign import task_options
         task_options(plan, row, case, stage)
+    if sampling_arm is not None:
+        sampling = plan["design"].get("sampling", {})
+        if (
+            not r5
+            or sampling_arm not in sampling.get("arms", {})
+            or corpus != "fineweb"
+            or model not in plan["design"]["crossover"]
+            or seed not in sampling["seeds"]
+            or lr != plan["default_lr"]
+            or update != sampling["update_tokens"]
+            or case["sequence_length"] != plan["sequence_length"]
+            or (not parent and (stage != "batch96" or target != plan["stages"]["batch96"]))
+        ):
+            raise ValueError("invalid sampling trajectory")
+        case.update(sampling_arm=sampling_arm, training_stream=sampling["arms"][sampling_arm])
     key = f'{stage}-{digest([plan["batch"],stage,case])[:22]}'
     case["id"] = key
     fields = [

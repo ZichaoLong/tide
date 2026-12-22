@@ -200,7 +200,7 @@ def _guarded_backward(model, optimizer, workers, stream, rows, c, count, timing,
             tick = stamp()
 
 
-def training_step(model, optimizer, workers, stream, c, cursor, count, timing):
+def training_step(model, optimizer, workers, stream, c, cursor, count, timing, batch_stats=None):
     import torch
     model.train()
     def stamp():
@@ -248,6 +248,9 @@ def training_step(model, optimizer, workers, stream, c, cursor, count, timing):
         raise ArithmeticError("nonfinite training NLL or incomplete global effective-token coverage")
     optimizer.step()
     workers.synchronize()
+    if batch_stats is not None:
+        from .r5_sampling import observe
+        observe(batch_stats, rows)
     if measured:
         timing["clip_status_optimizer_seconds"] += time.monotonic() - optim
         timing["sampled_steps"] += 1
@@ -429,6 +432,12 @@ def run(raw, inputs):
                         sequence_length=c["sequence_length"], stream="document-order-v1", precision=c["precision"],
                         optimizer="AdamW", betas=c["betas"], eps=c["eps"])
         if c.get("study") == "R5":
+            from .r5_sampling import ARMS
+            if "sampling_arm" in c or "training_stream" in c:
+                arm = c.get("sampling_arm")
+                if arm not in ARMS or ARMS[arm] != c.get("training_stream"):
+                    raise ValueError("unrecognized R5 sampling recipe")
+                contract["stream"] = c["training_stream"]
             contract["recipe"] = {k:c[k] for k in ("lr","lr_schedule","warmup_tokens","update_tokens",
                                                  "weight_decay","grad_clip","aux_weight")}
             c["curve_points"] = [round(n*2**20) for n in c["observe_mi"]]
@@ -484,6 +493,14 @@ def run(raw, inputs):
         if workers.device.type != "cpu":
             getattr(torch, workers.device.type).reset_peak_memory_stats(workers.device)
         stream = corpus.stream("train", c["data_seed"], c["sequence_length"])
+        batch_stats = None
+        if "sampling_arm" in c:
+            from .r5_sampling import InterleavedStream, ORDER
+            if contract["stream"] != ORDER:
+                stream = InterleavedStream(stream, c["update_tokens"], contract["stream"])
+            batch_stats = progress.setdefault("document_batches", {})
+            if (batch_stats.get("tokens", 0), batch_stats.get("updates", 0)) != (progress["tokens"], progress["steps"]):
+                raise ValueError("sampling history disagrees with restored cursor")
         trial = None
         if profile:
             participants = json.loads(os.getenv("RUNQ_PARTICIPANTS", "[]"))
@@ -532,7 +549,7 @@ def run(raw, inputs):
                 c["microbatch_rows"] = trial.next()
             trial_complete = False
             tic = time.monotonic()
-            step = training_step(model, opt, workers, stream, c, cursor, count, timing)
+            step = training_step(model, opt, workers, stream, c, cursor, count, timing, batch_stats)
             duration = time.monotonic() - tic
             elapsed = workers.reduce(torch.tensor([duration], device=workers.device),
                                      torch.distributed.ReduceOp.MAX).item()
@@ -610,6 +627,8 @@ def run(raw, inputs):
                 timing["phase"] = "intervention"
                 work["interventions"] = probe(model, stream, workers.device)
             work.update(quality_curve=progress.get("curve", []), gradients=progress.get("gradients", []))
+            if batch_stats is not None:
+                work["document_batches"] = batch_stats
         metrics.evaluated(progress["steps"], evaluation["tokens"], evaluation["nll"], evaluation["split"])
         metrics.save()
         group = workers.area / "checkpoints" / str(progress["steps"]) / "complete.json"

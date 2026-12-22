@@ -142,6 +142,8 @@ def publish(state, journal, plan):
             write(path, horizon)
     if any(d.get("metadata",{}).get("r4",{}).get("cohort") for d in journal.config["tasks"].values()):
         from research_groups import summarize, probe_summary
+        from r5_groups import with_sampling
+        worksets = with_sampling(worksets, (t["metadata"]["r4"]["case"] for t in journal.config["tasks"].values()))
         value["worksets"] = worksets
         value["research"] = summarize(journal.config["tasks"],journal.cache,plan["controls"],worksets)
         value["probes"] = probe_summary(journal.config["tasks"],journal.cache,plan["controls"])

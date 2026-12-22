@@ -15,14 +15,14 @@ import tempfile
 
 if __package__ and __package__ != "__main__":
     from .r4_small import load_snapshot, encode
-    from .remote_site.r5_groups import definitions, members_for, names_for
+    from .remote_site.r5_groups import definitions, members_for, names_for, with_sampling, group_detail
 else:
     from r4_small import load_snapshot, encode
 
     if hasattr(__loader__, "archive"):
-        from r5_groups import definitions, members_for, names_for
+        from r5_groups import definitions, members_for, names_for, with_sampling, group_detail
     else:
-        from remote_site.r5_groups import definitions, members_for, names_for
+        from remote_site.r5_groups import definitions, members_for, names_for, with_sampling, group_detail
 
 FORMAT = "tide.study.compact.v2"
 
@@ -72,7 +72,7 @@ def count(members, worksets=None):
         keys = [m["group"] + "/" + m["stage"], "*/" + m["stage"], m["group"] + "/*"]
         if worksets:
             for name in names_for(k, m, worksets):
-                keys.extend([name + "/*", name + "/" + m["stage"]])
+                keys.extend([name + "/*", name + "/" + group_detail(name, m)])
         for key in keys:
             label = m["control"] if m["control"] != "active" and m["state"] != "accepted" else m["state"]
             index[key][label] += 1
@@ -113,6 +113,8 @@ def gate(body, group, through):
     if not selected:
         raise ValueError("没有已登记的组或阶段")
     pending = [m for m in selected if m["control"] != "withdrawn" and m["state"] != "accepted"]
+    if group == "mix" and any(m["control"] == "withdrawn" for m in selected):
+        raise ValueError("采样对照有撤项，无法完整配对。可去掉 --through 导出部分结果")
     needed = set()
     if body["batch"].startswith("tide-r5-"):
         dynamic = group in body.get("worksets", {})
@@ -186,7 +188,7 @@ def compact(snapshot, group=None, through=None, only=False):
         gate=dict(group=group, through=through),
     )
     sets, promotions = definitions(snapshot["policies"])
-    out["worksets"] = sets
+    out["worksets"] = with_sampling(sets, (m["contract"]["r4"]["case"] for m in snapshot["members"].values()))
     out["promotions"] = {k: pick(v, "group criterion top continue128") for k, v in promotions.items()}
     for k, m in snapshot["members"].items():
         meta = m["contract"]["r4"]
@@ -225,6 +227,11 @@ def compact(snapshot, group=None, through=None, only=False):
             r["generation"] != m["generation"]
             or f["plan_sha256"] != digest(c)
             or f["model_id"] != c["model_id"]
+            or ("sampling_arm" in c and (
+                u.get("training_stream") != c["training_stream"]
+                or w.get("document_batches", {}).get("tokens") != c["target_tokens"]
+                or w["document_batches"].get("updates") != f["optimizer_steps"]
+            ))
             or ev["split"] != c["evaluation_split"]
             or f["tokens"] != c["target_tokens"]
             or not a["qualified"]
@@ -269,12 +276,12 @@ def compact(snapshot, group=None, through=None, only=False):
             activity=pick(a, "active_backbone_parameters active_ratio measured_tokens by_category"),
             work=pick(
                 w,
-                "quality_curve gradients interventions physical_forward_counts router_counts sampled_input_slots empty_output_positions",
+                "document_batches quality_curve gradients interventions physical_forward_counts router_counts sampled_input_slots empty_output_positions",
             ),
             traffic=traffic.get("by_layer_and_distance"),
             usage=pick(
                 u,
-                "model_source_sha256 restored_model_source_sha256 world backend precision train_seconds chip_seconds train_nll_sum microbatch_rows_per_rank torch_version execution_profile evaluation_rows execution_segments row_trials",
+                "training_stream model_source_sha256 restored_model_source_sha256 world backend precision train_seconds chip_seconds train_nll_sum microbatch_rows_per_rank torch_version execution_profile evaluation_rows execution_segments row_trials",
             ),
             ranks_work=[
                 dict(

@@ -1,11 +1,12 @@
 """R5 research identity and finite, independently advancing cohorts."""
 
 from .r4_campaign import MI, digest, task, following
+from .r5_sampling import ARMS, BLOCK, audit
 
 SCHEMA = "tide.r5.research.v1"
 
 
-def prepare(datasets):
+def prepare(datasets, corpus):
     from .r5_models import registry, GROUPS
 
     rows, models, groups = registry()
@@ -80,7 +81,7 @@ def prepare(datasets):
         matching=dict(parameter_relative=0.1, ratio_absolute=0.02, nll_margin=0.02),
         limits=dict(
             development_tracks=384,
-            maximum_training_mi=31840,
+            maximum_training_mi=33376,
             formal_panels=8,
             extension_trajectories=dict(batch96=8, formal96=12),
             probe_restore_tokens=16 * 8192,
@@ -97,6 +98,16 @@ def prepare(datasets):
     )
     from .r5_execution import VERSION
     plan["execution"] = VERSION
+    update = plan["default_update_tokens"]
+    if corpus.id != datasets["fineweb"]:
+        raise ValueError("sampling audit must use the frozen FineWeb data")
+    design["sampling"] = dict(
+        arms=ARMS,
+        seeds=[s + 20 for s in plan["dev_seeds"]],
+        block=BLOCK,
+        update_tokens=update,
+        expected=audit(corpus, plan["data_seed"], plan["sequence_length"], update, plan["stages"]["batch96"]),
+    )
     plan["batch"] = "tide-r5-" + digest(plan)[:12]
     return plan, models
 
@@ -126,10 +137,12 @@ def initial(plan):
             for lr in plan["rates"]:
                 for s in plan["dev_seeds"]:
                     add("tune4", k, seed=s, lr=lr)
+    sampling = plan["design"]["sampling"]
     for k in plan["design"]["crossover"]:
-        for s in plan["dev_seeds"]:
-            for update in (2048, 8192):
-                add("batch96", k, seed=s + 20, update=update)
+        for s in sampling["seeds"]:
+            for arm in ARMS:
+                add("batch96", k, seed=s, update=sampling["update_tokens"], sampling_arm=arm)
+            add("batch96", k, seed=s, update=8192)
     for k in plan["design"]["bridge"]:
         add("bridge12", k, corpus="wikitext")
     if len({t["id"] for t in tasks}) != len(tasks):
@@ -162,6 +175,12 @@ def dispatch(plan, desc, row):
     cohort = row["cohort"]
     meta["cohort"] = cohort
     case = meta["case"]
+    if "sampling_arm" in case:
+        equal = desc["metadata"]["result_equals"]
+        equal["resources.training_stream"] = case["training_stream"]
+        if meta["stage"] == "batch96":
+            expected = plan["design"]["sampling"]["expected"][case["sampling_arm"]]
+            equal.update({"work.document_batches." + k: v for k, v in expected.items()})
     if meta["stage"] == "exploration24":
         desc["priority"] = (
             35 if meta["model_id"] in plan["design"]["fixed_groups"].get("panel-" + cohort, []) else 15
@@ -328,6 +347,18 @@ def validate_facts(plan, snapshot):
         ev = fields["evaluation"]
         parent = c["parent_task"]
         a = fields["activity"]
+        arm = c.get("sampling_arm")
+        if arm is not None:
+            stats = fields["work"].get("document_batches", {})
+            if (
+                arm not in ARMS or ARMS[arm] != c["training_stream"]
+                or fields["resources"].get("training_stream") != c["training_stream"]
+                or stats.get("tokens") != c["target_tokens"]
+                or stats.get("updates") != fields["optimizer_steps"]
+                or (snapshot["members"][key]["contract"]["r4"]["stage"] == "batch96"
+                    and stats != plan["design"]["sampling"]["expected"][arm])
+            ):
+                raise ValueError("unverified sampling order " + key)
         if (
             key != c["id"]
             or digest(c) != fields["plan_sha256"]
@@ -348,6 +379,7 @@ def validate_facts(plan, snapshot):
             and (
                 parent not in snapshot["tasks"]
                 or snapshot["tasks"][parent]["fields"]["tokens"] != c["start_tokens"]
+                or snapshot["members"][parent]["contract"]["r4"]["case"].get("sampling_arm") != arm
             )
         ):
             raise ValueError("unverified R5 endpoint " + key)

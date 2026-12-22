@@ -275,3 +275,30 @@ def test_mount_two_rank_streamed_checkpoint_and_recovery(tmp_path, monkeypatch, 
         reference = s.leader("reference")["model"]
         for k, v in s.leader("train")["model"].items():
             assert torch.equal(v, reference[k])
+
+
+def test_interleaving_hard_stop_rank_change_and_parent(tmp_path, monkeypatch):
+    from pilotlab.r5_sampling import ARMS, audit
+
+    dense = dict(family="transformer", d=16, heads=2, layers=1, ffn_width=24, window=8)
+    c = small(dense, study="R5", sampling_arm="mix1", training_stream=ARMS["mix1"],
+              observe_mi=[16 / 2**20], target_tokens=40, checkpoint_steps=2, data_seed=611)
+    child = dict(c, start_tokens=40, target_tokens=80, parent_task="resume")
+    cases = dict(reference=c, resume=c, resize=c, child=child)
+    station = Station(tmp_path, cases, monkeypatch)
+    corpus = Corpus(station.inputs / "data" / "fineweb")
+    expected = audit(corpus, 611, 4, 8, 40)["mix1"]
+    ref = station.launch("reference", world=2)
+    for name, width in [("resume", 2), ("resize", 1)]:
+        assert station.launch(name, world=2, kill_after_save=True)["step"] == 2
+        result = station.launch(name, world=width)
+        assert result["resources"]["training_stream"] == ARMS["mix1"]
+        assert result["work"]["document_batches"] == ref["work"]["document_batches"] == expected
+        if width == 2:
+            assert ref["evaluation"] == result["evaluation"]
+            for k, v in station.leader("resume")["model"].items():
+                assert torch.equal(v, station.leader("reference")["model"][k])
+    extended = station.launch("child")
+    assert extended["work"]["document_batches"]["updates"] == 10
+    assert extended["work"]["document_batches"]["tokens"] == 80
+    assert extended["segment_steps"] == 5

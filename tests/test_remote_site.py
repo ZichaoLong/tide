@@ -101,6 +101,7 @@ class Field(unittest.TestCase):
         self.assertEqual(self.job("coordinator", "--install-service", "--help"), quick)
         self.assertEqual([line.split()[0] for line in quick.splitlines()[1:5]], ["now","probes","groups","group"])
         self.assertLessEqual(len(quick.splitlines()), 20)
+        self.assertIn("group mix", quick)
         for text in ("running", "errors --by-reason", "task", "startup", "service logs", "export --group E --only", "--help-all"):
             self.assertIn(text, quick)
         self.assertNotIn("entry.py", quick)

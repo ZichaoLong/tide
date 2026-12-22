@@ -6,10 +6,10 @@ import json
 
 
 if __package__:
-    from .r5_groups import names_for
+    from .r5_groups import names_for, with_sampling, group_detail
     from .task_codes import short_code
 else:
-    from r5_groups import names_for
+    from r5_groups import names_for, with_sampling, group_detail
     from task_codes import short_code
 
 
@@ -41,7 +41,7 @@ def summarize(tasks, states, controls, worksets=None):
                 group=group, stage=stage, case=case, line=meta.get("line"), family=meta.get("family")
             )
             for name in names_for(k, member, worksets):
-                keys.extend([name + "/*", name + "/" + stage])
+                keys.extend([name + "/*", name + "/" + group_detail(name, member)])
         for key in keys:
             c = stats[key]
             c[label] += 1
@@ -207,11 +207,14 @@ def display(root, state, group, as_json):
     summary = saved.get("research")
     if not summary:
         frozen = read(root / "base/workload.json")
-        summary = summarize({t["id"]: t for t in frozen["tasks"]}, {}, {})
+        worksets = with_sampling({}, (t["metadata"]["r4"]["case"] for t in frozen["tasks"]))
+        summary = summarize({t["id"]: t for t in frozen["tasks"]}, {}, {}, worksets)
         saved = {}
     prefix = (group or "") + "/"
     if group and group + "/*" not in summary:
         raise ValueError("未知组 " + group)
+    if "mix" in worksets:
+        questions = dict(questions, mix="同批量采样对照，顺序、交错 1 窗、交错 4 窗")
     view = {k: v for k, v in sorted(summary.items()) if (k.startswith(prefix) if group else "*" in k)}
     if as_json:
         print(

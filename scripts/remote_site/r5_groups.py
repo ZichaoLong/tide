@@ -4,7 +4,17 @@ import hashlib
 import json
 import re
 
-FIELDS = {"cohort", "stage", "model_id", "case", "line", "family"}
+FIELDS = {"cohort", "stage", "model_id", "case", "line", "family", "sampling_arm"}
+
+
+def with_sampling(sets, cases):
+    """Keep the original A/C membership and expose a separate, overlapping fixed view."""
+    arms = sorted({c["sampling_arm"] for c in cases if "sampling_arm" in c})
+    return dict(sets, mix=[dict(stage="batch96", sampling_arm=arms)]) if arms else sets
+
+
+def group_detail(name, member):
+    return member["case"]["sampling_arm"] if name == "mix" else member["stage"]
 
 
 def name_ok(name):
@@ -12,6 +22,7 @@ def name_ok(name):
         isinstance(name, str)
         and bool(re.fullmatch(r"[\w][\w.-]{0,63}", name))
         and name not in set("ABCDEFGH")
+        and name != "mix"
     )
 
 
@@ -27,7 +38,7 @@ def validate_sets(changes):
             raise ValueError("工作组需要至少一条筛选规则")
         for rule in rules:
             if not isinstance(rule, dict) or not rule or set(rule) - FIELDS:
-                raise ValueError("工作组规则需要 cohort/stage/model_id/case/line/family 的组合")
+                raise ValueError("工作组规则需要 cohort/stage/model_id/case/line/family/sampling_arm 的组合")
             for value in rule.values():
                 items = value if isinstance(value, list) else [value]
                 if not items or not all(isinstance(s, str) and s for s in items):
@@ -58,6 +69,7 @@ def values(task, member):
         cohort=member["group"],
         model_id=case["model_id"],
         stage=member["stage"],
+        sampling_arm=case.get("sampling_arm"),
         line=member.get("line"),
         family=member.get("family") or case.get("model", {}).get("family"),
     )

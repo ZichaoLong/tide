@@ -5,6 +5,7 @@ import json
 import argparse
 from pathlib import Path
 from pilotlab.r4_campaign import write, initial_tasks
+from pilotlab.r4_train_data import Corpus
 from pilotlab.r5_campaign import prepare
 
 
@@ -16,7 +17,7 @@ def build(root, spec):
     }
     if data["fineweb"]["splits"]["train"]["effective_tokens"] < 512 * 2**20:
         raise ValueError("insufficient R5 input")
-    plan, models = prepare({k: v["dataset_id"] for k, v in data.items()})
+    plan, models = prepare({k: v["dataset_id"] for k, v in data.items()}, Corpus(root / "data/fineweb"))
     tasks = initial_tasks(plan)
     write(root / "models.json", models)
     write(root / "research.json", plan)

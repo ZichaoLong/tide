@@ -12,10 +12,61 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from pilotlab.r4_campaign import digest
+from pilotlab.r4_campaign import digest, task
 from scripts.r5_return import read
 from scripts.r4_decisions import match_score
 from scripts.remote_site.r5_groups import names_for
+
+
+def sampling_pairs(plan, packet):
+    """Compare only accepted measurements from the exact registered training tracks."""
+    spec = plan["design"].get("sampling")
+    if not spec:
+        return []
+    tracks = {}
+    for k, item in packet["tasks"].items():
+        member = packet["members"][k]
+        c = member["case"]
+        if member["stage"] != "batch96" or "sampling_arm" not in c or member["control"] == "withdrawn":
+            continue
+        name, seed, arm = c["model_id"], c["seed"], c["sampling_arm"]
+        declared = task(plan, "batch96", name, seed=seed, update=spec["update_tokens"], sampling_arm=arm)
+        if (name not in plan["design"]["crossover"] or seed not in spec["seeds"]
+                or declared["id"] != k or declared["metadata"]["r4"]["case"] != c
+                or member["state"] != "accepted" or item["tokens"] != c["target_tokens"]
+                or item["optimizer_steps"] != spec["expected"][arm]["updates"]
+                or item["usage"].get("training_stream") != c["training_stream"]
+                or item["work"].get("document_batches") != spec["expected"][arm]):
+            raise ValueError("sampling recipe or exposure changed " + k)
+        points = tracks.setdefault((name, seed), {}).setdefault(arm, {})
+        ev = item["evaluation"]
+        for kind, at, step, targets, split, coverage, nll in [
+            ("endpoint", item["tokens"], item["optimizer_steps"], ev["tokens"], ev["split"],
+             ev["coverage_sha256"], ev["nll"]),
+            *(("curve", p["at"], p["step"], p["tokens"], p["split"], p["coverage"], p["nll"])
+              for p in item["work"].get("quality_curve", [])),
+        ]:
+            expected = c["evaluation_tokens"] if kind == "endpoint" else min(16384, c["evaluation_tokens"])
+            if (split != "selection" or targets != expected or not coverage or not math.isfinite(nll)
+                    or step * c["update_tokens"] != at or not 0 < at <= item["tokens"]
+                    or (kind, at) in points):
+                raise ValueError("invalid sampling measurement " + k)
+            points[kind, at] = (coverage, targets, step, nll)
+    comparisons = []
+    for (model, seed), arms in sorted(tracks.items()):
+        base = arms.get("sequential", {})
+        for arm in ("mix1", "mix4"):
+            alt = arms.get(arm, {})
+            for kind, at in sorted(base.keys() & alt.keys()):
+                left, right = base[kind, at], alt[kind, at]
+                if left[:3] != right[:3]:
+                    raise ValueError("sampling evaluation coverage differs")
+                comparisons.append(dict(
+                    model=model, seed=seed, sampling_arm=arm, measurement=kind, trained_tokens=at,
+                    optimizer_steps=left[2], selection_targets=left[1], sequential_nll=left[3],
+                    interleaved_nll=right[3], delta=right[3]-left[3],
+                ))
+    return comparisons
 
 
 def tables(plan, packet):
@@ -87,6 +138,7 @@ def tables(plan, packet):
                                   trial_rates=json.dumps(trial["samples"]), divisor8=s["divisor8"],
                                   divisor16=s["divisor16"]))
         w = item["work"]
+        batches = w.get("document_batches")
         ticks = w.get("physical_forward_counts") or {}
         slots = ticks.get("candidate_slots", 0)
         row = dict(
@@ -103,6 +155,11 @@ def tables(plan, packet):
             seed=c["seed"],
             lr=c["lr"],
             update_tokens=c["update_tokens"],
+            sampling_arm=c.get("sampling_arm"),
+            training_stream=usage.get("training_stream"),
+            documents_per_update=batches["documents"] / batches["updates"] if batches else None,
+            single_document_fraction=batches["single"] / batches["updates"] if batches else None,
+            dominant_document_fraction=batches["dominant_tokens"] / batches["tokens"] if batches else None,
             context=c["sequence_length"],
             optimizer_steps=item["optimizer_steps"],
             ranks=usage.get("world"),
@@ -137,7 +194,9 @@ def tables(plan, packet):
         rows.append(row)
         for point in w.get("quality_curve", []):
             if c["start_tokens"] < point["at"] <= c["target_tokens"]:
-                curves.append(dict(task=k, model=name, seed=c["seed"], stage=entry["stage"], **point))
+                curves.append(dict(task=k, model=name, seed=c["seed"], stage=entry["stage"],
+                                   update_tokens=c["update_tokens"], sampling_arm=c.get("sampling_arm"),
+                                   training_stream=usage.get("training_stream"), **point))
         if entry["control"] != "withdrawn" and entry["stage"] in (
             "exploration24",
             "formal96",
@@ -232,13 +291,17 @@ def tables(plan, packet):
                 )
             )
     previews = [
-        dict(task=k, model=m["case"]["model_id"], generation=m["generation"], **point)
+        dict(task=k, model=m["case"]["model_id"], generation=m["generation"], stage=m["stage"],
+             seed=m["case"]["seed"], update_tokens=m["case"]["update_tokens"],
+             sampling_arm=m["case"].get("sampling_arm"), training_stream=m["case"].get("training_stream"),
+             **point)
         for k, m in packet["members"].items()
         if m["state"] == "running"
         for point in m.get("provisional_curve", [])
         if point["at"] > m["case"]["start_tokens"]
     ]
     return dict(
+        sampling_pairs=sampling_pairs(plan, packet),
         workset_members=memberships,
         appendix_selections=selections,
         execution_segments=intervals,
