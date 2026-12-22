@@ -32,6 +32,23 @@
 - 科研工作集在实验仓定义。控制器把任务、已知阻塞链和观测送给随包 runq，系统运行时保留同一挂载机单写者。对未定的后继只按潜在解锁计算。首批 536 项的首档单卡估计累计约 8,681 卡时，E 组约 4,440 卡时。E 组探索中达到 96 单卡小时估计的 16 项，与调参和长训同为优先级 40，低于探针和恢复的 100。普通固定组探索为 35，其余探索为 15。这个分界仅用于初始排序。运行时可按现场观察再调整。卡数由调度器结合任务积压、预计耗时、可用整组卡和恢复代价选择。卡时折算忽略目标机差异、等待、抢占和后续追加，不能据此推算整批日期。
 - 存储估计按 FP32 模型与两份 AdamW 矩、两组副本，每参数约 24 字节。首批约 130 GiB，含自动扩项按大模型偏保守选取约 257 GiB。另计临时文件、失败代、额外长训和日志，不能把估计当作硬限。初装前查用户硬配额和卷剩余，二者取较小值。无硬配额时按卷剩余。探针和恢复每步保存。常规训练每 256 步、1 Mi 有效目标或约 900 至 1200 秒计算时间先到者保存，微批比较结束、到终点和收到协作让位也会保存。强杀可能无最后一次保存，按最后完整组恢复。
 
+## Batch、更新次数与文档集中度
+
+一次优化更新跨所有卡合计的有效预测目标数为 `update_tokens`。训练对同一份目标按窗口分配至各卡，按微批累积梯度并在全局规约后更新一次。128 窗口下 2,048 相当于 16 个满窗口，8,192 相当于 64 个。文档尾部和横跨更新边界的窗口会增加实际行数，前缀和补齐不重复计损失。H 组的 12 条长窗探索分别使用 256 或 512 窗口，每次仍是 2,048 个目标。初始 536 项中 528 项用 2,048，另 8 项用 8,192。
+
+在发布包的 FineWeb 训练流上，按实际数据种子 62001 和文档顺序统计。轮内随机排列文档，同一篇文档的连续窗口仍相邻。每步从 `Corpus.stream("train", 62001, 128).windows(步起始位置, update_tokens)` 取窗口，按文档汇总 `stop - first`，只计有效目标。下表均为从头开始的累计量，前 96 Mi 共含 76,428 篇文档。
+
+| 曝光 | 每步目标 | 更新次数 | 每步平均文档数 | 仅一篇的步占比 | 最大一篇平均占比 |
+|---|---:|---:|---:|---:|---:|
+| 24 Mi | 2,048 | 12,288 | 2.55 | 27.2% | 70.3% |
+| 24 Mi | 8,192 | 3,072 | 7.20 | 8.3% | 43.6% |
+| 96 Mi | 2,048 | 49,152 | 2.55 | 27.0% | 70.1% |
+| 96 Mi | 8,192 | 12,288 | 7.22 | 7.4% | 43.2% |
+
+`batch96` 在同一条线上用 5041、5042 两个初始化种子比较两种 batch。四个模型为 A 组 d128 六层 Dense、八专家 Top-2 MoE，以及 C 组 d128 相邻无残差、XOR 局部残差两种 Tide。用 24 Mi 对 24 Mi 或 96 Mi 对 96 Mi 检查同曝光，用小 batch 的 24 Mi 对大 batch 的 96 Mi 检查同更新数。都应在这 16 条轨迹内配对，比较同一 selection 覆盖的 16,384 目标曲线点。不要拿普通探索的不同初始化或长训 131,072 目标的端点代替这些曲线点。
+
+两档都按前 1 Mi 目标预热到 0.0003，对应 512 或 128 步。此设计可观察差距随训练量、步数和 batch 的变化，无法单独归因每步的文档混合、梯度噪声或预热步数，也不覆盖所有结构的最佳 batch。若需识别文档集中度的影响，可另设同样目标集合、窗口、步数和学习率的交错文档实验，单独记录训练流版本。
+
 ## 执行、显存与异常
 
 - `capacity-011` 的档位在 `pilotlab/r5_execution.py` 中声明。NPU 的有效配置取自本代派单的 TIDE_EXECUTION，科学配方内的 microbatch_rows 只作无档位时的默认值。首档行数随模型、窗口和卡数变化，最多 24。异时 Tide 默认接收重算，64 节点的异时单卡每次最多两行。其余 Tide 先不重算。按形状缩小接收分块或开启重算，再缩行，最后一行加区域重算。Dense、MoE 只减行。独立确认只评估。每档保留单卡，等价的多卡形状不重复登记。
@@ -126,5 +143,5 @@ mkdir -p work/inputs
 python scripts/prepare_r5_data.py "$R4_BASE" "$FINEWEB_10BT" work/inputs/data
 python scripts/prepare_r5.py --inputs work/inputs --spec work/spec.json
 python scripts/check_r5_models.py work/inputs --workers 6
-python scripts/build_r4_site.py --r5 --revision 12 --foundation ../graph-execution-foundation --foundation-commit 2222a9c001a0c9bd7a53ac9ba692d857ad2511b0 --runq "$HOME/tools/runq" --runq-commit 7ae0c9e029a15112ba82955101b8b9f88a1f9088 --inputs work/inputs --spec work/spec.json --output work/release
+python scripts/build_r4_site.py --r5 --revision 13 --foundation ../graph-execution-foundation --foundation-commit 2222a9c001a0c9bd7a53ac9ba692d857ad2511b0 --runq "$HOME/tools/runq" --runq-commit 7ae0c9e029a15112ba82955101b8b9f88a1f9088 --inputs work/inputs --spec work/spec.json --output work/release
 ```

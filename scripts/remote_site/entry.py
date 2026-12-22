@@ -572,36 +572,70 @@ def rolling_authority(authority):
     return RollingAuthority
 
 
+QUICK_HELP = """R5 常用命令    python3 job.py 命令 [参数]
+  now                       三行概览，查看心跳、空卡、进度与阻塞
+  probes                    首批探针与恢复，查看能否扩容
+  groups                    各组、各阶段进度和可派数量
+  group E                   展开 E 组，也可换成工作组名
+  running                   查看运行中和已认领的任务
+  errors --by-reason        按原因汇总阻塞，用 errors 查短码
+  task 短码                 查看现场、代次与日志路径
+  startup                   查看最近的启动错误
+  service                   慢机协调器状态，用 service logs 跟踪日志
+
+排查进度    now --watch 60 核对步号，resources 看资源需求
+            handovers --hours 1 查让卡，io --hours 1 查保存
+带回结果    export --output r5-01.json.gz
+只带一组    export --group E --only --output r5-e.json.gz
+
+平台作业用 python3 -u /挂载路径/tide/job.py，不带命令会启动实例。
+完整参数用 python3 job.py --help-all，部署和更新见同目录的开跑.md。"""
+
+
 def main():
-    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    p.add_argument("--root", type=Path, required=True)
+    p = argparse.ArgumentParser(
+        prog="job.py", usage="%(prog)s [命令] [参数]", add_help=False, allow_abbrev=False,
+        description="挂载机查看与作业执行。不带命令会启动实例。默认使用 job.py 所在的安装目录。",
+    )
+    p.add_argument("-h", "--help", action="store_true", help="查看常用命令，也可用 job.py help")
+    p.add_argument("--help-all", action="help", help="列出全部命令与参数")
+    p.add_argument("--root", type=Path, required=True, help="指定其他安装目录，job.py 默认自动定位")
     p.add_argument(
         "action",
         nargs="?",
         default="run",
         choices=(
+            "now",
+            "probes",
+            "groups",
+            "group",
+            "running",
+            "errors",
+            "task",
+            "startup",
+            "service",
+            "resources",
+            "handovers",
+            "io",
+            "export",
             "run",
             "check",
             "check-share",
             "coordinator",
             "status",
             "brief",
-            "now", "probes", "groups", "group", "resources", "io", "handovers", "service", "export",
             "pace",
             "apply",
             "snapshot",
             "seal",
             "import",
-            "running",
-            "errors",
-            "startup",
-            "task",
             "retry",
             "rebuild",
             "results",
             "merge",
             "version",
             "verify",
+            "help",
         ),
     )
     p.add_argument("args", nargs="*")
@@ -627,13 +661,19 @@ def main():
     p.add_argument("--only",action="store_true",help="仅导出指定组成员与本组结果")
     p.add_argument("--stage", help="快照要求此阶段的全部成员和科研裁决均已完成")
     p.add_argument("--brief", action="store_true", help="显示作业变化、所需卡组、待恢复及交卡回执")
-    p.add_argument("--hours", type=float, default=6, help="pace 回看小时数，默认 6")
-    p.add_argument("--watch", type=int, default=0, help="pace 间隔秒数再看同代步号")
+    p.add_argument("--hours", type=float, default=6, help="pace、handovers 或 io 回看小时数，默认 6")
+    p.add_argument("--watch", type=int, default=0, help="now 或 pace 间隔指定秒数再看同代步号")
     p.add_argument("--readers", type=int, choices=range(1, 17), default=6, help="pace 小文件读取并发")
     p.add_argument("--json", action="store_true")
     for flag in ("--data_url", "--train_url", "--ckpt_url"):
         p.add_argument(flag, help=argparse.SUPPRESS)
     a = p.parse_args()
+    if a.help or a.action == "help":
+        if read(HERE / "identity.json", {}).get("batch", "").startswith("tide-r5-"):
+            print(QUICK_HELP)
+        else:
+            p.print_help()
+        return
     if not math.isfinite(a.idle_seconds) or a.idle_seconds <= 0:
         p.error("--idle-seconds 必须是有限正数")
     root = a.root.resolve()

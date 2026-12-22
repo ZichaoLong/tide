@@ -1,14 +1,34 @@
-# R5 012 现场操作卡
+# R5 013 现场操作卡
 
-本批为 `tide-r5-bd31ac52f97f`，初装只用 `tide-r5-012.zip`。解开外层后，保留里面的 `site-base.zip` 原样。初装一次，之后都用安装目录中的 `job.py`。安装器会把本卡放到 `job.py` 旁边的 `开跑.md`。
+本批为 `tide-r5-bd31ac52f97f`，首次传输只需 `tide-r5-013.zip`。解开外层后，保留里面的 `site-base.zip` 原样。初装一次，之后都用安装目录中的 `job.py`。安装器会把本卡放到 `job.py` 旁边的 `开跑.md`。
 
 **最短流程**　慢机初装并启动一个协调器 → 平台提交两个同命令的普通作业 → 在挂载机看 `probes` 和 `now` → 出现“已有恢复通过，可按积压分批扩容”后逐批加作业。日常看 `now` 和 `groups`。共享卷、挂载方式和权限沿用 R4 时可跳过 `check-share`。
 
+**查命令**　初装后在挂载机运行 `python3 "$R/job.py" help`。`-h` 和 `--help` 也显示同一页，`--help-all` 列出全部参数。直接运行 `job.py` 会启动作业实例。
+
+已经传了 012 的底包时，只需再传 `tide-r5-013.pyz`。尚未初装时，使用 012 已校验的 `site-base.zip` 搭配 013 安装器，原 012 的 SHA256SUMS 只适用于原文件。已装 012 并启动服务时，可在慢机直接运行 `python3 tide-r5-013.pyz --root "$R"`，无需重启平台作业。013 只调整帮助界面和说明，012 可照常训练。
+
 ## 复用原路径前
 
-可直接选择新目录。若要复用 R4 的 `tide` 路径，先停止 R4 的平台作业，取消排队和自动重拉。在原慢机用 `python3 /原路径/tide/tide-service.py status --root /原路径/tide` 查看第一行，仅对核对过的旧服务执行 `systemctl --user disable --now 旧服务全名`。将原目录整体改名或移走。如需清理服务列表，可把停用的旧 unit 文件移出用户服务目录，并执行 `systemctl --user daemon-reload`。保留慢机原账户的协调器身份文件。未完的 R4 归档无需执行 finish，也无需为 R5 带回 R4 结果。
+若要复用 R4 的 `tide` 路径，先停止 R4 的平台作业，取消排队和自动重拉。保留原目录时，在原自管慢机确认 R4 服务全名，随后仅停用查到的旧服务。
 
-R5 需要空目录。务必确认旧作业不会再按原路径重启，否则它们可能进入新批。切勿将两批的底包、程序、账本或检查点混在一起。若两批并行运行，用不同目录和服务。
+```bash
+R=/你的共享卷/你的目录/tide
+python3 "$R/tide-service.py" status --root "$R"
+```
+
+把下一段第一行替换为上面输出首行的完整 unit 名。若已经移走 R4，改用 `systemctl --user list-unit-files 'tide-coordinator-*.service'` 找旧服务，并用 `systemctl --user cat 服务全名` 核对 ExecStart。
+
+```bash
+U=替换为旧服务全名
+systemctl --user disable --now "$U"
+systemctl --user is-active "$U"
+systemctl --user is-enabled "$U"
+```
+
+最后两条预期分别输出 inactive 和 disabled，此时退出码非零是正常的。保留用户的 linger 和慢机原账户的协调器身份文件。未完的 R4 归档无需执行 finish，也无需为 R5 带回 R4 结果。
+
+随后将 R4 目录整体改名或移走。R5 在原路径创建新空目录。仅停掉旧进程仍可能在重新登录或重启后按旧路径启动新的 job.py。如要清理服务列表，可把停用的旧 unit 文件移出用户服务目录，并执行 `systemctl --user daemon-reload`。若两批并行运行，用不同目录和服务。
 
 ## 初装 R5
 
@@ -20,14 +40,14 @@ R5 需要空目录。务必确认旧作业不会再按原路径重启，否则�
 R=/你的共享卷/你的目录/tide
 sha256sum -c SHA256SUMS
 mkdir -m 0777 "$R"
-python3 tide-r5-012.pyz --base site-base.zip --root "$R"
+python3 tide-r5-013.pyz --base site-base.zip --root "$R"
 python3 "$R/job.py" verify
 python3 "$R/job.py" groups
 python3 "$R/job.py" coordinator --install-service
 python3 "$R/job.py" service
 ```
 
-初装检查底包与程序身份，解压时逐文件验摘要。verify 会从卷完整重读，可在快机上做。groups 在协调器首次采样前显示冻结的 536 项初始定义。service 应显示 installed=12、running=12，序号持续增加。刚启动时等首个心跳再看。日志用 `python3 "$R/job.py" service logs`。seq 是协调器状态发布序号，持续增加表示还在刷新。已有 R4 的服务不会自动停。安装成功后工具和这张操作卡都在 job.py 旁边，外部安装包可移出现场目录。源站保留一份底包。
+初装检查底包与程序身份，解压时逐文件验摘要。verify 会从卷完整重读，可在快机上做。groups 在协调器首次采样前显示冻结的 536 项初始定义。service 应显示 installed=13、running=13，序号持续增加。刚启动时等首个心跳再看。日志用 `python3 "$R/job.py" service logs`。seq 是协调器状态发布序号，持续增加表示还在刷新。已有 R4 的服务不会自动停。安装成功后工具和这张操作卡都在 job.py 旁边，外部安装包可移出现场目录。源站保留一份底包。
 
 ## 首批作业
 

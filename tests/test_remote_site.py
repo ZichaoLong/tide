@@ -89,6 +89,35 @@ class Field(unittest.TestCase):
     def job(self, *args, root=None, ok=True):
         return self.call(PY, (root or self.root) / "job.py", *args, ok=ok)
 
+    def test_r5_help_prioritizes_field_commands_without_starting_an_instance(self):
+        self.raw["id"] = "tide-r5-help-test"
+        self.pack(1)
+        self.install(1)
+        paths = set(self.root.rglob("*"))
+        quick = self.job("--help")
+        for flag in ("help", "-h"):
+            self.assertEqual(self.job(flag), quick)
+        self.assertEqual(self.job("now", "--help"), quick)
+        self.assertEqual(self.job("coordinator", "--install-service", "--help"), quick)
+        self.assertEqual([line.split()[0] for line in quick.splitlines()[1:5]], ["now","probes","groups","group"])
+        self.assertLessEqual(len(quick.splitlines()), 20)
+        for text in ("running", "errors --by-reason", "task", "startup", "service logs", "export --group E --only", "--help-all"):
+            self.assertIn(text, quick)
+        self.assertNotIn("entry.py", quick)
+        full = self.job("--help-all")
+        for text in ("job.py", "coordinator", "--install-service", "--generation", "--checkpoint-dir", "--through"):
+            self.assertIn(text, full)
+        self.assertEqual(set(self.root.rglob("*")), paths)
+
+    def test_generic_site_help_keeps_all_arguments(self):
+        self.pack(1)
+        self.install(1)
+        full = self.job("--help")
+        self.assertIn("--checkpoint-dir", full)
+        self.assertNotIn("R5 常用命令", full)
+        self.assertEqual(full, self.job("help"))
+        self.assertEqual(full, self.job("--help-all"))
+
     def test_normal_entries_two_stations_and_bounded_result(self):
         self.raw["objective"] = dict(mode="first-results", prefer=["score"])
         compiler = shutil.which("c++")
