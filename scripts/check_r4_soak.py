@@ -127,10 +127,10 @@ def coordinator(root):
     with singleton(state):
         journal = Journal(state)
         start = journal.start_group
-        def delayed(head):
+        def delayed(head, **observations):
             slow = int(time.monotonic()) % 90 < 15
             time.sleep((2.4 if slow else .24) if cfg["seconds"] >= 3600 else (.8 if slow else .08))
-            return start(head)
+            return start(head, **observations)
         journal.start_group = delayed
         server = Authority(journal, revision=cfg["revision"], **io_options(cfg))
         server.tick(startup=True)

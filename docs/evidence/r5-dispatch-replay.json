@@ -1,0 +1,1310 @@
+{
+  "method": "scripts/r5_replay.py --seeds 10 --workers 20",
+  "source": "simulated",
+  "phase": "R5",
+  "seeds": 10,
+  "p90": "nearest_rank",
+  "count": 780,
+  "scenarios": {
+    "one": {
+      "S0": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 14010.185,
+          "all_h": 14829.68,
+          "baseline_h": 13551.235,
+          "mechanism_h": 7046.495,
+          "mix_first_h": 8024.835,
+          "mix_h": 8028.35,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 0.0,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 14142.47
+      },
+      "S1": {
+        "registered": 854,
+        "completed_runs": 0
+      },
+      "S2": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 14010.185,
+          "all_h": 14829.68,
+          "baseline_h": 13551.235,
+          "mechanism_h": 7046.495,
+          "mix_first_h": 8024.835,
+          "mix_h": 8028.35,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 0.0,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 14142.47
+      },
+      "S3": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 14010.185,
+          "all_h": 14829.68,
+          "baseline_h": 13551.235,
+          "mechanism_h": 7046.495,
+          "mix_first_h": 8024.835,
+          "mix_h": 8028.35,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 0.0,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 14142.47
+      },
+      "S4": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 14010.185,
+          "all_h": 14829.68,
+          "baseline_h": 4702.69,
+          "mechanism_h": 7856.665,
+          "mix_first_h": 8393.105,
+          "mix_h": 8835.545,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 0.0,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 14142.47
+      },
+      "S5": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 14010.185,
+          "all_h": 14829.68,
+          "baseline_h": 4702.69,
+          "mechanism_h": 7856.665,
+          "mix_first_h": 8393.105,
+          "mix_h": 8835.545,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 0.0,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 14142.47
+      }
+    },
+    "two": {
+      "S0": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 1803.02,
+          "all_h": 1901.85,
+          "baseline_h": 1673.855,
+          "mechanism_h": 813.685,
+          "mix_first_h": 990.115,
+          "mix_h": 991.45,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 403.7,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 1818.21
+      },
+      "S1": {
+        "registered": 854,
+        "completed_runs": 0
+      },
+      "S2": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 1816.035,
+          "all_h": 1915.305,
+          "baseline_h": 1688.145,
+          "mechanism_h": 822.71,
+          "mix_first_h": 998.67,
+          "mix_h": 999.8,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 399.4,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 1830.65
+      },
+      "S3": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 1816.51,
+          "all_h": 1892.54,
+          "baseline_h": 1687.375,
+          "mechanism_h": 819.4,
+          "mix_first_h": 1000.51,
+          "mix_h": 1001.625,
+          "losses": 0.0,
+          "moves": 10.0,
+          "idle_h": 195.85,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 1831.37
+      },
+      "S4": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 1826.765,
+          "all_h": 1893.175,
+          "baseline_h": 570.2,
+          "mechanism_h": 996.92,
+          "mix_first_h": 1091.375,
+          "mix_h": 1138.97,
+          "losses": 0.0,
+          "moves": 13.0,
+          "idle_h": 123.2,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 1847.59
+      },
+      "S5": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 1776.315,
+          "all_h": 1861.12,
+          "baseline_h": 548.25,
+          "mechanism_h": 973.995,
+          "mix_first_h": 1065.79,
+          "mix_h": 1118.06,
+          "losses": 0.0,
+          "moves": 1.0,
+          "idle_h": 72.45,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 1793.86
+      }
+    },
+    "four": {
+      "S0": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 352.51,
+          "all_h": 373.255,
+          "baseline_h": 90.065,
+          "mechanism_h": 102.77,
+          "mix_first_h": 75.545,
+          "mix_h": 80.75,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 31611.1,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 398.4
+      },
+      "S1": {
+        "registered": 854,
+        "completed_runs": 0
+      },
+      "S2": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 324.79,
+          "all_h": 349.57,
+          "baseline_h": 101.565,
+          "mechanism_h": 110.84,
+          "mix_first_h": 77.05,
+          "mix_h": 84.495,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 28021.6,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 350.22
+      },
+      "S3": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 183.74,
+          "all_h": 215.545,
+          "baseline_h": 111.415,
+          "mechanism_h": 74.985,
+          "mix_first_h": 77.05,
+          "mix_h": 81.825,
+          "losses": 0.0,
+          "moves": 39.5,
+          "idle_h": 9649.15,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 194.01
+      },
+      "S4": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 189.94,
+          "all_h": 210.685,
+          "baseline_h": 9.07,
+          "mechanism_h": 52.875,
+          "mix_first_h": 84.23,
+          "mix_h": 118.96,
+          "losses": 0.0,
+          "moves": 44.5,
+          "idle_h": 8551.75,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 202.05
+      },
+      "S5": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 175.925,
+          "all_h": 196.655,
+          "baseline_h": 12.325,
+          "mechanism_h": 37.33,
+          "mix_first_h": 84.595,
+          "mix_h": 120.89,
+          "losses": 0.0,
+          "moves": 61.5,
+          "idle_h": 6429.65,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 197.87
+      }
+    },
+    "small": {
+      "S0": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 1810.065,
+          "all_h": 1904.35,
+          "baseline_h": 1676.965,
+          "mechanism_h": 804.72,
+          "mix_first_h": 991.96,
+          "mix_h": 993.125,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 402.2,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 1818.14
+      },
+      "S1": {
+        "registered": 854,
+        "completed_runs": 0
+      },
+      "S2": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 1840.12,
+          "all_h": 1935.02,
+          "baseline_h": 1711.04,
+          "mechanism_h": 845.185,
+          "mix_first_h": 1023.115,
+          "mix_h": 1023.99,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 411.75,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 1852.49
+      },
+      "S3": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 1837.53,
+          "all_h": 1919.195,
+          "baseline_h": 1708.505,
+          "mechanism_h": 846.81,
+          "mix_first_h": 1018.74,
+          "mix_h": 1020.345,
+          "losses": 0.0,
+          "moves": 10.5,
+          "idle_h": 176.7,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 1851.01
+      },
+      "S4": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 1844.78,
+          "all_h": 1911.75,
+          "baseline_h": 586.235,
+          "mechanism_h": 1014.52,
+          "mix_first_h": 1111.43,
+          "mix_h": 1163.65,
+          "losses": 0.0,
+          "moves": 8.0,
+          "idle_h": 127.2,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 1869.83
+      },
+      "S5": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 1776.24,
+          "all_h": 1863.435,
+          "baseline_h": 551.485,
+          "mechanism_h": 968.315,
+          "mix_first_h": 1068.265,
+          "mix_h": 1122.41,
+          "losses": 0.0,
+          "moves": 1.0,
+          "idle_h": 70.8,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 1794.11
+      }
+    },
+    "wide": {
+      "S0": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 349.585,
+          "all_h": 369.175,
+          "baseline_h": 34.53,
+          "mechanism_h": 100.93,
+          "mix_first_h": 71.16,
+          "mix_h": 71.38,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 75521.5,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 395.19
+      },
+      "S1": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 171.625,
+          "all_h": 195.525,
+          "baseline_h": 53.165,
+          "mechanism_h": 102.795,
+          "mix_first_h": 73.94,
+          "mix_h": 75.21,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 29272.05,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 191.34
+      },
+      "S2": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 328.115,
+          "all_h": 345.695,
+          "baseline_h": 47.93,
+          "mechanism_h": 102.535,
+          "mix_first_h": 71.415,
+          "mix_h": 75.25,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 68670.25,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 396.99
+      },
+      "S3": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 128.185,
+          "all_h": 151.655,
+          "baseline_h": 55.685,
+          "mechanism_h": 57.395,
+          "mix_first_h": 72.72,
+          "mix_h": 74.875,
+          "losses": 0.0,
+          "moves": 26.0,
+          "idle_h": 16538.65,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 137.43
+      },
+      "S4": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 130.135,
+          "all_h": 148.31,
+          "baseline_h": 5.165,
+          "mechanism_h": 47.43,
+          "mix_first_h": 70.04,
+          "mix_h": 73.295,
+          "losses": 0.0,
+          "moves": 26.0,
+          "idle_h": 17268.7,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 139.79
+      },
+      "S5": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 123.96,
+          "all_h": 140.155,
+          "baseline_h": 5.165,
+          "mechanism_h": 34.275,
+          "mix_first_h": 71.56,
+          "mix_h": 74.48,
+          "losses": 0.0,
+          "moves": 32.0,
+          "idle_h": 14888.2,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 133.81
+      }
+    },
+    "mixed": {
+      "S0": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 350.265,
+          "all_h": 370.04,
+          "baseline_h": 27.05,
+          "mechanism_h": 92.56,
+          "mix_first_h": 72.945,
+          "mix_h": 76.82,
+          "losses": 525.0,
+          "moves": 0.0,
+          "idle_h": 64211.2,
+          "redo_h": 134.0
+        },
+        "required_p90_h": 396.14
+      },
+      "S1": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 174.415,
+          "all_h": 192.25,
+          "baseline_h": 48.785,
+          "mechanism_h": 97.855,
+          "mix_first_h": 77.63,
+          "mix_h": 80.445,
+          "losses": 483.5,
+          "moves": 0.0,
+          "idle_h": 22653.1,
+          "redo_h": 147.85
+        },
+        "required_p90_h": 193.75
+      },
+      "S2": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 169.77,
+          "all_h": 187.965,
+          "baseline_h": 50.075,
+          "mechanism_h": 73.26,
+          "mix_first_h": 71.22,
+          "mix_h": 73.58,
+          "losses": 462.5,
+          "moves": 0.0,
+          "idle_h": 21585.7,
+          "redo_h": 145.25
+        },
+        "required_p90_h": 221.34
+      },
+      "S3": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 173.39,
+          "all_h": 197.53,
+          "baseline_h": 71.495,
+          "mechanism_h": 63.24,
+          "mix_first_h": 75.78,
+          "mix_h": 75.885,
+          "losses": 452.5,
+          "moves": 149.5,
+          "idle_h": 20757.3,
+          "redo_h": 167.95
+        },
+        "required_p90_h": 188.05
+      },
+      "S4": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 160.935,
+          "all_h": 178.34,
+          "baseline_h": 5.165,
+          "mechanism_h": 48.13,
+          "mix_first_h": 82.49,
+          "mix_h": 86.33,
+          "losses": 457.5,
+          "moves": 146.5,
+          "idle_h": 16550.4,
+          "redo_h": 172.3
+        },
+        "required_p90_h": 165.39
+      },
+      "S5": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 145.74,
+          "all_h": 161.0,
+          "baseline_h": 5.165,
+          "mechanism_h": 38.93,
+          "mix_first_h": 78.9,
+          "mix_h": 82.565,
+          "losses": 458.5,
+          "moves": 145.5,
+          "idle_h": 12762.2,
+          "redo_h": 172.7
+        },
+        "required_p90_h": 158.6
+      }
+    },
+    "many": {
+      "S0": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 350.36,
+          "all_h": 370.135,
+          "baseline_h": 5.165,
+          "mechanism_h": 65.495,
+          "mix_first_h": 62.74,
+          "mix_h": 66.555,
+          "losses": 435.0,
+          "moves": 0.0,
+          "idle_h": 235667.55,
+          "redo_h": 189.15
+        },
+        "required_p90_h": 395.59
+      },
+      "S1": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 151.16,
+          "all_h": 169.1,
+          "baseline_h": 5.165,
+          "mechanism_h": 61.3,
+          "mix_first_h": 58.825,
+          "mix_h": 63.89,
+          "losses": 424.0,
+          "moves": 0.0,
+          "idle_h": 91814.7,
+          "redo_h": 197.2
+        },
+        "required_p90_h": 162.31
+      },
+      "S2": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 133.165,
+          "all_h": 153.39,
+          "baseline_h": 5.165,
+          "mechanism_h": 47.645,
+          "mix_first_h": 58.69,
+          "mix_h": 61.735,
+          "losses": 397.5,
+          "moves": 0.0,
+          "idle_h": 81162.45,
+          "redo_h": 192.1
+        },
+        "required_p90_h": 140.86
+      },
+      "S3": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 127.425,
+          "all_h": 144.87,
+          "baseline_h": 5.165,
+          "mechanism_h": 43.275,
+          "mix_first_h": 48.49,
+          "mix_h": 52.295,
+          "losses": 383.0,
+          "moves": 124.5,
+          "idle_h": 73309.0,
+          "redo_h": 205.95
+        },
+        "required_p90_h": 137.9
+      },
+      "S4": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 115.435,
+          "all_h": 133.415,
+          "baseline_h": 5.165,
+          "mechanism_h": 38.325,
+          "mix_first_h": 46.015,
+          "mix_h": 52.125,
+          "losses": 396.0,
+          "moves": 127.0,
+          "idle_h": 65665.15,
+          "redo_h": 207.5
+        },
+        "required_p90_h": 133.03
+      },
+      "S5": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 120.835,
+          "all_h": 140.175,
+          "baseline_h": 5.165,
+          "mechanism_h": 37.63,
+          "mix_first_h": 49.545,
+          "mix_h": 53.46,
+          "losses": 400.0,
+          "moves": 114.0,
+          "idle_h": 70569.25,
+          "redo_h": 210.55
+        },
+        "required_p90_h": 137.5
+      }
+    },
+    "late": {
+      "S0": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 349.735,
+          "all_h": 369.325,
+          "baseline_h": 47.21,
+          "mechanism_h": 111.78,
+          "mix_first_h": 85.265,
+          "mix_h": 90.205,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 68761.65,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 395.32
+      },
+      "S1": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 171.655,
+          "all_h": 194.72,
+          "baseline_h": 66.155,
+          "mechanism_h": 92.02,
+          "mix_first_h": 84.925,
+          "mix_h": 89.35,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 24615.6,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 189.71
+      },
+      "S2": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 358.67,
+          "all_h": 379.085,
+          "baseline_h": 64.245,
+          "mechanism_h": 91.31,
+          "mix_first_h": 81.35,
+          "mix_h": 87.975,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 69523.85,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 397.72
+      },
+      "S3": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 146.15,
+          "all_h": 166.3,
+          "baseline_h": 77.85,
+          "mechanism_h": 65.665,
+          "mix_first_h": 85.225,
+          "mix_h": 87.21,
+          "losses": 0.0,
+          "moves": 34.0,
+          "idle_h": 15199.7,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 152.34
+      },
+      "S4": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 146.02,
+          "all_h": 164.835,
+          "baseline_h": 15.305,
+          "mechanism_h": 52.155,
+          "mix_first_h": 81.975,
+          "mix_h": 83.24,
+          "losses": 0.0,
+          "moves": 30.5,
+          "idle_h": 15957.8,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 156.69
+      },
+      "S5": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 136.15,
+          "all_h": 151.755,
+          "baseline_h": 15.27,
+          "mechanism_h": 44.275,
+          "mix_first_h": 81.565,
+          "mix_h": 84.095,
+          "losses": 0.0,
+          "moves": 32.0,
+          "idle_h": 13191.5,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 146.59
+      }
+    },
+    "drop": {
+      "S0": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 720.905,
+          "all_h": 794.855,
+          "baseline_h": 460.93,
+          "mechanism_h": 287.47,
+          "mix_first_h": 384.6,
+          "mix_h": 390.585,
+          "losses": 199.0,
+          "moves": 0.0,
+          "idle_h": 1185.7,
+          "redo_h": 40.0
+        },
+        "required_p90_h": 736.0
+      },
+      "S1": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 857.205,
+          "all_h": 875.255,
+          "baseline_h": 421.94,
+          "mechanism_h": 213.32,
+          "mix_first_h": 252.255,
+          "mix_h": 256.58,
+          "losses": 122.0,
+          "moves": 0.0,
+          "idle_h": 606.35,
+          "redo_h": 40.0
+        },
+        "required_p90_h": 886.64
+      },
+      "S2": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 765.565,
+          "all_h": 817.655,
+          "baseline_h": 518.255,
+          "mechanism_h": 288.14,
+          "mix_first_h": 348.425,
+          "mix_h": 355.835,
+          "losses": 141.0,
+          "moves": 0.0,
+          "idle_h": 1095.3,
+          "redo_h": 39.9
+        },
+        "required_p90_h": 788.73
+      },
+      "S3": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 765.84,
+          "all_h": 803.22,
+          "baseline_h": 524.395,
+          "mechanism_h": 288.135,
+          "mix_first_h": 347.97,
+          "mix_h": 358.145,
+          "losses": 137.5,
+          "moves": 2.0,
+          "idle_h": 789.05,
+          "redo_h": 39.95
+        },
+        "required_p90_h": 788.73
+      },
+      "S4": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 751.83,
+          "all_h": 793.445,
+          "baseline_h": 5.165,
+          "mechanism_h": 218.645,
+          "mix_first_h": 384.015,
+          "mix_h": 424.8,
+          "losses": 132.5,
+          "moves": 2.0,
+          "idle_h": 750.7,
+          "redo_h": 40.0
+        },
+        "required_p90_h": 772.41
+      },
+      "S5": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 727.54,
+          "all_h": 802.585,
+          "baseline_h": 5.165,
+          "mechanism_h": 250.56,
+          "mix_first_h": 378.765,
+          "mix_h": 412.77,
+          "losses": 124.0,
+          "moves": 9.0,
+          "idle_h": 1077.4,
+          "redo_h": 39.9
+        },
+        "required_p90_h": 733.31
+      }
+    },
+    "churn": {
+      "S0": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 349.585,
+          "all_h": 369.175,
+          "baseline_h": 28.32,
+          "mechanism_h": 84.18,
+          "mix_first_h": 69.915,
+          "mix_h": 73.345,
+          "losses": 439.0,
+          "moves": 0.0,
+          "idle_h": 69117.4,
+          "redo_h": 120.45
+        },
+        "required_p90_h": 395.19
+      },
+      "S1": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 175.525,
+          "all_h": 193.925,
+          "baseline_h": 52.75,
+          "mechanism_h": 91.21,
+          "mix_first_h": 71.67,
+          "mix_h": 75.24,
+          "losses": 419.0,
+          "moves": 0.0,
+          "idle_h": 25024.6,
+          "redo_h": 139.45
+        },
+        "required_p90_h": 193.86
+      },
+      "S2": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 328.115,
+          "all_h": 345.695,
+          "baseline_h": 49.865,
+          "mechanism_h": 68.735,
+          "mix_first_h": 62.62,
+          "mix_h": 65.95,
+          "losses": 409.5,
+          "moves": 0.0,
+          "idle_h": 62781.75,
+          "redo_h": 132.8
+        },
+        "required_p90_h": 396.99
+      },
+      "S3": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 194.085,
+          "all_h": 209.73,
+          "baseline_h": 76.045,
+          "mechanism_h": 79.945,
+          "mix_first_h": 87.7,
+          "mix_h": 90.215,
+          "losses": 396.5,
+          "moves": 127.0,
+          "idle_h": 23977.7,
+          "redo_h": 178.15
+        },
+        "required_p90_h": 247.05
+      },
+      "S4": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 162.32,
+          "all_h": 180.625,
+          "baseline_h": 5.165,
+          "mechanism_h": 44.685,
+          "mix_first_h": 81.69,
+          "mix_h": 87.54,
+          "losses": 393.5,
+          "moves": 110.5,
+          "idle_h": 17711.65,
+          "redo_h": 170.1
+        },
+        "required_p90_h": 175.49
+      },
+      "S5": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 154.24,
+          "all_h": 172.03,
+          "baseline_h": 5.165,
+          "mechanism_h": 41.81,
+          "mix_first_h": 82.98,
+          "mix_h": 90.585,
+          "losses": 387.0,
+          "moves": 111.0,
+          "idle_h": 15001.25,
+          "redo_h": 172.9
+        },
+        "required_p90_h": 184.38
+      }
+    },
+    "storm": {
+      "S0": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 349.585,
+          "all_h": 369.175,
+          "baseline_h": 47.115,
+          "mechanism_h": 83.17,
+          "mix_first_h": 77.71,
+          "mix_h": 80.41,
+          "losses": 1866.5,
+          "moves": 0.0,
+          "idle_h": 53315.1,
+          "redo_h": 553.65
+        },
+        "required_p90_h": 395.19
+      },
+      "S1": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 183.76,
+          "all_h": 206.15,
+          "baseline_h": 65.425,
+          "mechanism_h": 94.62,
+          "mix_first_h": 80.155,
+          "mix_h": 86.405,
+          "losses": 1753.5,
+          "moves": 0.0,
+          "idle_h": 18723.55,
+          "redo_h": 637.55
+        },
+        "required_p90_h": 197.01
+      },
+      "S2": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 328.115,
+          "all_h": 345.695,
+          "baseline_h": 62.795,
+          "mechanism_h": 68.335,
+          "mix_first_h": 72.995,
+          "mix_h": 77.17,
+          "losses": 1713.5,
+          "moves": 0.0,
+          "idle_h": 47842.65,
+          "redo_h": 605.5
+        },
+        "required_p90_h": 396.99
+      },
+      "S3": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 251.57,
+          "all_h": 268.195,
+          "baseline_h": 77.76,
+          "mechanism_h": 81.06,
+          "mix_first_h": 100.29,
+          "mix_h": 100.29,
+          "losses": 1644.5,
+          "moves": 221.5,
+          "idle_h": 28573.8,
+          "redo_h": 737.85
+        },
+        "required_p90_h": 301.26
+      },
+      "S4": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 185.475,
+          "all_h": 205.8,
+          "baseline_h": 5.165,
+          "mechanism_h": 55.97,
+          "mix_first_h": 98.835,
+          "mix_h": 106.885,
+          "losses": 1605.5,
+          "moves": 220.5,
+          "idle_h": 16123.0,
+          "redo_h": 748.05
+        },
+        "required_p90_h": 227.92
+      },
+      "S5": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 227.915,
+          "all_h": 250.37,
+          "baseline_h": 5.165,
+          "mechanism_h": 48.975,
+          "mix_first_h": 97.55,
+          "mix_h": 103.645,
+          "losses": 1607.5,
+          "moves": 209.5,
+          "idle_h": 24964.95,
+          "redo_h": 744.2
+        },
+        "required_p90_h": 270.08
+      }
+    },
+    "slow8": {
+      "S0": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 375.7,
+          "all_h": 401.92,
+          "baseline_h": 34.535,
+          "mechanism_h": 100.93,
+          "mix_first_h": 71.5,
+          "mix_h": 73.485,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 82346.45,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 424.81
+      },
+      "S1": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 200.695,
+          "all_h": 234.145,
+          "baseline_h": 60.885,
+          "mechanism_h": 102.855,
+          "mix_first_h": 71.635,
+          "mix_h": 75.18,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 34928.3,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 224.08
+      },
+      "S2": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 377.43,
+          "all_h": 403.655,
+          "baseline_h": 53.23,
+          "mechanism_h": 106.58,
+          "mix_first_h": 71.475,
+          "mix_h": 74.635,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 80264.05,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 426.41
+      },
+      "S3": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 178.295,
+          "all_h": 206.63,
+          "baseline_h": 57.575,
+          "mechanism_h": 66.78,
+          "mix_first_h": 70.66,
+          "mix_h": 74.635,
+          "losses": 0.0,
+          "moves": 20.0,
+          "idle_h": 28111.35,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 191.72
+      },
+      "S4": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 175.11,
+          "all_h": 206.59,
+          "baseline_h": 5.165,
+          "mechanism_h": 65.56,
+          "mix_first_h": 70.685,
+          "mix_h": 74.34,
+          "losses": 0.0,
+          "moves": 20.5,
+          "idle_h": 28330.5,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 191.65
+      },
+      "S5": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 156.96,
+          "all_h": 186.585,
+          "baseline_h": 5.165,
+          "mechanism_h": 34.275,
+          "mix_first_h": 72.02,
+          "mix_h": 74.51,
+          "losses": 0.0,
+          "moves": 25.0,
+          "idle_h": 22721.05,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 173.24
+      }
+    },
+    "straggler": {
+      "S0": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 447.715,
+          "all_h": 511.665,
+          "baseline_h": 34.53,
+          "mechanism_h": 100.93,
+          "mix_first_h": 71.16,
+          "mix_h": 71.38,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 108439.25,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 502.92
+      },
+      "S1": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 259.96,
+          "all_h": 319.5,
+          "baseline_h": 53.165,
+          "mechanism_h": 102.795,
+          "mix_first_h": 73.94,
+          "mix_h": 75.21,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 56879.3,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 286.13
+      },
+      "S2": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 435.74,
+          "all_h": 491.435,
+          "baseline_h": 47.93,
+          "mechanism_h": 102.535,
+          "mix_first_h": 71.415,
+          "mix_h": 75.25,
+          "losses": 0.0,
+          "moves": 0.0,
+          "idle_h": 102984.95,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 504.72
+      },
+      "S3": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 224.965,
+          "all_h": 286.685,
+          "baseline_h": 55.685,
+          "mechanism_h": 57.395,
+          "mix_first_h": 72.72,
+          "mix_h": 74.935,
+          "losses": 0.0,
+          "moves": 26.5,
+          "idle_h": 48563.35,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 261.91
+      },
+      "S4": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 226.86,
+          "all_h": 289.805,
+          "baseline_h": 5.165,
+          "mechanism_h": 47.43,
+          "mix_first_h": 70.04,
+          "mix_h": 73.315,
+          "losses": 0.0,
+          "moves": 26.5,
+          "idle_h": 50265.9,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 263.18
+      },
+      "S5": {
+        "registered": 854,
+        "completed_runs": 10,
+        "median": {
+          "required_h": 217.16,
+          "all_h": 280.6,
+          "baseline_h": 5.165,
+          "mechanism_h": 34.275,
+          "mix_first_h": 70.7,
+          "mix_h": 74.435,
+          "losses": 0.0,
+          "moves": 32.5,
+          "idle_h": 47553.5,
+          "redo_h": 0.0
+        },
+        "required_p90_h": 254.28
+      }
+    }
+  }
+}

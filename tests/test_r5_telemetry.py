@@ -115,3 +115,20 @@ def test_handover_matches_exact_generation():
     tables=r5_scheduling.scheduling_tables(dict(members=dict(a=a,b=b),sampled_at=220))
     hand, = tables["handovers"]
     assert hand["fully_yielded_without_start"] and hand["started"] is None
+
+
+def test_replay_excludes_empty_segments_and_uses_medians(tmp_path):
+    from scripts.r5_replay import observed
+    def row(mode, initial, target):
+        return dict(case=dict(mode=mode, start_tokens=initial, target_tokens=target, update_tokens=2048),
+                    schedule=[dict(cards=4,compute=x,first_step=1,step=2) for x in [600,5000,700]])
+    packet = dict(schema=r5_return.FORMAT,batch=PLAN["batch"],
+                  scheduling=dict(sessions=dict(old=[None,None,None], new=[1,2,4])),
+                  members=dict(training=row("train",2048,6144), confirm=row("confirm",6144,6144),
+                               empty=row("train",2048,2048)))
+    path = tmp_path/"result.json.gz"
+    r5_return.write(path,packet)
+    assert observed(path)==dict(sessions=dict(new=[1,2,4]), times={"training":{4:700}})
+    r5_return.write(path,dict(packet,partial=True))
+    with pytest.raises(ValueError,match="全站小表"):
+        observed(path)

@@ -283,13 +283,20 @@ def observed(path):
     sessions = {k:v for k,v in p["scheduling"]["sessions"].items() if v[0] and v[1] and v[2]}
     if not sessions:
         raise ValueError("尚无可回放的会话区间")
-    times = defaultdict(dict)
+    samples = defaultdict(list)
     for k,m in p["members"].items():
         c=m["case"]
+        exposure = c["target_tokens"] - c["start_tokens"]
+        if exposure <= 0 or c.get("mode") != "train":
+            continue  # Confirmation evaluates an existing model, without optimizer updates.
         for a in m.get("schedule",[]):
             if a.get("compute",0)>300 and a.get("first_step") and a.get("step") and a.get("cards"):
                 steps=a["step"]-a["first_step"]+1
-                times[k][a["cards"]]=a["compute"]/steps*(c["target_tokens"]-c["start_tokens"])/c["update_tokens"]
+                if steps > 0 and math.isfinite(a["compute"]):
+                    samples[k,a["cards"]].append(a["compute"]/steps*exposure/c["update_tokens"])
+    times = defaultdict(dict)
+    for (k,width), values in samples.items():
+        times[k][width] = median(values)
     return dict(sessions=sessions,times=dict(times))
 
 
