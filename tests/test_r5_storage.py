@@ -13,6 +13,7 @@ import pytest
 from runqlib.shared_io import atomic_json
 from runqlib.work_checkpoint_group import CheckpointUsage
 from runqlib.work_checkpoint_mail import save
+from runqlib.work_history import HistoryCollector, opt_in, verify_successor
 from runqlib.work_ledger import Journal, recovery_checkpoint, latest_checkpoint
 from scripts.remote_site import r5_storage as disk
 from scripts import r5_scheduling, tide_now
@@ -36,10 +37,10 @@ def grant(j, owner):
     return j.get("train")
 
 
-def publish(j, h, step, usage):
+def publish(j, h, step, usage, *, history=False):
     def one(rank):
         return save(Journal.for_rank(j.path,"train"), h, rank, 2, step, pin=False,
-                    mode="group", yield_back=False, writer=lambda f:f.write(bytes([rank])*100))
+                    mode="group", yield_back=False, history=history, writer=lambda f:f.write(bytes([rank])*100))
     with ThreadPoolExecutor(2) as pool:
         a, b = list(pool.map(one, (0,1)))
     assert not usage.observe(b)
@@ -108,6 +109,53 @@ def test_skipped_generations_preserve_the_only_restore_source(tmp_path, monkeypa
         t = tick(m,start+5500,{("train",4):note,("train",5):dict(newer,step=5,bytes=100000)})
         assert t["checkpoints"] == 800 and t["failures"] > 0
         assert publish(j,h,7,usage)["groups"] == 2
+
+
+def test_reclaim_reports_survive_late_rank_updates_and_restart(tmp_path, capsys):
+    j = init(tmp_path)
+    usage = CheckpointUsage()
+    notes = {}
+    for g in (1, 2, 3):
+        h = grant(j, f"node-{g}")
+        opt_in(j, h)
+        for step in (g*2-1, g*2):
+            notes["train", g] = publish(j, h, step, usage, history=True)
+        if g < 3:
+            cp = recovery_checkpoint(j, h, yielded=False)
+            assert j.transition(h, "pending", checkpoint=cp, reason="lost_participant")
+    verify_successor(j, h, 6)
+    flag = j.path / "authority/pause-history"
+    hints = SimpleNamespace(retained=notes, shard_bytes={"a":200})
+    for run in (0, 1):
+        collector = HistoryCollector(j, grace=0)
+        m = disk.Storage(tmp_path, j, collector=collector)
+        def sample():
+            m.next = 0
+            hints.retained = notes.copy()
+            m.sample(hints)
+            m.future.result(timeout=5)
+            for future, *_ in collector.active.values():
+                future.result(timeout=5)
+            return disk.read(m.area / "storage.json")
+        try:
+            atomic_json(flag, {})
+            s = sample()
+            assert s["checkpoints"] == (1200 if not run else 600)
+            assert s["cleanup"]["paused"] and not s["cleanup"]["active"]
+            flag.unlink()
+            for _ in range(3):
+                s = sample()
+            assert s["checkpoints"] == 600 and s["history"] == 200 and not s["older"]
+            assert not s["inferred"] and s["reclaimed"] == 600
+            assert s["groups"]["A"]["reclaimed"] == 600 and s["known"] == 3
+            assert not s["cleanup"]["pending"] and not s["cleanup"]["failures"]
+            assert disk.compact(j.path)["reclaimed"] == 600
+            disk.display(tmp_path, j.path, detail=True)
+            assert "已回收权重" in capsys.readouterr().out
+            assert latest_checkpoint(j.attempt(h).parent/"1") is None
+            assert latest_checkpoint(j.attempt(h).parent/"2")["step"] == 4
+        finally:
+            m.close()
 
 
 def test_storage_direct_reads_and_no_unbounded_scans(tmp_path, monkeypatch, capsys):

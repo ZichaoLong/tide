@@ -508,6 +508,10 @@ def run(raw, inputs):
             trial = RowTrial(profile, workers.world, labels, progress)
             timing["execution_profile"] = profile
             c["eval_rows"] = trial.entry.get("eval_rows", c["eval_rows"])
+        # R5 grants only reference the accepted parent's endpoint or their
+        # own exact restore source. Older segments need receipts, not blobs.
+        workers.history_enabled = c.get("study") == "R5" and os.environ.get("RUNQ_INSPECTION") != "1"
+        workers.history_source = manifest if mode == "resume" else None
         saved = None
         last_saved_compute = progress["train_seconds"]
 

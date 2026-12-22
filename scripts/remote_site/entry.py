@@ -577,7 +577,7 @@ QUICK_HELP = """R5 常用命令    python3 job.py 命令 [参数]
   probes                    首批探针与恢复，查看能否扩容
   groups                    各组用途、进度、可带回的里程碑
   group E                   展开 E 组，group mix 查看采样对照
-  storage                   项目估算与增长，--detail 看分组和历史代
+  storage                   项目估算，--detail 看分组，慢机 pause/resume 控制跨代回收
   long                      最慢任务、建议卡数、扩卡与等待原因
   resize off 或 resize on   暂停或重开主动扩卡，限自管慢机
   running                   查看运行中和已认领的任务
@@ -689,10 +689,22 @@ def main():
     os.environ["RUNQ_SHARED_PUBLIC"] = "1"
     program = read(HERE / "identity.json")
     if a.action == "storage":
-        if a.args:
-            p.error("使用 storage [--detail] [--quota-gib 数字]")
+        if a.args and a.args not in (["pause"], ["resume"]):
+            p.error("使用 storage [--detail] [--quota-gib 数字]，自管慢机可用 storage pause 或 storage resume")
         from r5_storage import display
         state, _, _ = paths(a, root)
+        if a.args:
+            if a.json or a.detail or a.quota_gib is not None or not program["batch"].startswith("tide-r5-"):
+                p.error("只用 storage pause 或 storage resume")
+            from runqlib.work_authority import operator_turn
+            with operator_turn(state):
+                flag = state / "authority/pause-history"
+                if a.args == ["pause"]:
+                    write(flag, dict(at=time.time()))
+                else:
+                    flag.unlink(missing_ok=True)
+            print("已登记跨代回收设置，下次采样生效，在途回收仍会完成。训练与同代保留策略不变。")
+            return
         return display(root, state, detail=a.detail, quota=a.quota_gib, as_json=a.json)
     if a.detail or a.quota_gib is not None:
         p.error("--detail 和 --quota-gib 只适用于 storage")
@@ -812,8 +824,9 @@ def main():
             if hints and program["batch"].startswith("tide-r5-"):
                 from r5_telemetry import Monitor
                 from r5_storage import Storage
+                from runqlib.work_history import HistoryCollector
                 monitor = Monitor(j)
-                storage = Storage(root, j)
+                storage = Storage(root, j, collector=HistoryCollector(j))
             last_error = None
             def maintenance():
                 nonlocal last_error

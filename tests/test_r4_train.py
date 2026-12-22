@@ -136,6 +136,8 @@ class Station:
                     "save = Workers.checkpoint\n"
                     "def crash(self, *args):\n"
                     "    save(self, *args)\n"
+                    "    check = getattr(self, '_successor', None)\n"
+                    "    if check and check.future: assert check.future.result(10)\n"
                     "    os.kill(os.getpid(), signal.SIGKILL)\n"
                     "Workers.checkpoint=crash\nmain(['--case','@task'])")]
             logs.append((area / f"test-r{rank}.log").open("w+"))
@@ -156,7 +158,11 @@ class Station:
         point = latest_checkpoint(area, verify=True)
         assert point is not None
         if kill_after_save or (area / "yield-ack.json").is_file():
-            assert j.transition(old, "pending", checkpoint=point)
+            source = point
+            if os.environ.get("RUNQ_COORDINATED") == "1":
+                from runqlib.work_ledger import recovery_checkpoint
+                source = recovery_checkpoint(j, old, yielded=(area / "yield-ack.json").is_file())
+            assert j.transition(old, "pending", checkpoint=source)
             assert not (area / "result-r0.json").exists()
             return point
         result = json.loads((area / "result-r0.json").read_bytes())
@@ -275,6 +281,59 @@ def test_mount_two_rank_streamed_checkpoint_and_recovery(tmp_path, monkeypatch, 
         reference = s.leader("reference")["model"]
         for k, v in s.leader("train")["model"].items():
             assert torch.equal(v, reference[k])
+
+
+def test_r5_two_hard_stops_reclaim_and_continue_parent(tmp_path, monkeypatch):
+    dense = dict(family="transformer", d=16, heads=2, layers=1, ffn_width=24, window=8)
+    case = small(dense, study="R5", observe_mi=[16 / 2**20], target_tokens=40)
+    child = dict(case, start_tokens=40, target_tokens=56, parent_task="train")
+    s = Station(tmp_path, dict(train=case, reference=case, child=child), monkeypatch)
+    from runqlib.work_history import collect
+    from runqlib.work_ledger import latest_checkpoint
+    from runqlib.work_authority import singleton
+    monkeypatch.syspath_prepend(str(ROOT/"scripts/remote_site"))
+    from scripts.remote_site.results import segments, trajectory
+
+    local = tmp_path / "cpu-local"
+    local.mkdir()
+    monkeypatch.setenv("RUNQ_AUTHORITY_HOME", str(tmp_path / "writer"))
+    monkeypatch.setenv("RUNQ_COORDINATED", "1")
+    monkeypatch.setenv("RUNQ_HOME", str(local))
+    s.grant["parts"] = [dict(node="cpu", slots=[[0, 0], [1, 0]])]
+    monkeypatch.setenv("RUNQ_PARTICIPANTS", json.dumps(s.grant["parts"]))
+    (tmp_path/"shared").mkdir()
+    (s.root/"attempts").symlink_to(tmp_path/"shared")
+    with singleton(s.root):
+        baseline = s.launch("reference", world=2)
+        resume = None
+        for g in (1, 2, 3):
+            output = s.launch("train", world=2, kill_after_save=g < 3)
+            head = s.j.get("train")
+            area = s.j.attempt(head)
+            # Station runs the actual trainer directly. Supply only the rank
+            # wrapper's small launch receipt for the ancestry reader.
+            write(area/"application-r0.json", dict(generation=g, task="train", world=2,
+                                                   variant="cpu", resume=resume))
+            if g < 3:
+                assert output["step"] == g
+                resume = output["manifest"]
+        assert output["evaluation"] == baseline["evaluation"]
+        assert collect(s.j, head, 1, grace=0)["reclaimed"] > 0
+        assert collect(s.j, head, 2, grace=0)["groups"] == 1
+        assert latest_checkpoint(area.parent/"1") is None
+        assert latest_checkpoint(area.parent/"2")["step"] == 2
+        assert latest_checkpoint(area)["step"] == 5
+        parts = segments(area, s.root)
+        assert [x[3] for x in parts] == [1, 2, None]
+        assert trajectory(parts)["optimizer_steps"] == 5
+        a, b = s.leader("train"), s.leader("reference")
+        for name in a["model"]:
+            assert torch.equal(a["model"][name], b["model"][name])
+        for k, slots in a["optimizer"]["state"].items():
+            for name in slots:
+                assert torch.equal(slots[name], b["optimizer"]["state"][k][name])
+        extended = s.launch("child", world=2)
+        assert extended["tokens"] == 56 and extended["parent"]["generation"] == 3
 
 
 def test_interleaving_hard_stop_rank_change_and_parent(tmp_path, monkeypatch):

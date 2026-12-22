@@ -1,4 +1,4 @@
-"""Advisory project footprint. No walks, checkpoint payload reads or scheduling decisions."""
+"""Bounded footprint estimates and observations of independently authorized cleanup."""
 
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -66,6 +66,7 @@ def inspect(area, g, deadline):
     """A bounded spot check. Never interpret a torn listing as a complete observation."""
     sizes = {}
     residue = 0
+    reclaimed = 0
     try:
         it = os.scandir(area / "checkpoints")
     except FileNotFoundError:
@@ -86,11 +87,26 @@ def inspect(area, g, deadline):
                         or len(m["ranks"]) != m["world"] or not m["world"]
                         or any(type(r["bytes"]) is not int or r["bytes"] < 0 for r in m["ranks"])):
                     raise ValueError("抽查检查点身份不符")
-                sizes[m["step"]] = payload_bytes(m["ranks"])
+                size = payload_bytes(m["ranks"])
+                if read(folder/"history.json").get("state") == "retired":
+                    # Preserve the receipt for ancestry; an interrupted unlink
+                    # can still occupy space until the next recovery pass.
+                    left = 0
+                    for name in {r["sha256"] for r in m["ranks"]}:
+                        if len(name) != 64 or any(c not in "0123456789abcdef" for c in name):
+                            raise ValueError("无效分片名")
+                        try:
+                            left += (folder/name).lstat().st_size
+                        except FileNotFoundError:
+                            pass
+                    reclaimed += max(0, size-left)
+                    residue += left
+                    continue
+                sizes[m["step"]] = size
     residue += filesizes(area / "staging", deadline)
     other = filesizes(area, deadline) + filesizes(area / "metrics", deadline, limit=8192, sample=6)
     return dict(step=max(sizes, default=0), groups=len(sizes), bytes=sum(sizes.values()),
-                extra=other, residue=residue)
+                extra=other, residue=residue, reclaimed=reclaimed)
 
 
 def installed(root, state):
@@ -163,6 +179,7 @@ def change(value):
 
 def brief(s):
     return (f"磁盘估算 {s['total']/GIB:.1f}/参考{s['quota']/GIB:.1f} GiB  历史代{s['history']/GIB:.1f}"
+            f"  已回收{s.get('reclaimed', 0)/GIB:.1f}"
             f"  24h {change(s['delta24'])}  已观测{s['known']}/{s['attempts']}代  {s['level']}")
 
 
@@ -201,7 +218,10 @@ def report(tasks, heads, rows, series, now, base, quota):
             if current and mode == "accepted" and row.get("step", -1) < last_step:
                 estimate = max(0, size * min(2, last_step) - value)
                 known = False
-            if row.get("step", 0) < max(row.get("source_step", 0), restore_step if gen == restore else 0):
+            task["reclaimed"] += row.get("reclaimed", 0)
+            source_step = max(0 if row.get("reclaimed") else row.get("source_step", 0),
+                              restore_step if gen == restore else 0)
+            if row.get("step", 0) < source_step:
                 estimate = max(estimate, size - value)
                 known = False
             if known and not row.get("closed") and (not current or mode not in LIVE or now-row["observed"] > 600):
@@ -236,7 +256,7 @@ def report(tasks, heads, rows, series, now, base, quota):
                 largest=sorted(largest, reverse=True)[:8], remains=sorted(remains, reverse=True)[:6],
                 oldest=sorted(largest, key=lambda x:x[4], reverse=True)[:6],
                 frequent=sorted(largest, key=lambda x:x[2], reverse=True)[:4],
-                **{k:totals[k] for k in ("checkpoints","history","older","inferred","attempts","known","residue")})
+                **{k:totals[k] for k in ("checkpoints","history","older","reclaimed","inferred","attempts","known","residue")})
 
 
 def snapshot(journal, hints):
@@ -258,9 +278,10 @@ def snapshot(journal, hints):
 class Storage:
     """One bounded background job. Never enqueue work behind a slow read."""
 
-    def __init__(self, root, journal):
+    def __init__(self, root, journal, *, collector=None):
         self.root, self.state = root, journal.path
         self.journal = journal
+        self.collector = collector
         self.area = self.state / "authority"
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="r5-storage")
         self.future = self.rows = None
@@ -268,6 +289,8 @@ class Storage:
 
     def close(self):
         self.pool.shutdown(wait=True, cancel_futures=True)
+        if self.collector:
+            self.collector.close()
 
     def sample(self, hints):
         now = round(time.time())
@@ -277,10 +300,10 @@ class Storage:
         if self.future and self.future.exception():
             print("SITE 容量采样延迟", self.future.exception(), file=sys.stderr, flush=True)
         args = snapshot(self.journal, hints)
-        self.future = self.pool.submit(self.update, now, *args)
+        self.future = self.pool.submit(self.update, now, *args, self.journal.cache.copy() if self.collector else None)
         hints.retained.clear()
 
-    def update(self, now, tasks, heads, observations):
+    def update(self, now, tasks, heads, observations, grants=None):
         if self.rows is None:
             try:
                 cache = read(self.area / "storage-index.json", 64*2**20)
@@ -290,6 +313,23 @@ class Storage:
                      and isinstance(cache.get("rows"), dict) and isinstance(cache.get("series"), list))
             self.rows = cache["rows"] if valid else {}
             self.series = cache["series"] if valid else []
+        cleanup = {}
+        if self.collector and grants is not None:
+            cleanup = self.collector.poll(grants, paused=(self.area/"pause-history").exists())
+            cleanup["examples"] = [[short_code(k), reason] for k, reason in
+                                   islice(self.collector.errors.items(), 6)]
+            for (key, g), result in self.collector.changes.items():
+                row = self.rows.setdefault(key, {}).setdefault(str(g), {})
+                if result["reclaimed"] < row.get("reclaimed", 0):
+                    continue
+                # Do not let a transient empty listing erase previously seen
+                # weights without an equal increase in retired bytes.
+                if result["bytes"] + result["reclaimed"] < row.get("bytes", 0) + row.get("reclaimed", 0):
+                    continue
+                residue = max(0, row.get("residue", 0) - result["temporary"])
+                row.update(result, closed=True, observed=now, residue=residue)
+                self.persist = 0
+            self.collector.changes.clear()
         if now >= self.refresh:
             self.base = installed(self.root, self.state)
             self.volumes = volumes(self.root, self.state)
@@ -343,7 +383,9 @@ class Storage:
             try:
                 area = self.journal.attempt(dict(task=key, generation=g))
                 sample = inspect(area, g, min(deadline, time.monotonic()+5))
-                if (sample["step"] < row.get("step", 0) or
+                if sample["reclaimed"] < row.get("reclaimed", 0):
+                    continue
+                if not sample["reclaimed"] and (sample["step"] < row.get("step", 0) or
                         sample["step"] == row.get("step") and sample["groups"] < row.get("groups", 0)):
                     continue
                 # An absent directory may just be a delayed publication. Give an
@@ -356,7 +398,9 @@ class Storage:
                 failed += 1
         summary = report(tasks, heads, self.rows, self.series, now, self.base, reference(self.root))
         summary.update(volumes=self.volumes, volume_at=self.refresh-300, failures=failed,
-                       brief=brief(summary), series=self.series)
+                       brief=brief(summary), series=self.series, cleanup=cleanup)
+        if cleanup.get("paused") or cleanup.get("failures"):
+            summary["brief"] += "  回收已暂停" if cleanup["paused"] else f"  回收异常{cleanup['failures']}项"
         if now >= self.persist:
             atomic_json(self.area / "storage-index.json", dict(batch=self.journal.identity,
                         rows=self.rows, series=self.series))
@@ -371,7 +415,8 @@ def compact(state):
         if s:
             fields = ("at total quota base other samples attempts known inferred checkpoints history older "
                       "residue delta6 delta24 failures groups").split()
-            return dict({k:s[k] for k in fields}, series=s["series"][::4])
+            return dict({k:s[k] for k in fields}, reclaimed=s.get("reclaimed", 0),
+                        cleanup_failures=s.get("cleanup",{}).get("failures",0), series=s["series"][::4])
     except ERRORS:
         pass
     return {}
@@ -400,6 +445,10 @@ def display(root, state, *, detail=False, quota=None, as_json=False):
           "读数较旧" if age > 180 or age < -5 else "")
     print(f"检查点 {s['checkpoints']/GIB:.2f} GiB  当前代 {(s['checkpoints']-s['history'])/GIB:.2f}"
           f"  历史代 {s['history']/GIB:.2f}  其中最近两个有保存的代次之外 {s['older']/GIB:.2f}")
+    if s.get("cleanup"):
+        c = s["cleanup"]
+        print("跨代回收", "已暂停" if c["paused"] else "已启用",
+              f"待核对{c['pending']}项  处理中{c['active']}项  异常{c['failures']}项  已回收权重 {s['reclaimed']/GIB:.2f} GiB")
     print(f"安装与清单 {s['base']/GIB:.2f} GiB  日志/指标/账本约 {s['other']/GIB:.2f}"
           f"  抽查见临时及未完成 {s['residue']/GIB:.2f}  6h {change(s['delta6'])}  24h {change(s['delta24'])}")
     for v in s["volumes"]:
@@ -408,6 +457,8 @@ def display(root, state, *, detail=False, quota=None, as_json=False):
     print(f"缺读数 {s['attempts']-s['known']} 代  已含推算 {s['inferred']/GIB:.2f} GiB"
           f"  杂项样本 {s['samples']}  本轮抽查异常 {s['failures']}  未登记的文件另计")
     if detail:
+        for task, kind in s.get("cleanup", {}).get("examples", []):
+            print(f"回收稍后重试 {task}  {kind}  详见协调器日志")
         for name, row in sorted(s["groups"].items()):
             print(f"{name}  检查点 {row.get('checkpoints',0)/GIB:.2f} GiB"
                   f"  历史代 {row.get('history',0)/GIB:.2f}  观测 {row.get('known',0)}/{row.get('attempts',0)} 代")

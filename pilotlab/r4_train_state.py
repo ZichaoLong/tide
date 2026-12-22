@@ -126,8 +126,23 @@ class Workers:
             # the mount writer. The pinned training release selects one protocol for all ranks.
             mode = "group" if len(claim["parts"]) == 1 else "coordinator"
             limit = claim["parts"][0].get("labels", {}).get("checkpoint_local_slots")
+            history = bool(mode == "group" and getattr(self, "history_enabled", False)
+                           and not claim.get("inspection"))
+            if history and self.rank == 0 and not hasattr(self, "_successor"):
+                # Only a successfully loaded source matching the actual grant
+                # may authorize retirement, including after a mount alias change.
+                origin = claim.get("checkpoint")
+                from runqlib.work_history import opt_in, SuccessorCheck
+                try:
+                    if self.history_source != ((j.path / origin["manifest"]).resolve() if origin else None):
+                        raise ValueError("loaded checkpoint differs from the authorized recovery source")
+                    opt_in(j, claim)
+                    self._successor = SuccessorCheck()
+                except (OSError, KeyError, TypeError, ValueError, RuntimeError) as error:
+                    print(f"checkpoint history registration deferred: {error}", flush=True)
             response = save(j, claim, self.rank, self.world, step, writer=lambda out: torch.save(payload, out),
                             pin=False, yield_back=yield_requested, mode=mode,
+                            **({"history": True} if history else {}),
                             local_slots=int(limit) if limit and mode == "group" else None)
         else:
             path = self.area / "staging"
@@ -163,6 +178,8 @@ class Workers:
                 if not hasattr(self, "_usage"):
                     self._usage = CheckpointUsage()
                 metrics.retained = self._usage.observe(response)
+                if history and hasattr(self, "_successor"):
+                    self._successor.submit(j, claim, step)
         return yielded
 
     def restore_group(self, case):
