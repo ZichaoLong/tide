@@ -511,6 +511,24 @@ def run(raw, inputs):
         saved = None
         last_saved_compute = progress["train_seconds"]
 
+        def record_milestones(manifest_hash):
+            # Keep the diagnostic timestamp outside the replicated progress object.
+            from site_metrics import write
+            curve = [p for p in progress.get("curve", []) if p["at"] > c["start_tokens"]]
+            if not curve:
+                return
+            try:
+                write(workers.area / "metrics" / "milestones.json", dict(task=workers.task,
+                      generation=workers.generation, plan_sha256=c_sha, variant=workers.variant,
+                      world=workers.world, step=curve[-1]["step"], parent=c.get("parent_task"),
+                      recorded_at=time.time(), manifest_sha256=manifest_hash, curve=curve))
+            except OSError as error:
+                print(f"milestone report unavailable: {error}", flush=True)
+
+        if workers.rank == 0 and c.get("study") == "R5" and manifest and mode == "resume":
+            # A hard stop after publishing the checkpoint may precede the small observation.
+            record_milestones(source["manifest_sha256"])
+
         def save(recall):
             timing["phase"] = "checkpoint"
             begin = time.monotonic()
@@ -542,13 +560,8 @@ def run(raw, inputs):
             timing["checkpoint_blob_bytes"] += group["ranks"][workers.rank]["bytes"]
             if (workers.rank == 0 and c.get("study") == "R5" and
                     progress["tokens"] in c["curve_points"] and progress.get("curve")):
-                # The acknowledged group, not preview publication, commits this measurement.
-                from site_metrics import write
-                write(workers.area / "metrics" / "milestones.json", dict(task=workers.task,
-                      generation=workers.generation, plan_sha256=c_sha, variant=workers.variant,
-                      world=workers.world, step=progress["steps"], parent=c.get("parent_task"),
-                      recorded_at=time.time(), manifest_sha256=digest(group), curve=progress["curve"]))
-                metrics.saved_tokens = progress["tokens"]
+                record_milestones(digest(group))
+            metrics.saved_tokens = progress["tokens"]
             return yielded
 
         metrics.saved_tokens = progress["tokens"]

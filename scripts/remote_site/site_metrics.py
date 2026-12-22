@@ -47,6 +47,7 @@ class Training:
     def __init__(self, total_tokens, windows=16):
         self.area = Path(os.environ["RUNQ_ATTEMPT_DIR"])
         self.rank = int(os.environ["RUNQ_RANK"])
+        self.total_tokens = total_tokens
         self.width = max(1, (int(total_tokens) + windows - 1) // windows)
         self.windows = windows
         self.bins = {}
@@ -125,7 +126,7 @@ class Training:
             )
         )
         self.spikes = sorted(self.spikes, key=lambda r: -r["nll"])[:4]
-        if self.rank == 0 and (self.steps == 1 or time.monotonic() - self.progress_at >= 30):
+        if self.rank == 0 and (self.steps == 1 or end_token == self.total_tokens or time.monotonic() - self.progress_at >= 30):
             if self.steps == 1:
                 self.first_at = time.time()
             write(

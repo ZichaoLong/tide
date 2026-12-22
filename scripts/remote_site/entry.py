@@ -576,16 +576,14 @@ QUICK_HELP = """R5 常用命令    python3 job.py 命令 [参数]
   now                       三行概览，查看心跳、空卡、进度与阻塞
   probes                    首批探针与恢复，查看能否扩容
   groups                    各组用途、进度、可带回的里程碑
+  group E                   展开 E 组，group mix 查看采样对照
   long                      最慢任务、建议卡数、扩卡与等待原因
   resize off 或 resize on   暂停或重开主动扩卡，限自管慢机
-  group E                   展开 E 组，也可换成工作组名
-  group mix                 展开顺序采样和两种跨文档交错采样
   running                   查看运行中和已认领的任务
   errors --by-reason        按原因汇总阻塞，用 errors 查短码
   task 短码                 查看现场、代次与日志路径
   startup                   查看最近的启动错误
   service                   慢机协调器状态，用 service logs 跟踪日志
-
 排查进度    now --watch 60 核对步号，resources 看资源需求
             handovers --hours 1 查让卡，io --hours 1 查保存
 带回结果    export --output r5-01.json.gz

@@ -70,7 +70,7 @@ def generation_rows(j, key, revision):
                            cards=sum(len(p.get("slots", ())) for p in parts), state=mode,
                            chip=parts[0].get("labels", {}).get("chip_model"))
             if mode == "claimed":
-                rows[g]["granted"] = when(row["at"])
+                rows[g].setdefault("granted", when(row["at"]))
         elif g in rows and mode == "running":
             rows[g].update(started=when(row["started_at"]), state=mode,
                            ready=when(row.get("ready_seen_at")), ack=when(row.get("grant_seen_at")))

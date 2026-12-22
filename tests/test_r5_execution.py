@@ -264,5 +264,10 @@ def test_mount_cross_width_hard_stop(tmp_path, monkeypatch, old, new):
             if crash:
                 assert out["step"] == 1
         assert out["steps"] == 3 and out["tokens"] == 96
+        area = station.j.attempt(station.j.get("train"))
+        progress = json.loads((area/"progress-r0.json").read_bytes())
+        assert (progress["first_step"], progress["step"]) == (2, 3)
+        note = json.loads((area/"metrics/milestones.json").read_bytes())
+        assert note["curve"] == out["work"]["quality_curve"]
         assert [p["at"] for p in out["work"]["quality_curve"]] == [32, 64]
         assert out["checkpoint"]["generation"] == 2

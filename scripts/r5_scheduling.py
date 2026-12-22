@@ -51,7 +51,9 @@ def scheduling_tables(packet):
             if not a.get("ended") or a.get("state") in ("accepted","withdrawn"):
                 continue
             resumed = next((b for b in history[i+1:] if b.get("started")), {})
-            origin = resumed.get("restore", 0) if resumed else a.get("saved")
+            # A new attempt can restart from its accepted parent even without its own checkpoint.
+            first = resumed.get("first_step")
+            origin = resumed.get("restore", first-1 if first else None) if resumed else a.get("saved")
             # A progress file is sampled. This is only a lower bound on discarded steps.
             redo = max(0,a["step"]-origin) if a.get("step") and origin is not None else None
             resumes.append(dict(common, generation=a["g"], cause=a.get("yield_kind") or a.get("reason"),
@@ -100,4 +102,5 @@ def summary(tables):
         f"派发 {len(rows)} 代，排队中位/P95 {times(rows,'queue_s')}，派单到许可 {times(rows,'grant_to_start_s')}",
         f"失联涉及 {affected} 个会话、{len(lost)} 代，结束到再次获准 {times(lost,'until_next_start_s')}。失联原因需平台证据",
         f"交接 {len(hand)} 次，全部交还后同代未开工 {sum(v['fully_yielded_without_start'] for v in hand)} 次。含仍在交接和已关闭的代次",
-        f"扩卡预约 {kinds['reserve']}，请求交还 {kinds['yield']}，已派 {kinds['claimed']}，已推进 {kinds['progress']}。分组小表不含全站统计"])
+        (f"近期扩卡预约 {kinds['reserve']}，请求交还 {kinds['yield']}，已派 {kinds['claimed']}，已推进 {kinds['progress']}"
+         if tables["fleet"] or kinds else "未带回全站采样和扩卡统计")])
