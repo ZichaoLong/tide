@@ -29,12 +29,16 @@ def scheduling_tables(packet):
                                 eligible_since=m.get("eligible_since"),
                                 eligible_wait_s=elapsed(m.get("eligible_since"), packet["sampled_at"]),
                                 last_observed_reason=stats.get("waiting", {}).get(key, m.get("reason"))))
+        capacity = {e["generation"]:e for e in m.get("capacity_failures", ())}
         previous = 0
         for i,a in enumerate(history):
             if a["g"]<=previous or a["g"]>m["generation"]:
                 raise ValueError("调度代次乱序 " + key)
             previous = a["g"]
             row = dict(common, **a)
+            if a["g"] in capacity:
+                event = capacity[a["g"]]
+                row.update(oom=event["kind"], tier=event.get("tier"), capacity_mib=event.get("capacity_mib"))
             if a.get("wait_samples"):
                 row["sampled_wait_reason"] = max(a["wait_samples"], key=a["wait_samples"].get)
                 row["wait_samples"] = json.dumps(a["wait_samples"],sort_keys=True)
@@ -59,6 +63,8 @@ def scheduling_tables(packet):
             redo = max(0,a["step"]-origin) if a.get("step") and origin is not None else None
             resumes.append(dict(common, generation=a["g"], cause=a.get("yield_kind") or a.get("reason"),
                        source_session=a.get("session"), source_cards=a.get("cards"),
+                       source_program=a.get("program"), source_executor=a.get("executor"),
+                       next_program=resumed.get("program"), next_executor=resumed.get("executor"),
                        phase="after_start" if "started" in a else "before_start",
                        next_generation=resumed.get("g"), next_session=resumed.get("session"),
                        next_cards=resumed.get("cards"), last_observed_step=a.get("step"),

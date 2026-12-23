@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import hashlib
 import json
+import re
 import time
 
 
@@ -29,6 +30,10 @@ def short_reason(value):
     if len(value) <= 48 and value.replace("_", "").isalnum():
         return value
     return "other_error"
+
+
+def short_commit(value):
+    return value[:12] if isinstance(value, str) and re.fullmatch(r"[a-f0-9]{40,64}", value) else None
 
 
 def generation_rows(j, key, revision):
@@ -66,7 +71,13 @@ def generation_rows(j, key, revision):
                     "loan" if row.get("loan") else "normal"))
             if row.get("victims"):
                 rows[g]["victims"] = row["victims"]
+            # R5 uses one host per generation. Its queue may outlive an update.
+            labels = parts[0].get("labels", {}) if len(parts) == 1 else {}
+            version = str(labels.get("program", ""))
             rows[g].update(session=session(row["owner"]), variant=row["variant"],
+                           worker_program=int(version) if re.fullmatch("[1-9][0-9]{0,8}", version) else None,
+                           executor=short_commit(labels.get("executor")),
+                           peers=max((p.get("peers") for p in parts if p.get("peers") is not None), default=None),
                            cards=sum(len(p.get("slots", ())) for p in parts), state=mode,
                            chip=parts[0].get("labels", {}).get("chip_model"))
             if mode == "claimed":
@@ -79,6 +90,17 @@ def generation_rows(j, key, revision):
                            reason=short_reason(row.get("reason")), saved=(row.get("checkpoint") or {}).get("step"))
     for g, item in rows.items():
         area = j.attempt(dict(task=key, generation=g))
+        # Only export reads the small rank receipt. Never infer the program that
+        # actually started from the worker or from the current installation.
+        app = read(area / "application-r0.json") if "started" in item else {}
+        if app:
+            if (app.get("task"), app.get("generation"), app.get("rank"), app.get("variant")) != (
+                    key, g, 0, item["variant"]):
+                raise ValueError(f"开工回执与代次不同 {key} g{g}")
+            revision_id = app.get("revision")
+            if type(revision_id) is int and revision_id > 0:
+                item["program"] = revision_id
+            item["program_runq"] = short_commit(app.get("runq_commit"))
         progress = read(area / "progress-r0.json")
         if progress:
             item.update(first=when(progress.get("first_at")), first_step=progress.get("first_step"),
@@ -191,7 +213,7 @@ class Monitor:
         self.last = 0
 
     def sample(self, manager):
-        from runqlib import scaling
+        from runqlib import decision, scaling
         from r5_groups import progress_board, with_sampling, panel_models
         from site_metrics import write
 
@@ -207,8 +229,7 @@ class Monitor:
         widths, idle = Counter(), Counter()
         for node in reports:
             n = len(node["chips"])
-            empty = sum(1 for c in node["chips"] if c.get("observed") and not c["peers"]
-                        and not c.get("exclusive") and not c.get("unavailable"))
+            empty = sum(decision.idle(c) for c in node["chips"])
             widths[n] += 1
             idle[empty] += 1
             labels = node.get("labels", {})

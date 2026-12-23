@@ -66,9 +66,14 @@ def test_journal_loss_then_resume_and_privacy(tmp_path,monkeypatch):
         return dict(parts=[dict(node="private",slots=[[i,0] for i in range(n)])],
                     variant=next(v["id"] for v in desc["variants"] if v["chips"]==n),
                     eligible_at=100,seconds=300,start_fence=True)
-    first = j.claim(j.get(k),"private",grant(2))
+    initial = grant(2)
+    initial["parts"][0].update(labels=dict(program="18", executor="a"*40), peers=0)
+    first = j.claim(j.get(k),"private",initial)
     assert j.start_group(first, ready_seen_at=101, grant_seen_at=100.5)
     folder = j.attempt(first)
+    receipt = dict(task=k,generation=1,rank=0,variant=first["variant"],revision=20,
+                   runq_commit="b"*40,resume="/private/path")
+    atomic_json(folder/"application-r0.json", receipt)
     p = point(c)
     step = p["step"]
     atomic_json(folder/"progress-r0.json",dict(at=300,step=step+7,first_at=299,first_step=1))
@@ -85,10 +90,19 @@ def test_journal_loss_then_resume_and_privacy(tmp_path,monkeypatch):
     evidence = telemetry.capture(j, {k:m})
     assert m["milestones"] == [p]
     assert "private" not in json.dumps([evidence,m["schedule"]])
+    m["capacity_failures"] = [dict(generation=1,kind="unobserved_oom",tier=0)]
     packet=dict(members={k:m},scheduling=evidence,sampled_at=400)
     tables=r5_scheduling.scheduling_tables(packet)
     assert tables["sessions"][0]["release_status"] == "lost"
     assert tables["attempts"][0]["ack"]==100.5
+    a, b = tables["attempts"]
+    assert (a["worker_program"],a["executor"],a["program"],a["program_runq"],a["peers"]) == (
+        18,"a"*12,20,"b"*12,0)
+    assert (a["oom"], a["tier"]) == ("unobserved_oom",0) and "oom" not in b
+    assert not {"worker_program","executor","program","program_runq"} & b.keys()
+    atomic_json(folder/"application-r0.json", dict(receipt, generation=2))
+    with pytest.raises(ValueError,match="开工回执与代次不同"):
+        telemetry.capture(j, {k:m})
     r, = tables["resumptions"]
     assert (r["source_cards"],r["next_cards"],r["restore_generation"],r["observed_redo_steps"])==(2,8,1,7)
     assert "失联涉及 1 个会话" in r5_scheduling.summary(tables)
@@ -96,6 +110,10 @@ def test_journal_loss_then_resume_and_privacy(tmp_path,monkeypatch):
     before["members"]={k:m}
     after=deepcopy(before)
     after["members"][k]["schedule"][0]["session"]="another"
+    with pytest.raises(ValueError,match="调度代次冲突"):
+        r5_return.combine(before,after)
+    after=deepcopy(before)
+    after["members"][k]["schedule"][0]["program"]=18
     with pytest.raises(ValueError,match="调度代次冲突"):
         r5_return.combine(before,after)
     after=deepcopy(before)

@@ -449,7 +449,8 @@ def combine(old, new):
         previous = {a["g"]: a for a in old["members"][k].get("schedule", ())}
         for attempt in new["members"][k].get("schedule", ()):
             base = previous.get(attempt["g"], {})
-            for field in ("claimed","session","variant","restore","restore_g","started","ended","priority"):
+            for field in ("claimed","session","variant","restore","restore_g","started","ended","priority",
+                          "program","program_runq","worker_program","executor"):
                 if field in base and field in attempt and base[field] != attempt[field]:
                     raise ValueError("已记录的调度代次冲突 " + k)
         prior = {p["at"]: p for p in old["members"][k].get("milestones", [])}

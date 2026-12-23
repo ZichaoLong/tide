@@ -36,7 +36,7 @@ R5 已冻结，可在独立目录初装。按组查看和滚动带回见 [现场
 | 本机 | 本账户通过 `npu-job` 获配。宿主核对作业步和设备探测，容器读取获配快照。两者都在开工前按 rank 复核运行时映射和可用 HBM | 获配内用 `runq-in-job -- runq batch join "$PWD/batch"`。没有连续的进程归属观测时，每颗芯片只派一个 rank。其他获准直用的进程仍可能在复核后进入 |
 | 目标站 | `job.py` 在平台分给容器的范围内，使用随包 runq 的 `npu-smi` 探测。慢机协调器根据各实例报告派发 | 平台将卡分给一个作业后，队内的共享仍由任务声明和资源准入决定。R5 初始 552 项的所有选项都申请整卡。同一多卡实例可并行运行占用不同卡的任务 |
 
-本站申请和映射入口见 `~/.config/runq/npu-job/README.md`。Tide 维护任务声明、恢复语义和项目容量估算。可复用的设备接口、放置、抢占恢复与协调逻辑在 runq 维护，按两站实际反馈回归。发布用同一提交安装和导出，在 runq 源码目录运行 `python3 tools/check_release.py --runtime "$R/current/runq"` 核对本机解包件。离线运行中的实例通过 [R5 版本检查](r5-field.md#从已开跑的-018-切换到-019) 核对。
+本站申请和映射入口见 `~/.config/runq/npu-job/README.md`。Tide 维护任务声明、恢复语义和项目容量估算。可复用的设备接口、放置、抢占恢复与协调逻辑在 runq 维护，按两站实际反馈回归。发布用同一提交安装和导出，在 runq 源码目录运行 `python3 tools/check_release.py --runtime "$R/current/runq"` 核对本机解包件。离线运行中的实例通过 [R5 版本检查](r5-field.md#从已开跑的-018-切换到-020) 核对。
 
 ```bash
 ~/.local/bin/runq submit --backend cpu --threads 2 --ram-mib 1024 -- ./analyze input
