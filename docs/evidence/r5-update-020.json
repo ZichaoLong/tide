@@ -1,0 +1,55 @@
+{
+  "base": "3ff6f7fc85a020d59565c7042ba4e94898e03eb433d68c5f2cb1221f05e8b13a",
+  "batch": "tide-r5-b5f3c2163a99",
+  "datasets": {
+    "fineweb": "b4dc4ca4e210518121e800d68c591ce1d29ad9d4922e92d813b1dd04468d8b2f",
+    "wikitext": "1d253313712f7ebe3cb4db6a66a0f4eb5627ed7f6ab48ef583ed19a16d7544dd"
+  },
+  "field_installer": "tide-r5.pyz",
+  "files": {
+    "candidates.csv": {
+      "bytes": 32015,
+      "sha256": "98f23a56a814119c36a4724b5615b481557807e012f530d99e91ee3a8b2517ac"
+    },
+    "components/site-update-020.pyz": {
+      "bytes": 575159,
+      "sha256": "5ba1604cce022665884009227c45b3f60995281398680ccb58e76eb2f7fd721d"
+    },
+    "fineweb-manifest.json": {
+      "bytes": 4288,
+      "sha256": "5516324e06eff4a7c6bbbe853ed1b44932ffef3455f2bd3e23fc656683e9f34b"
+    },
+    "models.json": {
+      "bytes": 77971,
+      "sha256": "c5379f103edd5b620cb65061e5987ecadc37f0e03e0dab742f764ac4b85035bc"
+    },
+    "research.json": {
+      "bytes": 264661,
+      "sha256": "dc2ef2e61259226f499016093ed0faa6d1c13213538b8489a1a1edfa3155f769"
+    },
+    "tide-r5.pyz": {
+      "bytes": 611149,
+      "sha256": "42ab87b4de0290eae00d428f7bf9087ae42be343f1f5c69f0e15486aaf0c02eb"
+    },
+    "tide-return.pyz": {
+      "bytes": 18067,
+      "sha256": "0e61730b1b8fbd39c334a6874cdfbb09785b65dc794044c984ba3fe56fa6d631"
+    },
+    "wikitext-manifest.json": {
+      "bytes": 2679,
+      "sha256": "523c55bf5421096bbfb64fc0e257fa46aa7a1ccabc8dc37268f799bfd138c175"
+    },
+    "现场操作.md": {
+      "bytes": 25405,
+      "sha256": "882181eb472891a99bfbf0e6de00d98ea482affcac9c0e5e46c9b68b647bb162"
+    }
+  },
+  "foundation_commit": "2222a9c001a0c9bd7a53ac9ba692d857ad2511b0",
+  "implementation": "e022c5db4c18893917e1d1bcdbe8fc4ca0847a6b119ce6b8fa710ccbd2405bf9",
+  "initial_tasks": 552,
+  "lab_commit": "f46c262e81e6eff875dae9ae01826b2a4c174d7e",
+  "program": "components/site-update-020.pyz",
+  "revision": 20,
+  "runq_commit": "420286e51c762ff851900034486f0829ea50c8d0",
+  "schema": "tide.r5.release.v1"
+}
