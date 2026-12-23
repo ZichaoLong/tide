@@ -415,6 +415,8 @@ def describe(state, attempts, row, nodes, *, detail=False):
     if detail and row.get("revision") is not None:
         # A single immutable revision is sufficient, even on a slow remote mount.
         head = read(state / "transitions" / f"{key(row['task'])}.{row['revision']}", {})
+        if head.get("capacity_floor"):
+            row["capacity_floor"] = head["capacity_floor"]
         if head.get("capacity_failures"):
             row["capacity_history"] = [
                 f"g{v['generation']} {v['variant']} {v['kind']}" for v in head["capacity_failures"]
@@ -462,7 +464,7 @@ def describe(state, attempts, row, nodes, *, detail=False):
             try:
                 with Path(row["rank_log"]).open("rb") as f:
                     f.seek(max(0, os.fstat(f.fileno()).st_size - 65536))
-                    frames = re.findall(r'File ".*?/(weighted_mean|scaled_arithmetic)\.py", line (\d+), in (\w+)',
+                    frames = re.findall(r'File ".*?/(weighted_mean|scaled_arithmetic|parameters|reception)\.py", line (\d+), in (\w+)',
                                         f.read().decode(errors="replace"))
                 if frames:
                     row["operator_trace"] = " → ".join(f"{n}.py:{line} {fn}" for n, line, fn in frames[-5:])
@@ -538,6 +540,8 @@ def task_line(row):
     if row.get("progress"):
         progress = row["progress"]
         fields += [f"{k}={progress[k]}" for k in ("step", "tokens") if k in progress]
+        if row.get("attempt_dir") and progress.get("saved_tokens") is not None:
+            fields.append(f"已保存目标数={progress['saved_tokens']}")
     profile = row.get("execution") or row.get("progress") or {}
     if "tier" in profile:
         mode = {"none": "无", "reception": "接收", "regions": "区域"}.get(profile["mode"], "?")
@@ -546,6 +550,8 @@ def task_line(row):
                              ("scaled_steps", "本段缩放步")):
             if field in profile:
                 fields.append(f"{title}={profile[field]}")
+    if row.get("capacity_floor"):
+        fields.append(f"最低回退档=t{row['capacity_floor']}")
     if row.get("capacity_history"):
         fields.append("显存回退=" + " → ".join(row["capacity_history"]))
     if row.get("attempt_dir"):
@@ -582,9 +588,9 @@ QUICK_HELP = """R5 常用命令    python3 job.py 命令 [参数]
   resize off 或 resize on   暂停或重开主动扩卡，限自管慢机
   running                   查看运行中和已认领的任务
   errors --by-reason        阻塞原因，errors 查短码，oom 查显存失败与恢复
-  task 短码                 查看现场、代次与日志路径
-  startup                   查看最近的启动错误
-  service                   慢机协调器状态，用 service logs 跟踪日志
+  task 短码                 查看现场和日志，追加 --detail 看历代方案、卡型和恢复步
+  retry 短码 --repair        仅重派旧版 E 组接收显存阻塞项，保留历史和检查点
+  service                   协调器状态，service logs 跟踪日志，startup 查启动错误
 排查进度    now --watch 60 核对步号，resources 看资源需求
             handovers --hours 1 查让卡，io --hours 1 查保存
 带回结果    export --output r5-01.json.gz
@@ -657,6 +663,7 @@ def main():
     p.add_argument("--wait", type=int, default=60)
     p.add_argument("--probe", nargs=argparse.REMAINDER)
     p.add_argument("--generation", type=int, help="查阅或重派指定的任务代次")
+    p.add_argument("--repair", action="store_true", help="retry 单项按 021 接收修复重派，可用 --generation 限定代次")
     p.add_argument("--by-reason", action="store_true", help="errors 汇总全部当前阻塞代次的原因")
     p.add_argument("--reason", help="retry 只重派选定原因。OOM-008 只选本次修复覆盖的旧前向显存错误")
     p.add_argument("--yes", action="store_true", help="retry --reason 执行本次匹配的清单")
@@ -672,7 +679,7 @@ def main():
     p.add_argument("--watch", type=int, default=0, help="now 或 pace 间隔指定秒数再看同代步号")
     p.add_argument("--readers", type=int, choices=range(1, 17), default=6, help="pace 小文件读取并发")
     p.add_argument("--json", action="store_true")
-    p.add_argument("--detail", action="store_true", help="storage 展开分组、较早保存和大项")
+    p.add_argument("--detail", action="store_true", help="task 展开代次，storage 展开分组、较早保存和大项")
     p.add_argument("--quota-gib", type=float, help="storage 设置项目参考配额，单位 GiB，默认按十进制 2 TB")
     for flag in ("--data_url", "--train_url", "--ckpt_url"):
         p.add_argument(flag, help=argparse.SUPPRESS)
@@ -717,6 +724,8 @@ def main():
         a.output = Path("result.json")
     if a.install_service and a.action != "coordinator":
         p.error("--install-service 只适用于 coordinator")
+    if a.repair and (a.action != "retry" or len(a.args) != 1 or a.reason is not None or a.yes):
+        p.error("--repair 仅用于 retry 单个任务，不能和 --reason、--yes 合用")
     if a.by_reason and a.action != "errors":
         p.error("--by-reason 用于 errors")
     if (a.reason is not None or a.yes) and (a.action != "retry" or a.args):
@@ -1010,21 +1019,31 @@ def action(a, p, root, program):
         value = [describe(state, attempts, r, nodes) for r in rows]
     elif a.action == "retry":
         from runqlib.work_ledger import Journal
-        from retry_reasons import retry_one
+        from retry_reasons import retry_one, repair_reception
 
-        if len(a.args) != 1 or a.generation is None:
-            p.error("retry TASK --generation N")
-        row = retry_one(Journal(state), a.args[0], a.generation, program)
+        if len(a.args) != 1 or (a.generation is None and not a.repair):
+            p.error("retry TASK --generation N 或 retry TASK --repair")
+        operation = repair_reception if a.repair else retry_one
+        row = operation(Journal(state), a.args[0], a.generation, program)
         value = dict(
             task=row["task"],
             generation=row["generation"],
             state=row["state"],
             required_labels=row["required_labels"],
         )
+        if a.repair:
+            value.update(capacity_floor=row["capacity_floor"], history=len(row["capacity_failures"]),
+                         resume_step=(row.get("checkpoint") or {}).get("step"))
+            if not a.json:
+                print(f"{short_code(row['task'])} g{row['generation']} 已重派，等待 r{row['required_labels']['program']['min']} "
+                      f"及以上实例，最低 t{row['capacity_floor']}，保留 {value['history']} 次显存失败记录，"
+                      f"恢复步 {value['resume_step'] if value['resume_step'] is not None else '暂无'}")
+                return
     elif a.action == "task":
         if len(a.args) != 1:
             p.error("task 需要一个任务名")
         row = work_view.task(state, a.args[0])
+        revision = row.get("revision")
         if a.generation is not None and a.generation != row["generation"]:
             if not 1 <= a.generation <= row["generation"]:
                 p.error("此任务没有这个代次")
@@ -1034,6 +1053,12 @@ def action(a, p, root, program):
                 state="historical",
             )
         value = describe(state, attempts, row, {}, detail=True)
+        if a.detail and revision:
+            from r5_telemetry import attempt_history
+            try:
+                value["history"] = attempt_history(state, attempts, row["task"], revision, a.generation)
+            except (OSError, ValueError, KeyError, TypeError, IndexError) as err:
+                value["history_error"] = str(err)
     elif a.action == "results":
         from results import export
 
@@ -1115,6 +1140,11 @@ def printed(a, value):
     elif a.action in ("task", "running", "errors"):
         for r in value if isinstance(value, list) else [value]:
             print(task_line(r))
+            if r.get("history"):
+                from r5_telemetry import display_history
+                display_history(r["history"])
+            if "history_error" in r:
+                print("历代明细未能核对", r["history_error"])
         if value == []:
             print("本页 0 项")
     else:

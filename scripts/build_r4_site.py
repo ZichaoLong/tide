@@ -39,6 +39,7 @@ R5_APP = [
     "pilotlab/r5_sampling.py",
     "pilotlab/local_moe.py",
     "pilotlab/r5_diagnostics.py",
+    "pilotlab/r5_sources.py",
 ]
 
 
@@ -218,11 +219,19 @@ def build(a):
             manifest = json.loads(z.read("site-release.json"))
             if manifest["runq"] != rq or json.loads(z.read("payload/runq/.runq-release.json"))["commit"] != rq:
                 raise ValueError("the delivered runq does not match the selected commit")
-            if getattr(a, "executor_only", False):
+            if r5 and a.revision >= 21:
+                sources = runpy.run_path(str(app / "pilotlab/r5_sources.py"))
+                current_source = sources["checked_source"](manifest)
+                if a.compatible_with:
+                    with zipfile.ZipFile(a.compatible_with) as old:
+                        prior = json.loads(old.read("site-release.json"))
+                    if not sources["can_restore"](sources["checked_source"](prior), current_source):
+                        raise ValueError("R5 checkpoint source has no approved migration")
+            if getattr(a, "executor_only", False) or (r5 and a.revision >= 21):
                 skill = z.read("payload/runq/skills/use-runq/SKILL.md")
                 if skill != command(a.runq, "show", rq + ":skills/use-runq/SKILL.md"):
                     raise ValueError("embedded use-runq and selected runq differ")
-                if a.compatible_with:
+                if getattr(a, "executor_only", False) and a.compatible_with:
                     with zipfile.ZipFile(a.compatible_with) as old:
                         prior = json.loads(old.read("site-release.json"))
                     if any(prior[k] != manifest[k] for k in ("base", "batch", "implementation", "application_sha256")):
@@ -254,6 +263,9 @@ def build(a):
         pinned_copy(ROOT, project, [("docs/r5-field.md", "现场操作.md")], out)
         helper = io.BytesIO()
         with zipfile.ZipFile(helper, "w") as archive:
+            archive.writestr(zipfile.ZipInfo("r5_sources.py"),
+                             command(ROOT, "show", project + ":pilotlab/r5_sources.py"),
+                             compress_type=zipfile.ZIP_DEFLATED)
             for src, dest in [("r5_return", "__main__"), ("r4_small", "r4_small"), ("remote_site/r5_groups","r5_groups")]:
                 archive.writestr(
                     zipfile.ZipInfo(dest + ".py"),

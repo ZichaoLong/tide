@@ -141,8 +141,14 @@ def export(root, state, attempts, output, *, stage=None, final=False):
         if head.get("reason"):
             rec["reason"] = str(head["reason"])[:400]
         if head.get("capacity_failures"):
+            environments = {}
+            if head.get("capacity_budget_start"):
+                rec["capacity_retry"] = dict(start=head["capacity_budget_start"],
+                                             floor=head.get("capacity_floor", 0),
+                                             evidence=head.get("capacity_evidence_start", 0))
             rec["capacity_failures"] = [
                 dict(generation=e["generation"], variant=e["variant"], tier=e["level"], kind=e["kind"],
+                     environment=environments.setdefault(digest(e["labels"]), len(environments) + 1),
                      chip=e["labels"].get("chip_model"), capacity_mib=e["labels"].get("chip_capacity_mib"))
                 for e in head["capacity_failures"]
             ]

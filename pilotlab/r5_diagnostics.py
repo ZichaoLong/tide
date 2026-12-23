@@ -78,15 +78,22 @@ def intervention(core, name):
             def incoming(region, *args, **kwargs):
                 content, *rest = original(region, *args, **kwargs)
                 mask = torch.zeros((len(content), content.shape[3]), dtype=torch.bool)
-                for i, node in enumerate(graph.regions[region]):
+                rows = kwargs.get("rows")
+                if rows is None:
+                    rows = range(len(graph.regions[region]))
+                for i, row in enumerate(rows):
+                    node = graph.regions[region][row]
                     for j, edge in enumerate(graph.incoming[node]):
                         src = graph.nodes[graph.edges[edge].src]
                         dst = graph.nodes[node]
                         mask[i, j] = src.role == "H" if name == "mute_hub" else src.role == dst.role == "D"
                 return content.masked_fill(mask.to(content.device)[:, None, None, :, None], 0), *rest
 
+            if "_incoming" in vars(core):
+                cleanup.callback(setattr, core, "_incoming", original)
+            else:
+                cleanup.callback(delattr, core, "_incoming")
             core._incoming = incoming
-            cleanup.callback(delattr, core, "_incoming")
         else:
             raise ValueError("unknown intervention")
         yield

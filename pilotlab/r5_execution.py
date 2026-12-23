@@ -193,10 +193,19 @@ def configure(spec, profile):
         if profile["mode"] != "none":
             raise ValueError("recomputation requested outside Tide")
         return spec
+    config = spec["config"]
+    # Preserve the frozen scientific specification. Only change the physical
+    # layout on the validated family. The foundation also checks actual padding.
+    layout = {}
+    if (config.get("aggregation", "source_residual") == "source_residual"
+            and config.get("region_batch_size", 1) == 1
+            and config.get("shannon_support_policy", "strict") == "strict"
+            and config.get("topology", {}).get("partition") == "mixed"):
+        layout["reception_layout"] = "degree"
     return dict(
         spec,
         config=dict(
-            spec["config"],
+            config, **layout,
             checkpoint_reception=profile["mode"] == "reception",
             checkpoint_regions=profile["mode"] == "regions",
         ),

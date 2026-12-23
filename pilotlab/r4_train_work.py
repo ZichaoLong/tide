@@ -23,7 +23,7 @@ class EdgeTraffic:
         self.core = core
         graph = core.graph
         self.routes, self.bins, pictures = [], {}, []
-        self.observed_regions = set()
+        self.observed_rows = set()
         for region, owners in enumerate(graph.regions):
             entries = []
             for row, owner in enumerate(owners):
@@ -62,6 +62,12 @@ class EdgeTraffic:
         def capture(region, *args, **kwargs):
             values = original(region, *args, **kwargs)
             entries = self.routes[region]
+            # Physical reception groups have local row numbers. Edge identity
+            # and coverage always refer to the original graph region.
+            rows = kwargs.get("rows")
+            if rows is not None:
+                local = {row: i for i, row in enumerate(rows)}
+                entries = [(k, row, slot) for k, row, slot in entries if row in local]
             if entries:
                 # The existing route table numbers real edges in graph.incoming
                 # order; external input slots and rectangular padding are excluded.
@@ -76,22 +82,28 @@ class EdgeTraffic:
                     physical[weak] = np.exp(physical[weak])
                 mass = physical.sum(-1)
                 for key, row, slot in entries:
+                    self.observed_rows.add((region, row))
+                    if rows is not None:
+                        row = local[row]
                     table = self.bins[key]
                     table["slots"] += valid_ticks
                     table["positive"] += int(positive[row, slot])
                     table["mass"] += float(mass[row, slot])
-                self.observed_regions.add(region)
             return values
 
+        nested = "_incoming" in vars(self.core)
         self.core._incoming = capture
         try:
             yield
         finally:
-            del self.core._incoming
+            if nested:
+                self.core._incoming = original
+            else:
+                del self.core._incoming
 
     def snapshot(self):
-        return dict(structure=self.structure, bins=self.bins, covered=all(not entries or r in self.observed_regions
-                                                                         for r, entries in enumerate(self.routes)))
+        return dict(structure=self.structure, bins=self.bins, covered=all(
+            (r, row) in self.observed_rows for r, entries in enumerate(self.routes) for _, row, _ in entries))
 
 
 def merged_traffic(peers):

@@ -232,6 +232,11 @@ def restore_rng(state, device):
 def compatible_contract(saved, expected):
     if saved == expected:
         return True
+    if "recipe" in expected:
+        # Only R5 includes the full training recipe in its checkpoint contract.
+        from .r5_sources import can_restore
+        return (can_restore(saved.get("source"), expected["source"])
+                and saved == dict(expected, source=saved.get("source")))
     # The field bundle puts the standalone analysis script at app/r4_report.py.
     if (Path(__file__).resolve().parents[1] / "r4_report.py").is_file():
         from r4_report import LEGACY_SOURCE, TILED_SOURCE

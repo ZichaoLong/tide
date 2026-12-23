@@ -45,6 +45,7 @@ def display_oom(state, as_json):
             last = events[-1]
             return dict(code=short_code(task), events=len(events), last_generation=last["generation"],
                         last_variant=last["variant"], kind=last["kind"], state=row["state"],
+                        floor=row.get("capacity_floor"), budget_start=row.get("capacity_budget_start", 0),
                         generation=row["generation"], variant=row.get("variant"))
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return None
@@ -71,16 +72,16 @@ def display_oom(state, as_json):
         table([capacity_cells(cap)])
     if rows:
         kinds = {"oom": "未见争用", "contended_oom": "有争用", "unobserved_oom": "采样不足"}
-        lines = [("任务短码", "次数", "上次OOM", "当时方案", "同卡情况", "代次", "现状", "当前方案")]
+        lines = [("任务短码", "次数", "上次OOM", "当时方案", "同卡情况", "代次", "现状", "当前方案", "重派下限")]
         for r in rows:
             active = r["state"] in ("running", "claimed", "handover")
             lines.append((r["code"], r["events"], f"g{r['last_generation']}", r["last_variant"],
                           kinds.get(r["kind"], "?"), f"g{r['generation']}",
                           "已接受" if r["state"] == "accepted" else LABELS.get(r["state"], r["state"]),
-                          r["variant"] if active and r["variant"] else "-"))
+                          r["variant"] if active and r["variant"] else "-", f"t{r['floor']}" if r["floor"] else "-"))
         table(lines, right=(1, 2, 5))
         print("方案首段 n 是卡数，m 是每卡微批上限，末段 t 是显存回退档位。")
-        print("按代次计数。查失败现场用 python3 job.py task 短码 --generation 数字")
+        print("按代次累计，含重派前历史。task 短码 --detail 查历代，task 短码 --generation 数字 查现场")
     elif matched and not missing:
         print("当前账本没有保留 OOM 记录。")
     elif cap is None and not tokens:

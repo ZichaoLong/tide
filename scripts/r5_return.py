@@ -167,6 +167,13 @@ def compact(snapshot, group=None, through=None, only=False, at_mi=None):
     policy_ids = [r["id"] for r in changes if r["id"].startswith("site-policy-")]
     if policy_ids != [f"site-policy-{n}-{digest(step)}" for n, step in enumerate(snapshot["policies"], 1)]:
         raise ValueError("现场策略与修订链不符")
+    if hasattr(__loader__, "archive"):
+        from r5_sources import BATCH, can_restore, checked_source
+    else:
+        if not __package__:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from pilotlab.r5_sources import BATCH, can_restore, checked_source
+    sources = {}
     for identity, manifest in snapshot["programs"].items():
         if (
             hashlib.sha256(encode(manifest) + b"\n").hexdigest() != identity
@@ -174,6 +181,8 @@ def compact(snapshot, group=None, through=None, only=False, at_mi=None):
             or manifest["implementation"] != snapshot["implementation"]
         ):
             raise ValueError("程序与本批身份不同")
+        if snapshot["batch"] == BATCH:
+            sources[identity] = checked_source(manifest)
     out = pick(snapshot, "batch baseline site implementation sampled_at final complete_stage")
     out.update(
         schema=FORMAT,
@@ -199,7 +208,7 @@ def compact(snapshot, group=None, through=None, only=False, at_mi=None):
         if c["id"] != k:
             raise ValueError("任务与配方不符 " + k)
         member = pick(
-            m, "state control revision generation priority error provisional_curve capacity_failures milestones schedule eligible_since"
+            m, "state control revision generation priority error provisional_curve capacity_failures capacity_retry milestones schedule eligible_since"
         )
         reason = m.get("reason", "")
         if reason and len(reason) <= 64 and reason.replace("_", "").isalnum():
@@ -264,6 +273,12 @@ def compact(snapshot, group=None, through=None, only=False, at_mi=None):
             or r["runq_commit"] != manifest["runq"]
         ):
             raise ValueError("训练程序来源不符 " + k)
+        if snapshot["batch"] == BATCH:
+            expected = sources[r["release"]]
+            prior = u.get("restored_model_source_sha256")
+            if (u.get("model_source_sha256") != expected
+                    or (prior is not None and not can_restore(prior, expected))):
+                raise ValueError("模型或恢复源码未经本批核验 " + k)
         code = str(r["program_revision"])
         program = pick(r, "runq_commit application_sha256 release")
         if out["programs"].setdefault(code, program) != program:
@@ -450,7 +465,7 @@ def combine(old, new):
         for attempt in new["members"][k].get("schedule", ()):
             base = previous.get(attempt["g"], {})
             for field in ("claimed","session","variant","restore","restore_g","started","ended","priority",
-                          "program","program_runq","worker_program","executor"):
+                          "program","program_runq","worker_program","executor","capacity_basis","chip_capacity_mib"):
                 if field in base and field in attempt and base[field] != attempt[field]:
                     raise ValueError("已记录的调度代次冲突 " + k)
         prior = {p["at"]: p for p in old["members"][k].get("milestones", [])}

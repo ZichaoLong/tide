@@ -65,6 +65,7 @@ def generation_rows(j, key, revision):
                         raise ValueError("检查点来源代次异常 " + key)
                 rows[g] = dict(g=g, eligible=when(d.get("eligible_at")), claimed=when(row["claimed_at"]),
                     restore=cp.get("step"), restore_g=source, priority=row.get("priority_at_claim"),
+                    capacity_basis=d.get("capacity_basis") if d.get("capacity_basis") != "initial" else None,
                     revision=row.get("plan_at_claim"), prefer=d.get("preferred"), basis=d.get("basis"),
                     predicted=when(d.get("seconds")), via="resize" if d.get("resize") else
                     d.get("recall") or ("transfer" if row.get("from_owner") else
@@ -77,6 +78,7 @@ def generation_rows(j, key, revision):
             rows[g].update(session=session(row["owner"]), variant=row["variant"],
                            worker_program=int(version) if re.fullmatch("[1-9][0-9]{0,8}", version) else None,
                            executor=short_commit(labels.get("executor")),
+                           chip_capacity_mib=labels.get("chip_capacity_mib"),
                            peers=max((p.get("peers") for p in parts if p.get("peers") is not None), default=None),
                            cards=sum(len(p.get("slots", ())) for p in parts), state=mode,
                            chip=parts[0].get("labels", {}).get("chip_model"))
@@ -90,7 +92,7 @@ def generation_rows(j, key, revision):
                            reason=short_reason(row.get("reason")), saved=(row.get("checkpoint") or {}).get("step"))
     for g, item in rows.items():
         area = j.attempt(dict(task=key, generation=g))
-        # Only export reads the small rank receipt. Never infer the program that
+        # Only export and explicit task detail read receipts. Never infer the program that
         # actually started from the worker or from the current installation.
         app = read(area / "application-r0.json") if "started" in item else {}
         if app:
@@ -114,6 +116,54 @@ def generation_rows(j, key, revision):
         if item.get("ended") and item["state"] == "accepted":
             item.pop("saved", None)  # previous recovery, not this generation's last save
     return [{k:v for k,v in row.items() if v is not None} for row in rows.values()]
+
+
+def attempt_history(state, attempts, key, revision, generation=None):
+    """For explicit task detail only. No Journal constructor or controller writes."""
+    token = hashlib.sha256(key.encode()).hexdigest()
+
+    class Files:
+        def file(self, name, number):
+            return state / "transitions" / f"{token}.{number}"
+
+        def attempt(self, head):
+            return attempts / token / str(head["generation"])
+
+    files = Files()
+    rows = generation_rows(files, key, revision)
+    head = read(files.file(key, revision))
+    failures = {e["generation"]: e for e in head.get("capacity_failures", [])}
+    scopes = {}
+    for item in rows:
+        failure = failures.get(item["g"])
+        if failure:
+            item["oom"] = failure["kind"]
+            labels = failure.get("labels")
+            if labels:
+                item["failure_environment"] = scopes.setdefault(json.dumps(labels, sort_keys=True), len(scopes)+1)
+    return [r for r in rows if generation is None or r["g"] == generation]
+
+
+def display_history(rows):
+    if __package__:
+        from .panel_table import table
+    else:
+        from panel_table import table
+    reasons = {"lost_participant":"失联", "lost_session":"失联", "queued_transfer":"排队转交",
+               "capacity_exhausted":"显存阻塞", "coordinator_start_timeout":"开工超时",
+               "oom":"显存不足", "unobserved_oom":"显存缺测", "contended_oom":"同卡争用",
+               "running":"运行", "claimed":"已领", "handover":"交接", "accepted":"通过"}
+    basis = {"same_scope":"同环境", "task_history":"跨环境继承", "reserve_last":"保留末档",
+             "larger_device":"较大卡回探", "operator_floor":"重派下限"}
+    lines = [("代次", "方案", "卡型/MiB", "实例/训练", "恢复/进度", "结果", "显存环境", "选档依据")]
+    for r in rows:
+        reason = r.get("oom") or r.get("reason") or r["state"]
+        lines.append((f"g{r['g']}", r["variant"], f"{r.get('chip','?')}/{r.get('chip_capacity_mib','?')}",
+                      f"{r.get('worker_program','?')}/{r.get('program','?')}",
+                      f"{r.get('restore','-')}/{r.get('step','?')}", reasons.get(reason,reason),
+                      r.get("failure_environment","-"), basis.get(r.get("capacity_basis"),"-")))
+    table(lines)
+    print("恢复/进度为恢复步和 rank 0 观测步。? 表示缺读数。显存环境按本任务失败时的整组标签编号。")
 
 
 def capture(j, members, accepted=None):

@@ -209,6 +209,8 @@ def blocked_candidates(state, attempts, *, tiled=False):
 
 def retry_one(journal, task, generation, program, *, tiled=False):
     labels = {"release_picker": "1"} if journal.raw.get("rolling") else {"program": {"min": program["revision"]}}
+    if journal.raw.get("rolling"):
+        labels = dict(journal.get(task).get("required_labels", {}), **labels)
     if tiled:
         labels["reception_tiles"] = "1"
     return journal.retry(task, generation, labels)
@@ -322,6 +324,51 @@ def run(state, attempts, program, *, list_only=False, reason=None, yes=False, as
                 print(f"{title} {short_code(row['task'])} g{row['generation']} {row['detail']}")
         print(f"{reason}  已重派 {len(result['retried'])}  已变化跳过 {len(result['skipped'])}  操作失败 {len(result['failed'])}")
     return int(bool(errors or result["failed"]))
+
+
+def repair_reception(journal, task, generation, program):
+    """One explicit, generation-fenced retry for a previously rectangular R5 receiver."""
+    from rank import read
+    from site_versions import versions
+
+    status = versions(program, journal.path).get("coordinator", {})
+    if (program.get("batch") != "tide-r5-b5f3c2163a99" or program["revision"] < 21 or
+            journal.raw["id"] != program["batch"] or
+            status.get("match") != "current" or status.get("age_s") is None or status["age_s"] > 300):
+        raise ValueError("需先启动新版协调器并确认 version 心跳")
+    head = journal.get(task)
+    g = head["generation"]
+    if (head["state"] != "blocked" or head.get("reason") != "capacity_exhausted"
+            or generation is not None and generation != g):
+        raise ValueError("该项已不在指定显存阻塞代次，未重派")
+    desc = journal.config["tasks"][task]
+    meta = desc["metadata"]["r4"]
+    case = meta["case"]
+    events = head.get("capacity_failures") or []
+    if (not events or events[-1]["generation"] != g or events[-1]["kind"] not in ("oom", "unobserved_oom")
+            or events[-1]["variant"] != head.get("variant") or meta["stage"] != "exploration24"
+            or case.get("study") != "R5" or case.get("mode") != "train" or case["id"] != task
+            or not re.fullmatch(r"E-d(128|256)-n(32|64)-two-(timed|settle)", case["model_id"])):
+        raise ValueError("该项不符合 021 接收分组修复范围")
+    # Read the actual pinned program receipt. An old instance can launch new code.
+    receipt = read(journal.attempt(head) / "application-r0.json", {})
+    if (receipt.get("diagnostic") or receipt.get("task") != task or receipt.get("generation") != g
+            or receipt.get("variant") != head["variant"] or receipt.get("rank") != 0
+            or receipt.get("revision") not in (17,18,19,20)
+            or receipt.get("source_sha256") != "e022c5db4c18893917e1d1bcdbe8fc4ca0847a6b119ce6b8fa710ccbd2405bf9"):
+        raise ValueError("缺旧训练程序开工证据或已用新版，请查看 task，未重复重派")
+    top = max(v["memory_level"] for v in desc["variants"])
+    for variant in desc["variants"]:
+        if variant["memory_level"] == top:
+            p = json.loads(variant["env"]["TIDE_EXECUTION"])
+            if (p["mode"], p["rows"], p["tile"]) != ("regions", 1, 4):
+                raise ValueError("缺少一行区域重算方案")
+    labels = dict(head.get("required_labels", {}))
+    required = labels.get("program", {"min": 21})
+    if not isinstance(required, dict) or labels.get("release_picker", "1") != "1":
+        raise ValueError("已有固定实例要求，未覆盖")
+    labels.update(release_picker="1", program={"min": max(21, required["min"])})
+    return journal.retry(task, g, labels, reset_capacity=True, memory_level=top)
 
 
 def main():
