@@ -29,7 +29,14 @@ R5 已冻结，可在独立目录初装。按组查看和滚动带回见 [现场
 
 ## 自动补位与手动派发
 
-新提交使用独立维护的账户工具 `~/.local/bin/runq`，源码在 `~/tools/runq`，状态目录是 `~/.local/state/runq`。从 `runq submit --help` 或账户 `use-runq` skill 获取字段与完整示例。每个后端申请主机 RAM 与 CPU 线程，NPU 作业还申请每卡 HBM。本机先按 `npu-job` 申请，进程保持在获配范围。多任务用 `runq-in-job -- runq batch join "$PWD/batch"`，见账户 `~/.config/runq/npu-job/README.md`。工作集放持久位置，实例内的队列每次重新建。独立 CPU 作业可用账户队列。目标站根据可见设备表调度。
+新提交使用独立维护的 `~/.local/bin/runq`，源码在 `~/tools/runq`。从 `runq submit --help` 或随版本安装的 `use-runq` skill 获取字段与完整示例。每个后端申请主机 RAM 与 CPU 线程，NPU 作业还申请每卡 HBM。持久工作集跨作业保留，实例内的队列每次重新建。独立 CPU 队列的状态在 `~/.local/state/runq`。
+
+| 运行地点 | 设备范围与观测 | 本项目的派发选择 |
+|---|---|---|
+| 本机 | 本账户通过 `npu-job` 获配。宿主核对作业步和设备探测，容器读取获配快照。两者都在开工前按 rank 复核运行时映射和可用 HBM | 获配内用 `runq-in-job -- runq batch join "$PWD/batch"`。没有连续的进程归属观测时，每颗芯片只派一个 rank。其他获准直用的进程仍可能在复核后进入 |
+| 目标站 | `job.py` 在平台分给容器的范围内，使用随包 runq 的 `npu-smi` 探测。慢机协调器根据各实例报告派发 | 平台将卡分给一个作业后，队内的共享仍由任务声明和资源准入决定。R5 初始 552 项的所有选项都申请整卡。同一多卡实例可并行运行占用不同卡的任务 |
+
+本站申请和映射入口见 `~/.config/runq/npu-job/README.md`。Tide 维护任务声明、恢复语义和项目容量估算。可复用的设备接口、放置、抢占恢复与协调逻辑在 runq 维护，按两站实际反馈回归。发布用同一提交安装和导出，在 runq 源码目录运行 `python3 tools/check_release.py --runtime "$R/current/runq"` 核对本机解包件。离线运行中的实例通过 [R5 版本检查](r5-field.md#从已开跑的-018-切换到-019) 核对。
 
 ```bash
 ~/.local/bin/runq submit --backend cpu --threads 2 --ram-mib 1024 -- ./analyze input
@@ -45,7 +52,7 @@ R5 已冻结，可在独立目录初装。按组查看和滚动带回见 [现场
 
 同轮交接控制器时，新控制器从本轮 `scheduler.json` 和 SQLite 接回全部已派模型，包括已结束待入账的 worker 和已预约待发布命令的请求。接回的模型数可以暂时超过 `pipeline_model_limit`。有新模型名额时，控制器再按冻结计划顺序补位。已有 worker 由各自的服务继续执行。[交接验证](evidence/pilot-r3-pipeline-window-recovery-20261124.json)
 
-项目旧队列的 `limits --cards N --auto-card-ids ID ...` 热调自动使用的物理卡。已有外部进程的卡可用 `auto-share ID ... --until-unix TIMESTAMP` 登记当前进程身份和许可截止时间。后续任务沿用这份许可，出现新的外部进程时队列会等待。`auto-share ID ... --clear` 撤回这些卡的自动共享许可。
+项目旧队列的物理卡授权和外部进程共享许可已退役。旧账本中的这些字段只用于解释当时的派发决定。
 
 ### 用阶段 A 的观测申请 NPU 显存
 
