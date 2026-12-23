@@ -916,13 +916,10 @@ def action(a, p, root, program):
         runtime = verify_tree(HERE, HERE.name)
         return printed(a, dict(status="PASS", base_files=base, program_files=runtime))
     if a.action == "version":
-        return printed(
-            a,
-            {
-                k: program[k]
-                for k in ("kind", "revision", "base", "runq", "implementation")
-            },
-        )
+        from site_versions import versions, summary
+        state, _, _ = paths(a, root)
+        result = versions(program, state)
+        return printed(a, result) if a.json else summary(result)
     if a.action == "check-share":
         from types import SimpleNamespace
         from runqlib.work_cli import fs_check

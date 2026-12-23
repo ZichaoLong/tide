@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import threading
 import time
@@ -344,7 +345,7 @@ def test_identity_change_and_peak_bytes():
 
 
 def test_auto_share_fills_and_refills_without_a_manual_job(tmp_path):
-    from pilotlab.runq import main
+    from pilotlab.runq_store import manual_grant
     from pilotlab.runq_runtime import allowed
 
     db = connect(tmp_path)
@@ -352,8 +353,8 @@ def test_auto_share_fills_and_refills_without_a_manual_job(tmp_path):
     snap = samples([resident], used=25)
     put(db, "limits", dict(cards=1, cpu=0, auto_card_ids=[1]))
     put(db, "samples", snap)
-    args = ["--root", str(tmp_path), "auto-share", "1"]
-    main([*args, "--until-unix", str(int(time.time())+60)])
+    grant = manual_grant(db, tmp_path, "npu:1", time.time()+60)
+    put(db, "limits", dict(cards=1, cpu=0, auto_card_ids=[1], auto_share_grants={"1":grant}))
     jobs = [submit(db, name, spec(35)) for name in ("first", "second", "next")]
     place(db, tmp_path, snap)
     lease = db.execute("SELECT * FROM leases").fetchone()
@@ -372,7 +373,7 @@ def test_auto_share_fills_and_refills_without_a_manual_job(tmp_path):
     put(db, "samples", samples([changed], used=25))
     assert allowed(db, tmp_path, job, lease)
     put(db, "samples", snap)
-    main([*args, "--clear"])
+    put(db, "limits", dict(cards=1, cpu=0, auto_card_ids=[1]))
     assert allowed(db, tmp_path, job, lease)
     assert lookup(db, jobs[1])["state"] == "running"
 
@@ -491,6 +492,7 @@ def test_cpu_reservation_uses_only_bound_previous_trajectory(tmp_path,tamper):
 
 
 @pytest.mark.parametrize("manual", [True, False])
+@pytest.mark.skipif(not os.environ.get("TIDE_R3_QUEUE_HELPER"), reason="requires archived R3 helper for replay")
 def test_shared_cooperative_second_sample_checks_identity_and_hbm(monkeypatch, manual):
     from pilotlab import runq_devices
     from pilotlab.shared_npu3 import load_queue_helper
@@ -510,3 +512,15 @@ def test_shared_cooperative_second_sample_checks_identity_and_hbm(monkeypatch, m
     assert not card(used=33).is_free(**kwargs)
     occupant["start_ticks"]+=1
     assert not card().is_free(**kwargs)
+
+def test_archive_cli_can_only_inspect_ledger(tmp_path, capsys):
+    from pilotlab.runq import main
+
+    db=connect(tmp_path)
+    submit(db, "existing", spec(35))
+    db.close()
+    main(["--root", str(tmp_path), "status", "--json"])
+    assert json.loads(capsys.readouterr().out)["dispatcher"] == "retired"
+    for action in ("start", "submit", "_dispatch", "auto-share"):
+        with pytest.raises(SystemExit):
+            main(["--root", str(tmp_path), action])

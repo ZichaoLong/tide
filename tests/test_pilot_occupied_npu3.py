@@ -18,6 +18,7 @@ def policy():
             "ordinary_limits": {"max_npu_devices": 8, "target_npu_devices": 8}}
 
 
+@pytest.mark.skipif(not os.environ.get("TIDE_R3_QUEUE_HELPER"), reason="requires archived R3 helper for replay")
 def test_queue_keeps_fifo_second_sample_locks_and_driver_identities(tmp_path, monkeypatch, policy):
     helper = load_queue_helper()
     samples = occupied.bind_queue_admission(helper, {"temporary_npu": policy})
@@ -56,6 +57,7 @@ def test_queue_keeps_fifo_second_sample_locks_and_driver_identities(tmp_path, mo
 
 
 @pytest.mark.parametrize("change", ["start", "uid", "boot", "expiry", "memory", "compute", "health", "device"])
+@pytest.mark.skipif(not os.environ.get("TIDE_R3_QUEUE_HELPER"), reason="requires archived R3 helper for replay")
 def test_occupied_card_requires_all_conditions(policy, change):
     helper = load_queue_helper()
     pid = os.getpid()

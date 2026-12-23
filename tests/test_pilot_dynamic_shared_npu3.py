@@ -211,6 +211,7 @@ def test_dead_controller_prevents_start_and_releases_only_after_empty_drain(tmp_
     assert result["remaining_descendants"] == [] and instance.lease.released
 
 
+@pytest.mark.skipif(not os.environ.get("TIDE_R3_QUEUE_HELPER"), reason="requires archived R3 helper for replay")
 def test_real_queue_adapter_does_not_wait_for_a_dead_controller(tmp_path, monkeypatch):
     value, path, _ = request(tmp_path)
     value["dynamic_admission"]["controller_identity"]["start_ticks"] += 1

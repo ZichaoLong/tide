@@ -1,7 +1,7 @@
 """Bounded first-cycle task scheduling; this module does not import Torch.
 
-Run this controller inside a detached ``background.slice`` user service.  NPU
-admission remains owned by the installed cooperative queue helper.  A task's
+Legacy NPU plans require their original explicit adapter. New campaigns
+use runq in an upstream allocation. A task's
 worker result, subprocess status, and process termination are separate facts.
 """
 from __future__ import annotations
@@ -27,7 +27,6 @@ from typing import Any
 
 
 GIB = 1024 ** 3
-QUEUE_HELPER = Path("/mi/data2T/zlong/home/.agents/skills/use-local-ascend/scripts/run_on_free_npu.py")
 TERMINAL = {"completed", "failed", "budget_exhausted", "not_started"}
 SUCCESSFUL_PARENT = {"completed", "budget_exhausted"}
 PAGE_BYTES = os.sysconf("SC_PAGE_SIZE")
@@ -146,7 +145,21 @@ def parse_quota(text: str) -> list[Quota]:
     return rows
 
 
-def current_quota(filesystem: str | None = None) -> Quota:
+def current_quota(filesystem: str | None = None, *, path: Path = Path(".")) -> Quota:
+    if shutil.which("ascend"):
+        result = subprocess.run(["ascend", "quota", "--details", "--path", str(path), "--json"],
+                                text=True, capture_output=True, timeout=10, check=True)
+        report = json.loads(result.stdout)
+        observed = report["paths"][0]
+        domain = observed.get("domain")
+        if (not domain or observed.get("attribution") != "verified"
+                or filesystem is not None and domain != filesystem):
+            raise RuntimeError("unverified quota domain for the current project")
+        row = report["domains"][domain]
+        if row.get("new_files_blocked") or row.get("hard_bytes") is None:
+            raise RuntimeError("project cannot confirm writable quota")
+        return Quota(domain, row["used_bytes"], row.get("soft_bytes") or 0,
+                     row["hard_bytes"], int(row.get("grace_deadline") or 0))
     result = subprocess.run(["quota", "-w", "-v", "-p"], capture_output=True,
                             text=True, timeout=10, env={**os.environ, "LC_ALL": "C"})
     # quota(1) reports limit warnings through its exit status as well as stdout.
@@ -179,7 +192,7 @@ def tree_bytes(root: Path) -> int:
 
 
 def storage_snapshot(root: Path, plan: dict[str, Any]) -> dict[str, Any]:
-    quota = current_quota(plan.get("quota_filesystem"))
+    quota = current_quota(plan.get("quota_filesystem"), path=root)
     free = shutil.disk_usage(root).free
     used = tree_bytes(root)
     margin = int(plan.get("quota_reserve_bytes", 16 * GIB))
@@ -483,7 +496,7 @@ class Scheduler:
         # Resolving a venv's python symlink would silently escape its packages.
         self.python = os.path.abspath(args.python)
         self.data = Path(args.data).resolve()
-        self.queue_helper = Path(self.plan.get("queue_helper", str(QUEUE_HELPER))).resolve()
+        self.queue_helper = Path(self.plan["queue_helper"]).resolve() if self.plan.get("queue_helper") else None
         self.worker_module = self.plan.get("worker_module", "pilotlab.worker")
         self.started = time.time()
         self.deadline = self.started + args.duration_seconds
@@ -822,6 +835,8 @@ class Scheduler:
         return task, resolution
 
     def launch(self, task: dict[str, Any], cpus: list[int], memory_admission: dict[str, Any] | None = None) -> None:
+        if task["backend"] == "npu" and self.queue_helper is None:
+            raise RuntimeError("legacy NPU plan has no queue_helper. Use runq inside a scheduler allocation")
         if self.foundation_source is not None and not self.foundation_source.is_dir():
             raise FileNotFoundError(f"declared foundation source disappeared: {self.foundation_source}")
         directory = self.root / "tasks" / task["id"]

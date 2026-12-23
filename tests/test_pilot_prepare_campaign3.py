@@ -17,7 +17,7 @@ from pilotlab.scheduler import Quota
 
 @pytest.mark.parametrize("hard,free,available", [(700, 1000, 300), (700, 250, 250), (0, 1000, 1000)])
 def test_storage_observation_above_soft_quota(tmp_path, monkeypatch, hard, free, available):
-    monkeypatch.setattr(p, "current_quota", lambda: Quota("fs", 400, 300, hard, 0))
+    monkeypatch.setattr(p, "current_quota", lambda *, path: Quota("fs", 400, 300, hard, 0))
     monkeypatch.setattr(p.shutil, "disk_usage", lambda _: SimpleNamespace(free=free))
     record = p.storage_observation(tmp_path / "out", reserve=available-1, snapshot_bytes=1)
     assert record["available_storage_bytes"] == available
@@ -26,7 +26,7 @@ def test_storage_observation_above_soft_quota(tmp_path, monkeypatch, hard, free,
 
 
 def test_snapshot_needs_space_for_one_copy_and_rejects_full_filesystem(tmp_path, monkeypatch):
-    monkeypatch.setattr(p, "current_quota", lambda: Quota("fs", 400, 300, 500, 0))
+    monkeypatch.setattr(p, "current_quota", lambda *, path: Quota("fs", 400, 300, 500, 0))
     monkeypatch.setattr(p.shutil, "disk_usage", lambda _: SimpleNamespace(free=1000))
     assert p.storage_observation(tmp_path, reserve=0, snapshot_bytes=100)["available_storage_bytes"] == 100
     with pytest.raises(ValueError, match="insufficient quota/filesystem"):
@@ -87,7 +87,7 @@ def inputs(tmp_path, monkeypatch):
                                 "result_path": str(result_path), "result_sha256": p.sha256(result_path),
                                 "cpu_threads": 4, "sequence_length": 128}]}
     report_path = write_json(output / "preflight-report.json", report)
-    monkeypatch.setattr(p, "current_quota", lambda: quota)
+    monkeypatch.setattr(p, "current_quota", lambda *, path: quota)
     monkeypatch.setattr(p.shutil, "disk_usage", lambda path: SimpleNamespace(free=2000 * p.GIB))
     monkeypatch.setattr(p, "frozen_subjects", lambda prepared: deepcopy(subjects))
 

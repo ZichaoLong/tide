@@ -423,7 +423,7 @@ def test_resource_boundaries_stop_before_admission(supervisor_factory, monkeypat
     write_json(supervisor.config["budget_ledger"], ledger)
     used = {"hard_quota": 1901, "above_soft_quota": 1200}.get(boundary, 0)
     quota = Quota(used, 1000, 2000)
-    monkeypatch.setattr(s, "current_quota", lambda: quota)
+    monkeypatch.setattr(s, "current_quota", lambda *, path: quota)
     monkeypatch.setattr(s.shutil, "disk_usage", lambda path: SimpleNamespace(free=99 if boundary == "filesystem" else 10000))
     own = {"pid": os.getpid(), "start_ticks": 1, "ppid": 0, "pgrp": os.getpid(),
            "state": "S", "rss_bytes": 1001 if boundary == "rss" else 100}
@@ -442,7 +442,7 @@ def test_resource_boundaries_stop_before_admission(supervisor_factory, monkeypat
 def test_default_storage_admission_uses_physical_headroom(supervisor_factory, monkeypatch, used, hard, free, reason):
     supervisor = supervisor_factory()
     del supervisor.config["storage_reserve_bytes"]
-    monkeypatch.setattr(s, "current_quota", lambda: Quota(used, 1000, hard))
+    monkeypatch.setattr(s, "current_quota", lambda *, path: Quota(used, 1000, hard))
     monkeypatch.setattr(s.shutil, "disk_usage", lambda _: SimpleNamespace(free=free))
     own = {"pid": os.getpid(), "ppid": 0, "start_ticks": 1, "rss_bytes": 100}
     monkeypatch.setattr(s, "process_table", lambda **kwargs: {os.getpid(): own})
@@ -489,7 +489,7 @@ def test_preparation_device_budget_is_cumulative_across_segments(supervisor_fact
 def test_unavailable_resource_observation_blocks_and_closes_gate(supervisor_factory, monkeypatch):
     supervisor = supervisor_factory()
 
-    def unavailable():
+    def unavailable(*, path):
         raise RuntimeError("quota unavailable")
 
     monkeypatch.setattr(s, "current_quota", unavailable)
@@ -503,7 +503,7 @@ def test_unavailable_resource_observation_blocks_and_closes_gate(supervisor_fact
 def test_process_table_observation_failure_still_persists_closed_gate(supervisor_factory, monkeypatch):
     supervisor = supervisor_factory()
     monkeypatch.setattr(supervisor, "_start", forbid_launch)
-    monkeypatch.setattr(s, "current_quota", lambda: Quota(0, 10000, 20000))
+    monkeypatch.setattr(s, "current_quota", lambda *, path: Quota(0, 10000, 20000))
 
     def unreadable(**kwargs):
         raise RuntimeError("unreadable owned process table")
@@ -749,6 +749,7 @@ def test_preparation_claim_includes_other_segments_before_spawn(supervisor_facto
 def test_long_queue_ids_stay_distinct_and_within_helper_limit(supervisor_factory, monkeypatch):
     supervisor = supervisor_factory()
     calls = fake_spawn(monkeypatch)
+    supervisor.config["queue_helper"] = "synthetic-queue.py"
     supervisor.config["run_id"] = "run" * 30
     for suffix in ("a", "b"):
         request = task(id="model" * 35 + suffix, device="npu:0")

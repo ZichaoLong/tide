@@ -150,10 +150,10 @@ def verify_preflight(prepared, report_path):
 
 
 def storage_observation(output, *, reserve, snapshot_bytes):
-    quota = current_quota()
     parent = Path(output).resolve()
     while not parent.exists():
         parent = parent.parent
+    quota = current_quota(path=parent)
     free = shutil.disk_usage(parent).free
     available = storage_headroom(quota, free)
     if available <= 0 or available < reserve + snapshot_bytes:

@@ -29,7 +29,7 @@ R5 已冻结，可在独立目录初装。按组查看和滚动带回见 [现场
 
 ## 自动补位与手动派发
 
-新提交使用独立维护的账户工具 `~/.local/bin/runq`，源码在 `~/tools/runq`，状态目录是 `~/.local/state/runq`。从 `runq submit --help` 或账户 `use-runq` skill 获取字段与完整示例。每个后端申请主机 RAM 与 CPU 线程，NPU 作业还申请每卡 HBM。开发者可在有足够余量的共享卡上手动试跑，向队列附上读数是可选项。
+新提交使用独立维护的账户工具 `~/.local/bin/runq`，源码在 `~/tools/runq`，状态目录是 `~/.local/state/runq`。从 `runq submit --help` 或账户 `use-runq` skill 获取字段与完整示例。每个后端申请主机 RAM 与 CPU 线程，NPU 作业还申请每卡 HBM。本机先按 `npu-job` 申请，进程保持在获配范围。多任务用 `runq-in-job -- runq batch join "$PWD/batch"`，见账户 `~/.config/runq/npu-job/README.md`。工作集放持久位置，实例内的队列每次重新建。独立 CPU 作业可用账户队列。目标站根据可见设备表调度。
 
 ```bash
 ~/.local/bin/runq submit --backend cpu --threads 2 --ram-mib 1024 -- ./analyze input
@@ -41,7 +41,7 @@ R5 已冻结，可在独立目录初装。按组查看和滚动带回见 [现场
 
 `pin` 指定排队任务的 CPU 或物理卡，`request` 可在线调整预约。训练输入、评估、检查点与依赖仍由项目记录。按选定任务的完工时间和结果可用时刻决定优先级。
 
-已冻结 Stage A 作业通过 `python scripts/status.py` 和启动指针中的 `runq_root` 查看，其独立工作服务使用原有的项目状态目录。项目队列的低层检查入口是 `python -m pilotlab.runq --root ~/.local/state/tide-runq status`。[项目状态](#查状态)
+已冻结 Stage A 作业通过 `python scripts/status.py` 和启动指针中的 `runq_root` 查看，其独立工作服务使用原有的项目状态目录。旧队列只保留账本查询。旧设备集成测试按需通过 `TIDE_R3_QUEUE_HELPER` 引用归档的适配器。低层检查入口是 `python -m pilotlab.runq --root ~/.local/state/tide-runq status`。[项目状态](#查状态)
 
 同轮交接控制器时，新控制器从本轮 `scheduler.json` 和 SQLite 接回全部已派模型，包括已结束待入账的 worker 和已预约待发布命令的请求。接回的模型数可以暂时超过 `pipeline_model_limit`。有新模型名额时，控制器再按冻结计划顺序补位。已有 worker 由各自的服务继续执行。[交接验证](evidence/pilot-r3-pipeline-window-recovery-20261124.json)
 

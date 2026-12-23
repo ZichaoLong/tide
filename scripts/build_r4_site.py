@@ -119,6 +119,8 @@ def build(a):
     project = command(ROOT, "rev-parse", a.project_commit + "^{commit}").decode().strip()
     foundation = command(a.foundation, "rev-parse", a.foundation_commit + "^{commit}").decode().strip()
     rq = command(a.runq, "rev-parse", a.runq_commit + "^{commit}").decode().strip()
+    if getattr(a, "executor_only", False) and not a.compatible_with:
+        raise ValueError("--executor-only requires --compatible-with")
     if not a.compatible_with and (not a.inputs or not a.spec):
         raise ValueError("initial release requires --inputs and --spec")
     r5 = getattr(a, "r5", False)
@@ -214,6 +216,17 @@ def build(a):
         update = out / f"site-update-{a.revision:03d}.pyz"
         with zipfile.ZipFile(update) as z:
             manifest = json.loads(z.read("site-release.json"))
+            if manifest["runq"] != rq or json.loads(z.read("payload/runq/.runq-release.json"))["commit"] != rq:
+                raise ValueError("the delivered runq does not match the selected commit")
+            if getattr(a, "executor_only", False):
+                skill = z.read("payload/runq/skills/use-runq/SKILL.md")
+                if skill != command(a.runq, "show", rq + ":skills/use-runq/SKILL.md"):
+                    raise ValueError("embedded use-runq and selected runq differ")
+                if a.compatible_with:
+                    with zipfile.ZipFile(a.compatible_with) as old:
+                        prior = json.loads(old.read("site-release.json"))
+                    if any(prior[k] != manifest[k] for k in ("base", "batch", "implementation", "application_sha256")):
+                        raise ValueError("executor update cannot change frozen training code or data")
         if a.revision >= 8 and not r5:
             # Check against the report shipped in this exact application revision.
             report = runpy.run_path(str(app / "r4_report.py"))
@@ -336,4 +349,5 @@ if __name__ == "__main__":
     p.add_argument("--r5", action="store_true")
     p.add_argument("--revision", type=int, default=1)
     p.add_argument("--compatible-with", type=Path)
+    p.add_argument("--executor-only", action="store_true", help="verify the runq skill and require unchanged application bytes")
     build(p.parse_args())

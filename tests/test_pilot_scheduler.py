@@ -146,14 +146,26 @@ def test_quota_parser_numeric_grace_and_wrapping():
 
 
 def test_storage_checks_quota_and_filesystem_separately(tmp_path, monkeypatch):
-    monkeypatch.setattr(s, "current_quota", lambda _: s.Quota("/dev/x", 20*s.GIB, 30*s.GIB, 40*s.GIB, 0))
+    monkeypatch.setattr(s, "current_quota", lambda _, *, path: s.Quota("/dev/x", 20*s.GIB, 30*s.GIB, 40*s.GIB, 0))
     monkeypatch.setattr(s.shutil, "disk_usage", lambda _: type("Disk", (), {"free": 100*s.GIB})())
     result = s.storage_snapshot(tmp_path, {"quota_reserve_bytes": 2*s.GIB, "max_output_bytes": 50*s.GIB})
     assert result["available_for_admission_bytes"] == 18*s.GIB
     assert not result["soft_grace_expired_or_unknown"]
 
 
+def test_project_quota_by_domain(monkeypatch):
+    monkeypatch.setattr(s.shutil,"which", lambda _: "/usr/bin/ascend")
+    domain = dict(hard_bytes=70, soft_bytes=30, used_bytes=40, grace_deadline=1987654321)
+    report = dict(paths=[dict(domain="account", attribution="verified")], domains=dict(account=domain))
+    monkeypatch.setattr(s.subprocess,"run",lambda *a,**k: SimpleNamespace(stdout=json.dumps(report)))
+    assert s.current_quota() == s.Quota("account",40,30,70,1987654321)
+    domain["new_files_blocked"] = True
+    with pytest.raises(RuntimeError):
+        s.current_quota()
+
+
 def test_quota_soft_limit_nonzero_exit_keeps_hard_limit(monkeypatch):
+    monkeypatch.setattr(s.shutil,"which", lambda _: None)
     monkeypatch.setattr(s.subprocess, "run", lambda *a, **k: SimpleNamespace(
         returncode=1, stdout="/dev/data 400 300 700 1987654321 2 0 0 0\n", stderr=""))
     quota = s.current_quota()

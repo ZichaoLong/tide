@@ -239,6 +239,7 @@ def test_deadline_prevents_launch_and_new_group_attempt_cannot_overwrite_old_one
 
 
 @pytest.mark.parametrize("policy", ["stop", "continue_running"])
+@pytest.mark.skipif(not os.environ.get("TIDE_R3_QUEUE_HELPER"), reason="requires archived R3 helper for replay")
 def test_shared_adapter_reuses_real_queue_double_sample_and_lock_lifetime(tmp_path, monkeypatch, policy):
     helper = shared.load_queue_helper()
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "runtime"))
@@ -536,3 +537,9 @@ def test_exclusive_whole_card_admission_on_second_sample(tmp_path, late_change, 
     else:
         assert actual["status"] == "completed" and result["peak_parallel_workers"] == 1
         assert [s["projected_bytes"] for s in actual["hbm_admission_samples"]] == [int(50.234375*2**30)] * 2
+
+
+def test_retired_queue_has_no_default_device_access(monkeypatch):
+    monkeypatch.delenv("TIDE_R3_QUEUE_HELPER", raising=False)
+    with pytest.raises(RuntimeError, match="TIDE_R3_QUEUE_HELPER"):
+        shared.load_queue_helper()

@@ -6,7 +6,7 @@
 
 **查命令**　初装后在挂载机运行 `python3 "$R/job.py" help`。`-h` 和 `--help` 也显示同一页，`--help-all` 列出全部参数。直接运行 `job.py` 会启动作业实例。
 
-个人空间只取 `tide-r5.zip`。本包包含磁盘估算和跨代权重回收。请在空目录解开这一个压缩包，用其中的配套文件初装。已下载的旧底包或单独安装器不要混用。
+已有运行目录按[累计升级](#从已开跑的-018-切换到-019)操作。空目录初装先取 `tide-r5.zip`，并在首次启动作业前安装当前累计程序。本包包含磁盘估算和跨代权重回收。请在空目录解开这一个压缩包，用其中的配套文件初装。已下载的旧底包或单独安装器不要混用。
 
 ## 复用原路径前
 
@@ -44,6 +44,7 @@ python3 tide-r5.pyz --base site-base.zip --root "$R"
 python3 "$R/job.py" verify
 python3 "$R/job.py" groups
 python3 "$R/job.py" coordinator --install-service
+python3 tide-r5-019.pyz --root "$R"
 python3 "$R/job.py" service
 ```
 
@@ -79,16 +80,21 @@ python3 "$R/job.py" now
 
 ## 每几小时看什么
 
-已安装 017 的站点可在任一挂载机直接用 018 包查看，下面四条都只读。把 `R` 设为该机能看到的、含 `job.py` 的目录。无需停止作业、换协调器或解压。也支持 `group B`、`probes`、`long` 和 `now --watch 60`。
+### 从已开跑的 018 切换到 019
+
+本次只换调度程序和版本检查，底包、模型、训练代码与接续身份保持不变。用同一个慢机账户执行。R 指向原来含 job.py 的目录。
 
 ```bash
-python3 tide-r5-018.pyz now --root "$R"
-python3 tide-r5-018.pyz groups --root "$R"
-python3 tide-r5-018.pyz group A --root "$R"
-python3 tide-r5-018.pyz oom --root "$R"
+python3 tide-r5-019.pyz --root "$R"
+python3 "$R/job.py" version
+python3 "$R/job.py" now
 ```
 
-如需沿用 `job.py` 直接显示新表格，可在原自管慢机用原账户执行一次 `python3 tide-r5-018.pyz --root "$R"`。**省略查看命令会执行累计升级**，协调器会短暂停启。等待 `READY coordinator rev=18`。已开工任务沿用原程序，无需重提平台作业。
+安装器会重载协调器。确认 READY coordinator rev=19。version 从两张小表核对安装、协调器和近期计算实例。协调器心跳应持续刷新。缺证、未采样、过期和平台排队中都不能作为同版证据。加 `--json` 可查完整提交。
+
+旧计算进程在本次获配内保留旧执行器。先启动少量新实例，确认同版数增长、训练步继续，再分批替换旧作业，或让其自然退出和重排。原有启动命令不变。不要删除旧程序目录、账本或检查点。新启动的协调器及全部近期作业都采用同一提交，才表示在线执行器已统一。已接受结果及此前训练代次保留各自的真实源码身份。
+
+仅查看时可用 `python3 tide-r5-019.pyz groups --root "$R"`。省略查看命令会执行累计升级。
 
 小表按依赖和任务配置预先分组。先看 now，再看 groups。组内需要时再查。下列命令在挂卷机运行，重新登录后重设 R。
 

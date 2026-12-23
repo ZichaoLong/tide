@@ -23,7 +23,7 @@ import time
 
 from .io import atomic_json, sha256
 from .lifecycle3 import cancelled_before_allocation
-from .scheduler import (QUEUE_HELPER, child_subreaper, current_quota, family_members,
+from .scheduler import (child_subreaper, current_quota, family_members,
                         immutable_json, proc_identity, process_table, storage_headroom)
 
 GIB = 1024**3
@@ -257,7 +257,7 @@ class Supervisor:
         if preparation_active and preparation_seconds+current_preparation >= 48*3600:
             return "preparation_device_hour_limit"
         if now-self.last_resources >= 15:
-            q = current_quota()
+            q = current_quota(path=self.output)
             free = shutil.disk_usage(self.output).free
             table = process_table(strict=True)
             seeds = {os.getpid()}
@@ -349,6 +349,8 @@ class Supervisor:
         return True
 
     def _start(self, task, record):
+        if task.get("device", "npu:0").startswith("npu") and not self.config.get("queue_helper"):
+            raise Blocked("legacy NPU plan has no queue_helper. Use runq inside a scheduler allocation")
         self.reserve_task(task, record)
         index = len(record["attempts"])
         attempt = self.output/"tasks"/task["id"]/f"attempt-{index}"
@@ -364,7 +366,7 @@ class Supervisor:
             job_id = f'{self.config["run_id"]}-{task["id"]}-{index}'
             if len(job_id) > 128:
                 job_id = job_id[:95]+"-"+hashlib.sha256(job_id.encode()).hexdigest()[:32]
-            command = [self.config["python"], str(QUEUE_HELPER), "--job-id", job_id,
+            command = [self.config["python"], str(self.config["queue_helper"]), "--job-id", job_id,
                 "--project", "tide-learning-lab-r3", "--priority", "0", "--npu-count", "1",
                 "--max-wait-seconds", str(max(1, int(self.config["deadline_unix"]-time.time()))),
                 "--state-file", str(attempt/"queue.json"), "--", *worker]

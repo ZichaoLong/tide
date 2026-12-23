@@ -1,6 +1,6 @@
 """Finite groups of independent workers sharing one cooperatively owned NPU.
 
-The published queue helper is loaded read-only and owns the usual FIFO,
+An explicit historical queue helper is loaded read-only and owns the usual FIFO,
 two-sample admission and whole-device locks. Initial admission requires an
 empty device unless a frozen grant binds a particular resident and card.
 External occupants are observed outside the group's ownership and cleanup.
@@ -25,7 +25,7 @@ import time
 
 from .io import atomic_json, sha256
 from .occupied_npu3 import bind_queue_admission, validate_lease, worker_wait_reason
-from .scheduler import QUEUE_HELPER, child_subreaper, family_members, proc_identity, process_table
+from .scheduler import child_subreaper, family_members, proc_identity, process_table
 from .sharing_policy3 import SharingPolicy
 
 SCHEMA = "pilot-r3-shared-group-v1"
@@ -291,13 +291,17 @@ def read_admission_chain(manifest, manifest_path, group=None):
 
 
 def load_queue_helper():
+    raw = os.environ.get("TIDE_R3_QUEUE_HELPER")
+    if not raw:
+        raise RuntimeError("retired R3 adapter requires an explicit TIDE_R3_QUEUE_HELPER for historical replay")
+    source = Path(raw).resolve(strict=True)
     name = "_pilot_r3_readonly_ascend_queue"
-    spec = importlib.util.spec_from_file_location(name, QUEUE_HELPER)
+    spec = importlib.util.spec_from_file_location(name, source)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     # Compile read bytes directly: importing this shared asset must not create
     # or refresh __pycache__ under the published skill directory.
-    exec(compile(QUEUE_HELPER.read_bytes(), str(QUEUE_HELPER), "exec"), module.__dict__)
+    exec(compile(source.read_bytes(), str(source), "exec"), module.__dict__)
     return module
 
 
@@ -307,7 +311,8 @@ class QueueLease:
         self.manifest, self.output, self.stop = manifest, output, stop
         self.helper = load_queue_helper()
         self.admission_samples = bind_queue_admission(self.helper, manifest) if "temporary_npu" in manifest else {}
-        self.helper_identity = {"path": str(QUEUE_HELPER), "sha256": sha256(QUEUE_HELPER)}
+        source = Path(self.helper.__file__)
+        self.helper_identity = {"path": str(source), "sha256": sha256(source)}
         runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
         self.queue_dir, self.device_dir = runtime / "ascend-job-queue", runtime / "ascend-device-locks"
         self.job_lock, self.device_locks, self.physical_id = None, (), None
