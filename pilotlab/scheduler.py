@@ -195,15 +195,18 @@ def storage_snapshot(root: Path, plan: dict[str, Any]) -> dict[str, Any]:
     quota = current_quota(plan.get("quota_filesystem"), path=root)
     free = shutil.disk_usage(root).free
     used = tree_bytes(root)
-    margin = int(plan.get("quota_reserve_bytes", 16 * GIB))
-    cap = int(plan.get("max_output_bytes", 128 * GIB))
+    margin = int(plan.get("quota_reserve_bytes", 0))
+    cap = int(plan["max_output_bytes"]) if "max_output_bytes" in plan else None
+    available = storage_headroom(quota, free) - margin
+    if cap is not None:
+        available = min(available, cap - used)
     expired = bool(quota.soft_bytes and quota.used_bytes > quota.soft_bytes
                    and (quota.grace_epoch == 0 or quota.grace_epoch <= time.time()))
     return {"observed_unix": time.time(), "quota": asdict(quota),
             "filesystem_free_bytes": free, "output_bytes": used,
             "reserve_bytes": margin, "output_limit_bytes": cap,
             "quota_limit_basis": "hard",
-            "available_for_admission_bytes": min(storage_headroom(quota, free) - margin, cap - used),
+            "available_for_admission_bytes": available,
             "soft_grace_expired_or_unknown": expired}
 
 

@@ -153,6 +153,23 @@ def test_storage_checks_quota_and_filesystem_separately(tmp_path, monkeypatch):
     assert not result["soft_grace_expired_or_unknown"]
 
 
+@pytest.mark.parametrize(("hard", "expected"), [(0, 300), (240, 220), (400, 300)])
+def test_storage_uses_measured_limits_without_hidden_budget(tmp_path, monkeypatch, hard, expected):
+    def quota(_, *, path):
+        assert path == tmp_path
+        return s.Quota("project", 20*s.GIB, 0, hard*s.GIB, 0)
+
+    monkeypatch.setattr(s, "current_quota", quota)
+    monkeypatch.setattr(s.shutil, "disk_usage", lambda _: SimpleNamespace(free=300*s.GIB))
+    (tmp_path / "output").write_bytes(b"abc")
+    result = s.storage_snapshot(tmp_path, {})
+    assert result["reserve_bytes"] == 0
+    assert result["output_limit_bytes"] is None
+    assert result["available_for_admission_bytes"] == expected*s.GIB
+    assert s.storage_snapshot(tmp_path, {"max_output_bytes": 17})["available_for_admission_bytes"] == 14
+    assert s.storage_snapshot(tmp_path, {"max_output_bytes": 0})["available_for_admission_bytes"] == -3
+
+
 def test_project_quota_by_domain(monkeypatch):
     monkeypatch.setattr(s.shutil,"which", lambda _: "/usr/bin/ascend")
     domain = dict(hard_bytes=70, soft_bytes=30, used_bytes=40, grace_deadline=1987654321)
