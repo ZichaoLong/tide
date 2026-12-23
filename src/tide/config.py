@@ -81,8 +81,16 @@ class ModelConfig:
     pool_support_policy: str = "strict"
     residual: str = "none"
     scoring: str = "regional"
+    # Execution only. Group destination rows before gathering any sender values.
+    reception_layout: str = "rectangular"
 
     def __post_init__(self):
+        if self.reception_layout not in ("rectangular", "degree"):
+            raise ValueError("unknown reception layout")
+        if self.reception_layout == "degree" and (
+                self.aggregation != "source_residual" or self.region_batch_size != 1
+                or self.shannon_support_policy != "strict"):
+            raise ValueError("degree layout needs unbatched strict source_residual reception")
         if self.scoring not in ("regional", "encoded", "private", "uniform"):
             raise ValueError("unknown candidate score")
         if self.residual not in ("none","whole","weighted","stages","local","narrow"):
@@ -172,6 +180,8 @@ class ModelConfig:
 
     def to_dict(self):
         result = asdict(self)
+        if self.reception_layout == "rectangular":
+            del result["reception_layout"]
         if not self.topology.hub_tree:
             del result["topology"]["hub_tree"]
         if self.topology.neighbor == "adjacent":

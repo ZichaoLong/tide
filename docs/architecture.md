@@ -62,6 +62,14 @@ KV query adapters. Full packs selected queries once and publishes once. This
 does not imply zero padding or zero host scheduling; timing/profiling must
 identify their cost before claiming efficient execution at every graph size.
 
+For strict source-residual reception with one region per call, the optional
+`reception_layout="degree"` splits heavily padded incoming rows at a static
+in-degree boundary. It minimizes the combined slot count of two rectangles,
+requiring at least 512 original slots and at least 50% savings. Each node keeps
+its ordered edge list and parameter owners. The evaluator restores region row
+order before joint control and allocation. The default rectangular layout and
+existing checkpoint keys are unchanged. See `tests/test_degree_reception.py`.
+
 Optional `region_batch_size > 1` groups same-layer regions with compatible node
 roles/memory, edge padding and private-state shapes. `region_batch.py` batches
 reception, preparation, selected Full and regional projections, retaining a

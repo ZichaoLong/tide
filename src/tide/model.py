@@ -13,6 +13,31 @@ from .kv import KVMemory
 from .parameters import NodeOwners
 
 
+def reception_groups(degrees):
+    """Minimum padded size among two contiguous degree ranges, in original row order.
+
+    One cut bounds launch overhead. A small or fairly uniform region keeps its
+    ordinary path. Only topology enters the plan, never the current mass/support.
+    """
+    width = max(degrees, default=0)
+    slots = len(degrees) * width
+    if slots < 512:
+        return ()
+    counts = {}
+    for d in degrees:
+        counts[d] = counts.get(d, 0) + 1
+    n = 0
+    best, cut = slots, None
+    for d in sorted(counts):
+        n += counts[d]
+        cost = n * max(1, d) + (len(degrees) - n) * width
+        if cost < best:
+            best, cut = cost, d
+    if best * 2 > slots:
+        return ()
+    return tuple(tuple(i for i, d in enumerate(degrees) if (d <= cut) == low) for low in (True, False))
+
+
 def _number(keys):
     lookup = {}
     return [lookup.setdefault(key,len(lookup)) for key in keys]
@@ -235,6 +260,12 @@ class TideModel(nn.Module):
         self.layer_regions = [tuple(r for r,vs in enumerate(graph.regions) if graph.nodes[vs[0]].layer==l)
                               for l in range(len(graph.widths))]
         self._routes = self._make_routes()
+        self._row_groups = {}
+        if config.reception_layout == "degree":
+            for region, nodes in enumerate(graph.regions):
+                groups = reception_groups(tuple(len(graph.incoming[v]) for v in nodes))
+                if groups:
+                    self._row_groups[region] = groups
         self._reception_masks = {}
         self._static_owners = {}
         self._device_routes = {}
@@ -280,12 +311,21 @@ class TideModel(nn.Module):
             return torch.ones_like(ticks, dtype=torch.bool)
         return ticks.remainder(self.graph.period) != 0
 
-    def _route_tensors(self, region, device):
+    def _route_tensors(self, region, device, rows=None):
         # Only immutable metadata, never sender activations or autograd roots.
-        key = (region, torch.device(device))
+        key = (region, torch.device(device), rows)
         if key not in self._device_routes:
             classes, banks = self._routes[region]
             with torch.inference_mode(False):
+                if rows is not None:
+                    # Slice immutable CPU metadata, keeping the edge prefix of
+                    # each node. Never gather the original padded value bank.
+                    nodes = self.graph.regions[region]
+                    width = max(1, max(len(self.graph.incoming[nodes[i]]) for i in rows))
+                    idx = list(rows)
+                    classes = classes[idx, :width]
+                    banks = {l: (ids[idx, :width], valid[idx, :width])
+                             for l, (ids, valid) in banks.items()}
                 self._device_routes[key] = (classes.to(device), {
                     layer: (idx.to(device), mask.to(device)) for layer, (idx, mask) in banks.items()
                 })
@@ -299,9 +339,11 @@ class TideModel(nn.Module):
         return self._static_rows[key]
 
     def _incoming(self,region,layers,pending,embedded,b,length,device,inject=True,*,routes=None,
-                  return_constant_zero=False,silent_ingress=None):
+                  return_constant_zero=False,silent_ingress=None,rows=None):
         nodes = self.graph.regions[region]
-        classes,banks = self._route_tensors(region, device) if routes is None else routes
+        if rows is not None:
+            nodes = tuple(nodes[i] for i in rows)
+        classes,banks = self._route_tensors(region, device, rows) if routes is None else routes
         if self.graph.nodes[nodes[0]].layer==0:
             content = torch.stack([embedded[self.graph.nodes[v].role] for v in nodes])[:,:,:,None,:]
             mass = content.new_ones((len(nodes),b,length,1))
@@ -360,6 +402,31 @@ class TideModel(nn.Module):
             mass = mass.masked_fill(constant_zero, 0)
         message = content, mass, classes.to(device)
         return (*message, constant_zero) if return_constant_zero else message
+
+    def _join_rows(self, region, pieces):
+        result = torch.cat(pieces)
+        order = sum(self._row_groups[region], ())
+        if order == tuple(range(len(order))):
+            return result
+        inverse = sorted(range(len(order)), key=order.__getitem__)
+        return result.index_select(0, self._static_row_index(inverse, result.device))
+
+    def _region_incoming(self, region, *args, **kwargs):
+        groups = self._row_groups.get(region)
+        if not groups:
+            return self._incoming(region, *args, **kwargs)
+        chunks = [self._incoming(region, *args, rows=rows, **kwargs) for rows in groups]
+        content, mass, classes, faces = zip(*chunks)
+        # Keep the existing proof interface for the sender and regional gate.
+        # Only the small boolean root masks regain the original slot width.
+        proof = None
+        if any(f is not None for f in faces):
+            width = self._routes[region][0].shape[1]
+            proof = self._join_rows(region, [
+                torch.nn.functional.pad(f if f is not None else torch.zeros_like(m, dtype=torch.bool),
+                                        (0, width - m.shape[-1]))
+                for f, m in zip(faces, mass)])
+        return content, mass, classes, proof
 
     def _sender_output(self, region, values, strengths, allocation_face, incoming_face, silent_ingress):
         derived = None
@@ -451,10 +518,22 @@ class TideModel(nn.Module):
         activation recomputation while retaining the original grad/autocast mode.
         """
         members = self.graph.regions[region]
-        device, b, length = contents.device, contents.shape[1], contents.shape[2]
-        owners = self._owners(members,device)
+        device = time.device
         membership = self._reception_mask((region,),device)
-        received,u = self._receive(contents,masses,classes,owners,membership,constant_zero)
+        if isinstance(contents, tuple):
+            pieces = []
+            for rows, x, m, c in zip(self._row_groups[region], contents, masses, classes):
+                idx = self._static_row_index(rows, device)
+                mask = membership.index_select(0, idx)[:, :c.shape[1]] if membership is not None else None
+                proof = (constant_zero.index_select(0, idx)[..., :c.shape[1]]
+                         if constant_zero is not None else None)
+                owners = self._owners(tuple(members[i] for i in rows), device)
+                pieces.append(self._receive(x, m, c, owners, mask, proof))
+            received, u = (self._join_rows(region, cols) for cols in zip(*pieces))
+        else:
+            owners = self._owners(members,device)
+            received,u = self._receive(contents,masses,classes,owners,membership,constant_zero)
+        b, length = received.shape[1:3]
         if carrier is not None:
             u = u + carrier
         # Unit FC ingress and the received lower budget imply every
@@ -492,7 +571,8 @@ class TideModel(nn.Module):
         full = torch.zeros_like(u)
         measured = None
         if record_work:
-            measured = torch.stack(((received!=0).sum(),(control!=0).sum(),(masses!=0).sum(),
+            positive = sum((m != 0).sum() for m in masses) if isinstance(masses, tuple) else (masses != 0).sum()
+            measured = torch.stack(((received!=0).sum(),(control!=0).sum(),positive,
                                     torch.as_tensor(received.numel(),device=device)))
         for kind,(sub,context) in contexts.items():
             full = full.index_copy(0,sub,self.memories[kind].finish(context,control[sub].abs() if self.weak_log else control[sub]).to(full.dtype))
@@ -625,7 +705,7 @@ class TideModel(nn.Module):
                         work.append(measured)
                     continue
                 region = batch_regions[0]
-                contents,masses,classes,input_face = self._incoming(region,source_layers,source_pending,
+                contents,masses,classes,input_face = self._region_incoming(region,source_layers,source_pending,
                                                          embedded,b,length,device,inject,return_constant_zero=True,
                                                          silent_ingress=silent_ingress)
                 old = None if state is None else state.memories[region]
