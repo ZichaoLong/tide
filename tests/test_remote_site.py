@@ -421,6 +421,11 @@ class Field(unittest.TestCase):
 
         self.assertIn("coordinator_start_timeout", self.job("task", "score", "--generation", 1))
         self.assertIn("节点队列编号 19", self.job("task", "score", "--generation", 2))
+        past = json.loads(self.job("task", "score", "--detail", "--json"))
+        self.assertEqual([r["g"] for r in past["history"]], [1, 2])
+        self.assertIn("恢复/进度", self.job("task", "score", "--detail"))
+        self.job("task", "score", "--quota-gib", 1, ok=False)
+        self.job("task", "score", "--repair", ok=False)
         (area / "rank-1.log").write_text("backward Out of memory Tried to allocate 6.97 GiB")
         detail = self.job("task", "score", "--generation", 2)
         self.assertIn("r1 backward OOM need=6.97gib", detail)

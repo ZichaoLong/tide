@@ -714,8 +714,10 @@ def main():
             print("已登记跨代回收设置，下次采样生效，在途回收仍会完成。训练与同代保留策略不变。")
             return
         return display(root, state, detail=a.detail, quota=a.quota_gib, as_json=a.json)
-    if a.detail or a.quota_gib is not None:
-        p.error("--detail 和 --quota-gib 只适用于 storage")
+    if a.quota_gib is not None:
+        p.error("--quota-gib 只适用于 storage")
+    if a.detail and a.action != "task":
+        p.error("--detail 只适用于 task 或 storage")
     if a.action in ("snapshot", "seal", "import", "export") and not a.output:
         p.error(a.action + " 需要 --output 文件")
     if a.stage is not None and a.action != "snapshot":
