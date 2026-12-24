@@ -1,0 +1,171 @@
+{
+  "batch": "tide-r5-b5f3c2163a99",
+  "revision": 27,
+  "artifact": {
+    "bytes": 686386,
+    "sha256": "ca095f294505ef7fe12fe133505c124f118edabf6e39fbe51b7a2f448e96d337"
+  },
+  "software": {
+    "runq": "3673c56c12fee96b94cae1dee650a7a5dfc3b1cd",
+    "lab": "694770a5e8d62db7be48d7f266780bb529daf35e",
+    "foundation": "c301db46bb9349eedf8e55f58e9cf4d045010207"
+  },
+  "checks": {
+    "runq": 278,
+    "subtests": 71,
+    "lab": 104,
+    "upgrades": [
+      18,
+      24,
+      25,
+      26
+    ],
+    "previous_reservations": 9,
+    "join_processes_cases": 15,
+    "ordinary_dispatch": 24,
+    "fp32_gloo_ranks": [
+      2,
+      4,
+      8
+    ],
+    "targets": 320,
+    "retained_events": 512
+  },
+  "simulated_fleet_cases": {
+    "old": {
+      "gain": 45,
+      "pressure": 15,
+      "priority": 15,
+      "source_missing": 15
+    },
+    "exact": {
+      "gain": 36,
+      "pressure": 15,
+      "priority": 15,
+      "source_missing": 15,
+      "trial": 9
+    },
+    "wait": {
+      "gain": 24,
+      "natural": 12,
+      "pressure": 15,
+      "priority": 15,
+      "source_missing": 15,
+      "trial": 9
+    },
+    "full": {
+      "stage": 12,
+      "natural": 12,
+      "pressure": 15,
+      "priority": 15,
+      "gain": 12,
+      "source_missing": 15,
+      "trial": 9
+    }
+  },
+  "simulated_dynamic_ms": {
+    "32": {
+      "snapshots": 30,
+      "median": 58.776,
+      "p95": 104.217,
+      "maximum": 123.265,
+      "decisions": 25,
+      "timeouts": 1
+    },
+    "64": {
+      "snapshots": 30,
+      "median": 100.3255,
+      "p95": 161.831,
+      "maximum": 235.129,
+      "decisions": 25,
+      "timeouts": 2
+    },
+    "200": {
+      "snapshots": 30,
+      "median": 113.693,
+      "p95": 136.122,
+      "maximum": 138.275,
+      "decisions": 25,
+      "timeouts": 2
+    }
+  },
+  "synthetic_tail_pair_count": 360,
+  "synthetic_estimates_hours": {
+    "old": {
+      "path": 45.277,
+      "finish": 46.289,
+      "migrations": 0,
+      "helpers": 0,
+      "accelerator_h": 88.8,
+      "free_card_h": 854.451,
+      "check_h": 0,
+      "prepare_h": 0,
+      "checks": 0,
+      "redo_h": 0.368,
+      "lost": 4.414,
+      "worse": 0,
+      "better": 0,
+      "p95_delta": 0.0,
+      "worst": 0.0
+    },
+    "exact": {
+      "path": 38.704,
+      "finish": 40.681,
+      "migrations": 0.867,
+      "helpers": 0,
+      "accelerator_h": 131.309,
+      "free_card_h": 644.74,
+      "check_h": 1.552,
+      "prepare_h": 0,
+      "checks": 1.156,
+      "redo_h": 0.481,
+      "lost": 4.075,
+      "first_check": 4.499,
+      "worse": 9,
+      "better": 158,
+      "p95_delta": 0.0,
+      "worst": 5.159
+    },
+    "wait": {
+      "path": 38.102,
+      "finish": 40.322,
+      "migrations": 0.972,
+      "helpers": 0,
+      "accelerator_h": 134.678,
+      "free_card_h": 624.348,
+      "check_h": 1.501,
+      "prepare_h": 0.113,
+      "checks": 1.228,
+      "redo_h": 0.503,
+      "lost": 4.061,
+      "first_check": 1.521,
+      "worse": 9,
+      "better": 151,
+      "p95_delta": 0.0,
+      "worst": 6.481
+    },
+    "full": {
+      "path": 36.809,
+      "finish": 39.261,
+      "migrations": 1.119,
+      "helpers": 2.447,
+      "accelerator_h": 145.31,
+      "free_card_h": 575.508,
+      "check_h": 1.613,
+      "prepare_h": 0.52,
+      "checks": 1.367,
+      "redo_h": 0.516,
+      "lost": 3.928,
+      "first_check": 0.246,
+      "worse": 8,
+      "better": 155,
+      "p95_delta": 0.0,
+      "worst": 11.065
+    }
+  },
+  "limitations": [
+    "CPU with Gloo and simulated devices only",
+    "synthetic layouts and throughput, not a site ETA",
+    "synthetic tail covers a critical path and parallel work, not the entire queue"
+  ]
+}
