@@ -13,6 +13,80 @@ from scripts.remote_site.task_codes import short_code
 from test_r5_groups import PLAN, TASKS
 
 
+def fragmented_fleet(root, extra=0, free_on_source=False):
+    """Use the reported counts. Hosts, tenants, labels, rates and source locations are synthetic."""
+    from runqlib import workload
+    from runqlib.work_resize import Resizes
+    now = time.time() - 45
+    keys = [next(k for k in TASKS if short_code(k)[2:6] == prefix)
+            for prefix in ("9919", "1058", "d6b0", "22a3")]
+    tasks = {k:dict(TASKS[k], variants=[workload.variant(v) for v in TASKS[k]["variants"]]) for k in keys}
+    labels = dict(chip_model="B", chip_capacity_mib="65536", program="22")
+    free = [0]*19 + [2]*5 + [4]*4 + [6]*3 + [7] + [8]*extra
+    if free_on_source:
+        free[0], free[31] = free[31], free[0]
+    assert sum(free) == 51 + extra*8 and len(free) == 32 + extra
+    nodes, grants, placed, heads, hints = {}, {}, {}, {}, {}
+    for i, count in enumerate(free):
+        key = str(i)
+        parts = placed[key] = []
+        seen = {}
+        for chip in range(8-count):
+            name = keys[i] if chip == 0 and i < len(keys) else f"tenant-{i}-{chip}"
+            part = dict(node=key, slots=[[chip,chip]], labels=labels)
+            row = dict(task=name, generation=7, state="running", parts=[part], owner=key, started_at=now-6000)
+            parts.append((row, 0, part))
+            seen[name] = 7
+            if name in tasks:
+                v = next(v for v in tasks[name]["variants"] if v["chips"]==1)
+                row["variant"] = v["id"]
+                heads[name] = row
+                hints[name] = dict(generation=7, step=600, fraction=.4, remaining_s=.6*v["seconds"], basis="declared")
+        grants[key] = dict(tasks=sorted(seen), dispatch="old")
+        nodes[key] = dict(id=key, labels=labels, start_fence=True, drain=False, threads=64, ram_mib=256*1024,
+                          grant_seen="old", group_seen=seen, chips=[
+                            dict(board=n, physical=n, peers=int(n<8-count), free_mib=62000) for n in range(8)])
+    ready = set([k for k,t in TASKS.items() if k not in tasks and t["priority"]<=45][:7])
+    assert len(ready) == 7
+    tasks.update({k:TASKS[k] for k in ready})
+    controls = {k:dict(status="active") for k in tasks}
+    j = SimpleNamespace(cache=heads, config=dict(tasks=tasks, lease_seconds=600), revision=5,
+                        identity="field", path=root, control=SimpleNamespace(controls=controls))
+    policy = SimpleNamespace(now=now, hints=hints, ready=ready, advice={}, pressure=False, cap=4, inflight=0,
+                             provider=SimpleNamespace(design=PLAN["design"]), reports=nodes, loss_rate=0, delay=80)
+    manager = SimpleNamespace(resize=Resizes(j), policy=policy, grant=grants.get, waits={},
+                              publish=grants.__setitem__, fresh={k:time.monotonic() for k in nodes})
+    for i in range(4):
+        policy.now = now + 15*i
+        manager.resize.advance(manager, heads, nodes, placed)
+    return manager
+
+
+@pytest.mark.parametrize("extra,free_on_source,expected", [
+    (0,False,[4,4,4,4]), (0,True,[4,4,4,4]), (2,False,[8,8,4,4]), (4,False,[8,8,8,8])])
+def test_fragmented_fleet(tmp_path, monkeypatch, capsys, extra, free_on_source, expected):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "scripts/remote_site"))
+    manager = fragmented_fleet(tmp_path, extra, free_on_source)
+    moves = list(manager.resize.active.values())
+    assert [r["after"] for r in moves] == expected
+    assert len({r["target"] for r in moves}) == 4
+    for k,r in manager.resize.active.items():
+        target = r["target"]
+        assert target != manager.resize.j.cache[k]["owner"]
+        assert manager.grant(target)["tasks"] == sorted(manager.policy.reports[target]["group_seen"])
+        assert manager.grant(target)["dispatch"] == r["token"]
+        assert all(not manager.policy.reports[target]["chips"][b]["peers"] for b,_ in r["slots"])
+        if r["after"] == 4:
+            assert len(r["residents"]) == 4
+    if not extra and not free_on_source:
+        assert moves[0]["groups"] == {"2":13,"4":8,"8":0}
+        assert 51 - sum(r["after"] - r["before"] for r in moves) == 39
+        Monitor(manager.resize.j).sample(manager)
+        research_groups.show_long(tmp_path, False, ["9919", "1058", "d6b0", "22a3"])
+        out = capsys.readouterr().out
+        assert "13/8/0" in out and out.count("→4卡（原有4项）") == 4
+
+
 @pytest.mark.parametrize("instances", [32, 64, 200])
 def test_recoveries_with_empty_groups(tmp_path, monkeypatch, capsys, instances):
     from runqlib import workload

@@ -275,6 +275,7 @@ class Monitor:
                        active["generation"] + 1 == g and row.get("decision", {}).get("resize") == active["token"]):
             self.last_review.pop(k, None)
             return dict(reason=active["phase"], same=active.get("same"), after=active["after"],
+                        groups=active.get("groups"), residents=len(active.get("residents", {})),
                         cross=bool(active.get("cross_s")), reviewed_at=active["created"])
         if row.get("state") != "running" or have >= want:
             self.last_review.pop(k, None)
@@ -294,7 +295,7 @@ class Monitor:
                 ticket[1] += round(at - previous[1])
             self.last_review[k] = (g, at, why)
         return dict(reviewed_at=at, **{key:review[key] for key in
-                    ("reason", "same", "wait_s", "higher", "rejections") if key in review})
+                    ("reason", "same", "groups", "wait_s", "higher", "rejections") if key in review})
 
     def sample(self, manager):
         from runqlib import decision, scaling

@@ -388,7 +388,7 @@ RESIZE_REASONS = {
     "unstable":"本代稳定期", "move_limit":"已达显式迁移上限", "disabled":"扩卡已暂停",
     "concurrency":"迁移与召回并发已满", "small_fleet":"小规模先派待领项",
     "protected":"交接或受保护", "source_missing":"等源实例心跳", "missing_progress":"等本代步号",
-    "near_end":"即将完成", "priority":"先派高优先级", "no_vacancy":"无可预约整空实例",
+    "near_end":"即将完成", "priority":"先派高优先级", "no_vacancy":"无其他可预约实例",
     "next_turn":"本轮已预约其他项", "no_width":"空组卡数不足", "target_labels":"接收版本不符",
     "checkpoint_incompatible":"无兼容恢复方案", "cross_source":"跨型缺源速度或标签",
     "cross_capacity":"跨型缺目标显存验收", "cross_speed":"跨型缺同方案测速",
@@ -404,6 +404,8 @@ def arrangement(row):
     text = RESIZE_REASONS.get(reason, reason)
     if row.get("after"):
         text += (" 跨型" if row.get("cross") else " ") + f'→{row["after"]}卡'
+        if row.get("residents"):
+            text += f'（原有{row["residents"]}项）'
     if row.get("wait_s"):
         text += f' 余{(row["wait_s"]+59)//60}分'
     if "higher" in row:
@@ -435,17 +437,20 @@ def show_long(state, as_json, prefixes=()):
         print("本次长任务表未列出", *live["unmatched"], "。可用 task 加完整短码查状态。")
     if age > 180 or age < -5:
         print("采样过旧或时钟不符，先核对 service")
-    lines = [("短码", "代次", "现/荐卡", "剩余", "同型空组", "安排", "依据", "优先级", "阶段", "模型")]
+    lines = [("短码", "代次", "现/荐卡", "剩余", "同型空组(2/4/8)", "安排", "依据", "优先级", "阶段", "模型")]
     rows = sorted(live["long"].items(), key=lambda x: -x[1]["remaining_s"])
     for k,r in (rows if prefixes else rows[:20]):
         source = {"declared":"先验","same_shape":"同型","live":"实测"}.get(r["basis"], "?")
         if r["sample_at"]:
             source += f'({round(time.time()-r["sample_at"])}s前)'
+        groups = r.get("groups")
+        counts = "/".join(str(groups.get(n, "-")) for n in ("2","4","8")) if groups else "-"
         lines.append((short_code(k), f'g{r["generation"]}', f'{r["current"]}/{r["prefer"]}',
-                      f'{r["remaining_s"]/3600:.1f}h', r["same"] if r.get("same") is not None else "-",
+                      f'{r["remaining_s"]/3600:.1f}h', counts,
                       arrangement(r), source, r["priority"], r["stage"], r["model"]))
     if rows:
         table(lines, right=(1, 2, 3, 4, 7))
-        print("同型空组为评估时同卡型同容量、比当前更宽的整空实例数。短横线表示不适用或缺读数。")
+        print("同型空组按至少 2/4/8 张空卡分别计其他同型同容量实例，可重叠。尚需核实准入。"
+              "在途项显示预约时读数。短横线表示不适用或缺读数。")
     if len(rows)>20 and not prefixes:
         print("只列前 20 项，long 后可加多个短码前缀，long --json 可看全部")
