@@ -13,7 +13,7 @@ from scripts.remote_site.task_codes import short_code
 from test_r5_groups import PLAN, TASKS
 
 
-def fragmented_fleet(root, extra=0, free_on_source=False):
+def fragmented_fleet(root, extra=0, free_on_source=False, *, movable=False):
     """Use the reported counts. Hosts, tenants, labels, rates and source locations are synthetic."""
     from runqlib import workload
     from runqlib.work_resize import Resizes
@@ -51,7 +51,32 @@ def fragmented_fleet(root, extra=0, free_on_source=False):
     tasks.update({k:TASKS[k] for k in ready})
     controls = {k:dict(status="active") for k in tasks}
     j = SimpleNamespace(cache=heads, config=dict(tasks=tasks, lease_seconds=600), revision=5,
-                        identity="field", path=root, control=SimpleNamespace(controls=controls))
+                        identity="field", key_namespace="field", path=root, control=SimpleNamespace(controls=controls))
+    if movable:
+        from runqlib.work_node import job_key
+        ordinary = iter(k for k,t in TASKS.items() if k not in tasks and t["priority"] == 15
+                        and t.get("scale", {}).get("migrate") is False)
+        # A plausible population, not inferred from the free-card histogram.
+        # Three 2-rank jobs and a single-rank job occupy four separate hosts.
+        for i in range(28, 32):
+            name, k = str(i), next(ordinary)
+            t = tasks[k] = dict(TASKS[k], variants=[workload.variant(v) for v in TASKS[k]["variants"]])
+            v = next(v for v in t["variants"] if v["chips"] == 8-free[i])
+            part = dict(node=name, slots=[[n,n] for n in range(v["chips"])], labels=labels,
+                        max_workers=1, threads=v["threads"]*v["chips"], ram_mib=v["ram_mib"]*v["chips"], hbm_mib=1)
+            row = heads[k] = dict(state="running", generation=7, task=k, variant=v["id"], owner=name,
+                                  started_at=now-6000, parts=[part])
+            placed[name] = [(row,0,part)]
+            controls[k] = dict(status="active")
+            nodes[name]["group_seen"] = {k:7}
+            grants[name]["tasks"] = [k]
+            for chip in nodes[name]["chips"][:v["chips"]]:
+                chip.update(exclusive=True, worker_caps=[1], jobs=[job_key(j,row,0)])
+            case = t["metadata"]["r4"]["case"]
+            hints[k] = r4_dispatch.summarize({k:t}, {k:row}, PLAN["design"],
+                        {(k,7):(case["start_tokens"]+case["update_tokens"]*20, None)})[k]
+            assert hints[k]["relocatable"]
+            hints[k].update(remaining_s=3*3600, unlock=0)
     policy = SimpleNamespace(now=now, hints=hints, ready=ready, advice={}, pressure=False, cap=4, inflight=0,
                              provider=SimpleNamespace(design=PLAN["design"]), reports=nodes, loss_rate=0, delay=80)
     manager = SimpleNamespace(resize=Resizes(j), policy=policy, grant=grants.get, waits={},
@@ -60,6 +85,47 @@ def fragmented_fleet(root, extra=0, free_on_source=False):
         policy.now = now + 15*i
         manager.resize.advance(manager, heads, nodes, placed)
     return manager
+
+
+def test_fragmented_fleet_movable(tmp_path, monkeypatch, capsys):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "scripts/remote_site"))
+    manager = fragmented_fleet(tmp_path, movable=True)
+    active = manager.resize.active
+    growing = [r for r in active.values() if r["mode"] == "compact"]
+    movers = [r for r in active.values() if r["mode"] == "relocate"]
+    assert len(growing) == len(movers) == 4
+    assert len(manager.resize.held) == 8
+    assert manager.resize.inflight == 4
+    assert {r["target"] for r in growing} == {"28", "29", "30", "31"}
+    assert all(r["phase"] == "prepare" and r["after"] == 8 for r in growing)
+    assert sorted(r["after"] for r in movers) == [1,2,2,2]
+    assert all(r["after"] == r["before"] and r["leader"] in active for r in movers)
+    assert 51 - sum(r["after"]-r["before"] for r in active.values()) == 23
+    Monitor(manager.resize.j).sample(manager)
+    sample = json.loads((tmp_path/"authority/research-progress.json").read_bytes())
+    assert len(sample["long"]) == len(sample["relocations"]) == 4
+    assert not sample["long"].keys() & sample["relocations"].keys()
+    research_groups.show_long(tmp_path, False)
+    out = capsys.readouterr().out
+    assert out.count("整理 0/1") == out.count("等宽接续 目标待确认") == 4
+    assert "另列 4 项等宽接续" in out
+    assert not list(tmp_path.rglob("yield.json"))
+    assert "原地扩卡" in research_groups.arrangement(dict(reason="release", mode="local",after=8))
+
+
+def test_summary_distinguishes_movers(tmp_path, capsys):
+    from runqlib.shared_io import atomic_json
+    from scripts import tide_now
+    now = time.time()
+    resize = dict(enabled=True, active={"k":dict(mode="compact"), "m":dict(mode="relocate")},
+                  totals=dict(progress=6, local_progress=1, compact_progress=2, relocate_progress=4))
+    atomic_json(tmp_path/"authority/status.json", dict(seq=1, at=now, revision=24, resize=resize))
+    atomic_json(tmp_path/"coordinator-brief.json", dict(total=552, sampled_at=now, idle_chips=51,
+                visible_chips=256, recent_nodes=32, counts=dict(running=65)))
+    tide_now.summary(tmp_path)
+    line = next(s for s in capsys.readouterr().out.splitlines() if s.startswith("扩卡"))
+    assert all(t in line for t in ("推进 6", "原地 1", "整理后 2", "等宽接续 4"))
+    assert line.count("在途 1") == 2
 
 
 @pytest.mark.parametrize("extra,free_on_source,expected", [
@@ -178,3 +244,4 @@ def test_cross_speed_is_opt_in_only_with_current_live_rate():
         hint = r4_dispatch.summarize({k:t}, {k:head}, PLAN["design"],
                                      {(k,gen):(c["start_tokens"]+c["update_tokens"],rate)})[k]
         assert ("cross_source_s" in hint) == enabled
+        assert not hint.get("relocatable")

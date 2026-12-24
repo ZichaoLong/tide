@@ -585,7 +585,7 @@ QUICK_HELP = """R5 常用命令    python3 job.py 命令 [参数]
   group E                   展开 E 组，group mix 查看采样对照
   storage                   项目估算，--detail 看分组，慢机 pause/resume 控制跨代回收
   long [短码前缀 ...]        最慢任务、现/荐卡、同型空组(2/4/8)、扩卡判断和等待
-  resize off 或 resize on   暂停或重开主动扩卡，限自管慢机
+  resize off 或 resize on   暂停或重开主动扩卡与整理，限自管慢机
   running                   查看运行中和已认领的任务
   errors --by-reason        阻塞原因，errors 查短码，oom 查显存失败与恢复
   task 短码                 查看现场和日志，追加 --detail 看历代方案、卡型和恢复步
@@ -749,7 +749,7 @@ def main():
                 write(flag, dict(at=time.time()))
             else:
                 flag.unlink(missing_ok=True)
-        print("已登记主动扩卡设置", a.args[0], "下一次维护生效，已交还的任务仍可恢复")
+        print("已登记主动扩卡与整理设置", a.args[0], "下一次维护生效，已交还的任务仍可恢复")
         return
     if a.action == "long":
         from research_groups import show_long

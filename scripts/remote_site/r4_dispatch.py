@@ -121,6 +121,12 @@ def summarize(tasks, states, design, readings):
             info["variant_s"] = {w: samples.get(scope(task, w, labels), t*correction) for t,w in sizes}
             if row.get("state") == "running" and reading:
                 info.update(generation=row["generation"], step=reading[0] // case["update_tokens"])
+                # Opt ordinary R5 segments into same-variant checkpoint relocation.
+                # Preserve the frozen choice of which tasks may grow.
+                if (case.get("study") == "R5" and r4(task)["stage"] not in ("probe", "restore")
+                        and not task["scale"].get("migrate") and task.get("allow_yield")
+                        and task.get("restart") == "checkpoint"):
+                    info["relocatable"] = True
                 if basis == "live":
                     info["variant_s"][width] = seconds
                     # Authorize comparison with a measured target only when

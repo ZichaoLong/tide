@@ -96,8 +96,13 @@ def summary(state):
         rows.append(capacity_cells(cap))
     resize = pulse.get("resize") or {}
     if resize:
-        rows.append(("扩卡", f"推进 {resize.get('totals',{}).get('progress',0)}",
-                     f"在途 {len(resize.get('active',{}))}" if resize.get("enabled") else "已停", "", ""))
+        totals = resize.get("totals", {})
+        active = resize.get("active", {})
+        moves = sum(r.get("mode") == "relocate" for r in active.values())
+        rows.append(("扩卡", f"推进 {totals.get('progress',0)}",
+                     f"在途 {len(active)-moves}" if resize.get("enabled") else "已停",
+                     f"其中原地 {totals.get('local_progress',0)} 整理后 {totals.get('compact_progress',0)}",
+                     f"等宽接续 {totals.get('relocate_progress',0)} 在途 {moves}"))
     table(rows)
     if policy and resize:
         focus = read(state/"authority/research-progress.json", {})

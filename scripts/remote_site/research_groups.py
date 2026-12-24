@@ -379,6 +379,8 @@ def display(root, state, group, as_json):
 
 
 RESIZE_REASONS = {
+    "prepare":"等各接收实例确认", "clearing":"等普通任务接续", "release":"等原卡释放",
+    "no_receiver":"无等宽接收位置", "compact_gain":"整理后净收益不足",
     "waiting_for_wider_group":"有限等待更宽实例", "adequate":"卡数已合适", "pressure":"高波动或开工积压",
     "reserve":"目标待确认", "yield":"等源代交还", "claimed":"已领，等推进", "review":"旧版未记录判断",
     "not_observed":"无近期原因", "capacity_trial_in_progress":"同档首测并发已满",
@@ -402,9 +404,17 @@ RESIZE_REASONS = {
 def arrangement(row):
     reason = row["reason"]
     text = RESIZE_REASONS.get(reason, reason)
+    if row.get("mode") == "local":
+        text = "原地扩卡 " + text
+    elif row.get("mode") == "compact":
+        text = f'整理 {row["cleared"]}/{row["helpers"]} ' + text
+    elif row.get("mode") == "relocate":
+        text = "等宽接续 " + text
+        if row.get("leader"):
+            text += " 为" + short_code(row["leader"])[2:6]
     if row.get("after"):
         text += (" 跨型" if row.get("cross") else " ") + f'→{row["after"]}卡'
-        if row.get("residents"):
+        if row.get("residents") and row.get("mode", "direct") == "direct":
             text += f'（原有{row["residents"]}项）'
     if row.get("wait_s"):
         text += f' 余{(row["wait_s"]+59)//60}分'
@@ -419,12 +429,15 @@ def show_long(state, as_json, prefixes=()):
         print("{}" if as_json else "等待协调器首次采样")
         return
     live = json.loads(path.read_bytes())
+    relocations = live.get("relocations", {})
     if prefixes:
         if not all(re.fullmatch(r"(?:t-)?[0-9a-f]{4,12}", p.lower()) for p in prefixes):
             raise ValueError("long 使用短码或至少四位短码前缀，可指定多个")
-        known = {k:short_code(k).removeprefix("t-") for k in live["long"]}
+        known = {k:short_code(k).removeprefix("t-") for k in (*live["long"], *relocations)}
         wanted = [p.lower().removeprefix("t-") for p in prefixes]
         live["long"] = {k:r for k,r in live["long"].items() if known[k].startswith(tuple(wanted))}
+        if relocations:
+            live["relocations"] = relocations = {k:r for k,r in relocations.items() if known[k].startswith(tuple(wanted))}
         live["unmatched"] = [p for p in wanted if not any(v.startswith(p) for v in known.values())]
     if as_json:
         print(json.dumps(live, ensure_ascii=False))
@@ -435,11 +448,13 @@ def show_long(state, as_json, prefixes=()):
           "同实例空卡数×实例数", *[f"{n}×{v}" for n,v in sorted(live["idle"].items()) if n!="0"] or ["无"])
     if live.get("unmatched"):
         print("本次长任务表未列出", *live["unmatched"], "。可用 task 加完整短码查状态。")
+    if relocations:
+        print(f"另列 {len(relocations)} 项等宽接续，不计入 long 工作组。")
     if age > 180 or age < -5:
         print("采样过旧或时钟不符，先核对 service")
     lines = [("短码", "代次", "现/荐卡", "剩余", "同型空组(2/4/8)", "安排", "依据", "优先级", "阶段", "模型")]
     rows = sorted(live["long"].items(), key=lambda x: -x[1]["remaining_s"])
-    for k,r in (rows if prefixes else rows[:20]):
+    for k,r in [*(rows if prefixes else rows[:20]), *relocations.items()]:
         source = {"declared":"先验","same_shape":"同型","live":"实测"}.get(r["basis"], "?")
         if r["sample_at"]:
             source += f'({round(time.time()-r["sample_at"])}s前)'
@@ -448,7 +463,7 @@ def show_long(state, as_json, prefixes=()):
         lines.append((short_code(k), f'g{r["generation"]}', f'{r["current"]}/{r["prefer"]}',
                       f'{r["remaining_s"]/3600:.1f}h', counts,
                       arrangement(r), source, r["priority"], r["stage"], r["model"]))
-    if rows:
+    if rows or relocations:
         table(lines, right=(1, 2, 3, 4, 7))
         print("同型空组按至少 2/4/8 张空卡分别计其他同型同容量实例，可重叠。尚需核实准入。"
               "在途项显示预约时读数。短横线表示不适用或缺读数。")

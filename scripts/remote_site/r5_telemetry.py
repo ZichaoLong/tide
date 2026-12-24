@@ -70,6 +70,10 @@ def generation_rows(j, key, revision):
                     predicted=when(d.get("seconds")), via="resize" if d.get("resize") else
                     d.get("recall") or ("transfer" if row.get("from_owner") else
                     "loan" if row.get("loan") else "normal"))
+                if d.get("resize_mode"):
+                    rows[g]["resize_mode"] = d["resize_mode"]
+                if d.get("resize_for"):
+                    rows[g]["resize_for"] = d["resize_for"]
             if row.get("victims"):
                 rows[g]["victims"] = row["victims"]
             # R5 uses one host per generation. Its queue may outlive an update.
@@ -152,16 +156,19 @@ def display_history(rows):
     reasons = {"lost_participant":"失联", "lost_session":"失联", "queued_transfer":"排队转交",
                "capacity_exhausted":"显存阻塞", "coordinator_start_timeout":"开工超时",
                "oom":"显存不足", "unobserved_oom":"显存缺测", "contended_oom":"同卡争用",
-               "running":"运行", "claimed":"已领", "handover":"交接", "accepted":"通过"}
+               "running":"运行", "claimed":"已领", "handover":"交接", "accepted":"通过",
+               "cooperative_yield":"合作交还"}
     basis = {"same_scope":"同环境", "task_history":"跨环境继承", "reserve_last":"保留末档",
              "larger_device":"较大卡回探", "operator_floor":"重派下限"}
-    lines = [("代次", "方案", "卡型/MiB", "实例/训练", "恢复/进度", "结果", "显存环境", "选档依据")]
+    moves = {"direct":"跨实例扩卡", "local":"原地扩卡", "compact":"整理后扩卡", "relocate":"等宽接续"}
+    lines = [("代次", "方案", "卡型/MiB", "实例/训练", "恢复/进度", "结果", "显存环境", "选档依据", "接续方式")]
     for r in rows:
         reason = r.get("oom") or r.get("reason") or r["state"]
         lines.append((f"g{r['g']}", r["variant"], f"{r.get('chip','?')}/{r.get('chip_capacity_mib','?')}",
                       f"{r.get('worker_program','?')}/{r.get('program','?')}",
                       f"{r.get('restore','-')}/{r.get('step','?')}", reasons.get(reason,reason),
-                      r.get("failure_environment","-"), basis.get(r.get("capacity_basis"),"-")))
+                      r.get("failure_environment","-"), basis.get(r.get("capacity_basis"),"-"),
+                      moves.get(r.get("resize_mode"), "扩卡" if r.get("via")=="resize" else "-")))
     table(lines)
     print("恢复/进度为恢复步和 rank 0 观测步。? 表示缺读数。显存环境按本任务失败时的整组标签编号。")
 
@@ -275,13 +282,16 @@ class Monitor:
                        active["generation"] + 1 == g and row.get("decision", {}).get("resize") == active["token"]):
             self.last_review.pop(k, None)
             return dict(reason=active["phase"], same=active.get("same"), after=active["after"],
+                        mode=active.get("mode", "direct"), helpers=len(active.get("helpers", ())),
+                        cleared=len(active.get("cleared", ())), leader=active.get("leader"),
                         groups=active.get("groups"), residents=len(active.get("residents", {})),
                         cross=bool(active.get("cross_s")), reviewed_at=active["created"])
         if row.get("state") != "running" or have >= want:
             self.last_review.pop(k, None)
             return dict(reason="adequate" if row.get("state") == "running" else reason)
         review = manager.resize.reviews.get(k, {})
-        if review.get("generation") != g or not 0 <= now - review["at"] <= 90 or review["reason"] == "reserve":
+        if (review.get("generation") != g or not 0 <= now - review["at"] <= 90
+                or review["reason"] in ("reserve", "prepare")):
             self.last_review.pop(k, None)
             return dict(reason="no_review")
         # Count sampled decisions. Accumulate only intervals bounded by two
@@ -295,7 +305,7 @@ class Monitor:
                 ticket[1] += round(at - previous[1])
             self.last_review[k] = (g, at, why)
         return dict(reviewed_at=at, **{key:review[key] for key in
-                    ("reason", "same", "groups", "wait_s", "higher", "rejections") if key in review})
+                    ("reason", "same", "groups", "local", "wait_s", "higher", "rejections") if key in review})
 
     def sample(self, manager):
         from runqlib import decision, scaling
@@ -335,7 +345,7 @@ class Monitor:
             self.series = self.series[-17856:]
 
         eligible = {}
-        focus = {}
+        focus, relocations = {}, {}
 
         for k, task in tasks.items():
             row = heads.get(k, {})
@@ -352,8 +362,9 @@ class Monitor:
                 key = str(row.get("generation", 0) + 1)
                 hist = self.wait_samples.setdefault(k, {}).setdefault(key, {})
                 hist[eligible[k]] = hist.get(eligible[k], 0) + 1
-            if (not task.get("scale", {}).get("migrate") or state in ("accepted", "withdrawn")
-                    or info.get("remaining_s", 0) < 7200 and k not in manager.resize.active):
+            active = manager.resize.active.get(k)
+            if (state in ("accepted", "withdrawn") or not active and
+                    (not task.get("scale", {}).get("migrate") or info.get("remaining_s", 0) < 7200)):
                 continue
             current = next((v for v in task["variants"] if v["id"] == row.get("variant")), None)
             level = (current or {}).get("memory_level", 0)
@@ -361,9 +372,13 @@ class Monitor:
             want = scaling.preferred(choices, info, len(policy.ready) > 2*len(reports))
             if scaling.scarce(len(policy.ready), sum(k*v for k,v in widths.items())):
                 want = scaling.efficient(choices, info)
+            if active and active.get("mode") == "relocate":
+                want = active["after"]
             have = current["chips"] if current and state in ("running","claimed","handover") else 0
             detail = self.resize_detail(manager, k, row, have, want, eligible.get(k) or state, now)
-            focus[k] = dict(model=task["family"], stage=stage, generation=row.get("generation",0),
+            # A mover belongs on the display, never in the long research workset.
+            target = relocations if detail.get("mode") == "relocate" else focus
+            target[k] = dict(model=task["family"], stage=stage, generation=row.get("generation",0),
                             state=state, current=have, prefer=want, priority=task["priority"],
                             remaining_s=round(info.get("remaining_s", 0)), basis=info.get("basis"),
                             sample_at=info.get("sample_at"), **detail)
@@ -382,5 +397,5 @@ class Monitor:
                              panel_models(design), focus)
         board, detail = progress_board(tasks, heads, j.control.controls, sets, coverage)
         # Persist only durable progress, not the sampled NLL or rank telemetry.
-        write(self.area / "research-progress.json", dict(at=now, revision=j.revision, long=focus,
+        write(self.area / "research-progress.json", dict(at=now, revision=j.revision, long=focus, relocations=relocations,
              waiting=eligible, idle=dict(idle), widths=dict(widths), board=board, detail=detail))

@@ -116,5 +116,6 @@ def summary(tables):
         f"派发 {len(rows)} 代，排队中位/P95 {times(rows,'queue_s')}，派单到许可 {times(rows,'grant_to_start_s')}",
         f"失联涉及 {affected} 个会话、{len(lost)} 代，结束到再次获准 {times(lost,'until_next_start_s')}。失联原因需平台证据",
         f"交接 {len(hand)} 次，全部交还后同代未开工 {sum(v['fully_yielded_without_start'] for v in hand)} 次。含仍在交接和已关闭的代次",
-        (f"近期扩卡预约 {kinds['reserve']}，请求交还 {kinds['yield']}，已派 {kinds['claimed']}，已推进 {kinds['progress']}"
+        (f"近期扩卡预约 {kinds['reserve']}，请求交还 {kinds['yield']}，已派 {kinds['claimed']}，已推进 {kinds['progress']}，"
+         f"整理预备 {kinds['prepare']}，等宽接续已推进 {kinds['relocate_progress']}"
          if tables["fleet"] or kinds else "未带回全站采样和扩卡统计")])
