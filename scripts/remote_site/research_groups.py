@@ -464,7 +464,8 @@ def arrangement(row):
     return text
 
 
-def show_long(state, as_json, prefixes=()):
+def show_long(state, as_json, prefixes=(), *, show_all=False, limit=None, start=1,
+              eight=False, running=False, detail=False):
     path = state / "authority/research-progress.json"
     if not path.exists():
         print("{}" if as_json else "等待协调器首次采样")
@@ -480,13 +481,31 @@ def show_long(state, as_json, prefixes=()):
         if relocations:
             live["relocations"] = relocations = {k:r for k,r in relocations.items() if known[k].startswith(tuple(wanted))}
         live["unmatched"] = [p for p in wanted if not any(v.startswith(p) for v in known.values())]
+    def selected(row):
+        return (not running or row["state"] == "running") and (
+            not eight or row["current"] < 8 and row["prefer"] == 8)
+
+    if limit is not None and limit < 1 or start < 1 or show_all and limit is not None:
+        raise ValueError("long 使用 --all 或 --limit 正整数，--start 从 1 开始")
+    total = len(live["long"])
+    rows = sorted(((k, r) for k, r in live["long"].items() if selected(r)),
+                  key=lambda item: (-item[1]["remaining_s"], item[0]))
+    count = len(rows)
+    if limit is None and not (show_all or prefixes or eight or running or as_json):
+        limit = 20
+    rows = rows[start-1:None if limit is None else start-1+limit]
+    if eight or running:
+        relocations = live["relocations"] = {k:r for k,r in relocations.items() if selected(r)}
     if as_json:
+        live["long"] = dict(rows)
         print(json.dumps(live, ensure_ascii=False))
         return
     age = round(time.time()-live["at"])
     label = "匹配的长任务" if prefixes else "长任务"
-    print(f"采样距今 {age}s，{label} {len(live['long'])} 项。"
+    print(f"采样距今 {age}s，{label} {total} 项。"
           "同实例空卡数×实例数", *[f"{n}×{v}" for n,v in sorted(live["idle"].items()) if n!="0"] or ["无"])
+    if count != total or start > 1 or count > len(rows) or eight or running:
+        print(f"筛选后 {count} 项，本次显示 {len(rows)} 项", f"从第 {start} 项开始" if rows else "")
     if live.get("hardware"):
         table(list(hardware_rows(live["hardware"])))
     if live.get("unmatched"):
@@ -495,20 +514,34 @@ def show_long(state, as_json, prefixes=()):
         print(f"另列 {len(relocations)} 项等宽接续，不计入 long 工作组。")
     if age > 180 or age < -5:
         print("采样过旧或时钟不符，先核对 service")
-    lines = [("短码", "代次", "现/荐卡", "剩余", "同型空组(2/4/8)", "当前卡型", "安排", "依据", "优先级", "阶段", "模型")]
-    rows = sorted(live["long"].items(), key=lambda x: -x[1]["remaining_s"])
-    for k,r in [*(rows if prefixes else rows[:20]), *relocations.items()]:
+    lines = [("短码", "代次", "现/荐卡", "剩余", "同型空组(2/4/8)", "当前卡型", "安排", "依据", "优先级", "阶段", "模型", "状态")]
+    visible = [*rows, *relocations.items()]
+    for k,r in visible:
         source = {"declared":"先验","same_shape":"同型","live":"实测"}.get(r["basis"], "?")
         if r["sample_at"]:
             source += f'({round(time.time()-r["sample_at"])}s前)'
         groups = r.get("groups")
         counts = "/".join(str(groups.get(n, "-")) for n in ("2","4","8")) if groups else "-"
+        action = arrangement(r)
+        if r.get("requested"):
+            minutes = max(0, int((r["expires"] - time.time() + 59) // 60))
+            action = f'指定{r["requested"]}卡余{minutes}分 ' + action
+        elif r.get("trigger") == "operator":
+            action = "指定扩卡 " + action
+        elif r.get("trigger") == "surplus":
+            action = "空组充裕提前复评 " + action
         lines.append((short_code(k), f'g{r["generation"]}', f'{r["current"]}/{r["prefer"]}',
                       f'{r["remaining_s"]/3600:.1f}h', counts,
-                      r.get("chip") or "-", arrangement(r), source, r["priority"], r["stage"], r["model"]))
+                      r.get("chip") or "-", action, source, r["priority"], r["stage"], r["model"],
+                      LABELS.get(r.get("state"), "-")))
     if rows or relocations:
         table(lines, right=(1, 2, 3, 4, 8))
         print("同型空组按至少 2/4/8 张空卡分别计其他同型同容量实例，可重叠。尚需核实准入。"
               "在途项显示预约时读数。短横线表示不适用或缺读数。")
-    if len(rows)>20 and not prefixes:
-        print("只列前 20 项，long 后可加多个短码前缀，long --json 可看全部")
+    if detail and visible:
+        print("最近一轮被拒次数，按方案或实例计。缺记录时不能推断具体原因。")
+        for k,r in visible:
+            print(short_code(k), " ".join(f"{RESIZE_REASONS.get(why, why)}×{n}"
+                  for why,n in r.get("rejections", {}).items()) or "未记录")
+    if start - 1 + len(rows) < count:
+        print("用 long --all 看全部，long --start", start + len(rows), "继续。可加 --eight --running 筛选。")

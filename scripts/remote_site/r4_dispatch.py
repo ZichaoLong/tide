@@ -248,9 +248,11 @@ class Hints:
         self.pool.shutdown(wait=True, cancel_futures=True)
 
 
-def stable_pilot(folder, task, row, application_sha, now):
+def stable_pilot(folder, task, row, application_sha, now, report=None):
     """Additional pilot only. Never emit an accepted/complete observation here."""
     from runqlib.capacity import observed_headroom
+    info = report if report is not None else {}
+    info.update(at=now, reason="等身份核对")
 
     def read_small(path):
         with path.open("rb") as f:
@@ -265,23 +267,37 @@ def stable_pilot(folder, task, row, application_sha, now):
             or case["mode"] != "train"
             or row.get("inspection")
             or row.get("loan")
-            or now - row["started_at"] < 300
             or labels.get("reception_tiles") != "1"
         ):
             return None
+        info["reason"] = "缺同代进程采样"
+        receipt = read_small(folder / "node-0.json")
+        meta = receipt["request"]["metadata"]
+        if (meta["task"], meta["generation"], meta["variant"]) != (row["task"], row["generation"], row["variant"]):
+            return None
+        peaks = [s.get("peak_hbm_bytes") or 0 for s in receipt["rank_observations"]]
+        if max(peaks, default=0) > 0:
+            info["peak_mib"] = round(max(peaks)/2**20, 1)
+        if now - row["started_at"] < 300:
+            info["reason"] = "未满5分钟"
+            return None
+        info["reason"] = "缺近期进度"
         progress = read_small(folder / "progress-r0.json")
         profile = json.loads(v["env"]["TIDE_EXECUTION"])
         saved, remainder = divmod(progress["saved_tokens"], case["update_tokens"])
+        if abs(now - progress["at"]) > 120:
+            return None
+        info["reason"] = "等本代保存6步"
+        if remainder or saved < progress["first_step"] + 5 or saved > progress["step"]:
+            return None
+        info["reason"] = "重试或方案变化"
         if (
-            abs(now - progress["at"]) > 120
-            or remainder
-            or saved < progress["first_step"] + 5
-            or saved > progress["step"]
-            or progress.get("retries") != 0
+            progress.get("retries") != 0
             or progress["micro"] != profile["rows"]
             or any(progress[k] != profile[k] for k in ("tier", "tile", "mode"))
         ):
             return None
+        info["reason"] = "未核实整组保存"
         group = read_small(folder / "checkpoints" / str(saved) / "complete.json")
         if (
             group["world"] != v["chips"]
@@ -291,6 +307,7 @@ def stable_pilot(folder, task, row, application_sha, now):
             or [p["rank"] for p in group["ranks"]] != list(range(group["world"]))
         ):
             return None
+        info["reason"] = "未核实训练版"
         rank = read_small(folder / "application-r0.json")
         if (
             rank["implementation"] != labels["implementation"]
@@ -301,9 +318,13 @@ def stable_pilot(folder, task, row, application_sha, now):
             or rank["diagnostic"]
         ):
             return None
-        peak = observed_headroom(read_small(folder / "node-0.json"), row, labels, progress["at"])
+        info["reason"] = "采样不足或有争用"
+        peak = observed_headroom(receipt, row, labels, progress["at"])
         if peak:
+            info["reason"] = "符合"
             return dict(saved=saved, peak_mib=round(peak, 1), until=now + 120, step=progress["step"])
+        if info.get("peak_mib", 0) > .85 * int(labels["chip_capacity_mib"]):
+            info["reason"] = "峰值超过85%"
     except (
         OSError,
         ValueError,
@@ -326,39 +347,42 @@ class Pilots:
         self.application = application
         self.pending = {}
         self.live = {}
+        self.details = {}
         self.last = {}
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="capacity-evidence")
 
     def sample(self, tasks, states, output, now):
         from runqlib.capacity import group
 
-        wanted = {
-            t["capacity"]["key"]
-            for k, t in tasks.items()
-            if "capacity" in t and states.get(k, {}).get("state", "pending") in ("pending", "opening")
-        }
+        # A running task can need a wider placement even with no new
+        # siblings waiting. Sample full tiers, including mixed profiles.
         pilots = defaultdict(list)
+        proven = set()
         for k, r in states.items():
             task = tasks.get(k, {})
-            if (
-                r["state"] == "running"
-                and task.get("capacity", {}).get("key") in wanted
-                and k in output
-                and output[k].get("generation") == r["generation"]
-            ):
-                pilots[group(task, r["parts"][0]["labels"]), r["variant"]].append((k, r["generation"]))
-        keep = {key for cohort in pilots.values() if len(cohort) >= 2 for key in cohort}
+            if (not task.get("capacity") or not r.get("parts")
+                    or r["state"] not in ("running", "claimed", "handover", "accepted")):
+                continue
+            level = next(v["memory_level"] for v in task["variants"] if v["id"] == r["variant"])
+            slot = group(task, r["parts"][0]["labels"]), level
+            if r["state"] == "accepted":
+                proven.add(slot)
+            else:
+                pilots[slot].append((k, r["generation"]))
+        keep = {key for slot, cohort in pilots.items() if slot not in proven and len(cohort) >= 2
+                for key in cohort if states[key[0]]["state"] == "running" and key[0] in output}
         for key in list(self.pending):
             f = self.pending[key]
             if f.done():
                 self.pending.pop(key)
-                rec = f.result()
+                rec, self.details[key] = f.result()
                 if rec:
                     self.live[key] = rec
                 else:
                     self.live.pop(key, None)
         self.live = {k: v for k, v in self.live.items() if k in keep and v["until"] > now}
         self.last = {k: v for k, v in self.last.items() if k in keep}
+        self.details = {k:v for k,v in self.details.items() if k in keep and now-v["at"] < 180}
         for key in sorted(keep, key=lambda k: (self.last.get(k, 0), k)):
             if len(self.pending) >= 4:
                 break
@@ -366,7 +390,13 @@ class Pilots:
                 k, g = key
                 self.last[key] = now
                 self.pending[key] = self.pool.submit(
-                    stable_pilot, self.j.attempt(states[k]), tasks[k], states[k], self.application, now
+                    pilot_sample, self.j.attempt(states[k]), tasks[k], states[k], self.application, now
                 )
         for (k, g), sample in self.live.items():
-            output[k].update(stable_until=sample["until"], sampled_peak_mib=sample["peak_mib"])
+            if output[k].get("generation") == g:
+                output[k].update(stable_until=sample["until"], sampled_peak_mib=sample["peak_mib"])
+
+
+def pilot_sample(*args):
+    report = {}
+    return stable_pilot(*args, report=report), report

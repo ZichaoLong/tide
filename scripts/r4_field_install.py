@@ -44,7 +44,9 @@ def preview(args, files, directory):
     if args.view == "probes":
         return research_groups.display_probes(state, args.json)
     if args.view == "long":
-        return research_groups.show_long(state, args.json)
+        return research_groups.show_long(state, args.json, show_all=args.all, limit=args.limit,
+                                         start=args.start or 1, eight=args.eight, running=args.running,
+                                         detail=args.detail)
     return research_groups.display(root, state, args.name, args.json)
 
 
@@ -54,6 +56,12 @@ def main():
                         help="只读查看已装 R5，不更新程序或服务。省略命令时执行安装或升级")
     parser.add_argument("name", nargs="?", help="group 的组名")
     parser.add_argument("--json", action="store_true", help="只读分组、探针、长任务或 OOM 明细")
+    parser.add_argument("--all", action="store_true", help="long 全部")
+    parser.add_argument("--limit", type=int, help="long 限制显示行数")
+    parser.add_argument("--start", type=int, help="long 从第几项开始")
+    parser.add_argument("--running", action="store_true", help="long 只列运行项")
+    parser.add_argument("--eight", action="store_true", help="long 只列建议 8 卡但当前不足的任务")
+    parser.add_argument("--detail", action="store_true", help="long 展开拒绝原因")
     parser.add_argument("--watch", type=int, help="now 观察步号的间隔秒数")
     parser.add_argument("--root", type=Path, required=True, help="本批独立的安装目录")
     parser.add_argument("--base", type=Path, help="新批次初装时指定 site-base.zip")
@@ -66,6 +74,11 @@ def main():
     args = parser.parse_args()
     if (args.view == "group") != (args.name is not None):
         parser.error("分组使用 groups 或 group E")
+    if args.view != "long" and (args.all or args.limit is not None or args.start is not None
+                                or args.running or args.eight or args.detail):
+        parser.error("筛选和分页参数仅适用于 long")
+    if args.start is not None and args.start < 1:
+        parser.error("--start 从 1 开始")
     if args.view and (args.base or args.repair_permissions):
         parser.error("只读查看不能同时安装或修复权限")
     if args.json and args.view in (None, "now"):

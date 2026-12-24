@@ -72,6 +72,10 @@ def generation_rows(j, key, revision):
                     "loan" if row.get("loan") else "normal"))
                 if d.get("capacity_extension"):
                     rows[g]["capacity_extension"] = True
+                if d.get("manual_extension"):
+                    rows[g]["manual_extension"] = True
+                if d.get("resize_trigger"):
+                    rows[g]["resize_trigger"] = d["resize_trigger"]
                 if d.get("resize_mode"):
                     rows[g]["resize_mode"] = d["resize_mode"]
                 if d.get("resize_for"):
@@ -166,11 +170,14 @@ def display_history(rows):
     lines = [("代次", "方案", "卡型/MiB", "实例/训练", "恢复/进度", "结果", "显存环境", "选档依据", "接续方式")]
     for r in rows:
         reason = r.get("oom") or r.get("reason") or r["state"]
+        how = moves.get(r.get("resize_mode"), "扩卡" if r.get("via")=="resize" else "-")
+        how = {"operator":"指定", "surplus":"空组充裕提前"}.get(r.get("resize_trigger"), "") + how
+        admission = ("指定增额" if r.get("manual_extension") else "追加首测" if r.get("capacity_extension")
+                     else basis.get(r.get("capacity_basis"),"-"))
         lines.append((f"g{r['g']}", r["variant"], f"{r.get('chip','?')}/{r.get('chip_capacity_mib','?')}",
                       f"{r.get('worker_program','?')}/{r.get('program','?')}",
                       f"{r.get('restore','-')}/{r.get('step','?')}", reasons.get(reason,reason),
-                      r.get("failure_environment","-"), "追加首测" if r.get("capacity_extension") else basis.get(r.get("capacity_basis"),"-"),
-                      moves.get(r.get("resize_mode"), "扩卡" if r.get("via")=="resize" else "-")))
+                      r.get("failure_environment","-"), admission, how))
     table(lines)
     print("恢复/进度为恢复步和 rank 0 观测步。? 表示缺读数。显存环境按本任务失败时的整组标签编号。")
 
@@ -369,6 +376,7 @@ class Monitor:
             if active.get("assessment") and not assessments:
                 assessments = [active["assessment"]]
             return dict(reason=phase, route=route, same=active.get("same"), after=active["after"],
+                        trigger=active.get("trigger"),
                         widths=assessments, for_trial=active.get("for_trial"),
                         wait_s=max(0, round(active["expires"]-now)) if phase=="waiting" else None,
                         target_chip=active.get("chip") or active.get("labels", {}).get("chip_model"),
@@ -394,7 +402,7 @@ class Monitor:
             if previous and previous[0] == g and previous[2] == why and 0 < at - previous[1] <= 60:
                 ticket[1] += round(at - previous[1])
             self.last_review[k] = (g, at, why)
-        return dict(reviewed_at=at, **{key:review[key] for key in
+        return dict(reviewed_at=at, trigger="surplus" if review.get("surplus") else None, **{key:review[key] for key in
                     ("reason", "same", "groups", "local", "wait_s", "higher", "rejections", "widths") if key in review})
 
     def sample(self, manager):
@@ -476,7 +484,10 @@ class Monitor:
                 hist = self.wait_samples.setdefault(k, {}).setdefault(key, {})
                 hist[eligible[k]] = hist.get(eligible[k], 0) + 1
             active = manager.resize.active.get(k)
-            if (state in ("accepted", "withdrawn") or not active and
+            request = getattr(policy, "adjustments", {}).get(k, {})
+            directed = (request.get("action") == "widen" and request["generation"] == row.get("generation")
+                        and request["expires"] > now and state == "running")
+            if (state in ("accepted", "withdrawn") or not active and not directed and
                     (not task.get("scale", {}).get("migrate") or info.get("remaining_s", 0) < 7200)):
                 continue
             current = next((v for v in task["variants"] if v["id"] == row.get("variant")), None)
@@ -488,7 +499,10 @@ class Monitor:
             if active and active.get("mode") == "relocate":
                 want = active["after"]
             have = current["chips"] if current and state in ("running","claimed","handover") else 0
-            detail = self.resize_detail(manager, k, row, have, want, eligible.get(k) or state, now)
+            detail = self.resize_detail(manager, k, row, have, request["width"] if directed else want,
+                                        eligible.get(k) or state, now)
+            if directed:
+                detail.update(requested=request["width"], expires=request["expires"])
             outcome = getattr(manager.resize,"outcomes",{}).get(k)
             if outcome:
                 detail["last_resize"] = outcome
@@ -522,6 +536,11 @@ class Monitor:
                              panel_models(design), focus)
         board, detail = progress_board(tasks, heads, j.control.controls, sets, coverage)
         # Persist only durable progress, not the sampled NLL or rank telemetry.
+        if __package__:
+            from .r5_controls import pilot_board
+        else:
+            from r5_controls import pilot_board
         write(self.area / "research-progress.json", dict(at=now, revision=j.revision, long=focus, relocations=relocations,
+             pilots=pilot_board(manager, now),
              hardware=[hardware[k] for k in sorted(hardware)], waiting=eligible, idle=dict(idle),
              widths=dict(widths), board=board, detail=detail))

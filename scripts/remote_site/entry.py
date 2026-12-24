@@ -588,7 +588,13 @@ QUICK_HELP = """R5 常用命令    python3 job.py 命令 [参数]
   group J                   新增任务。recipe 配方，receive 接收，route 路由，follow 指定长训
   storage                   项目估算，--detail 看分组，慢机 pause/resume 控制跨代回收
   long [短码前缀 ...]        最慢任务、现/荐卡、同型空组(2/4/8)、跨型试跑和扩卡判断
+  long --all                全部，也可 --limit 50 或 --start 21 --limit 20
+  long --eight --running    仅看建议 8 卡但还未用足的运行项，--detail 看候选拒绝原因
+  pilots [短码前缀 ...]      同档首测名额、持有任务、已运行时间、显存峰值和证据
   resize                    查看三项设置和协调器最近采样。以下改动限自管慢机
+  resize 8 短码 [短码 ...]  本代指定扩至 8 卡，也可 2/4。默认 120 分钟，可加 --minutes 60
+  pilots add 短码           仅为待领任务申请有证据的临时首测名额
+  resize cancel 短码        撤销指定扩卡请求。首测请求用 pilots cancel 短码
   resize prepare-off        只关预留整组和试跑前整理，恢复用 resize prepare-on
   resize baseline/advanced  基础或增强策略，兼容试跑需要增强
   resize off/on             暂停或重开主动扩卡、跨型试跑与整理
@@ -626,7 +632,7 @@ def resize_status(state, as_json):
     age = round(time.time()-pulse["at"]) if "at" in pulse else None
     if as_json:
         print(json.dumps(dict(settings=saved, sampled=seen, at=pulse.get("at"),
-                              revision=pulse.get("revision"), age_s=age)))
+                              revision=pulse.get("revision"), age_s=age, requests=sampled.get("requests", {}))))
         return
 
     def labels(data):
@@ -638,6 +644,11 @@ def resize_status(state, as_json):
     else:
         print("尚无协调器采样")
     print("预留整组和试跑前整理需 on、advanced、prepare-on 同时启用。普通派单和抢占恢复始终保留。")
+    if sampled.get("requests"):
+        from r5_controls import display_requests
+        display_requests(sampled["requests"], sampled.get("active", {}))
+    else:
+        print("最近采样未见待处理人工请求。")
 
 
 def main():
@@ -656,6 +667,7 @@ def main():
             "now",
             "storage",
             "long",
+            "pilots",
             "resize",
             "probes",
             "groups",
@@ -708,6 +720,12 @@ def main():
     p.add_argument("--reason", help="retry 只重派选定原因。OOM-008 只选本次修复覆盖的旧前向显存错误")
     p.add_argument("--yes", action="store_true", help="retry --reason 执行本次匹配的清单")
     p.add_argument("--page", type=int, default=0)
+    p.add_argument("--all", action="store_true", help="long 列出全部长任务")
+    p.add_argument("--start", type=int, help="long 从筛选后的第几项开始，默认 1")
+    p.add_argument("--limit", type=int, help="long 最多显示的长任务数")
+    p.add_argument("--eight", action="store_true", help="long 只列建议 8 卡且当前不足 8 卡的任务")
+    p.add_argument("--running", action="store_true", help="long 只列运行项")
+    p.add_argument("--minutes", type=int, help="指定扩卡或临时首测请求有效分钟，1 至 1440")
     p.add_argument("--output", type=Path)
     p.add_argument("--previous", type=Path, help="上次保留的全站小表")
     p.add_argument("--delta", type=Path, help="相对上次全站小表的差异文件")
@@ -732,6 +750,11 @@ def main():
         else:
             p.print_help()
         return
+    if a.action != "long" and (a.all or a.start is not None or a.limit is not None or a.eight or a.running):
+        p.error("--all、--start、--limit、--eight、--running 仅用于 long")
+    if a.minutes is not None and (a.action not in ("resize", "pilots") or not a.args or
+            a.args[0] not in (("2","4","8") if a.action=="resize" else ("add",)) or not 1 <= a.minutes <= 1440):
+        p.error("--minutes 仅用于新增扩卡或首测请求，范围 1 至 1440")
     if not math.isfinite(a.idle_seconds) or a.idle_seconds <= 0:
         p.error("--idle-seconds 必须是有限正数")
     root = a.root.resolve()
@@ -758,8 +781,8 @@ def main():
         return display(root, state, detail=a.detail, quota=a.quota_gib, as_json=a.json)
     if a.quota_gib is not None:
         p.error("--quota-gib 只适用于 storage")
-    if a.detail and a.action != "task":
-        p.error("--detail 只适用于 task 或 storage")
+    if a.detail and a.action not in ("task", "long"):
+        p.error("--detail 只适用于 task、long 或 storage")
     if a.action in ("snapshot", "seal", "import", "export") and not a.output:
         p.error(a.action + " 需要 --output 文件")
     if a.stage is not None and a.action != "snapshot":
@@ -782,6 +805,17 @@ def main():
         p.error("--through 和 --group 用于 export，查看分组请用 group E")
     if a.at_mi is not None and (a.action != "export" or not a.group or a.through):
         p.error("--at-mi 需要 export --group，不能与 --through 混用")
+    if a.action in ("resize", "pilots") and a.args and a.args[0] in (
+            ("2", "4", "8", "cancel") if a.action == "resize" else ("add", "cancel")):
+        if len(a.args) < 2 or a.json or not program["batch"].startswith("tide-r5-"):
+            p.error("使用 resize 8 短码、pilots add 短码或对应的 cancel 短码")
+        from r5_controls import adjust
+        state, _, _ = paths(a, root)
+        return adjust(state, a.action, a.args[0], a.args[1:], a.minutes or 120)
+    if a.action == "pilots":
+        from r5_controls import display_pilots
+        state, _, _ = paths(a, root)
+        return display_pilots(state, a.args, a.json)
     if a.action == "resize":
         state, _, _ = paths(a,root)
         if not a.args:
@@ -802,7 +836,11 @@ def main():
     if a.action == "long":
         from research_groups import show_long
         state, _, _ = paths(a,root)
-        return show_long(state, a.json, a.args)
+        if a.page < 0 or a.page and (a.all or a.start is not None):
+            p.error("long --page 从 0 开始，不能与 --all 或 --start 合用")
+        first = a.start if a.start is not None else 1 + a.page * (a.limit or 20)
+        return show_long(state, a.json, a.args, show_all=a.all, limit=20 if a.page and a.limit is None else a.limit,
+                         start=first, eight=a.eight, running=a.running, detail=a.detail)
     if a.action == "oom":
         from research_groups import display_oom
         state, _, _ = paths(a, root)
@@ -884,6 +922,7 @@ def main():
                         from r4_dispatch import Pilots
                         hints.pilots = Pilots(j,program["application_sha256"])
                         attach(manager, program)
+                        manager.surplus_enabled = True
                         manager.advanced = not (state / "authority/baseline-resize").exists()
                         manager.prepare_enabled = not (state / "authority/pause-prepare").exists()
                     manager.tick(startup=True)
