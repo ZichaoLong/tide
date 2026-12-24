@@ -335,6 +335,8 @@ class Monitor:
                 ack = manager.policy.reports.get(active["target"], {}).get("trial_ack", {})
                 if ack.get("token") == active["token"] and ack.get("reason") == "running":
                     phase = "trial_running"
+            if active.get("gap_pulses") and phase in ("reserve", "yield"):
+                phase = "slot_gap"
             return dict(reason=phase, route=route, same=active.get("same"), after=active["after"],
                         target_chip=active.get("chip") or active.get("labels", {}).get("chip_model"),
                         mode=active.get("mode", "direct"), helpers=len(active.get("helpers", ())),

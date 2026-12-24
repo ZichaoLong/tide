@@ -95,6 +95,17 @@ def test_legacy_capacity_on_live_shape(tmp_path, monkeypatch, capsys):
     assert len(m.resize.trial_slots) == 1 and len(m.resize.held) == 2
     other = next(a for key, a in m.resize.active.items() if key != k)
     assert other["after"] == 4 and other["target"] != r["target"]
+    # A legacy receiver closing local leases can miss one inventory pulse.
+    # Do not signal the source or substitute other slots while waiting.
+    active = m.resize.active[k]
+    target["grant_seen"] = active["token"]
+    target["chips"] = target["chips"][:4]
+    tick()
+    assert active["gap_pulses"] == 1
+    assert not list(tmp_path.rglob("yield.json"))
+    Monitor(j).sample(m)
+    research_groups.show_long(tmp_path, False)
+    assert "待复核原卡位" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("size,reverse", [(32, False), (64, True), (200, False)])

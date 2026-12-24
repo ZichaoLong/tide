@@ -395,6 +395,7 @@ RESIZE_REASONS = {
     "checkpoint_incompatible":"无兼容恢复方案", "cross_source":"跨型缺源速度或标签",
     "cross_capacity":"跨型缺目标显存验收", "cross_speed":"跨型缺同方案测速",
     "bridge_warming":"等旧实例新心跳", "trial_shape":"缺本方案试跑登记", "joint_next":"联合评估先派其他项",
+    "slot_gap":"待复核原卡位",
     "trial_revoke":"试跑撤销待确认", "trial_ready":"等试跑各卡就绪", "no_trial_worker":"等兼容试跑实例",
     "trial_worker":"等025试跑实例", "trial":"试跑待接", "trial_running":"试跑中，源代继续",
     "trial_queue":"等试跑名额", "trial_backoff":"试跑退避",
