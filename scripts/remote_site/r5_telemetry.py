@@ -224,9 +224,12 @@ def capture(j, members, accepted=None):
     fleet = read(area / "fleet.json")
     for k, m in members.items():
         sampled = fleet.get("wait_samples", {}).get(k, {})
+        resize = fleet.get("resize_waits", {}).get(k, {})
         for a in m.get("schedule", ()):
             if str(a["g"]) in sampled:
                 a["wait_samples"] = sampled[str(a["g"])]
+            if str(a["g"]) in resize:
+                a["resize_waits"] = resize[str(a["g"])]
     waiting = read(area / "dispatch.json")
     focus = read(area / "research-progress.json")
     for k, stamp in waiting.get("waiting", {}).items():
@@ -257,10 +260,41 @@ class Monitor:
         saved = read(self.area / "fleet.json")
         self.sessions = saved.get("sessions", {})
         self.wait_samples = saved.get("wait_samples", {})
+        self.resize_waits = saved.get("resize_waits", {})
+        self.last_review = {}
         self.series = saved.get("series", [])
         self.coverage = saved.get("coverage", {})
         self.next = 0
         self.last = 0
+
+    def resize_detail(self, manager, k, row, have, want, reason, now):
+        """Only report the authority's own observations for this generation."""
+        g = row.get("generation", 0)
+        active = manager.resize.active.get(k)
+        if active and (active["generation"] == g or
+                       active["generation"] + 1 == g and row.get("decision", {}).get("resize") == active["token"]):
+            self.last_review.pop(k, None)
+            return dict(reason=active["phase"], same=active.get("same"), after=active["after"],
+                        cross=bool(active.get("cross_s")), reviewed_at=active["created"])
+        if row.get("state") != "running" or have >= want:
+            self.last_review.pop(k, None)
+            return dict(reason="adequate" if row.get("state") == "running" else reason)
+        review = manager.resize.reviews.get(k, {})
+        if review.get("generation") != g or not 0 <= now - review["at"] <= 90 or review["reason"] == "reserve":
+            self.last_review.pop(k, None)
+            return dict(reason="no_review")
+        # Count sampled decisions. Accumulate only intervals bounded by two
+        # observations of the same reason, never bridge downtime or a handoff.
+        at, why = review["at"], review["reason"]
+        previous = self.last_review.get(k)
+        if not previous or previous[0] != g or previous[1] < at:
+            ticket = self.resize_waits.setdefault(k, {}).setdefault(str(g), {}).setdefault(why, [0, 0])
+            ticket[0] += 1
+            if previous and previous[0] == g and previous[2] == why and 0 < at - previous[1] <= 60:
+                ticket[1] += round(at - previous[1])
+            self.last_review[k] = (g, at, why)
+        return dict(reviewed_at=at, **{key:review[key] for key in
+                    ("reason", "same", "wait_s", "higher", "rejections") if key in review})
 
     def sample(self, manager):
         from runqlib import decision, scaling
@@ -326,20 +360,20 @@ class Monitor:
             want = scaling.preferred(choices, info, len(policy.ready) > 2*len(reports))
             if scaling.scarce(len(policy.ready), sum(k*v for k,v in widths.items())):
                 want = scaling.efficient(choices, info)
-            active = manager.resize.active.get(k, {})
             have = current["chips"] if current and state in ("running","claimed","handover") else 0
-            reason = active.get("phase") or eligible.get(k) or state
-            if state == "running" and not active:
-                reason = "adequate" if have >= want else "pressure" if policy.pressure else "review"
+            detail = self.resize_detail(manager, k, row, have, want, eligible.get(k) or state, now)
             focus[k] = dict(model=task["family"], stage=stage, generation=row.get("generation",0),
                             state=state, current=have, prefer=want, priority=task["priority"],
                             remaining_s=round(info.get("remaining_s", 0)), basis=info.get("basis"),
-                            sample_at=info.get("sample_at"), reason=reason)
+                            sample_at=info.get("sample_at"), **detail)
+        self.last_review = {k:v for k,v in self.last_review.items() if k in focus}
         if now-self.last >= 60:
             self.last = now
-            self.coverage.update(first_fleet=self.series[0][0], interval_s=300, wait_sample_s=30)
+            self.coverage.update(first_fleet=self.series[0][0], interval_s=300, wait_sample_s=30,
+                                 resize_wait_sample_s=30)
             write(self.area / "fleet.json", dict(at=now, sessions=self.sessions, series=self.series,
-                                             coverage=self.coverage, wait_samples=self.wait_samples))
+                                             coverage=self.coverage, wait_samples=self.wait_samples,
+                                             resize_waits=self.resize_waits))
         coverage = getattr(policy.provider, "coverage_mi", {})
         design = policy.provider.design
         sets = read(j.path / "site-brief.json").get("worksets", {})

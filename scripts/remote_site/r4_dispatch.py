@@ -123,6 +123,10 @@ def summarize(tasks, states, design, readings):
                 info.update(generation=row["generation"], step=reading[0] // case["update_tokens"])
                 if basis == "live":
                     info["variant_s"][width] = seconds
+                    # Authorize comparison with a measured target only when
+                    # this generation has its own rate, never a speed prior.
+                    if "capacity" in task and design.get("questions") and design.get("match"):
+                        info["cross_source_s"] = seconds
     for group in groups(tasks, design):
         left = group & pending
         for k in left:

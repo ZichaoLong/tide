@@ -18,7 +18,7 @@ def elapsed(a,b):
 def scheduling_tables(packet):
     stats = packet.get("scheduling", {})
     storage = stats.get("storage", {})
-    attempts, waiting, resumes = [], [], []
+    attempts, waiting, resumes, resize_waits = [], [], [], []
     for key,m in sorted(packet["members"].items()):
         history = m.get("schedule", [])
         if "case" not in m and not history:
@@ -36,6 +36,9 @@ def scheduling_tables(packet):
                 raise ValueError("调度代次乱序 " + key)
             previous = a["g"]
             row = dict(common, **a)
+            for why, (n, duration) in row.pop("resize_waits", {}).items():
+                resize_waits.append(dict(common, generation=a["g"], cards=a.get("cards"),
+                                         reason=why, samples=n, observed_wait_s=duration))
             if a["g"] in capacity:
                 event = capacity[a["g"]]
                 row.update(oom=event["kind"], tier=event.get("tier"), capacity_mib=event.get("capacity_mib"))
@@ -86,6 +89,7 @@ def scheduling_tables(packet):
                     after_last_yield_s=elapsed(released,r.get("started")),
                     fully_yielded_without_start=bool(released and not r.get("started"))))
     return dict(attempts=attempts, resumptions=resumes, pending=waiting, handovers=handovers,
+                resize_waits=resize_waits,
                 storage=[{k:v for k,v in storage.items() if k not in ("groups","series")}] if storage else [],
                 storage_groups=[dict(cohort=k, **v) for k,v in sorted(storage.get("groups", {}).items())],
                 storage_trend=[dict(zip(("at","total","history","older"), row)) for row in storage.get("series",[])],

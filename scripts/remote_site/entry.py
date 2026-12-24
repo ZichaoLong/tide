@@ -584,7 +584,7 @@ QUICK_HELP = """R5 常用命令    python3 job.py 命令 [参数]
   groups                    各组用途、进度、可带回的里程碑
   group E                   展开 E 组，group mix 查看采样对照
   storage                   项目估算，--detail 看分组，慢机 pause/resume 控制跨代回收
-  long                      最慢任务、建议卡数、扩卡与等待原因
+  long [短码前缀 ...]        最慢任务、现/荐卡、同型空组、扩卡判断与等待时间
   resize off 或 resize on   暂停或重开主动扩卡，限自管慢机
   running                   查看运行中和已认领的任务
   errors --by-reason        阻塞原因，errors 查短码，oom 查显存失败与恢复
@@ -754,7 +754,7 @@ def main():
     if a.action == "long":
         from research_groups import show_long
         state, _, _ = paths(a,root)
-        return show_long(state, a.json)
+        return show_long(state, a.json, a.args)
     if a.action == "oom":
         from research_groups import display_oom
         state, _, _ = paths(a, root)

@@ -87,12 +87,16 @@ def test_journal_loss_then_resume_and_privacy(tmp_path,monkeypatch):
     atomic_json(j.path/"authority/grants/private.json",dict(exit=True,reason="lease_expired",disposition="lost"))
     m=dict(generation=2, revision=head["revision"], contract=desc["metadata"], state="running",
            case=c,stage="exploration24",group="A",control="active")
+    atomic_json(j.path/"authority/fleet.json",dict(resize_waits={
+        k:{"1":{"window":[4,90]},"2":{"cross_speed":[5,121]}}}))
     evidence = telemetry.capture(j, {k:m})
     assert m["milestones"] == [p]
     assert "private" not in json.dumps([evidence,m["schedule"]])
     m["capacity_failures"] = [dict(generation=1,kind="unobserved_oom",tier=0)]
     packet=dict(members={k:m},scheduling=evidence,sampled_at=400)
     tables=r5_scheduling.scheduling_tables(packet)
+    assert [(r["generation"],r["reason"],r["samples"],r["observed_wait_s"])
+            for r in tables["resize_waits"]] == [(1,"window",4,90),(2,"cross_speed",5,121)]
     assert tables["sessions"][0]["release_status"] == "lost"
     assert tables["attempts"][0]["ack"]==100.5
     a, b = tables["attempts"]

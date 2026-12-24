@@ -378,35 +378,74 @@ def display(root, state, group, as_json):
     print("训练量按已接受段计，不含在途进度和未来扩项。可派只计依赖满足，实际还需匹配资源。")
 
 
-def show_long(state, as_json):
+RESIZE_REASONS = {
+    "waiting_for_wider_group":"有限等待更宽实例", "adequate":"卡数已合适", "pressure":"高波动或开工积压",
+    "reserve":"目标待确认", "yield":"等源代交还", "claimed":"已领，等推进", "review":"旧版未记录判断",
+    "not_observed":"无近期原因", "capacity_trial_in_progress":"同档首测并发已满",
+    "chip_width_hbm_or_occupancy":"宽度、显存或占用受限", "blocked":"阻塞", "deferred":"暂缓",
+    "pending":"待派或等依赖", "handover":"优先交接", "opening":"等卡", "no_review":"等本代评估",
+    "cooldown":"迁移冷却", "window":"近3小时已成功两次", "backoff":"连续失败退避",
+    "unstable":"本代稳定期", "move_limit":"已达显式迁移上限", "disabled":"扩卡已暂停",
+    "concurrency":"迁移与召回并发已满", "small_fleet":"小规模先派待领项",
+    "protected":"交接或受保护", "source_missing":"等源实例心跳", "missing_progress":"等本代步号",
+    "near_end":"即将完成", "priority":"先派高优先级", "no_vacancy":"无可预约整空实例",
+    "next_turn":"本轮已预约其他项", "no_width":"空组卡数不足", "target_labels":"接收版本不符",
+    "checkpoint_incompatible":"无兼容恢复方案", "cross_source":"跨型缺源速度或标签",
+    "cross_capacity":"跨型缺目标显存验收", "cross_speed":"跨型缺同方案测速",
+    "gain":"预计提速不足", "saving":"预计净节省不足", "capacity_exhausted":"目标显存档已用尽",
+    "host_threads_or_ram":"主机线程或内存不足", "observed_oom_at_this_occupancy":"目标有显存失败记录",
+    "hardware_or_runtime_labels":"硬件或运行环境不符", "communication_domain_or_drain":"通信域不符或排空",
+    "occupied":"目标有占用",
+}
+
+
+def arrangement(row):
+    reason = row["reason"]
+    text = RESIZE_REASONS.get(reason, reason)
+    if row.get("after"):
+        text += (" 跨型" if row.get("cross") else " ") + f'→{row["after"]}卡'
+    if row.get("wait_s"):
+        text += f' 余{(row["wait_s"]+59)//60}分'
+    if "higher" in row:
+        text += f' {row["higher"]}'
+    return text
+
+
+def show_long(state, as_json, prefixes=()):
     path = state / "authority/research-progress.json"
     if not path.exists():
         print("{}" if as_json else "等待协调器首次采样")
         return
     live = json.loads(path.read_bytes())
+    if prefixes:
+        if not all(re.fullmatch(r"(?:t-)?[0-9a-f]{4,12}", p.lower()) for p in prefixes):
+            raise ValueError("long 使用短码或至少四位短码前缀，可指定多个")
+        known = {k:short_code(k).removeprefix("t-") for k in live["long"]}
+        wanted = [p.lower().removeprefix("t-") for p in prefixes]
+        live["long"] = {k:r for k,r in live["long"].items() if known[k].startswith(tuple(wanted))}
+        live["unmatched"] = [p for p in wanted if not any(v.startswith(p) for v in known.values())]
     if as_json:
         print(json.dumps(live, ensure_ascii=False))
         return
     age = round(time.time()-live["at"])
-    print(f"采样距今 {age}s，预计剩余至少 2 小时的长任务 {len(live['long'])} 项。"
+    label = "匹配的长任务" if prefixes else "长任务"
+    print(f"采样距今 {age}s，{label} {len(live['long'])} 项。"
           "同实例空卡数×实例数", *[f"{n}×{v}" for n,v in sorted(live["idle"].items()) if n!="0"] or ["无"])
+    if live.get("unmatched"):
+        print("本次长任务表未列出", *live["unmatched"], "。可用 task 加完整短码查状态。")
     if age > 180 or age < -5:
         print("采样过旧或时钟不符，先核对 service")
-    lines = [("短码", "模型", "阶段", "代次", "优先级", "现/荐卡", "剩余", "依据", "安排")]
-    reasons = {"waiting_for_wider_group":"有限等待更宽实例", "adequate":"卡数已合适", "pressure":"高波动或开工积压",
-               "reserve":"目标待确认", "yield":"等源代交还", "claimed":"已领，等推进", "review":"待评估收益",
-               "not_observed":"无近期原因", "capacity_trial_in_progress":"等待同型首测",
-               "chip_width_hbm_or_occupancy":"宽度、显存或占用受限", "blocked":"阻塞", "deferred":"暂缓",
-               "pending":"待派或等依赖", "handover":"优先交接"}
+    lines = [("短码", "代次", "现/荐卡", "剩余", "同型空组", "安排", "依据", "优先级", "阶段", "模型")]
     rows = sorted(live["long"].items(), key=lambda x: -x[1]["remaining_s"])
-    for k,r in rows[:20]:
+    for k,r in (rows if prefixes else rows[:20]):
         source = {"declared":"先验","same_shape":"同型","live":"实测"}.get(r["basis"], "?")
         if r["sample_at"]:
             source += f'({round(time.time()-r["sample_at"])}s前)'
-        lines.append((short_code(k), r["model"], r["stage"], f'g{r["generation"]}', r["priority"],
-                      f'{r["current"]}/{r["prefer"]}', f'{r["remaining_s"]/3600:.1f}h', source,
-                      reasons.get(r["reason"], r["reason"])))
+        lines.append((short_code(k), f'g{r["generation"]}', f'{r["current"]}/{r["prefer"]}',
+                      f'{r["remaining_s"]/3600:.1f}h', r["same"] if r.get("same") is not None else "-",
+                      arrangement(r), source, r["priority"], r["stage"], r["model"]))
     if rows:
-        table(lines, right=(3, 4, 5, 6))
-    if len(rows)>20:
-        print("只列前 20 项，long --json 可看全部")
+        table(lines, right=(1, 2, 3, 4, 7))
+        print("同型空组为评估时同卡型同容量、比当前更宽的整空实例数。短横线表示不适用或缺读数。")
+    if len(rows)>20 and not prefixes:
+        print("只列前 20 项，long 后可加多个短码前缀，long --json 可看全部")
