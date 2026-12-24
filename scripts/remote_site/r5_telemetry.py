@@ -201,6 +201,31 @@ def display_trials(row):
     if len(lines) > 1:
         table(lines)
         print("各方案最近一次试跑，最多显示八条。正式进度见训练代次。")
+    if row.get("evaluation"):
+        if __package__:
+            from .research_groups import RESIZE_REASONS
+        else:
+            from research_groups import RESIZE_REASONS
+        reasons = dict(RESIZE_REASONS, worthwhile="收益通过", unmeasured="待试跑",
+                       confirmation="待复测")
+        source = {"prior":"先验","narrow":"窄组校正","wide":"宽组校正","related":"相近配方",
+                  "trial":"试跑","measured":"正式实测","declared":"同型估算"}
+        lines = [("卡型", "卡数", "方案", "依据", "先验", "比例修正", "预测", "实测", "折后",
+                  "门槛", "成本秒", "净省h", "最低h", "判断")]
+        for item in row["evaluation"]:
+            def ratio(key):
+                return f"{item[key]:.2f}" if key in item else "-"
+            hours = f"{item['net_s']/3600:.1f}" if "net_s" in item else "-"
+            floor = max(item.get("floor_s",0),item.get("cover",0)*item.get("cost_s",0))
+            lines.append((item.get("chip") or "-",item["width"],item.get("variant","-"),
+                          source.get(item.get("basis"), "-"),ratio("prior"),ratio("scaled"),
+                          ratio("predicted"),ratio("raw"),ratio("adjusted"),ratio("minimum"),
+                          item.get("cost_s","-"),hours, f"{floor/3600:.1f}" if floor else "-",
+                          reasons.get(item["reason"],item["reason"])))
+        table(lines)
+        age = row.get("evaluation_at")
+        print("本代最近评估", f"距今 {round(time.time()-age)} 秒" if age else "",
+              "。倍速相对本代，净省含估计交接成本。预测仅用于安排试跑。")
     v = row.get("last_resize")
     if v:
         result = "已推进" if v["outcome"] == "progress" else v["outcome"]
@@ -293,6 +318,9 @@ def capture(j, members, accepted=None):
                 trials=[v for v in resizing.get("trials", {}).values() if v["task"] in members],
                 outcomes={k:v for k,v in resizing.get("outcomes",{}).items() if k in members},
                 comparisons=[v for v in resizing.get("comparisons",()) if v["task"] in members],
+                actions=[v for v in resizing.get("actions",()) if v["task"] in members],
+                evaluations={k:[r.get("generation"),r.get("reviewed_at"),r["widths"]]
+                             for k,r in focus.get("long",{}).items() if k in members and r.get("widths")},
                 fleet=fleet.get("series", []), sessions=sessions,
                 sampled=fleet.get("at"), long=sorted(set(focus.get("long", {})) & members.keys()),
                 waiting=focus.get("waiting", {}), coverage=fleet.get("coverage", {}))
@@ -335,9 +363,14 @@ class Monitor:
                 ack = manager.policy.reports.get(active["target"], {}).get("trial_ack", {})
                 if ack.get("token") == active["token"] and ack.get("reason") == "running":
                     phase = "trial_running"
-            if active.get("gap_pulses") and phase in ("reserve", "yield"):
+            if active.get("gap_pulses") and phase in ("reserve", "yield", "empty"):
                 phase = "slot_gap"
+            assessments = active.get("widths", [])
+            if active.get("assessment") and not assessments:
+                assessments = [active["assessment"]]
             return dict(reason=phase, route=route, same=active.get("same"), after=active["after"],
+                        widths=assessments, for_trial=active.get("for_trial"),
+                        wait_s=max(0, round(active["expires"]-now)) if phase=="waiting" else None,
                         target_chip=active.get("chip") or active.get("labels", {}).get("chip_model"),
                         mode=active.get("mode", "direct"), helpers=len(active.get("helpers", ())),
                         cleared=len(active.get("cleared", ())), leader=active.get("leader"),
@@ -362,7 +395,7 @@ class Monitor:
                 ticket[1] += round(at - previous[1])
             self.last_review[k] = (g, at, why)
         return dict(reviewed_at=at, **{key:review[key] for key in
-                    ("reason", "same", "groups", "local", "wait_s", "higher", "rejections") if key in review})
+                    ("reason", "same", "groups", "local", "wait_s", "higher", "rejections", "widths") if key in review})
 
     def sample(self, manager):
         from runqlib import decision, scaling

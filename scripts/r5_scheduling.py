@@ -89,14 +89,25 @@ def scheduling_tables(packet):
                     after_last_yield_s=elapsed(released,r.get("started")),
                     fully_yielded_without_start=bool(released and not r.get("started"))))
     attempts_by_key = {(a["task"],a["g"]):a for a in attempts}
-    outcomes = []
-    for key,rec in stats.get("outcomes",{}).items():
-        target = attempts_by_key.get((key,rec["generation"]+1), {})
-        source = attempts_by_key.get((key,rec["generation"]), {})
-        outcome = dict(task=key, **rec)
-        if target.get("via")=="resize":
+    delays = {(r["task"],r["generation"]):r for r in resumes}
+
+    def enrich(key, rec):
+        g = rec["generation"]
+        target = attempts_by_key.get((key,g+1), {})
+        source = attempts_by_key.get((key,g), {})
+        outcome = dict(rec, task=key)
+        assessment = outcome.pop("assessment", {})
+        if assessment:
+            outcome.update({"assessment_"+k if k in outcome else k:v for k,v in assessment.items()})
+        preparation = outcome.pop("preparation", {})
+        outcome.update({"prepare_"+k:v for k,v in preparation.items()})
+        if (rec.get("action","move") == "move" and target.get("via")=="resize"
+                and rec.get("outcome") in ("progress","interrupted","unconfirmed")):
             outcome["target_generation"]=target["g"]
             outcome["restore_step"]=target.get("restore")
+            delay = delays.get((key,g), {})
+            for field in ("observed_redo_steps","until_next_start_s"):
+                outcome[field] = delay.get(field)
             def step_s(item):
                 steps = (item.get("step") or 0) - (item.get("first_step") or 0) + 1
                 if steps>=3 and item.get("first_step") and item.get("compute"):
@@ -104,10 +115,19 @@ def scheduling_tables(packet):
             a,b = step_s(source),step_s(target)
             if a and b:
                 outcome["compute_speedup"] = round(a/b,3)
-        outcomes.append(outcome)
+                # A counterfactual full-tail gain is not directly observable.
+                if outcome.get("remaining_s"):
+                    outcome["extrapolated_compute_saving_s"] = round(outcome["remaining_s"]*(1-b/a))
+        return outcome
+
+    outcomes = [enrich(key,r) for key,r in stats.get("outcomes",{}).items()]
+    actions = [enrich(r["task"],r) for r in stats.get("actions",())]
+    evaluations = [dict(row, task=k, generation=g, at=at)
+                   for k,(g,at,rows) in stats.get("evaluations",{}).items() for row in rows]
     return dict(attempts=attempts, resumptions=resumes, pending=waiting, handovers=handovers,
                 resize_waits=resize_waits, trials=stats.get("trials",[]), resize_outcomes=outcomes,
-                resize_comparisons=stats.get("comparisons",[]),
+                resize_comparisons=stats.get("comparisons",[]), resize_actions=actions,
+                resize_evaluations=evaluations,
                 storage=[{k:v for k,v in storage.items() if k not in ("groups","series")}] if storage else [],
                 storage_groups=[dict(cohort=k, **v) for k,v in sorted(storage.get("groups", {}).items())],
                 storage_trend=[dict(zip(("at","total","history","older"), row)) for row in storage.get("series",[])],

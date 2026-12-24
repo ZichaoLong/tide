@@ -88,6 +88,11 @@ def costs(tasks, states):
 
 def summarize(tasks, states, design, readings):
     samples = costs(tasks, states)
+    targets = defaultdict(dict)
+    for shape, seconds in samples.items():
+        # Past complete runs of a sibling seed are useful as a forecast only.
+        if shape[-3] and shape[-2]:
+            targets[shape[:-4] + (shape[-1],)][(shape[-3], shape[-4])] = seconds
     output = {}
     pending = set()
     for key, task in tasks.items():
@@ -145,6 +150,9 @@ def summarize(tasks, states, design, readings):
                                 and task["scale"].get("migrate") and task.get("allow_yield")
                                 and r4(task)["stage"] not in ("probe", "restore")):
                             info["trial_entry"] = trial_entry()
+                            shape = scope(task, width, labels)
+                            for (chip, variant), value in targets.get(shape[:-4]+(shape[-1],), {}).items():
+                                info.setdefault("target_s", {}).setdefault(chip, {})[variant] = value
     for group in groups(tasks, design):
         left = group & pending
         for k in left:
@@ -222,7 +230,11 @@ class Hints:
         result = summarize(tasks, states, self.design, self.readings)
         for identity, (_, _, observed) in self.last.items():
             if identity[0] in result:
-                result[identity[0]]["sample_at"] = observed
+                info = result[identity[0]]
+                info["sample_at"] = observed
+                rates = self.rates.get(identity, [])
+                info["rate_stable"] = bool(len(rates) >= 5 and now-observed <= 120
+                                            and max(rates) <= 1.15 * min(rates))
         if self.pilots:
             self.pilots.sample(tasks, states, result, now)
         self.coverage = dict(running=len(live), sampled=len(self.readings),

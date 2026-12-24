@@ -379,6 +379,8 @@ def display(root, state, group, as_json):
 
 
 RESIZE_REASONS = {
+    "waiting":"等自然空组，保留上限", "empty":"等整组空闲回执", "no_group":"等完整空组",
+    "prepare_guard":"暂不为试跑移动任务", "unmeasured":"待试跑", "worthwhile":"收益通过", "confirmation":"待限次复测",
     "prepare":"等各接收实例确认", "clearing":"等普通任务接续", "release":"等原卡释放",
     "no_receiver":"无等宽接收位置", "compact_gain":"整理后净收益不足",
     "waiting_for_wider_group":"有限等待更宽实例", "adequate":"卡数已合适", "pressure":"高波动或开工积压",
@@ -413,8 +415,9 @@ def arrangement(row):
         text = "兼容" + text
     if row.get("mode") == "local":
         text = "原地扩卡 " + text
-    elif row.get("mode") == "compact":
-        text = f'整理 {row["cleared"]}/{row["helpers"]} ' + text
+    elif row.get("mode") in ("compact","stage"):
+        prefix = "试跑前整理" if row["mode"] == "stage" else "整理"
+        text = f'{prefix} {row["cleared"]}/{row["helpers"]} ' + text
     elif row.get("mode") == "relocate":
         text = "等宽接续 " + text
         if row.get("leader"):
@@ -434,7 +437,15 @@ def arrangement(row):
                "relocate":"等宽"}.get(last["mode"],"")
         text += f' 上次{how}{last["before"]}→{last["after"]}已推进'
     trial = row.get("last_trial")
-    if trial and row.get("mode") != "trial":
+    data = row.get("widths", [])
+    sample = next((v for v in data if "raw" in v and v["reason"] in ("gain","saving")), None)
+    if sample and not row.get("mode") and reason in ("gain","saving"):
+        text = (f'{sample["chip"]}×{sample["width"]} 实测{sample["raw"]:.2f}倍 '
+                f'折后{sample["adjusted"]:.2f}倍 {RESIZE_REASONS[sample["reason"]]}')
+        more = next((v for v in data if v["width"] > sample["width"]), None)
+        if more:
+            text += f'，{more["width"]}卡' + RESIZE_REASONS.get(more["reason"], more["reason"])
+    elif trial and row.get("mode") != "trial":
         why = trial["reason"]
         if why == "ok":
             text += f' 试{trial["chip"]}×{trial["after"]} 折后{trial["ratio"]:.2f}倍'

@@ -23,12 +23,24 @@ def compatible(labels, program):
     )
 
 
+def verified_predecessors(program, entry):
+    # Frozen 026 on this batch uses the same restoration, training, timing and
+    # peak measurement. Only completed receipts, never a launch capability.
+    if (program.get("revision") == 27 and program.get("batch") == "tide-r5-b5f3c2163a99"
+            and program.get("implementation") == "e022c5db4c18893917e1d1bcdbe8fc4ca0847a6b119ce6b8fa710ccbd2405bf9"
+            and program.get("application_sha256") == "66a0c0ca8b8354883eee59dd4830f63944c5a11a43ddc81ce8de48d4b341383d"
+            and entry == "330457c9dd856ef6d4a2c303d35a71108712e8a0893ea5a51966cd2b1874e250"):
+        return ("6ea65523a8805ec0e8ad104b3b9da42099c463cb837bc540522a2edd70030dc5",)
+    return ()
+
+
 def attach(manager, program):
     from runqlib.work_aux import Bridge
     from r4_dispatch import trial_entry
 
     manager.bridge = Bridge(
-        manager.j, COMMAND, trial_entry(), HERE.name, lambda labels: compatible(labels, program)
+        manager.j, COMMAND, trial_entry(), HERE.name, lambda labels: compatible(labels, program),
+        verified_predecessors=verified_predecessors(program, trial_entry()),
     )
 
 

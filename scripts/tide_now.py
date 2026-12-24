@@ -100,8 +100,9 @@ def summary(state):
         active = resize.get("active", {})
         moves = sum(r.get("mode") == "relocate" for r in active.values())
         trials = sum(r.get("mode") == "trial" for r in active.values())
+        preparing = [r for r in active.values() if r.get("preparing")]
         rows.append(("扩卡", f"推进 {totals.get('progress',0)}",
-                     f"在途 {len(active)-moves-trials}" if resize.get("enabled") else "已停",
+                     f"在途 {len(active)-moves-trials-len(preparing)}" if resize.get("enabled") else "已停",
                      f"其中原地 {totals.get('local_progress',0)} 整理后 {totals.get('compact_progress',0)}",
                      f"等宽接续 {totals.get('relocate_progress',0)} 在途 {moves}"))
         focus = read(state/"authority/research-progress.json", {})
@@ -118,11 +119,19 @@ def summary(state):
             rows.append(("调度", prefix, decision,
                          f"同档首测受限 {waiting}" if fresh else "首测等待缺测",
                          f"累计追加首测 {(policy or {}).get('extensions',0)}"))
+        if "prepare" in resize and (preparing or totals.get("prepared") or totals.get("trial")):
+            enabled = resize["prepare"] and resize.get("advanced") and resize.get("enabled")
+            rows.append(("整组准备" if enabled else "准备已停",
+                         f"等自然结束 {sum(r['phase']=='waiting' for r in preparing)}",
+                         f"整理中 {sum(r['phase'] in ('prepare','clearing') for r in preparing)}",
+                         f"等整空回执 {sum(r['phase']=='empty' for r in preparing)}",
+                         f"累计已形成 {totals.get('prepared',0)}"))
         if totals.get("trial") or reasons.get("trial_worker") or reasons.get("bridge_warming"):
             passed = totals.get("trial_ok",0)
             legacy = sum(bool(r.get("aux")) for r in active.values())
+            gain = f" 收益预约 {totals.get('trial_worthwhile',0)}" if "prepare" in resize else ""
             rows.append(("跨型试跑", f"在途 {trials}" + (f" 兼容 {legacy}" if legacy else ""),
-                         f"通过 {passed} 正式推进 {totals.get('cross_progress',0)}",
+                         f"执行通过 {passed}{gain} 正式推进 {totals.get('cross_progress',0)}",
                          f"未通过或中断 {totals.get('trial',0)-trials-passed}",
                          f"等可试实例 {reasons.get('trial_worker',0)} 等心跳 {reasons.get('bridge_warming',0)}"))
     table(rows)

@@ -587,8 +587,10 @@ QUICK_HELP = """R5 常用命令    python3 job.py 命令 [参数]
   group E                   展开 E 组，group mix 查看采样对照
   storage                   项目估算，--detail 看分组，慢机 pause/resume 控制跨代回收
   long [短码前缀 ...]        最慢任务、现/荐卡、同型空组(2/4/8)、跨型试跑和扩卡判断
-  resize off 或 resize on   暂停或重开主动扩卡、跨型试跑与整理，限自管慢机
-  resize baseline/advanced  使用025策略或恢复026增强策略，保持上面的暂停设置
+  resize                    查看三项设置和协调器最近采样。以下改动限自管慢机
+  resize prepare-off        只关预留整组和试跑前整理，恢复用 resize prepare-on
+  resize baseline/advanced  基础或增强策略，兼容试跑需要增强
+  resize off/on             暂停或重开主动扩卡、跨型试跑与整理
   running                   查看运行中和已认领的任务
   errors --by-reason        阻塞原因，errors 查短码，oom 查显存失败与恢复
   task 短码                 查看现场和日志，追加 --detail 看历代方案、卡型和恢复步
@@ -601,6 +603,39 @@ QUICK_HELP = """R5 常用命令    python3 job.py 命令 [参数]
 里程碑齐备  export --group mix-first --only --at-mi 12 --output mix12.json.gz
 平台作业用 python3 -u /挂载路径/tide/job.py，不带命令会启动实例。
 完整参数用 python3 job.py --help-all，部署和更新见同目录的开跑.md。"""
+
+
+RESIZE_FLAGS = {
+    "enabled": ("pause-resize", "on", "off"),
+    "advanced": ("baseline-resize", "advanced", "baseline"),
+    "prepare": ("pause-prepare", "prepare-on", "prepare-off"),
+}
+
+
+def resize_settings(state):
+    return {name: not (state/"authority"/flag).exists() for name,(flag,_,_) in RESIZE_FLAGS.items()}
+
+
+def resize_status(state, as_json):
+    saved = resize_settings(state)
+    pulse = read(state/"authority/status.json", {})
+    sampled = pulse.get("resize") or {}
+    seen = {key:sampled.get(key) for key in saved}
+    age = round(time.time()-pulse["at"]) if "at" in pulse else None
+    if as_json:
+        print(json.dumps(dict(settings=saved, sampled=seen, at=pulse.get("at"),
+                              revision=pulse.get("revision"), age_s=age)))
+        return
+
+    def labels(data):
+        return "  ".join("?" if data[k] is None else on if data[k] else off
+                         for k,(_,on,off) in RESIZE_FLAGS.items())
+    print("已登记", labels(saved))
+    if age is not None:
+        print(f"协调器 {pulse.get('revision','?')}  {age} 秒前", labels(seen))
+    else:
+        print("尚无协调器采样")
+    print("预留整组和试跑前整理需 on、advanced、prepare-on 同时启用。普通派单和抢占恢复始终保留。")
 
 
 def main():
@@ -742,13 +777,17 @@ def main():
     if a.at_mi is not None and (a.action != "export" or not a.group or a.through):
         p.error("--at-mi 需要 export --group，不能与 --through 混用")
     if a.action == "resize":
-        if a.args not in (["on"], ["off"], ["baseline"], ["advanced"]):
-            p.error("使用 resize on/off 或 resize baseline/advanced")
-        from runqlib.work_authority import operator_turn
         state, _, _ = paths(a,root)
+        if not a.args:
+            return resize_status(state, a.json)
+        selection = next(((f,a.args==[off]) for f,on,off in RESIZE_FLAGS.values()
+                          if a.args in ([on],[off])), None)
+        if not selection or a.json:
+            p.error("使用 resize [--json] 或 resize on/off/advanced/baseline/prepare-on/prepare-off")
+        from runqlib.work_authority import operator_turn
         with operator_turn(state):
-            flag = state / ("authority/pause-resize" if a.args[0] in ("on","off") else "authority/baseline-resize")
-            if a.args[0] in ("off","baseline"):
+            flag = state / "authority" / selection[0]
+            if selection[1]:
                 write(flag, dict(at=time.time()))
             else:
                 flag.unlink(missing_ok=True)
@@ -838,6 +877,7 @@ def main():
                         hints.pilots = Pilots(j,program["application_sha256"])
                         attach(manager, program)
                         manager.advanced = not (state / "authority/baseline-resize").exists()
+                        manager.prepare_enabled = not (state / "authority/pause-prepare").exists()
                     manager.tick(startup=True)
                 else:
                     manager = Authority(j)
@@ -863,6 +903,7 @@ def main():
                     try:
                         manager.resize_enabled = not (state / "authority/pause-resize").exists()
                         manager.advanced = not (state / "authority/baseline-resize").exists()
+                        manager.prepare_enabled = not (state / "authority/pause-prepare").exists()
                         monitor.sample(manager)
                     except (KeyError, OSError, TypeError, IndexError, ValueError) as error:
                         print(f"SITE coordinator 调度采样缺失 {error}", file=sys.stderr, flush=True)
@@ -1073,6 +1114,11 @@ def action(a, p, root, program):
                                         if t["task"] == row["task"] and
                                         (a.generation is None or t["generation"]==a.generation)),
                                         key=lambda t:t["at"])[-8:]
+                sample = read(state/"authority/research-progress.json", {})
+                current = sample.get("long", {}).get(row["task"], {})
+                if current and current.get("generation") == row.get("generation"):
+                    value["evaluation"] = current.get("widths", [])
+                    value["evaluation_at"] = current.get("reviewed_at")
                 recent = ledger.get("outcomes",{}).get(row["task"])
                 if recent and (a.generation is None or recent["generation"]==a.generation):
                     value["last_resize"] = recent
@@ -1164,7 +1210,7 @@ def printed(a, value):
             if r.get("history"):
                 from r5_telemetry import display_history
                 display_history(r["history"])
-            if r.get("trials") or r.get("last_resize"):
+            if r.get("trials") or r.get("last_resize") or r.get("evaluation"):
                 from r5_telemetry import display_trials
                 display_trials(r)
             if "history_error" in r:
