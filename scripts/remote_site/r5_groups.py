@@ -247,7 +247,8 @@ def progress_board(tasks, heads, controls, sets, coverage):
             if name in ("mix", "mix-first", "batch", "mechanism", "baseline", "recipe", "receive", "route", "follow"):
                 arm = c.get("sampling_arm", str(c["update_tokens"]))
                 if group == "J":
-                    arm += f' LR{c["lr"]:g}'
+                    label = "seq" if arm == "sequential" else arm
+                    arm = f'{label}/{c["lr"]:.0e}'.replace("e-0", "e-")
                 detail.setdefault(name, {}).setdefault(f'{c["model_id"]} s{c["seed"]}', {})[arm] = (
                     "撤" if cancelled else max((mi for mi in points if saved >= mi*2**20), default=0))
     for counts in board.values():

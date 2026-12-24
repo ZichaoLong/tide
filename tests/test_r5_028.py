@@ -157,3 +157,39 @@ def test_incremental_roundtrip(tmp_path):
                 (new,dict(new,tasks={}))]:
         with pytest.raises(ValueError):
             r5_return.difference(a,b)
+
+
+def test_interrupted_append_replays_once_without_per_member_journal_reads(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from scripts.remote_site import policy
+
+    ledger = pytest.importorskip("runqlib.work_ledger")
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts/remote_site"))
+    # Instrument the actual ledger without requiring field status files or a live authority.
+    monkeypatch.setitem(sys.modules, "field_status", SimpleNamespace(publish=lambda *args: None))
+    state = tmp_path / "state"
+    def work(key):
+        return dict(id=key, metadata=dict(result_kind="execution"),
+                    variants=[dict(id="cpu", backend="cpu", threads=1, ram_mib=256, argv=["true"])])
+    ledger.Journal(state,dict(schema="runq.workload.v1", id="test", rolling=True, tasks=[work("original")]))
+    (state/"site.json").write_text(json.dumps(dict(batch="test", base="base", site="here")))
+    src = tmp_path/"append.json"
+    package = policy.package_policy(dict(add=[work(f"task-{i}") for i in range(10)]),
+                                    batch="test", baseline="base", site="here")
+    src.write_text(json.dumps(package))
+    calls = []
+    real = ledger.Journal
+    def opening(*args, **kwargs):
+        calls.append(True)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(ledger, "Journal", opening)
+    def apply():
+        calls.clear()
+        report = policy.apply(tmp_path, state, src, dict(implementation="i"))
+        assert len(calls) == 1
+        return report
+    first = apply()
+    (state/"site-policy/1.json").unlink()
+    assert first == apply() == apply()
+    assert len(real(state).config["tasks"]) == 11

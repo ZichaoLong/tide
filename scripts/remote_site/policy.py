@@ -151,7 +151,9 @@ def apply(root, state, source, program):
                     raise ValueError(f"策略第 {number} 项与已应用修订冲突")
                 receipts.append(existing)
                 continue
-            j.plan()  # A decision may have added members before this caller acquired the policy lock.
+            # The policy lock fixes the manual prefix. Use one journal snapshot even
+            # when replaying a large append after its commit but before the receipt.
+            head = j.plan()
             change = dict(step)
             change.pop("worksets", None)
             change.pop("promotion", None)
@@ -172,11 +174,12 @@ def apply(root, state, source, program):
                 change["withdraw"] = sorted(set(change.get("withdraw", [])) | set(selected))
             if step.get("add"):
                 add = step["add"]
-                prior = [*priority_rules(state), *priorities]
+                prior = [*priority_rules(state, head), *priorities]
+                withdrawals = [*withdrawal_rules(state, head), *selectors]
                 add = [dict(t, priority=future_priority(t, prior)) for t in add]
                 for task in add:
                     validate_contract(task.get("metadata", {}))
-                    if matches_withdrawal(task, [*withdrawal_rules(state), *selectors]):
+                    if matches_withdrawal(task, withdrawals):
                         raise ValueError("新增任务匹配已发布撤项条件 " + task["id"])
                 names = [*j.config["tasks"], *(t["id"] for t in add)]
                 if len({short_code(name) for name in names}) != len(set(names)):
@@ -214,6 +217,6 @@ def apply(root, state, source, program):
             atomic_json(receipt, rec)
             receipts.append(rec)
         from field_status import publish
-        publish(state, j, j.plan())
+        publish(state, j, j.plan(), root)
         return dict(policy_sha256=package["sha256"], steps=len(steps), workload_revision=j.plan()["revision"],
                     receipts=receipts)
