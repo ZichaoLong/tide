@@ -29,14 +29,20 @@ def test_long_text_filters_and_parser(tmp_path, monkeypatch, capsys):
     codes = list(map(short_code,rows))
     atomic_json(path, dict(at=time.time(), long=rows, idle={}))
     before = path.read_bytes()
-    def call(*args):
-        monkeypatch.setattr(sys,"argv",["job.py","--root",str(tmp_path),"long",*args])
+    def call(*args, action="long"):
+        monkeypatch.setattr(sys,"argv",["job.py","--root",str(tmp_path),action,*args])
         entry.main()
         return capsys.readouterr().out
     def results(*args):
         text = call(*args)
         assert not text.startswith("{")
         return [c for c in codes if c in text]
+    monkeypatch.setattr(entry,"HERE",tmp_path)
+    atomic_json(tmp_path/"identity.json",dict(batch="tide-r5-help-test"))
+    assert "long --all" in call(action="help")
+    for action in ("long", "pilots", "resize"):
+        assert "pilots add" in call("--help",action=action)
+    assert "--previous" in call("--help",action="export")
     assert results() == codes[:20]
     assert results("--all") == codes
     assert results("--limit", "39") == codes[:39]

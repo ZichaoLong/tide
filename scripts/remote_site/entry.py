@@ -584,33 +584,45 @@ QUICK_HELP = """R5 常用命令    python3 job.py 命令 [参数]
   now                       查看心跳、空卡、进度、阻塞和磁盘估算
   probes                    首批探针与恢复，查看能否扩容
   groups                    各组用途、进度、可带回的里程碑
-  group E                   展开 E 组，group mix 查看采样对照
-  group J                   新增任务。recipe 配方，receive 接收，route 路由，follow 指定长训
+  group J                   展开 J 组，group mix 查看采样对照
   storage                   项目估算，--detail 看分组，慢机 pause/resume 控制跨代回收
-  long [短码前缀 ...]        最慢任务、现/荐卡、同型空组(2/4/8)、跨型试跑和扩卡判断
-  long --all                全部，也可 --limit 50 或 --start 21 --limit 20
-  long --eight --running    仅看建议 8 卡但还未用足的运行项，--detail 看候选拒绝原因
-  pilots [短码前缀 ...]      同档首测名额、持有任务、已运行时间、显存峰值和证据
-  resize                    查看三项设置和协调器最近采样。以下改动限自管慢机
-  resize 8 短码 [短码 ...]  本代指定扩至 8 卡，也可 2/4。默认 120 分钟，可加 --minutes 60
-  pilots add 短码           仅为待领任务申请有证据的临时首测名额
-  resize cancel 短码        撤销指定扩卡请求。首测请求用 pilots cancel 短码
-  resize prepare-off        只关预留整组和试跑前整理，恢复用 resize prepare-on
-  resize baseline/advanced  基础或增强策略，兼容试跑需要增强
-  resize off/on             暂停或重开主动扩卡、跨型试跑与整理
+  long --all                全部长任务。long --eight --running 查建议 8 卡的未满运行项
+  pilots [短码 ...]         看同档首测名额和证据。慢机 pilots add 待领短码 申请增额
+  resize                    看扩卡设置和请求。慢机 resize 8 短码 [短码 ...] 指定扩卡
   running                   查看运行中和已认领的任务
   errors --by-reason        阻塞原因，errors 查短码，oom 查显存失败与恢复
   task 短码                 查看现场和日志，追加 --detail 看历代方案、卡型和恢复步
-  retry 短码 --repair        仅重派旧版 E 组接收显存阻塞项，保留历史和检查点
   service                   协调器状态，service logs 跟踪日志，startup 查启动错误
-排查进度    now --watch 60 核对步号，resources 看资源需求
-            handovers --hours 1 查让卡，io --hours 1 查保存
+排查进度    now --watch 60 查步号，handovers --hours 1 查让卡，io --hours 1 查保存
+带回结果    export --output r5-01.json.gz
+只带一组    export --group E --only --output r5-e.json.gz
+查看细节    long、resize、pilots、export 后加 --help 查看示例
+平台作业用 python3 -u /挂载路径/tide/job.py，不带命令会启动实例。
+完整参数用 python3 job.py --help-all，部署和更新见同目录的开跑.md。"""
+
+
+SCHEDULING_HELP = """R5 长任务与首测    python3 job.py 命令 [参数]
+  long [短码 ...]           默认前 20 项，指定短码时列全部匹配项
+  long --all                全部，也可 --limit 50 或 --start 21 --limit 20
+  long --eight --running    建议 8 卡且还未用足的运行项，--detail 看候选拒绝原因
+  pilots [短码 ...]         首测名额、在用方案、运行时间、峰值、缺失证据和待领项
+  resize                    查看三项设置和协调器最近采样的请求
+写操作限原自管慢机，使用全站唯一的 4 至 12 位短码。批量登记有一项不合格就整批不写。
+  resize 8 短码 [短码 ...]  为已开工长任务指定 8 卡，也可 2/4。先确认目标才请源代交还
+  pilots add 短码           仅为待领任务申请有证据的临时首测名额
+  resize cancel 短码        撤销扩卡请求。撤销首测请求用 pilots cancel 短码
+请求默认 120 分钟，可加 --minutes 60。重放不续期，撤销不回滚已发交还。
+  resize prepare-off        只关预留整组和试跑前整理，恢复用 resize prepare-on
+  resize baseline/advanced  基础或增强策略，兼容试跑需要增强
+  resize off/on             暂停或重开主动扩卡、跨型试跑与整理"""
+
+
+EXPORT_HELP = """R5 结果    python3 job.py 命令 [参数]
 带回结果    export --output r5-01.json.gz
 只带差异    export --previous r5-01.json.gz --output r5-02.json.gz --delta diff.json.gz
 只带一组    export --group E --only --output r5-e.json.gz
 里程碑齐备  export --group mix-first --only --at-mi 12 --output mix12.json.gz
-平台作业用 python3 -u /挂载路径/tide/job.py，不带命令会启动实例。
-完整参数用 python3 job.py --help-all，部署和更新见同目录的开跑.md。"""
+J 组用 group J 查看。recipe 配方，receive 接收，route 路由，follow 指定长训。"""
 
 
 RESIZE_FLAGS = {
@@ -739,14 +751,19 @@ def main():
     p.add_argument("--watch", type=int, default=0, help="now 或 pace 间隔指定秒数再看同代步号")
     p.add_argument("--readers", type=int, choices=range(1, 17), default=6, help="pace 小文件读取并发")
     p.add_argument("--json", action="store_true")
-    p.add_argument("--detail", action="store_true", help="task 展开代次，storage 展开分组、较早保存和大项")
+    p.add_argument("--detail", action="store_true", help="long 展开拒绝原因，task 展开代次，storage 展开分组、较早保存和大项")
     p.add_argument("--quota-gib", type=float, help="storage 设置项目参考配额，单位 GiB，默认按十进制 2 TB")
     for flag in ("--data_url", "--train_url", "--ckpt_url"):
         p.add_argument(flag, help=argparse.SUPPRESS)
     a = p.parse_args()
     if a.help or a.action == "help":
         if read(HERE / "identity.json", {}).get("batch", "").startswith("tide-r5-"):
-            print(QUICK_HELP)
+            if a.action in ("long", "pilots", "resize"):
+                print(SCHEDULING_HELP)
+            elif a.action == "export":
+                print(EXPORT_HELP)
+            else:
+                print(QUICK_HELP)
         else:
             p.print_help()
         return
