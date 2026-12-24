@@ -254,6 +254,7 @@ def capture(j, members, accepted=None):
     with ThreadPoolExecutor(max_workers=8) as pool:
         list(pool.map(disposition, (area / "grants").glob("*.json")))
     return dict(schema=1, resize=resizing.get("history", []), totals=resizing.get("totals", {}),
+                trials=[v for v in resizing.get("trials", {}).values() if v["task"] in members],
                 fleet=fleet.get("series", []), sessions=sessions,
                 sampled=fleet.get("at"), long=sorted(set(focus.get("long", {})) & members.keys()),
                 waiting=focus.get("waiting", {}), coverage=fleet.get("coverage", {}))
@@ -281,7 +282,13 @@ class Monitor:
         if active and (active["generation"] == g or
                        active["generation"] + 1 == g and row.get("decision", {}).get("resize") == active["token"]):
             self.last_review.pop(k, None)
-            return dict(reason=active["phase"], same=active.get("same"), after=active["after"],
+            phase = active["phase"]
+            if phase == "trial":
+                ack = manager.policy.reports.get(active["target"], {}).get("trial_ack", {})
+                if ack.get("token") == active["token"] and ack.get("reason") == "running":
+                    phase = "trial_running"
+            return dict(reason=phase, same=active.get("same"), after=active["after"],
+                        target_chip=active.get("chip") or active.get("labels", {}).get("chip_model"),
                         mode=active.get("mode", "direct"), helpers=len(active.get("helpers", ())),
                         cleared=len(active.get("cleared", ())), leader=active.get("leader"),
                         groups=active.get("groups"), residents=len(active.get("residents", {})),
@@ -321,6 +328,8 @@ class Monitor:
         heads = j.cache
         tasks = j.config["tasks"]
         reports = list(policy.reports.values())
+        from r4_dispatch import trial_entry
+        hardware = {}
         widths, idle = Counter(), Counter()
         for node in reports:
             n = len(node["chips"])
@@ -328,6 +337,20 @@ class Monitor:
             widths[n] += 1
             idle[empty] += 1
             labels = node.get("labels", {})
+            model = labels.get("chip_model", "?")
+            size = labels.get("chip_capacity_mib", "?")
+            key = str(model) + "/" + str(size)
+            group = hardware.setdefault(key, dict(chip=model, mib=size, hosts=0, idle=0, cards=0,
+                                        trial_hosts=0, trial_max=0, groups=[0,0,0]))
+            group["hosts"] += 1
+            group["idle"] += empty
+            group["cards"] += n
+            for i, count in enumerate((2,4,8)):
+                group["groups"][i] += int(empty >= count)
+            if node.get("trial_entry") == trial_entry():
+                group["trial_hosts"] += 1
+                if not node.get("drain") and node["id"] not in manager.resize.held:
+                    group["trial_max"] = max(group["trial_max"], empty)
             row = self.sessions.setdefault(session(node["id"]), [round(now), None, n,
                         labels.get("chip_model"), labels.get("program")])
             row[1] = round(now)
@@ -346,6 +369,11 @@ class Monitor:
 
         eligible = {}
         focus, relocations = {}, {}
+        trials = {}
+        for result in getattr(manager.resize, "trials", {}).values():
+            trial_key = (result["task"],result["generation"])
+            if result["at"] > trials.get(trial_key, {}).get("at", 0):
+                trials[trial_key] = result
 
         for k, task in tasks.items():
             row = heads.get(k, {})
@@ -376,6 +404,13 @@ class Monitor:
                 want = active["after"]
             have = current["chips"] if current and state in ("running","claimed","handover") else 0
             detail = self.resize_detail(manager, k, row, have, want, eligible.get(k) or state, now)
+            recent = trials.get((k,row.get("generation")))
+            if recent:
+                detail["last_trial"] = recent
+                if detail["reason"] == "trial_backoff":
+                    detail["wait_s"] = max(0, round(recent.get("retry_at", 0)-now))
+            if have:
+                detail["chip"] = (row.get("parts") or [{}])[0].get("labels", {}).get("chip_model")
             # A mover belongs on the display, never in the long research workset.
             target = relocations if detail.get("mode") == "relocate" else focus
             target[k] = dict(model=task["family"], stage=stage, generation=row.get("generation",0),
@@ -398,4 +433,5 @@ class Monitor:
         board, detail = progress_board(tasks, heads, j.control.controls, sets, coverage)
         # Persist only durable progress, not the sampled NLL or rank telemetry.
         write(self.area / "research-progress.json", dict(at=now, revision=j.revision, long=focus, relocations=relocations,
-             waiting=eligible, idle=dict(idle), widths=dict(widths), board=board, detail=detail))
+             hardware=[hardware[k] for k in sorted(hardware)], waiting=eligible, idle=dict(idle),
+             widths=dict(widths), board=board, detail=detail))

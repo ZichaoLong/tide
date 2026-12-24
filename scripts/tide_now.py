@@ -12,12 +12,12 @@ import sys
 import time
 
 if __package__:
-    from .remote_site.panel_table import capacity_cells, items, table
+    from .remote_site.panel_table import capacity_cells, hardware_rows, items, table
 elif (Path(__file__).parent / "current" / "panel_table.py").is_file():
     sys.dont_write_bytecode = True
-    from current.panel_table import capacity_cells, items, table
+    from current.panel_table import capacity_cells, hardware_rows, items, table
 else:
-    from remote_site.panel_table import capacity_cells, items, table
+    from remote_site.panel_table import capacity_cells, hardware_rows, items, table
 
 
 def read(path, default=None):
@@ -99,14 +99,22 @@ def summary(state):
         totals = resize.get("totals", {})
         active = resize.get("active", {})
         moves = sum(r.get("mode") == "relocate" for r in active.values())
+        trials = sum(r.get("mode") == "trial" for r in active.values())
         rows.append(("扩卡", f"推进 {totals.get('progress',0)}",
-                     f"在途 {len(active)-moves}" if resize.get("enabled") else "已停",
+                     f"在途 {len(active)-moves-trials}" if resize.get("enabled") else "已停",
                      f"其中原地 {totals.get('local_progress',0)} 整理后 {totals.get('compact_progress',0)}",
                      f"等宽接续 {totals.get('relocate_progress',0)} 在途 {moves}"))
-    table(rows)
-    if policy and resize:
         focus = read(state/"authority/research-progress.json", {})
         fresh = -5 <= now-focus.get("at",0) <= 180
+        if fresh and focus.get("hardware"):
+            rows.extend(hardware_rows(focus["hardware"]))
+        if totals.get("trial") or resize.get("reasons", {}).get("trial_worker"):
+            passed = totals.get("trial_ok",0)
+            rows.append(("跨型试跑", f"在途 {trials}", f"通过 {passed}",
+                         f"未通过或中断 {totals.get('trial',0)-trials-passed}",
+                         f"等025实例 {resize.get('reasons',{}).get('trial_worker',0)}"))
+    table(rows)
+    if policy and resize:
         panels = focus.get("board", {}) if fresh else {}
         ready = [f"{k}@{panels[k]['through']:g}" for k in ("baseline","mechanism","mix-first","mix","batch")
                  if panels.get(k,{}).get("through")]

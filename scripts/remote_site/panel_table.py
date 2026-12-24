@@ -64,3 +64,10 @@ def capacity_cells(cap):
         "全站显存", f"OOM {cap['events']} 次", f"涉及 {cap['tasks']} 项",
         f"其中已接受 {cap['accepted']} 项", f"当前显存阻塞 {cap['exhausted']} 项",
     )
+
+
+def hardware_rows(groups):
+    for row in groups:
+        counts = "/".join(map(str,row["groups"]))
+        yield (row["chip"], f'实例 {row["hosts"]}', f'空 {row["idle"]}/{row["cards"]}',
+               f'组 {counts}', f'试跑实例 {row["trial_hosts"]} 最大空组 {row["trial_max"]}')

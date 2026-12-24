@@ -2,12 +2,20 @@
 
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+import hashlib
 import json
+from pathlib import Path
 from statistics import median
 
 
 def r4(task):
     return task.get("metadata", {}).get("r4", {})
+
+
+@lru_cache(maxsize=1)
+def trial_entry():
+    return hashlib.sha256(Path(__file__).with_name("trial_rank.py").read_bytes()).hexdigest()
 
 
 def groups(tasks, design):
@@ -133,6 +141,10 @@ def summarize(tasks, states, design, readings):
                     # this generation has its own rate, never a speed prior.
                     if "capacity" in task and design.get("questions") and design.get("match"):
                         info["cross_source_s"] = seconds
+                        if (case.get("study") == "R5" and case.get("mode") == "train"
+                                and task["scale"].get("migrate") and task.get("allow_yield")
+                                and r4(task)["stage"] not in ("probe", "restore")):
+                            info["trial_entry"] = trial_entry()
     for group in groups(tasks, design):
         left = group & pending
         for k in left:

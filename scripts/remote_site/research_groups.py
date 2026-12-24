@@ -9,11 +9,11 @@ import time
 
 
 if __package__:
-    from .panel_table import capacity_cells, items, table
+    from .panel_table import capacity_cells, hardware_rows, items, table
     from .r5_groups import PURPOSE, RESERVED, names_for, with_sampling, group_detail
     from .task_codes import short_code
 else:
-    from panel_table import capacity_cells, items, table
+    from panel_table import capacity_cells, hardware_rows, items, table
     from r5_groups import PURPOSE, RESERVED, names_for, with_sampling, group_detail
     from task_codes import short_code
 
@@ -394,6 +394,8 @@ RESIZE_REASONS = {
     "next_turn":"本轮已预约其他项", "no_width":"空组卡数不足", "target_labels":"接收版本不符",
     "checkpoint_incompatible":"无兼容恢复方案", "cross_source":"跨型缺源速度或标签",
     "cross_capacity":"跨型缺目标显存验收", "cross_speed":"跨型缺同方案测速",
+    "trial_worker":"等025试跑实例", "trial":"试跑待接", "trial_running":"试跑中，源代继续",
+    "trial_queue":"等试跑名额", "trial_backoff":"试跑退避",
     "gain":"预计提速不足", "saving":"预计净节省不足", "capacity_exhausted":"目标显存档已用尽",
     "host_threads_or_ram":"主机线程或内存不足", "observed_oom_at_this_occupancy":"目标有显存失败记录",
     "hardware_or_runtime_labels":"硬件或运行环境不符", "communication_domain_or_drain":"通信域不符或排空",
@@ -413,13 +415,25 @@ def arrangement(row):
         if row.get("leader"):
             text += " 为" + short_code(row["leader"])[2:6]
     if row.get("after"):
-        text += (" 跨型" if row.get("cross") else " ") + f'→{row["after"]}卡'
+        chip = (row.get("target_chip") or "")
+        text += (" 跨型" if row.get("cross") else " ") + f'→{chip + " " if chip else ""}{row["after"]}卡'
         if row.get("residents") and row.get("mode", "direct") == "direct":
             text += f'（原有{row["residents"]}项）'
     if row.get("wait_s"):
         text += f' 余{(row["wait_s"]+59)//60}分'
     if "higher" in row:
         text += f' {row["higher"]}'
+    trial = row.get("last_trial")
+    if trial and row.get("mode") != "trial":
+        why = trial["reason"]
+        if why == "ok":
+            text += f' 试{trial["chip"]}×{trial["after"]} 折后{trial["ratio"]:.2f}倍'
+        else:
+            causes = {"oom":"OOM", "memory":"显存余量不足", "numeric":"数值", "operator":"算子",
+                      "restore":"恢复或执行失败", "lost":"失联", "timeout":"超时", "receipt":"回执不全",
+                      "checkpoint":"无完整保存", "cancelled":"已取消", "stale":"已换代",
+                      "unavailable":"准入失败", "exit":"进程退出"}
+            text += f' 上次试{trial["chip"]}×{trial["after"]} {causes.get(why,why)}'
     return text
 
 
@@ -446,13 +460,15 @@ def show_long(state, as_json, prefixes=()):
     label = "匹配的长任务" if prefixes else "长任务"
     print(f"采样距今 {age}s，{label} {len(live['long'])} 项。"
           "同实例空卡数×实例数", *[f"{n}×{v}" for n,v in sorted(live["idle"].items()) if n!="0"] or ["无"])
+    if live.get("hardware"):
+        table(list(hardware_rows(live["hardware"])))
     if live.get("unmatched"):
         print("本次长任务表未列出", *live["unmatched"], "。可用 task 加完整短码查状态。")
     if relocations:
         print(f"另列 {len(relocations)} 项等宽接续，不计入 long 工作组。")
     if age > 180 or age < -5:
         print("采样过旧或时钟不符，先核对 service")
-    lines = [("短码", "代次", "现/荐卡", "剩余", "同型空组(2/4/8)", "安排", "依据", "优先级", "阶段", "模型")]
+    lines = [("短码", "代次", "现/荐卡", "剩余", "同型空组(2/4/8)", "当前卡型", "安排", "依据", "优先级", "阶段", "模型")]
     rows = sorted(live["long"].items(), key=lambda x: -x[1]["remaining_s"])
     for k,r in [*(rows if prefixes else rows[:20]), *relocations.items()]:
         source = {"declared":"先验","same_shape":"同型","live":"实测"}.get(r["basis"], "?")
@@ -462,9 +478,9 @@ def show_long(state, as_json, prefixes=()):
         counts = "/".join(str(groups.get(n, "-")) for n in ("2","4","8")) if groups else "-"
         lines.append((short_code(k), f'g{r["generation"]}', f'{r["current"]}/{r["prefer"]}',
                       f'{r["remaining_s"]/3600:.1f}h', counts,
-                      arrangement(r), source, r["priority"], r["stage"], r["model"]))
+                      r.get("chip") or "-", arrangement(r), source, r["priority"], r["stage"], r["model"]))
     if rows or relocations:
-        table(lines, right=(1, 2, 3, 4, 7))
+        table(lines, right=(1, 2, 3, 4, 8))
         print("同型空组按至少 2/4/8 张空卡分别计其他同型同容量实例，可重叠。尚需核实准入。"
               "在途项显示预约时读数。短横线表示不适用或缺读数。")
     if len(rows)>20 and not prefixes:
