@@ -115,6 +115,9 @@ def scheduling_tables(packet):
             a,b = step_s(source),step_s(target)
             if a and b:
                 outcome["compute_speedup"] = round(a/b,3)
+                for name in ("prior", "raw", "ratio"):
+                    if outcome.get(name):
+                        outcome[name + "_relative_error"] = round(outcome[name] * b/a - 1, 4)
                 # A counterfactual full-tail gain is not directly observable.
                 if outcome.get("remaining_s"):
                     outcome["extrapolated_compute_saving_s"] = round(outcome["remaining_s"]*(1-b/a))
@@ -131,6 +134,11 @@ def scheduling_tables(packet):
                 storage=[{k:v for k,v in storage.items() if k not in ("groups","series")}] if storage else [],
                 storage_groups=[dict(cohort=k, **v) for k,v in sorted(storage.get("groups", {}).items())],
                 storage_trend=[dict(zip(("at","total","history","older"), row)) for row in storage.get("series",[])],
+                supply=[dict(at=at, setting=mode, ready=ready, matched_tasks=n, complete=bool(ok),
+                             compute_ms=ms, chip=chip, mode=strategy, idle=idle, usable=usable,
+                             matched_cards=matched, largest=largest, held=held)
+                        for at,mode,ready,n,ok,ms,rows in stats.get("supply", [])
+                        for chip,strategy,idle,usable,matched,largest,held in rows],
                 fleet=[dict(zip(FLEET,r)) for r in stats.get("fleet",[])],
                 sessions=[dict(session=k,**dict(zip(SESSIONS,r))) for k,r in sorted(stats.get("sessions",{}).items())],
                 resizes=[dict(zip(("at","task","generation","phase","before","after"),r)) for r in stats.get("resize",[])])

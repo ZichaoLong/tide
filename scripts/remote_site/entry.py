@@ -589,6 +589,7 @@ QUICK_HELP = """R5 常用命令    python3 job.py 命令 [参数]
   long --all                全部长任务。long --eight --running 查建议 8 卡的未满运行项
   pilots [短码 ...]         看同档首测名额和证据。慢机 pilots add 待领短码 申请增额
   resize                    看扩卡设置和请求。慢机 resize 8 短码 [短码 ...] 指定扩卡
+  resources                 分卡型空位和调度策略。waiting --group J 看待派，deps 4910 查前置
   running                   查看运行中和已认领的任务
   errors --by-reason        阻塞原因，errors 查短码，oom 查显存失败与恢复
   task 短码                 查看现场和日志，追加 --detail 看历代方案、卡型和恢复步
@@ -608,7 +609,12 @@ SCHEDULING_HELP = """R5 长任务与首测    python3 job.py 命令 [参数]
   pilots [短码 ...]         首测名额、在用方案、运行时间、峰值、缺失证据和待领项
   resize                    查看三项设置和协调器最近采样的请求
 写操作限原自管慢机，使用全站唯一的 4 至 12 位短码。批量登记有一项不合格就整批不写。
-  resize 8 短码 [短码 ...]  为已开工长任务指定 8 卡，也可 2/4。先确认目标才请源代交还
+  resize 8 短码 [短码 ...]  不等稳定期和成功冷却。先独立试跑指定宽度，可用 2/4
+  resize 8 短码 --force     跳过测速收益和成功窗口，仍检查显存、恢复、安全与失败退避
+  resources                 空位、可派、依赖、首测和试跑。resources auto 恢复自动
+  resources abundant        暂用充裕策略 180 分钟，可加 --minutes 60。紧张用 scarce
+  waiting --group J         分开列出待派与等依赖。也可用 follow 或不限定组
+  deps 4910                 查看直接前置、未满足链和直接后继
   pilots add 短码           仅为待领任务申请有证据的临时首测名额
   resize cancel 短码        撤销扩卡请求。撤销首测请求用 pilots cancel 短码
 请求默认 120 分钟，可加 --minutes 60。重放不续期，撤销不回滚已发交还。
@@ -681,6 +687,8 @@ def main():
             "long",
             "pilots",
             "resize",
+            "waiting",
+            "deps",
             "probes",
             "groups",
             "group",
@@ -737,7 +745,8 @@ def main():
     p.add_argument("--limit", type=int, help="long 最多显示的长任务数")
     p.add_argument("--eight", action="store_true", help="long 只列建议 8 卡且当前不足 8 卡的任务")
     p.add_argument("--running", action="store_true", help="long 只列运行项")
-    p.add_argument("--minutes", type=int, help="指定扩卡或临时首测请求有效分钟，1 至 1440")
+    p.add_argument("--force", action="store_true", help="指定扩卡跳过收益门槛，保留安全核验")
+    p.add_argument("--minutes", type=int, help="指定扩卡、首测或资源策略有效分钟，1 至 1440")
     p.add_argument("--output", type=Path)
     p.add_argument("--previous", type=Path, help="上次保留的全站小表")
     p.add_argument("--delta", type=Path, help="相对上次全站小表的差异文件")
@@ -758,7 +767,7 @@ def main():
     a = p.parse_args()
     if a.help or a.action == "help":
         if read(HERE / "identity.json", {}).get("batch", "").startswith("tide-r5-"):
-            if a.action in ("long", "pilots", "resize"):
+            if a.action in ("long", "pilots", "resize", "resources", "waiting", "deps"):
                 print(SCHEDULING_HELP)
             elif a.action == "export":
                 print(EXPORT_HELP)
@@ -769,9 +778,13 @@ def main():
         return
     if a.action != "long" and (a.all or a.start is not None or a.limit is not None or a.eight or a.running):
         p.error("--all、--start、--limit、--eight、--running 仅用于 long")
-    if a.minutes is not None and (a.action not in ("resize", "pilots") or not a.args or
-            a.args[0] not in (("2","4","8") if a.action=="resize" else ("add",)) or not 1 <= a.minutes <= 1440):
-        p.error("--minutes 仅用于新增扩卡或首测请求，范围 1 至 1440")
+    directed = a.action == "resize" and a.args and a.args[0] in ("2","4","8")
+    if a.force and not directed:
+        p.error("--force 仅用于 resize 2/4/8 短码")
+    if a.minutes is not None and (not 1 <= a.minutes <= 1440 or not (
+            directed or a.action == "pilots" and a.args[:1] == ["add"]
+            or a.action == "resources" and a.args in (["abundant"], ["scarce"]))):
+        p.error("--minutes 仅用于指定扩卡、首测增额或临时资源策略，范围 1 至 1440")
     if not math.isfinite(a.idle_seconds) or a.idle_seconds <= 0:
         p.error("--idle-seconds 必须是有限正数")
     root = a.root.resolve()
@@ -818,7 +831,7 @@ def main():
         p.error("全站增量用 export --previous 旧全表 --output 新全表 --delta 差异")
     if a.only and (a.action != "export" or not a.group):
         p.error("--only 需要 export --group 组名")
-    if a.action != "export" and (a.through or a.group):
+    if a.action != "export" and (a.through or a.group and a.action != "waiting"):
         p.error("--through 和 --group 用于 export，查看分组请用 group E")
     if a.at_mi is not None and (a.action != "export" or not a.group or a.through):
         p.error("--at-mi 需要 export --group，不能与 --through 混用")
@@ -828,7 +841,7 @@ def main():
             p.error("使用 resize 8 短码、pilots add 短码或对应的 cancel 短码")
         from r5_controls import adjust
         state, _, _ = paths(a, root)
-        return adjust(state, a.action, a.args[0], a.args[1:], a.minutes or 120)
+        return adjust(state, a.action, a.args[0], a.args[1:], a.minutes or 120, a.force)
     if a.action == "pilots":
         from r5_controls import display_pilots
         state, _, _ = paths(a, root)
@@ -894,6 +907,10 @@ def main():
         from research_groups import display
         state, _, _ = paths(a,root)
         return display(root,state,a.args[0] if a.args else None,a.json)
+    if a.action in ("waiting", "deps", "resources") and program["batch"].startswith("tide-r5-"):
+        from r5_controls import dispatch_view
+        state, _, _ = paths(a, root)
+        return dispatch_view(state, a)
     if a.action=="resources":
         a.action="status"
     if a.action == "pace":
@@ -940,6 +957,7 @@ def main():
                         hints.pilots = Pilots(j,program["application_sha256"])
                         attach(manager, program)
                         manager.surplus_enabled = True
+                        manager.adaptive_enabled = True
                         manager.advanced = not (state / "authority/baseline-resize").exists()
                         manager.prepare_enabled = not (state / "authority/pause-prepare").exists()
                     manager.tick(startup=True)

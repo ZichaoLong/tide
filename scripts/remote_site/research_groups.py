@@ -399,9 +399,12 @@ RESIZE_REASONS = {
     "concurrency":"迁移与召回并发已满", "small_fleet":"小规模先派待领项",
     "protected":"交接或受保护", "source_missing":"等源实例心跳", "missing_progress":"等本代步号",
     "near_end":"即将完成", "priority":"先派高优先级", "no_vacancy":"无其他可预约实例",
-    "next_turn":"本轮已预约其他项", "no_width":"空组卡数不足", "target_labels":"接收版本不符",
-    "checkpoint_incompatible":"无兼容恢复方案", "cross_source":"跨型缺源速度或标签",
-    "cross_capacity":"跨型缺目标显存验收", "cross_speed":"跨型缺同方案测速",
+    "next_turn":"待下一轮复评", "shortlist":"本轮未进候选，轮转复评", "budget":"本轮计算预算已用完",
+    "scarce":"算力紧张，暂缓探索扩卡", "matched":"有匹配空位，待派发", "unknown":"证据不足",
+    "independent_group":"等独立试跑空组", "forced":"强制扩卡", "safety":"仅核实安全", "directed_trial":"指定试跑", "explore":"充裕时探索测速",
+    "source_rate":"等源代有效步速", "slow_trial":"同方案近期试跑偏慢，暂缓复测", "no_width":"空组卡数不足", "target_labels":"接收版本不符",
+    "checkpoint_incompatible":"无兼容恢复方案", "cross_source":"缺源速度或标签",
+    "cross_capacity":"跨型缺目标显存验收", "cross_speed":"缺同方案测速",
     "bridge_warming":"等旧实例新心跳", "trial_shape":"缺本方案试跑登记", "joint_next":"联合评估先派其他项",
     "slot_gap":"待复核原卡位",
     "trial_revoke":"试跑撤销待确认", "trial_ready":"等试跑各卡就绪", "no_trial_worker":"等兼容试跑实例",
@@ -453,7 +456,9 @@ def arrangement(row):
             text += f'，{more["width"]}卡' + RESIZE_REASONS.get(more["reason"], more["reason"])
     elif trial and row.get("mode") != "trial":
         why = trial["reason"]
-        if why == "ok":
+        if why == "ok" and "ratio" not in trial:
+            text += " 安全试跑通过"
+        elif why == "ok":
             text += f' 试{trial["chip"]}×{trial["after"]} 折后{trial["ratio"]:.2f}倍'
         else:
             causes = {"oom":"OOM", "memory":"显存余量不足", "numeric":"数值", "operator":"算子",
@@ -525,7 +530,7 @@ def show_long(state, as_json, prefixes=(), *, show_all=False, limit=None, start=
         action = arrangement(r)
         if r.get("requested"):
             minutes = max(0, int((r["expires"] - time.time() + 59) // 60))
-            action = f'指定{r["requested"]}卡余{minutes}分 ' + action
+            action = ("强制" if r.get("force") else "先测") + f'指定{r["requested"]}卡余{minutes}分 ' + action
         elif r.get("trigger") == "operator":
             action = "指定扩卡 " + action
         elif r.get("trigger") == "surplus":

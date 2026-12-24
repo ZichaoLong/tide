@@ -1,0 +1,117 @@
+"""Scheduling-only changes for the unchanged R5 research plan."""
+import json
+import time
+from types import SimpleNamespace
+import pytest
+
+from scripts.remote_site import r4_dispatch, r5_controls, trial_bridge
+from scripts.remote_site.r5_telemetry import Monitor
+from scripts.remote_site.task_codes import short_code
+from scripts.r5_scheduling import scheduling_tables
+from test_r5_026 import prepare
+
+
+@pytest.mark.parametrize("version,executor", [
+    ("28","3673c56c12fee96b94cae1dee650a7a5dfc3b1cd"),
+    ("29","bbd19a93506fe106079b9ee4e457927565c77b1a"),
+    ("30","new")])
+def test_new_source_and_verified_old_receiver(tmp_path, monkeypatch, version, executor):
+    from runqlib.work_trial import receiver
+    j, m, grants, keys, tick = prepare(tmp_path, monkeypatch)
+    k = keys[1]
+    t = j.config["tasks"][k]
+    t["scale"] = dict(t["scale"],migrate=False)
+    assert r4_dispatch.expandable(t)
+    j.cache[k]["started_at"] = m.policy.now-180
+    m.policy.hints[k].update(widen=True,measure_first=True)
+    m.advanced = m.policy.adaptive = True
+    m.policy.j = j
+    m.policy.setting = {"mode":"auto"}
+    m.policy.stable = {}
+    m.policy.adjustments = {k:dict(action="widen", width=8, id="operator", generation=5,
+                                   expires=m.policy.now+1800)}
+    m.bridge.fallback = trial_bridge.fallback
+    for node in m.policy.reports.values():
+        node["labels"].update(program=version,executor=executor,chip_model="910B2")
+        node.update(native_trials=True, trial_entry=r4_dispatch.trial_entry(), adaptive_trials=version=="30")
+    # Keep unrelated paths from occupying the single trial slot during warmup.
+    for name in keys[2:]:
+        j.cache[name]["started_at"] = m.policy.now
+    tick()
+    if version != "30":
+        assert not m.resize.active
+        tick()
+    rec = m.resize.active[k]
+    assert rec["phase"] == "trial" and rec["after"] == 8 and not rec["cross"]
+    assert bool(rec.get("aux")) == (version != "30")
+    assert k not in grants[rec["target"]]["tasks"]
+    assert k in grants[rec["source"]]["tasks"]
+    assert receiver(t, m.policy.reports[rec["target"]])["trial_entry"] == r4_dispatch.trial_entry()
+    assert not list(tmp_path.rglob("yield.json"))
+    assert not trial_bridge.fallback(dict(program=version,executor="unknown"))
+
+
+def test_board_reads_only_snapshot(tmp_path, monkeypatch, capsys):
+    j,m,_,keys,tick = prepare(tmp_path,monkeypatch)
+    k, child = keys[:2]
+    j.config["tasks"][child].update(after=[k])
+    j.cache[child].update(state="pending")
+    j.config["tasks"][k]["after"] = []
+    m.policy.supply = dict(at=m.policy.now, losses=0, pressure=False, setting="auto", delay=3, complete=True,
+                           ready=0,matched=0,ms=1,classes={"B1":dict(usable=12,total=32,idle=15,matched=0,
+                              spare=12,largest=8,groups={"8":1,"4":1},mode="abundant")})
+    Monitor(j).sample(m)
+    path=tmp_path/"authority/research-progress.json"
+    before=path.read_bytes()
+    def read(action,*args):
+        r5_controls.dispatch_view(tmp_path,SimpleNamespace(action=action,args=args,json=False,group=None))
+        return capsys.readouterr().out
+    assert "充裕" in read("resources")
+    text=read("deps",short_code(child))
+    assert "直接前置" in text and short_code(k) in text and "40.0%" in text
+    assert "等依赖" in read("waiting")
+    assert path.read_bytes()==before
+    fleet=json.loads((tmp_path/"authority/fleet.json").read_bytes())
+    supply=scheduling_tables({"scheduling":dict(supply=fleet["supply"]), "members":{}})["supply"]
+    assert supply[0]["usable"]==12 and supply[0]["mode"]=="abundant"
+
+
+def test_long_stability_needs_two_complete_saves_and_expires(tmp_path,monkeypatch):
+    from concurrent.futures import Future
+    j,m,_,keys,_ = prepare(tmp_path,monkeypatch)
+    k,q = keys[:2]
+    # Two pilots in exactly the same capacity scope.
+    t=j.config["tasks"][k]
+    j.config["tasks"][q]["capacity"]=t["capacity"]
+    j.cache[q]["variant"] = j.cache[k]["variant"]
+    j.cache[q]["parts"] = j.cache[k]["parts"]
+    pilots=r4_dispatch.Pilots(j,"app")
+    def sample(saved,now,age=2000):
+        evidence=Future()
+        proof=dict(initial=saved,variant=j.cache[k]["variant"],runtime=age,saved=saved,first=1,
+                   step=saved+1,peak_mib=123,until=now+120)
+        evidence.set_result((proof,dict(reason="符合",at=now)))
+        pilots.pending[(k,5)]=evidence
+        pilots.last={(x,5):now for x in keys}
+        output={x:dict(generation=5) for x in keys}
+        pilots.sample(j.config["tasks"], j.cache,output,now)
+        return output[k]
+    now=time.time()
+    try:
+        assert "mature_until" not in sample(24,now)
+        assert "mature_until" not in sample(24,now+45)
+        assert "mature_until" not in sample(25,now+90,age=1799)
+        assert sample(26,now+135)["mature_until"] == now+255
+        assert "mature_until" not in sample(27,now+300)
+    finally:
+        pilots.pool.shutdown()
+
+
+def test_speedup_cost_and_error_fields():
+    packet=dict(members={"x":dict(case=dict(model_id="x"),generation=2,state="running",stage="long",group="J",
+            schedule=[dict(g=1,first_step=1,step=5,compute=10),dict(g=2,first_step=6,step=10,compute=5,via="resize")])},
+            scheduling=dict(actions=[dict(task="x",generation=1,action="move",outcome="progress",
+                assessment=dict(prior=1,raw=2.2,ratio=1.8))]))
+    action=scheduling_tables(packet)["resize_actions"][0]
+    assert action["compute_speedup"]==2
+    assert [action[k+"_relative_error"] for k in ("prior","raw","ratio")]==[-.5,.1,-.1]

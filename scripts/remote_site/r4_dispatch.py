@@ -86,7 +86,18 @@ def costs(tasks, states):
     return {shape: median(values) for shape, values in samples.items()}
 
 
+def expandable(task):
+    meta = r4(task)
+    case = meta.get("case", {})
+    return (case.get("study") == "R5" and case.get("mode") == "train"
+            and meta.get("stage") not in ("probe", "restore") and "scale" in task
+            and "capacity" in task and task.get("allow_yield") and task.get("restart") == "checkpoint"
+            and len({v["chips"] for v in task["variants"] if v.get("nodes",1) == v.get("max_workers",1) == 1}) > 1)
+
+
 def summarize(tasks, states, design, readings):
+    successors = Counter(p for k,t in tasks.items() for p in t.get("after", ())
+                         if states.get(k, {}).get("state") not in ("withdrawn", "accepted"))
     samples = costs(tasks, states)
     targets = defaultdict(dict)
     for shape, seconds in samples.items():
@@ -128,6 +139,10 @@ def summarize(tasks, states, design, readings):
             fraction = min(1., max(0., (point - start)/(end - start)))
         info = output[key] = dict(remaining_s=max(0, seconds*(1-fraction)), basis=basis, fraction=fraction)
         if "scale" in task:
+            if expandable(task):
+                info.update(widen=True, measure_first=True, successors=successors[key], trial_entry=trial_entry())
+                if successors[key]:
+                    info["unlock"] = successors[key]
             # Scale unmeasured alternatives by the same speed correction as the current
             # one. Absolute model error should not by itself create a migration opportunity.
             correction = seconds / dict((w,t) for t,w in sizes)[width]
@@ -135,7 +150,7 @@ def summarize(tasks, states, design, readings):
             if row.get("state") == "running" and reading:
                 info.update(generation=row["generation"], step=reading[0] // case["update_tokens"])
                 # Opt ordinary R5 segments into same-variant checkpoint relocation.
-                # Preserve the frozen choice of which tasks may grow.
+                # Growth is authorized independently of relocation.
                 if (case.get("study") == "R5" and r4(task)["stage"] not in ("probe", "restore")
                         and not task["scale"].get("migrate") and task.get("allow_yield")
                         and task.get("restart") == "checkpoint"):
@@ -147,7 +162,7 @@ def summarize(tasks, states, design, readings):
                     if "capacity" in task and design.get("questions") and design.get("match"):
                         info["cross_source_s"] = seconds
                         if (case.get("study") == "R5" and case.get("mode") == "train"
-                                and task["scale"].get("migrate") and task.get("allow_yield")
+                                and info.get("widen") and task.get("allow_yield")
                                 and r4(task)["stage"] not in ("probe", "restore")):
                             info["trial_entry"] = trial_entry()
                             shape = scope(task, width, labels)
@@ -322,7 +337,9 @@ def stable_pilot(folder, task, row, application_sha, now, report=None):
         peak = observed_headroom(receipt, row, labels, progress["at"])
         if peak:
             info["reason"] = "符合"
-            return dict(saved=saved, peak_mib=round(peak, 1), until=now + 120, step=progress["step"])
+            # Count distinct verified saves, never two observations of the same manifest.
+            return dict(saved=saved, peak_mib=round(peak, 1), until=now + 120, step=progress["step"],
+                        first=progress["first_step"], variant=row["variant"], runtime=now-row["started_at"])
         if info.get("peak_mib", 0) > .85 * int(labels["chip_capacity_mib"]):
             info["reason"] = "峰值超过85%"
     except (
@@ -377,6 +394,17 @@ class Pilots:
                 self.pending.pop(key)
                 rec, self.details[key] = f.result()
                 if rec:
+                    previous = self.live.get(key, {})
+                    if (previous.get("until", 0) > now and previous.get("variant") == rec["variant"]
+                            and previous.get("first") == rec["first"]
+                            and previous["saved"] <= rec["saved"] and previous["step"] <= rec["step"]):
+                        rec["initial"] = previous.get("initial", previous["saved"])
+                    rec["mature"] = (rec["runtime"] >= 1800 and rec["saved"] >= rec["first"] + 23
+                                     and rec.get("initial", rec["saved"]) < rec["saved"])
+                    if rec["mature"]:
+                        self.details[key]["reason"] = "长期稳定"
+                    elif rec["runtime"] >= 1800:
+                        self.details[key]["reason"] = "短稳，等24步与两次保存"
                     self.live[key] = rec
                 else:
                     self.live.pop(key, None)
@@ -394,6 +422,8 @@ class Pilots:
                 )
         for (k, g), sample in self.live.items():
             if output[k].get("generation") == g:
+                if sample.get("mature"):
+                    output[k]["mature_until"] = sample["until"]
                 output[k].update(stable_until=sample["until"], sampled_peak_mib=sample["peak_mib"])
 
 

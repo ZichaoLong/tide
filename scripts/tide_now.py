@@ -116,6 +116,11 @@ def summary(state):
             decision = (f"联合比较 {joint['candidates']} 项" if joint.get("reason")=="joint" else
                         "预算到限，逐项判断" if joint.get("reason")=="budget" else "逐项判断")
             waiting = sum(v=="capacity_trial_in_progress" for v in focus.get("waiting",{}).values())
+            supply = resize.get("supply") or {}
+            if supply and -5 <= now - supply["at"] <= 90:
+                modes = {"abundant":"充裕", "scarce":"紧张", "balanced":"均衡"}
+                prefix += " " + "/".join(sorted({modes[c["mode"]] for c in supply["classes"].values()}))
+                decision = f'匹配 {supply["matched"]}/{supply["ready"]} 待派' if supply["complete"] else "匹配缺测"
             rows.append(("调度", prefix, decision,
                          f"同档首测受限 {waiting}" if fresh else "首测等待缺测",
                          f"累计追加首测 {(policy or {}).get('extensions',0)}"))
@@ -130,8 +135,8 @@ def summary(state):
             passed = totals.get("trial_ok",0)
             legacy = sum(bool(r.get("aux")) for r in active.values())
             gain = f" 收益预约 {totals.get('trial_worthwhile',0)}" if "prepare" in resize else ""
-            rows.append(("跨型试跑", f"在途 {trials}" + (f" 兼容 {legacy}" if legacy else ""),
-                         f"执行通过 {passed}{gain} 正式推进 {totals.get('cross_progress',0)}",
+            rows.append(("隔离试跑", f"在途 {trials}" + (f" 兼容 {legacy}" if legacy else ""),
+                         f"执行通过 {passed}{gain} 跨型推进 {totals.get('cross_progress',0)}",
                          f"未通过或中断 {totals.get('trial',0)-trials-passed}",
                          f"等可试实例 {reasons.get('trial_worker',0)} 等心跳 {reasons.get('bridge_warming',0)}"))
     table(rows)

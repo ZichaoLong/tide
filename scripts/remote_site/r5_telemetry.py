@@ -72,6 +72,8 @@ def generation_rows(j, key, revision):
                     "loan" if row.get("loan") else "normal"))
                 if d.get("capacity_extension"):
                     rows[g]["capacity_extension"] = True
+                if d.get("mature_extension"):
+                    rows[g]["mature_extension"] = True
                 if d.get("manual_extension"):
                     rows[g]["manual_extension"] = True
                 if d.get("resize_trigger"):
@@ -328,7 +330,7 @@ def capture(j, members, accepted=None):
                 actions=[v for v in resizing.get("actions",()) if v["task"] in members],
                 evaluations={k:[r.get("generation"),r.get("reviewed_at"),r["widths"]]
                              for k,r in focus.get("long",{}).items() if k in members and r.get("widths")},
-                fleet=fleet.get("series", []), sessions=sessions,
+                fleet=fleet.get("series", []), supply=fleet.get("supply", []), sessions=sessions,
                 sampled=fleet.get("at"), long=sorted(set(focus.get("long", {})) & members.keys()),
                 waiting=focus.get("waiting", {}), coverage=fleet.get("coverage", {}))
 
@@ -344,6 +346,7 @@ class Monitor:
         self.resize_waits = saved.get("resize_waits", {})
         self.last_review = {}
         self.series = saved.get("series", [])
+        self.supply = saved.get("supply", [])
         self.coverage = saved.get("coverage", {})
         self.next = 0
         self.last = 0
@@ -383,7 +386,7 @@ class Monitor:
                         mode=active.get("mode", "direct"), helpers=len(active.get("helpers", ())),
                         cleared=len(active.get("cleared", ())), leader=active.get("leader"),
                         groups=active.get("groups"), residents=len(active.get("residents", {})),
-                        cross=bool(active.get("cross_s")), reviewed_at=active["created"])
+                        cross=active.get("cross", bool(active.get("cross_s"))), reviewed_at=active["created"])
         if row.get("state") != "running" or have >= want:
             self.last_review.pop(k, None)
             return dict(reason="adequate" if row.get("state") == "running" else reason)
@@ -448,6 +451,7 @@ class Monitor:
                         labels.get("chip_model"), labels.get("program")])
             row[1] = round(now)
         # One small row per five minutes. Gaps are missing observations, not zero capacity.
+        supply = getattr(policy, "supply", {})
         if not self.series or int(now/300) > self.series[-1][0]//300:
             s = read(self.area / "status.json")
             count = Counter(h["state"] for h in heads.values())
@@ -459,6 +463,12 @@ class Monitor:
                          count["blocked"], policy.loss_rate, int(policy.pressure), *tails])
             # Bound long-running installations. Per-attempt evidence is never truncated here.
             self.series = self.series[-17856:]
+            if supply and -5 <= now - supply.get("at", 0) <= 90:
+                self.supply.append([round(now), supply["setting"], supply["ready"], supply["matched"],
+                                    int(supply["complete"]), supply["ms"],
+                                    [[n, c["mode"], c["idle"], c["usable"], c["matched"], c["largest"], c.get("held",0)]
+                                     for n,c in sorted(supply["classes"].items())]])
+                self.supply = self.supply[-17856:]
 
         eligible = {}
         focus, relocations = {}, {}
@@ -478,7 +488,8 @@ class Monitor:
                 cause = "waiting_for_wider_group" if last and last[4]=="wait" and now-last[0]<90 else None
                 if not cause and k in manager.waits and manager.waits[k][0] == row.get("revision", 0):
                     cause = next(iter(manager.waits[k][1].values()), None)
-                eligible[k] = short_reason(cause) or "not_observed"
+                match = getattr(policy,"matches",{}).get(k) if supply and now-supply["at"] <= 90 else None
+                eligible[k] = short_reason(cause) or match or "not_observed"
                 # A sample of the last scheduling advice, not a reconstruction of every turn.
                 key = str(row.get("generation", 0) + 1)
                 hist = self.wait_samples.setdefault(k, {}).setdefault(key, {})
@@ -488,7 +499,8 @@ class Monitor:
             directed = (request.get("action") == "widen" and request["generation"] == row.get("generation")
                         and request["expires"] > now and state == "running")
             if (state in ("accepted", "withdrawn") or not active and not directed and
-                    (not task.get("scale", {}).get("migrate") or info.get("remaining_s", 0) < 7200)):
+                    (not task.get("scale", {}).get("migrate") and not (state == "running" and info.get("widen"))
+                     or info.get("remaining_s", 0) < (1800 if state == "running" else 7200))):
                 continue
             current = next((v for v in task["variants"] if v["id"] == row.get("variant")), None)
             level = (current or {}).get("memory_level", 0)
@@ -496,13 +508,15 @@ class Monitor:
             want = scaling.preferred(choices, info, len(policy.ready) > 2*len(reports))
             if scaling.scarce(len(policy.ready), sum(k*v for k,v in widths.items())):
                 want = scaling.efficient(choices, info)
+            if info.get("widen") and any(rec["mode"] == "abundant" for rec in supply.get("classes", {}).values()):
+                want = max(v["chips"] for v in choices["variants"] if v["chips"] <= task["scale"].get("prefer", 1e9))
             if active and active.get("mode") == "relocate":
                 want = active["after"]
             have = current["chips"] if current and state in ("running","claimed","handover") else 0
             detail = self.resize_detail(manager, k, row, have, request["width"] if directed else want,
                                         eligible.get(k) or state, now)
             if directed:
-                detail.update(requested=request["width"], expires=request["expires"])
+                detail.update(requested=request["width"], expires=request["expires"], force=request.get("force",False))
             outcome = getattr(manager.resize,"outcomes",{}).get(k)
             if outcome:
                 detail["last_resize"] = outcome
@@ -528,7 +542,7 @@ class Monitor:
                                  resize_wait_sample_s=30)
             write(self.area / "fleet.json", dict(at=now, sessions=self.sessions, series=self.series,
                                              coverage=self.coverage, wait_samples=self.wait_samples,
-                                             resize_waits=self.resize_waits))
+                                             resize_waits=self.resize_waits, supply=self.supply))
         coverage = getattr(policy.provider, "coverage_mi", {})
         design = policy.provider.design
         sets = read(j.path / "site-brief.json").get("worksets", {})
@@ -537,10 +551,12 @@ class Monitor:
         board, detail = progress_board(tasks, heads, j.control.controls, sets, coverage)
         # Persist only durable progress, not the sampled NLL or rank telemetry.
         if __package__:
-            from .r5_controls import pilot_board
+            from .r5_controls import pilot_board, queue_board
         else:
-            from r5_controls import pilot_board
+            from r5_controls import pilot_board, queue_board
         write(self.area / "research-progress.json", dict(at=now, revision=j.revision, long=focus, relocations=relocations,
-             pilots=pilot_board(manager, now),
+             pilots=pilot_board(manager, now), supply=supply, queue=queue_board(manager, sets, eligible, now),
+             moves=dict(Counter(r["phase"] for r in manager.resize.active.values())),
+             reasons=dict(getattr(manager.resize, "reasons", {})),
              hardware=[hardware[k] for k in sorted(hardware)], waiting=eligible, idle=dict(idle),
              widths=dict(widths), board=board, detail=detail))
