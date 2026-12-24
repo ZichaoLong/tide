@@ -244,6 +244,10 @@ def display_probes(state, as_json):
             f"全站阻塞 {report.get('counts', {}).get('blocked', 0)}"
         )
     done = [r for r in s["rows"] if r["probe"] == r["restore"] == "accepted"]
+    added = [r for r in s["rows"] if r["group"] == "J"]
+    if added:
+        print(f"新增 J 组  探针 {sum(r['probe']=='accepted' for r in added)}/{len(added)}  "
+              f"恢复 {sum(r['restore']=='accepted' for r in added)}/{len(added)}")
     if done:
         example = done[0]
         print(
@@ -322,7 +326,7 @@ def display(root, state, group, as_json):
     else:
         print("尚无协调器分组简报，显示初始冻结定义。")
     if panels:
-        print("\n里程碑按保存点估计，导出时复核。A–H 在此只看 24 Mi 探索。")
+        print("\n里程碑按保存点估计，导出时复核。A–H、J 在此只看 24 Mi 探索。")
         rows = [("组名", "接受/登记", "可核验Mi", "下档Mi", "尚缺", "用途")]
         for name, info in sorted(panels.items(), key=lambda x: (x[0] not in RESERVED, x[0])):
             level = info["through"]
@@ -362,7 +366,9 @@ def display(root, state, group, as_json):
         table([("组名", "用途"), *missing])
     if worksets:
         items("工作组可重叠，不重复计入全站。", sorted(worksets))
-    if group in worksets and group not in RESERVED:
+    if group in worksets and group in ("recipe", "receive", "route", "follow"):
+        print("按预登记任务分组，完整定义用 --json 查看。")
+    elif group in worksets and group not in RESERVED:
         print("工作组定义", json.dumps(worksets[group], ensure_ascii=False))
     elif group and group in design.get("groups", {}):
         tuning = design.get("bins", {}).get(group, [])

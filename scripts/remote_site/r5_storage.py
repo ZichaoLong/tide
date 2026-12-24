@@ -265,7 +265,8 @@ def snapshot(journal, hints):
     for key, task in journal.config["tasks"].items():
         meta = task["metadata"]["r4"]
         case = meta["case"]
-        tasks[key] = (meta.get("cohort") or meta.get("family") or "?", hints.shard_bytes.get(case["model_id"], 0),
+        tasks[key] = (meta.get("cohort") or meta.get("family") or "?",
+                      hints.shard_bytes.get(case["model_id"], 12 * meta.get("full_parameters", 0)),
                       case["target_tokens"] // case["update_tokens"])
         head = journal.cache.get(key, {})
         cp = head.get("checkpoint") or {}

@@ -585,6 +585,7 @@ QUICK_HELP = """R5 常用命令    python3 job.py 命令 [参数]
   probes                    首批探针与恢复，查看能否扩容
   groups                    各组用途、进度、可带回的里程碑
   group E                   展开 E 组，group mix 查看采样对照
+  group J                   新增任务。recipe 配方，receive 接收，route 路由，follow 指定长训
   storage                   项目估算，--detail 看分组，慢机 pause/resume 控制跨代回收
   long [短码前缀 ...]        最慢任务、现/荐卡、同型空组(2/4/8)、跨型试跑和扩卡判断
   resize                    查看三项设置和协调器最近采样。以下改动限自管慢机
@@ -599,6 +600,7 @@ QUICK_HELP = """R5 常用命令    python3 job.py 命令 [参数]
 排查进度    now --watch 60 核对步号，resources 看资源需求
             handovers --hours 1 查让卡，io --hours 1 查保存
 带回结果    export --output r5-01.json.gz
+只带差异    export --previous r5-01.json.gz --output r5-02.json.gz --delta diff.json.gz
 只带一组    export --group E --only --output r5-e.json.gz
 里程碑齐备  export --group mix-first --only --at-mi 12 --output mix12.json.gz
 平台作业用 python3 -u /挂载路径/tide/job.py，不带命令会启动实例。
@@ -707,6 +709,8 @@ def main():
     p.add_argument("--yes", action="store_true", help="retry --reason 执行本次匹配的清单")
     p.add_argument("--page", type=int, default=0)
     p.add_argument("--output", type=Path)
+    p.add_argument("--previous", type=Path, help="上次保留的全站小表")
+    p.add_argument("--delta", type=Path, help="相对上次全站小表的差异文件")
     p.add_argument("--at-mi", type=int, help="指定工作组已确认的同一里程碑")
     p.add_argument("--through", help="导出前要求此阶段定员并完成，可配合 --group")
     p.add_argument("--group", help="研究组或工作组，例如 E")
@@ -770,6 +774,8 @@ def main():
         p.error("--by-reason 用于 errors")
     if (a.reason is not None or a.yes) and (a.action != "retry" or a.args):
         p.error("--reason 和 --yes 用于按原因批量 retry")
+    if (a.previous or a.delta) and (a.action != "export" or not a.previous or not a.delta or a.only):
+        p.error("全站增量用 export --previous 旧全表 --output 新全表 --delta 差异")
     if a.only and (a.action != "export" or not a.group):
         p.error("--only 需要 export --group 组名")
     if a.action != "export" and (a.through or a.group):
@@ -817,6 +823,8 @@ def main():
             options.extend(["--at-mi",str(a.at_mi)])
         if a.only:
             options.append("--only")
+        if a.previous:
+            options.extend(["--previous", str(a.previous), "--delta", str(a.delta)])
         if a.group:
             options.extend(["--group",a.group])
         if a.through:

@@ -11,12 +11,15 @@ FIELDS = {"cohort", "stage", "model_id", "case", "line", "family", "sampling_arm
 RESERVED = {"mix", "mix-first", "batch", "baseline", "mechanism", "long"}
 PURPOSE = {"baseline": "Dense 与 MoE 基线", "mechanism": "八组固定面板主种子",
            "mix-first": "首种子采样对照", "mix": "双种子采样对照",
-           "batch": "批量与采样", "long": "近期长任务快照"}
+           "batch": "批量与采样", "long": "近期长任务快照",
+           "J": "新增 35 种配置的探索", "recipe": "采样顺序 × 学习率",
+           "receive": "拓扑 × 宽度 × 打分 × 接收", "route": "局部与全局 Top-1",
+           "follow": "预定的 24 → 96 Mi 接续"}
 
 
 def with_sampling(sets, cases, panels=(), long=()):
     """Keep the original A/C membership and expose a separate, overlapping fixed view."""
-    cases = list(cases)
+    cases = [c for c in cases if "model" not in c]
     arms = sorted({c["sampling_arm"] for c in cases if "sampling_arm" in c})
     if not arms:
         return sets
@@ -195,7 +198,7 @@ def milestone_gate(body, group, mi):
     if not group or type(mi) is not int or mi <= 0:
         raise ValueError("请指定工作组和正整数 Mi")
     ids = members_for(body, group)
-    if group in set("ABCDEFGH"):
+    if group in set("ABCDEFGHJ"):
         ids = {k for k in ids if body["members"][k]["stage"] == "exploration24"}
     if not ids:
         raise ValueError("本组没有已登记的比较轨迹")
@@ -241,8 +244,10 @@ def progress_board(tasks, heads, controls, sets, coverage):
                       and (mi*2**20) % c["update_tokens"] == 0]
             for mi in points:
                 counts["points"][str(mi)] = counts["points"].get(str(mi), 0) + int(saved >= mi*2**20)
-            if name in ("mix", "mix-first", "batch", "mechanism", "baseline"):
+            if name in ("mix", "mix-first", "batch", "mechanism", "baseline", "recipe", "receive", "route", "follow"):
                 arm = c.get("sampling_arm", str(c["update_tokens"]))
+                if group == "J":
+                    arm += f' LR{c["lr"]:g}'
                 detail.setdefault(name, {}).setdefault(f'{c["model_id"]} s{c["seed"]}', {})[arm] = (
                     "撤" if cancelled else max((mi for mi in points if saved >= mi*2**20), default=0))
     for counts in board.values():

@@ -25,8 +25,11 @@ def append_group(plan, snap, spec):
         if set(spec) - {"group", "model_id", "spec"}:
             raise ValueError("use models for a batch or custom recipes")
         spec = dict(group=spec.get("group", "X"), models=[dict(model_id=spec["model_id"], spec=spec["spec"])])
-    if set(spec) - {"group", "models", "seeds", "lr", "update_tokens", "priority", "promote", "after"}:
+    if set(spec) - {"group", "models", "seeds", "lr", "update_tokens", "priority", "promote", "after",
+                    "probe_priority"}:
         raise ValueError("unknown append group option")
+    if "probe_priority" in spec and type(spec["probe_priority"]) is not int:
+        raise ValueError("invalid probe priority")
     group = spec["group"]
     if not name_ok(group) or group in snap.get("worksets", {}) or group in plan["design"]["groups"]:
         raise ValueError("choose a separate research group")
@@ -48,6 +51,7 @@ def append_group(plan, snap, spec):
             "priority",
             "seeds",
             "after",
+            "recipes",
         }:
             raise ValueError("unknown candidate option")
         key = model["model_id"]
@@ -104,15 +108,43 @@ def append_group(plan, snap, spec):
         extended = dict(plan, rows={**plan["rows"], key: row})
         probe = task(extended, "probe", key)
         recover = following(extended, probe, "restore")
-        add.extend([probe, recover])
-        for seed in seeds:
-            train = task(
-                extended, "exploration24", key, after=[recover["id"], *after], seed=seed, lr=lr, update=update
-            )
-            if priority is not None:
-                train["priority"] = priority
-            add.append(train)
-            inputs.append(train["id"])
+        if "probe_priority" in spec:
+            probe["priority"] = recover["priority"] = spec["probe_priority"]
+        tracks = [probe, recover]
+        recipes = model.get("recipes", [{}])
+        if not isinstance(recipes, list) or not recipes or ("recipes" in model and "promote" in spec):
+            raise ValueError("explicit recipes require a nonempty list without automatic selection")
+        seen = set()
+        for recipe in recipes:
+            if not isinstance(recipe, dict) or set(recipe) - {"lr", "sampling_arm", "priority", "long96"}:
+                raise ValueError("unknown recipe option")
+            rate, arm = recipe.get("lr", lr), recipe.get("sampling_arm")
+            rank = recipe.get("priority", priority)
+            if (type(rate) not in (int, float) or not math.isfinite(rate) or rate <= 0
+                    or arm is not None and arm not in ("sequential", "mix1", "mix4")
+                    or rank is not None and type(rank) is not int
+                    or type(recipe.get("long96", False)) is not bool):
+                raise ValueError("invalid recipe")
+            signature = float(rate), arm or "sequential"
+            if signature in seen:
+                raise ValueError("duplicate training trajectory")
+            seen.add(signature)
+            for seed in seeds:
+                train = task(
+                    extended, "exploration24", key, after=[recover["id"], *after], seed=seed, lr=rate,
+                    update=update, sampling_arm=arm,
+                )
+                if rank is not None:
+                    train["priority"] = rank
+                tracks.append(train)
+                inputs.append(train["id"])
+                if recipe.get("long96"):
+                    child = following(extended, train, "long96")
+                    child["priority"] = train["priority"]
+                    tracks.append(child)
+        for track in tracks:
+            track["metadata"]["r4"]["full_parameters"] = row["full_parameters"]
+        add.extend(tracks)
     step = dict(add=add)
     if "promote" in spec:
         rule = spec["promote"]

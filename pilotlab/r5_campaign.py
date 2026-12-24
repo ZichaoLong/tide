@@ -178,7 +178,7 @@ def dispatch(plan, desc, row):
     if "sampling_arm" in case:
         equal = desc["metadata"]["result_equals"]
         equal["resources.training_stream"] = case["training_stream"]
-        if meta["stage"] == "batch96":
+        if meta["stage"] in ("batch96", "long96"):
             expected = plan["design"]["sampling"]["expected"][case["sampling_arm"]]
             equal.update({"work.document_batches." + k: v for k, v in expected.items()})
     if meta["stage"] == "exploration24":
@@ -369,7 +369,7 @@ def validate_facts(plan, snapshot):
                 or fields["resources"].get("training_stream") != c["training_stream"]
                 or stats.get("tokens") != c["target_tokens"]
                 or stats.get("updates") != fields["optimizer_steps"]
-                or (snapshot["members"][key]["contract"]["r4"]["stage"] == "batch96"
+                or (snapshot["members"][key]["contract"]["r4"]["stage"] in ("batch96", "long96")
                     and stats != plan["design"]["sampling"]["expected"][arm])
             ):
                 raise ValueError("unverified sampling order " + key)

@@ -183,7 +183,7 @@ def reference_rate(row):
         return ([620, 480, 320, 160] if row["width"] == 128 else [400, 290, 175, 70])[i]
     if row["cohort"] == "G":
         return 150 if row["graph"]["nodes"] > 100 else 320
-    if row["cohort"] not in ("C", "D", "F", "H"):
+    if row["cohort"] not in ("C", "D", "F", "H", "J"):
         return None
     return 560 if row["width"] == 128 else 370
 

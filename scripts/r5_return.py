@@ -25,6 +25,7 @@ else:
         from remote_site.r5_groups import definitions, members_for, names_for, with_sampling, group_detail, validate_point, milestone_gate
 
 FORMAT = "tide.study.compact.v2"
+DELTA = "tide.study.delta.v1"
 
 
 def digest(x):
@@ -53,11 +54,11 @@ def write(path, body):
     return len(data)
 
 
-def read(path):
+def read(path, schema=FORMAT):
     with open(path, "rb") as f:
         data = f.read()
     value = json.loads(gzip.decompress(data) if data.startswith(b"\x1f\x8b") else data)
-    if value.pop("sha256", None) != digest(value) or value["schema"] != FORMAT:
+    if value.pop("sha256", None) != digest(value) or value["schema"] != schema:
         raise ValueError("小表内容或版本校验失败")
     return value
 
@@ -113,7 +114,7 @@ def gate(body, group, through):
     if not selected:
         raise ValueError("没有已登记的组或阶段")
     pending = [m for m in selected if m["control"] != "withdrawn" and m["state"] != "accepted"]
-    if group in ("mix", "mix-first", "batch", "baseline", "mechanism") and any(m["control"] == "withdrawn" for m in selected):
+    if group in ("mix", "mix-first", "batch", "baseline", "mechanism", "J", "recipe", "receive", "route", "follow") and any(m["control"] == "withdrawn" for m in selected):
         raise ValueError("采样对照有撤项，无法完整配对。可去掉 --through 导出部分结果")
     needed = set()
     if body["batch"].startswith("tide-r5-"):
@@ -496,12 +497,79 @@ def combine(old, new):
     return new
 
 
+def changes(old, new):
+    """Keep the original field names. Replace changed arrays unless only their tail grew."""
+    patch = {}
+    for k in old.keys() - new.keys():
+        patch[k] = ["delete"]
+    for k, value in new.items():
+        prior = old.get(k)
+        if k not in old:
+            patch[k] = ["set", value]
+        elif isinstance(prior, dict) and isinstance(value, dict):
+            part = changes(prior, value)
+            if part:
+                patch[k] = ["edit", part]
+        elif encode(prior) != encode(value):
+            if (isinstance(prior, list) and isinstance(value, list) and prior and len(value) > len(prior)
+                    and encode(prior) == encode(value[:len(prior)])):
+                patch[k] = ["append", value[len(prior):]]
+            else:
+                patch[k] = ["set", value]
+    return patch
+
+
+def patched(old, patch):
+    if not isinstance(old, dict) or not isinstance(patch, dict):
+        raise ValueError("差异对象格式错误")
+    out = old.copy()
+    for k, edit in patch.items():
+        if not isinstance(edit, list):
+            raise ValueError("差异记录格式错误")
+        if edit == ["delete"] and k in old:
+            del out[k]
+        elif len(edit) == 2 and edit[0] == "set":
+            out[k] = edit[1]
+        elif len(edit) == 2 and edit[0] == "edit":
+            out[k] = patched(old[k], edit[1])
+        elif (len(edit) == 2 and edit[0] == "append" and isinstance(old.get(k), list)
+              and isinstance(edit[1], list)):
+            out[k] = old[k] + edit[1]
+        else:
+            raise ValueError("未知差异操作 " + k)
+    return out
+
+
+def successor(old, new):
+    if (old.get("partial") or new.get("partial") or old["schema"] != FORMAT or new["schema"] != FORMAT
+            or new["sampled_at"] < old["sampled_at"]):
+        raise ValueError("增量只接受按时间先后排列的全站小表")
+    return combine(old, new)
+
+
+def difference(old, new):
+    successor(old, new)
+    return dict(schema=DELTA, batch=new["batch"], previous=digest(old), target=digest(new),
+                changes=changes(old, new))
+
+
+def restore(old, delta):
+    if delta["schema"] != DELTA or delta["batch"] != old["batch"] or delta["previous"] != digest(old):
+        raise ValueError("差异所需的上次全站小表不匹配")
+    new = patched(old, delta["changes"])
+    if digest(new) != delta["target"]:
+        raise ValueError("合并后的全表摘要不同")
+    return successor(old, new)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("action", choices=("export", "import", "show"))
+    p.add_argument("action", choices=("export", "import", "show", "diff", "merge"))
     p.add_argument("source", nargs="?", type=Path)
     p.add_argument("--root", type=Path, default=Path(__file__).resolve().parent)
     p.add_argument("--output", type=Path)
+    p.add_argument("--previous", type=Path, help="上次全站小表")
+    p.add_argument("--delta", type=Path, help="全站导出时另外生成差异文件")
     p.add_argument("--through")
     p.add_argument("--at-mi", type=int)
     p.add_argument("--group")
@@ -515,6 +583,16 @@ def main():
         p.error("请提供小表")
     if a.source and a.output and a.source.resolve() == a.output.resolve():
         p.error("请保留原件")
+    if a.previous or a.delta or a.action in ("diff", "merge"):
+        if (not a.previous or a.only or a.action not in ("export", "diff", "merge")
+                or bool(a.delta) != (a.action == "export")):
+            p.error("增量导出同时提供 --previous 和 --delta。diff 或 merge 用 --previous 和 --output")
+        if any(path and (path.exists() or path.is_symlink()) for path in (a.output, a.delta)) or (
+                a.delta and a.output.resolve() == a.delta.resolve()):
+            p.error("增量操作请用不同的新输出文件名，保留原件")
+        previous = read(a.previous)
+        if previous.get("partial"):
+            p.error("增量需要上次全站小表")
     if a.action == "export":
         with tempfile.TemporaryDirectory() as tmp:
             src = a.source or Path(tmp) / "source.json.gz"
@@ -527,11 +605,19 @@ def main():
                     raise SystemExit(result.returncode)
             raw, _, _ = load_snapshot(src)
             data = compact(raw, a.group, a.through, a.only, a.at_mi)
+    elif a.action == "merge":
+        data = restore(previous, read(a.source, DELTA))
     else:
         data = read(a.source)
         if a.action == "import" and a.output.exists():
             data = combine(read(a.output), data)
-    if a.action != "show":
+    if a.delta or a.action == "diff":
+        delta = difference(previous, data)
+        target = a.delta or a.output
+        size = write(target, delta)
+        restore(previous, read(target, DELTA))
+        print(f"带回差异 {target}  {size} bytes  旧表 {delta['previous'][:12]} → 新表 {delta['target'][:12]}")
+    if a.action not in ("show", "diff"):
         size = write(a.output, data)
         if read(a.output) != data:
             raise ValueError("写入后校验失败")

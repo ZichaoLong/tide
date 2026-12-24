@@ -196,8 +196,27 @@ def install_tools(root, files):
             os.close(fd)
 
 
+def apply_research(root, command, env, policy):
+    """Run the installed operator under its local writer lock, also on an interrupted retry."""
+    expected = load(policy)
+    proc = subprocess.run([command[0], root / "job.py", "apply", policy, "--json"],
+                          check=True, stdout=subprocess.PIPE, env=env)
+    result = json.loads(proc.stdout)
+    if result["policy_sha256"] != expected["sha256"] or result["steps"] != len(expected["steps"]):
+        raise ValueError("累计策略回执不同，请保留程序和账本并检查服务")
+    count = sum(len(step.get("add", ())) for step in expected["steps"])
+    print(f"POLICY OK tasks={count} workload=r{result['workload_revision']} "
+          f"sha256={result['policy_sha256'][:12]} （含已登记项）", flush=True)
+
+
 def upgrade(unit, root, state, command, env, args, tools):
     active, incoming = verify_package(args.package, root)
+    policy = getattr(args, "policy", None)
+    if policy:
+        body = load(policy)
+        if (body.get("batch"), body.get("baseline"), body.get("site")) != (
+                incoming["batch"], incoming["base"], load(root / "locations.json").get("site", "site")):
+            raise ValueError("更新策略与本站不符")
     revision = incoming["revision"]
     p = load(state / "authority/status.json")
     props = properties(unit)
@@ -209,12 +228,16 @@ def upgrade(unit, root, state, command, env, args, tools):
         ctl("stop", unit)
         try:
             subprocess.run([command[0], args.package, "--root", root], check=True, env=env)
+            if policy:
+                apply_research(root, command, env, policy)
             subprocess.run([*command, "--install-service"], check=True, env=env)
         finally:
             # The installer activates a validated tree atomically. Also restart the previous
             # installation on pre-activation failure or the new one on an interrupted retry.
             ctl("daemon-reload")
             ctl("enable", "--now", unit)
+    elif policy:
+        apply_research(root, command, env, policy)
     if tools:
         install_tools(root, tools)
     p = ready(unit, state, revision, args.timeout)

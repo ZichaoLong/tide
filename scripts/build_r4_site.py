@@ -125,6 +125,11 @@ def build(a):
     if not a.compatible_with and (not a.inputs or not a.spec):
         raise ValueError("initial release requires --inputs and --spec")
     r5 = getattr(a, "r5", False)
+    policy_path = getattr(a, "r5_policy", None)
+    if policy_path and not (r5 and a.compatible_with and a.revision >= 28):
+        raise ValueError("--r5-policy requires an R5 cumulative update (028 or newer)")
+    if r5 and a.revision == 28 and not policy_path:
+        raise ValueError("028 includes the registered J policy, supply --r5-policy")
     if r5 and a.revision < 10:
         raise ValueError("R5 starts with coordinator revision 10")
     frozen = "docs/evidence/r5/" if r5 else "docs/evidence/r4/"
@@ -302,6 +307,17 @@ def build(a):
         io_tool = None
         if command(ROOT, "ls-tree", "--name-only", project, "--", "scripts/tide_r4_io.py"):
             io_tool = command(ROOT, "show", project + ":scripts/tide_r4_io.py")
+        extra = {}
+        if policy_path:
+            sys.path.insert(0, str(ROOT))
+            from scripts.remote_site.policy import validate
+            extra["research-policy.json"] = policy_path.read_bytes()
+            policy = json.loads(extra["research-policy.json"])
+            validate(policy, batch=manifest["batch"], baseline=manifest["base"], site="site")
+            if a.revision == 28:
+                registry = json.loads(command(ROOT, "show", project + ":" + frozen + "j-study.json"))
+                if policy["sha256"] != registry["policy_sha256"]:
+                    raise ValueError("028 policy does not match the registered J tasks")
         field_installer(
             installer,
             update,
@@ -311,6 +327,7 @@ def build(a):
             permissions=perms,
             io_tool=io_tool,
             extras={
+                **extra,
                 "tide-now.py": command(ROOT, "show", project + ":scripts/tide_now.py"),
                 "tide-return.pyz": helper.getvalue(),
             }
@@ -319,6 +336,8 @@ def build(a):
         )
         names.append(installer.name)
         delivery = dict(field_installer=installer.name, program=update.relative_to(out).as_posix())
+        if policy_path:
+            delivery["policy_sha256"] = policy["sha256"]
     names.append(update.relative_to(out).as_posix())
     if not a.compatible_with:
         names.extend(["site-base.zip", "base.json", "task-map.json"])
@@ -359,6 +378,7 @@ if __name__ == "__main__":
     for arg in ("project", "foundation", "runq"):
         p.add_argument("--" + arg + "-commit", default="HEAD")
     p.add_argument("--r5", action="store_true")
+    p.add_argument("--r5-policy", type=Path, help="累计升级时一并应用的 R5 研究策略")
     p.add_argument("--revision", type=int, default=1)
     p.add_argument("--compatible-with", type=Path)
     p.add_argument("--executor-only", action="store_true", help="verify the runq skill and require unchanged application bytes")

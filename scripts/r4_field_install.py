@@ -76,7 +76,7 @@ def main():
         with zipfile.ZipFile(sys.argv[0]) as bundle:
             names = ("__main__.py", "tide_service.py", "开跑.md", "program.pyz")
             helpers = ("tide-perms.py", "tide-io.py", "tide-now.py", "tide-return.pyz")
-            names += tuple(name for name in helpers if name in bundle.namelist())
+            names += tuple(name for name in (*helpers, "research-policy.json") if name in bundle.namelist())
             files = {name: bundle.read(name) for name in names}
             sums = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
             if sums != json.loads(bundle.read("sha256.json")):
@@ -97,6 +97,11 @@ def main():
             args.action = "upgrade"
             args.package = Path(directory) / "program.pyz"
             args.package.write_bytes(files["program.pyz"])
+            if "research-policy.json" in files:
+                if args.base:
+                    raise ValueError("带有研究策略的更新仅用于已部署的批次，不加 --base")
+                args.policy = Path(directory) / "research-policy.json"
+                args.policy.write_bytes(files["research-policy.json"])
             if args.base:
                 if "tide-return.pyz" not in files:
                     raise ValueError("仅 R5 支持此初装方式")

@@ -94,6 +94,29 @@ def tables(plan, packet):
     intervals = []
     capacity = []
     sets = packet.get("worksets", {})
+    models = plan["rows"]
+    if any(m["group"] == "J" for m in packet["members"].values()):
+        from scripts.r5_appendix import FROZEN, SAMPLE24
+        registry = json.loads((FROZEN / "j-study.json").read_bytes())
+        if registry["cases"].keys() & packet["members"].keys():
+            if (packet["policies"][:1] != [registry["step"]]
+                    or any(packet[k] != registry[k] for k in ("batch", "baseline", "site"))):
+                raise ValueError("registered J policy differs")
+            models = {**models, **registry["models"]}
+            if not packet.get("partial") and registry["cases"].keys() - packet["members"].keys():
+                raise ValueError("the cumulative return lost registered J tasks")
+            for key, m in packet["members"].items():
+                c = m["case"]
+                if key not in registry["cases"] and c["model_id"] not in registry["models"]:
+                    continue
+                if registry["cases"].get(key) != digest(c) or m["group"] != "J":
+                    raise ValueError("J case differs from registered policy " + key)
+                result = packet["tasks"].get(key)
+                if result and "sampling_arm" in c:
+                    orders = SAMPLE24 if m["stage"] == "exploration24" else plan["design"]["sampling"]["expected"]
+                    if (result["work"].get("document_batches") != orders[c["sampling_arm"]]
+                            or result["usage"].get("training_stream") != c["training_stream"]):
+                        raise ValueError("J exposure differs " + key)
     labels = {k: sorted(names_for(k, m, sets)) if sets else [] for k,m in packet["members"].items()}
     memberships = [
         dict(workset=label, task=k, model=m["case"]["model_id"], stage=m["stage"],
@@ -116,7 +139,7 @@ def tables(plan, packet):
         c = entry["case"]
         name = c["model_id"]
         facts = packet["models"][name]
-        model = plan["rows"].get(name)
+        model = models.get(name)
         if not model:
             if digest(c["model"]) != facts["model_sha256"]:
                 raise ValueError("appendix model drift " + name)
@@ -211,7 +234,7 @@ def tables(plan, packet):
         rows.append(row)
         for point in w.get("quality_curve", []):
             if c["start_tokens"] < point["at"] <= c["target_tokens"]:
-                curves.append(dict(task=k, model=name, seed=c["seed"], stage=entry["stage"],
+                curves.append(dict(task=k, model=name, seed=c["seed"], stage=entry["stage"], lr=c["lr"],
                                    update_tokens=c["update_tokens"], sampling_arm=c.get("sampling_arm"),
                                    training_stream=usage.get("training_stream"), **point))
         if entry["control"] != "withdrawn" and entry["stage"] in (
@@ -231,6 +254,7 @@ def tables(plan, packet):
                 c["sequence_length"],
                 c["warmup_tokens"],
                 c["precision"],
+                c.get("training_stream"),
             )
             group[key].append(row)
     matches = []
@@ -240,7 +264,8 @@ def tables(plan, packet):
                 continue
             for role in ("dense_P", "dense_A", "moe_joint"):
                 family = "moe" if role == "moe_joint" else "transformer"
-                others = [o for o in pool if o["family"] == family and o["group"] == "A"]
+                controls = "J" if primary["group"] == "J" else "A"
+                others = [o for o in pool if o["family"] == family and o["group"] == controls]
                 eligible = [(match_score(primary, o, role, plan["matching"]), o) for o in others]
                 eligible = sorted(
                     [(score, o) for score, o in eligible if score is not None],
@@ -249,6 +274,8 @@ def tables(plan, packet):
                 pair = dict(
                     stage=primary["stage"],
                     seed=primary["seed"],
+                    lr=primary["lr"],
+                    sampling_arm=primary["sampling_arm"],
                     primary=primary["model"],
                     role=role,
                     possible=len(others),
@@ -309,7 +336,7 @@ def tables(plan, packet):
             )
     previews = [
         dict(task=k, model=m["case"]["model_id"], generation=m["generation"], stage=m["stage"],
-             seed=m["case"]["seed"], update_tokens=m["case"]["update_tokens"],
+             seed=m["case"]["seed"], lr=m["case"]["lr"], update_tokens=m["case"]["update_tokens"],
              sampling_arm=m["case"].get("sampling_arm"), training_stream=m["case"].get("training_stream"),
              **point)
         for k, m in packet["members"].items()
@@ -323,7 +350,8 @@ def tables(plan, packet):
         for p in m.get("milestones", []):
             c = m["case"]
             validate_point(p, c, m["generation"])
-            committed.append(dict(task=k, model=c["model_id"], seed=c["seed"], stage=m["stage"],
+            committed.append(dict(task=k, model=c["model_id"], seed=c["seed"], stage=m["stage"], lr=c["lr"],
+                             sampling_arm=c.get("sampling_arm"),
                              state=m["state"], update_tokens=c["update_tokens"], **p))
     return dict(
         **scheduling_tables(packet),

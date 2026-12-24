@@ -200,3 +200,25 @@ python scripts/prepare_r5.py --inputs work/inputs --spec work/spec.json
 python scripts/check_r5_models.py work/inputs --workers 6
 python scripts/build_r4_site.py --r5 --revision 17 --project-commit 0092d9dca8f36c55ce1d527ecb6f4e826396d4e3 --foundation ../graph-execution-foundation --foundation-commit 2222a9c001a0c9bd7a53ac9ba692d857ad2511b0 --runq "$HOME/tools/runq" --runq-commit 6a5f0e21c21445a810bb3178b9124b5a7ddde0a0 --inputs work/inputs --spec work/spec.json --output work/release
 ```
+
+## J 组追加研究（028）
+
+在 026 的全站回传基础上预登记，保留 A–H 的候选池、原配方、长训及独立确认。J 只用开发种子 5051、5052 和 selection 评估集。共 35 种配置，每种独立做一次探针和恢复。这 70 个技术任务不进入质量排名。随后从零开始的 106 条探索各训练 24 Mi，指定的 24 条再训练 72 Mi，新增 4,272 Mi 有效目标，探针和恢复另计 286,720 个目标。该额度独立于初始设计的上限。
+
+| 工作组 | 预登记比较 | 主要观察 |
+|---|---|---|
+| recipe | Dense、8 专家 Top-2、原 G 的 64 专家固定预算、格点区域原接收、格点及多尺度私有轻接收，各跑顺序与 mix1 × 0.0003 与 0.0006 × 两种子 | 48 条轨迹。在各结构内看采样、学习率和交互，比较 4、12、24 Mi 排序 |
+| receive | 格点、Exchange、多尺度 × 宽 128/256 × 区域/私有打分 × source_residual/incoming_light_64 × 两种子 | 48 条，mix1、0.0003。与 recipe 共用 6 条。固定图、宽度、打分看接收变化。再固定接收看打分变化。FFN 宽为 2d，KV 宽为 d/2，轻接收宽固定 64，报告实测 P 和 A，不宣称等预算 |
+| route | 4 层、宽 128、16/64 专家，固定本组、逐层重分组、内容二选一再组内选一、全局 Top-1 × 两种子 | 16 条，mix1、0.0003。前三种每组选 1/4，内容分支另有二选一门。全局比较同时改变了候选数、门值归一化和均衡约束。各组仍有全窗注意力 |
+| follow | 在 mix1 下，Dense、8 专家 Top-2、格点区域原接收、格点私有轻接收均保留两档学习率，另加 route 所有 64 专家分支的 0.0003 | 每条保留双种子，直接从原 24 Mi 接至 96 Mi，共 24 条。只检验这些预定组合的长程趋势。没有顺序采样的同批长训配对 |
+
+局部 MoE 的旧 exchange 每层对组编号做固定 XOR，保留同组关系。J 的 repartition 在每层按确定的词项散列顺序均分词表，保持四候选和相同参数，改变哪些词项同组。均分词表不保证流量均匀。旧 G 分支单独作为置换参照。图上的 Exchange 与这个组编号变换是不同机制。
+
+所有新轨迹使用同一 FineWeb 数据和数据种子 62001，窗口 128，每步 2,048 个有效目标。24/96 Mi 分别为 12,288/49,152 步。核对每个 1 Mi 区间内相同的因果窗口、掩码及顺序摘要。24 Mi 顺序和 mix1 分别有 3,344 和 15 个单文档更新。24 Mi 终点评估 16,384 个目标，96 Mi 终点评估 131,072 个目标。曲线按等覆盖窗口比较，长短终点分开解释。J 的配对只在同结构、同种子、其余配方相同的情况下报告。独立确认留待后续。
+
+[生成器](../scripts/r5_appendix.py) 从原始模型表确定所有配置，用 [J 登记表](evidence/r5/j-study.json) 核对策略摘要、训练定义、参数和图。生成后保留首份累计策略供以后 `--previous` 使用。J 默认优先级依次为探针与恢复 35、长训前置探索 33、长训 32、其余探索 30。原正式任务 40 不变。实际开工顺序还受依赖、设备、调度和恢复限制。
+
+```bash
+python3 scripts/r5_appendix.py r5-result.json.gz --output j-policy.json --registry docs/evidence/r5/j-study.json
+python3 scripts/r5_report.py r5-next.json.gz --output j-report
+```

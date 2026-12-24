@@ -1,5 +1,6 @@
 """Finite local expert ablations with a fixed token-to-home map and no capacity drops."""
 
+import hashlib
 import math
 import torch
 from torch import nn
@@ -11,8 +12,19 @@ from .models3 import Expert, MoEOutput, _activity, parameter_counts, tensor_heal
 MODES = ("home", "exchange", "neighbor", "hierarchy", "lanes", "memory")
 
 
+def repartition(vocab, groups, layer):
+    """Balance vocabulary entries, not observed traffic. Independent of training RNG and torch version."""
+    def key(token):
+        return hashlib.sha256(f"tide-repartition-v1/{layer}/{token}".encode("ascii")).digest()
+
+    table = [0] * vocab
+    for i, token in enumerate(sorted(range(vocab), key=key)):
+        table[token] = i % groups
+    return torch.tensor(table, device="cpu", dtype=torch.long)
+
+
 class LocalBlock(nn.Module):
-    def __init__(self, spec, layer, d, heads):
+    def __init__(self, spec, layer, d, heads, vocab=None):
         super().__init__()
         self.mode = spec["local"]
         self.layer, self.k = layer, spec["top_k"]
@@ -22,10 +34,12 @@ class LocalBlock(nn.Module):
             self.groups < 2
             or self.n % self.width
             or self.groups & (self.groups - 1)
-            or self.mode not in MODES
+            or self.mode not in (*MODES, "repartition")
             or not 1 <= self.k <= self.width
         ):
             raise ValueError("invalid local expert partition")
+        if self.mode == "repartition":
+            self.register_buffer("partition", repartition(vocab, self.groups, layer), persistent=False)
         self.attention = CausalAttention(d, heads, spec["window"])
         self.attention_norm = nn.RMSNorm(d, eps=1e-5)
         self.ffn_norm = nn.RMSNorm(d, eps=1e-5)
@@ -42,7 +56,10 @@ class LocalBlock(nn.Module):
         att, cache = self.attention(self.attention_norm(x), cache, offset)
         x = x + att
         h = self.ffn_norm(x)
-        group = home % self.groups
+        if self.mode == "repartition":
+            group = self.partition.index_select(0, home.flatten()).view_as(home)
+        else:
+            group = home % self.groups
         other = group ^ (1 << (self.layer % (self.groups.bit_length() - 1)))
         if self.mode == "exchange" or (self.mode == "lanes" and self.layer % 2):
             group = other
@@ -116,7 +133,7 @@ class LocalMoE(nn.Module):
             raise ValueError("uneven local residual lanes")
         self.embedding = nn.Embedding(vocab, self.d)
         self.blocks = nn.ModuleList(
-            LocalBlock(spec, i, self.d // self.lanes, spec["heads"] // self.lanes)
+            LocalBlock(spec, i, self.d // self.lanes, spec["heads"] // self.lanes, vocab)
             for i in range(spec["layers"])
         )
         self.output_norm = nn.RMSNorm(self.d, eps=1e-5)

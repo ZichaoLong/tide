@@ -155,16 +155,29 @@ def task(
         task_options(plan, row, case, stage)
     if sampling_arm is not None:
         sampling = plan["design"].get("sampling", {})
+        appendix = "embedded_spec" in row
+        if appendix:
+            allowed = (
+                seed not in plan["formal_seeds"]
+                and ((not parent and stage == "exploration24")
+                     or (parent and stage == "long96" and parent_case["model"] == case["model"]
+                         and start == plan["stages"]["exploration24"]))
+                and target == plan["stages"][stage]
+            )
+        else:
+            allowed = (
+                model in plan["design"].get("crossover", ())
+                and seed in sampling.get("seeds", ())
+                and lr == plan["default_lr"]
+                and (parent or stage == "batch96" and target == plan["stages"]["batch96"])
+            )
         if (
             not r5
             or sampling_arm not in sampling.get("arms", {})
             or corpus != "fineweb"
-            or model not in plan["design"]["crossover"]
-            or seed not in sampling["seeds"]
-            or lr != plan["default_lr"]
+            or not allowed
             or update != sampling["update_tokens"]
             or case["sequence_length"] != plan["sequence_length"]
-            or (not parent and (stage != "batch96" or target != plan["stages"]["batch96"]))
         ):
             raise ValueError("invalid sampling trajectory")
         case.update(sampling_arm=sampling_arm, training_stream=sampling["arms"][sampling_arm])
