@@ -1,0 +1,167 @@
+{
+  "batch": "tide-r5-b5f3c2163a99",
+  "date": "2026-12-24",
+  "environment": {
+    "access": "local direct",
+    "cann": "9.2.0",
+    "device": "Ascend910_9392",
+    "npu_job_queue": "frozen",
+    "npu_smi": "26.2.rc1",
+    "physical_8_tensor_smoke": "PASS",
+    "torch": "2.12.0+cpu",
+    "torch_npu": "2.12.0.post3"
+  },
+  "handover_021": {
+    "checkpoint_step": 4,
+    "evaluation": {
+      "nll": 9.074370911810547,
+      "split": "selection",
+      "tokens": 1024
+    },
+    "final_step": 4,
+    "generation_variants": [
+      "n4-m1-g4-t3",
+      "n8-m1-g4-t3"
+    ],
+    "identical_final_rank_results": 8,
+    "method": "Isolated local journal, injected allocation return request, HCCL ranks, one complete checkpoint per step. Shortened endpoint and evaluation.",
+    "peak_across_final_ranks_mib": {
+      "allocated": 6536.158203125,
+      "reserved": 7764.0
+    },
+    "resume_after_step": 1,
+    "train_step_nll": [
+      9.071844100952148,
+      9.072196960449219,
+      9.093122482299805,
+      9.062398910522461
+    ],
+    "train_step_seconds": [
+      28.278703689575195,
+      18.854246139526367,
+      14.71953010559082,
+      14.583718299865723
+    ],
+    "train_tokens": 8192
+  },
+  "installer_sha256": "2164c97250e6a068204dced92febc7856348015952893090bdc58ea4058b5dad",
+  "scope": "Local short run only. Does not test npu-job allocation, the remote filesystem or the platform, full training, or long-run model quality.",
+  "single_device": {
+    "control_018": {
+      "at_failure_gib": {
+        "allocated": 48.85,
+        "free": 3.92,
+        "request": 6.48,
+        "reserved": 56.71,
+        "total": 61.27
+      },
+      "call_sites": [
+        "weighted_mean.py:227",
+        "reception.py:100",
+        "parameters.py:169"
+      ],
+      "error": "torch.OutOfMemoryError",
+      "phase": "backward recomputation",
+      "physical_device": 10,
+      "variant": "n1-m2-r8-t1"
+    },
+    "max_train_nll_spread_021": 1.9073486328125e-06,
+    "method": "scripts/bench_r5_profiles.py, fixed rows and tile, two optimizer steps from the start. Seconds include synchronization. Allocator peaks cover both steps.",
+    "profiles_021": [
+      {
+        "grad_norm_before_clip": [
+          6.130829811096191,
+          8.805472373962402
+        ],
+        "peak_mib": {
+          "allocated": 30885,
+          "reserved": 33654
+        },
+        "physical_device": 14,
+        "seconds": [
+          53.535286,
+          51.261448
+        ],
+        "train_nll": [
+          9.071845054626465,
+          9.072196960449219
+        ],
+        "variant": "n1-m2-r32-t0"
+      },
+      {
+        "grad_norm_before_clip": [
+          6.130829811096191,
+          8.805577278137207
+        ],
+        "peak_mib": {
+          "allocated": 30913,
+          "reserved": 33770
+        },
+        "physical_device": 10,
+        "seconds": [
+          51.195175,
+          48.529034
+        ],
+        "train_nll": [
+          9.071843147277832,
+          9.072197914123535
+        ],
+        "variant": "n1-m2-r8-t1"
+      },
+      {
+        "grad_norm_before_clip": [
+          6.1309332847595215,
+          8.80509090423584
+        ],
+        "peak_mib": {
+          "allocated": 16361,
+          "reserved": 18334
+        },
+        "physical_device": 12,
+        "seconds": [
+          59.618336,
+          56.506741
+        ],
+        "train_nll": [
+          9.071843147277832,
+          9.072196960449219
+        ],
+        "variant": "n1-m1-r8-t2"
+      },
+      {
+        "grad_norm_before_clip": [
+          6.1309332847595215,
+          8.805100440979004
+        ],
+        "peak_mib": {
+          "allocated": 6528,
+          "reserved": 7992
+        },
+        "physical_device": 8,
+        "seconds": [
+          91.425293,
+          88.753807
+        ],
+        "train_nll": [
+          9.071844100952148,
+          9.072196960449219
+        ],
+        "variant": "n1-m1-g4-t3"
+      }
+    ]
+  },
+  "task": {
+    "alias": "t-440345ce2c1a",
+    "corpus": "fineweb",
+    "data_seed": 62001,
+    "dataset_id": "b4dc4ca4e210518121e800d68c591ce1d29ad9d4922e92d813b1dd04468d8b2f",
+    "id": "exploration24-92061fd28b158d3bf1bed5",
+    "model_id": "E-d256-n64-two-timed",
+    "precision": "fp32",
+    "seed": 5011,
+    "sequence_length": 128,
+    "source_018": "8222fe4667a253033b621dd4c4abfb7a5c972204d45ee5869190bc3874704f03",
+    "source_021": "700d8c93f4373edd06f9e0c1dd2756f72dd3449606dcbae9235399472d074762",
+    "update_tokens": 2048
+  }
+}
