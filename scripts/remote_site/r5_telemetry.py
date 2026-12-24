@@ -70,6 +70,8 @@ def generation_rows(j, key, revision):
                     predicted=when(d.get("seconds")), via="resize" if d.get("resize") else
                     d.get("recall") or ("transfer" if row.get("from_owner") else
                     "loan" if row.get("loan") else "normal"))
+                if d.get("capacity_extension"):
+                    rows[g]["capacity_extension"] = True
                 if d.get("resize_mode"):
                     rows[g]["resize_mode"] = d["resize_mode"]
                 if d.get("resize_for"):
@@ -167,10 +169,44 @@ def display_history(rows):
         lines.append((f"g{r['g']}", r["variant"], f"{r.get('chip','?')}/{r.get('chip_capacity_mib','?')}",
                       f"{r.get('worker_program','?')}/{r.get('program','?')}",
                       f"{r.get('restore','-')}/{r.get('step','?')}", reasons.get(reason,reason),
-                      r.get("failure_environment","-"), basis.get(r.get("capacity_basis"),"-"),
+                      r.get("failure_environment","-"), "追加首测" if r.get("capacity_extension") else basis.get(r.get("capacity_basis"),"-"),
                       moves.get(r.get("resize_mode"), "扩卡" if r.get("via")=="resize" else "-")))
     table(lines)
     print("恢复/进度为恢复步和 rank 0 观测步。? 表示缺读数。显存环境按本任务失败时的整组标签编号。")
+
+
+def display_trials(row):
+    if __package__:
+        from .panel_table import table
+    else:
+        from panel_table import table
+    lines = [
+        ("源代", "试跑", "接收实例版", "卡型", "卡数", "恢复步", "测量步数", "峰值MiB", "折后倍速", "结果")
+    ]
+    for v in row.get("trials", ()):
+        lines.append(
+            (
+                f"g{v['generation']}",
+                "兼容" if v.get("route") == "bridge" else "原生",
+                v.get("worker") or "?",
+                v["chip"],
+                v["after"],
+                v.get("step", "-"),
+                v.get("updates", "-"),
+                v.get("peak_mib", "-"),
+                v.get("ratio", "-"),
+                "通过" if v["reason"] == "ok" else v["reason"],
+            )
+        )
+    if len(lines) > 1:
+        table(lines)
+        print("各方案最近一次试跑，最多显示八条。正式进度见训练代次。")
+    v = row.get("last_resize")
+    if v:
+        result = "已推进" if v["outcome"] == "progress" else v["outcome"]
+        print(
+            f"最近接续 源代 g{v['generation']}  {v['before']}→{v['after']}卡  {result}  耗时 {v['elapsed_s']} 秒"
+        )
 
 
 def capture(j, members, accepted=None):
@@ -255,6 +291,8 @@ def capture(j, members, accepted=None):
         list(pool.map(disposition, (area / "grants").glob("*.json")))
     return dict(schema=1, resize=resizing.get("history", []), totals=resizing.get("totals", {}),
                 trials=[v for v in resizing.get("trials", {}).values() if v["task"] in members],
+                outcomes={k:v for k,v in resizing.get("outcomes",{}).items() if k in members},
+                comparisons=[v for v in resizing.get("comparisons",()) if v["task"] in members],
                 fleet=fleet.get("series", []), sessions=sessions,
                 sampled=fleet.get("at"), long=sorted(set(focus.get("long", {})) & members.keys()),
                 waiting=focus.get("waiting", {}), coverage=fleet.get("coverage", {}))
@@ -283,11 +321,21 @@ class Monitor:
                        active["generation"] + 1 == g and row.get("decision", {}).get("resize") == active["token"]):
             self.last_review.pop(k, None)
             phase = active["phase"]
-            if phase == "trial":
+            route = None
+            if phase == "trial" and active.get("aux"):
+                route = "bridge"
+                bridge = getattr(manager, "bridge", None)
+                head = getattr(bridge,"head",None) or {}
+                if active.get("revoking"):
+                    phase = "trial_revoke"
+                elif head.get("token")==active["token"]:
+                    phase = "trial_running" if head["state"]=="running" else "trial_ready"
+            elif phase == "trial":
+                route = "native"
                 ack = manager.policy.reports.get(active["target"], {}).get("trial_ack", {})
                 if ack.get("token") == active["token"] and ack.get("reason") == "running":
                     phase = "trial_running"
-            return dict(reason=phase, same=active.get("same"), after=active["after"],
+            return dict(reason=phase, route=route, same=active.get("same"), after=active["after"],
                         target_chip=active.get("chip") or active.get("labels", {}).get("chip_model"),
                         mode=active.get("mode", "direct"), helpers=len(active.get("helpers", ())),
                         cleared=len(active.get("cleared", ())), leader=active.get("leader"),
@@ -341,13 +389,15 @@ class Monitor:
             size = labels.get("chip_capacity_mib", "?")
             key = str(model) + "/" + str(size)
             group = hardware.setdefault(key, dict(chip=model, mib=size, hosts=0, idle=0, cards=0,
-                                        trial_hosts=0, trial_max=0, groups=[0,0,0]))
+                                        trial_hosts=0, trial_max=0, compatible=0, warming=0, groups=[0,0,0]))
             group["hosts"] += 1
             group["idle"] += empty
             group["cards"] += n
             for i, count in enumerate((2,4,8)):
                 group["groups"][i] += int(empty >= count)
-            if node.get("trial_entry") == trial_entry():
+            group["warming"] += int(bool(node.get("bridge_warming")))
+            if (node.get("trial_entry") or node.get("bridge_entry")) == trial_entry():
+                group["compatible"] += int(bool(node.get("bridge_entry")))
                 group["trial_hosts"] += 1
                 if not node.get("drain") and node["id"] not in manager.resize.held:
                     group["trial_max"] = max(group["trial_max"], empty)
@@ -404,6 +454,11 @@ class Monitor:
                 want = active["after"]
             have = current["chips"] if current and state in ("running","claimed","handover") else 0
             detail = self.resize_detail(manager, k, row, have, want, eligible.get(k) or state, now)
+            outcome = getattr(manager.resize,"outcomes",{}).get(k)
+            if outcome:
+                detail["last_resize"] = outcome
+            if detail["reason"] == "trial_worker" and getattr(manager,"advanced",False):
+                detail["reason"] = "no_trial_worker"
             recent = trials.get((k,row.get("generation")))
             if recent:
                 detail["last_trial"] = recent

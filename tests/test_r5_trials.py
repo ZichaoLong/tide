@@ -2,7 +2,6 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import time
@@ -79,13 +78,11 @@ Path(os.environ['RUNQ_RANK']+'.json').write_text(json.dumps(receipt))
         assert sum(segment["updates"] for segment in out["resources"]["execution_segments"]) == 10
 
 
-def test_field_distribution(tmp_path, monkeypatch, capsys):
+def field_fleet(tmp_path, monkeypatch, *, current=False, nodes=34, reverse=False):
     """Reported aggregates. Per-host layouts, rates, owners and capacities are hypotheses."""
     from types import SimpleNamespace
     from runqlib import workload
     from runqlib.work_resize import Resizes
-    from runqlib.shared_io import atomic_json
-    from scripts import tide_now
     monkeypatch.syspath_prepend(str(ROOT/"scripts/remote_site"))
     keys = [next(k for k in TASKS if short_code(k)[2:6]==a) for a in ("9919","1058","22a3","d6b0")]
     now = time.time()-20
@@ -97,21 +94,33 @@ def test_field_distribution(tmp_path, monkeypatch, capsys):
                         grant=lambda sid:grants.get(sid,{}), fresh={}, waits={}, resize=Resizes(j),
                         publish=lambda sid,g:grants.update({sid:g}))
     grants, placement, readings = {}, {}, {}
-    for i,free in enumerate([0]*9+[0]*11+[2]*3+[4]*6+[6]*2+[8]):
+    full = 11 if current else 9
+    layout = [0]*11 + [2]*3 + [4]*6 + [6]*2 + [8]
+    if current:
+        layout = (layout * (1+nodes//23))[:nodes-full]
+        if reverse:
+            layout.reverse()
+    for i,free in enumerate([0]*full+layout):
         sid = str(i)
-        labels = dict(chip_model="910B2" if i<9 else "910B1",chip_capacity_mib="65536",program="24")
+        labels = dict(chip_model="910B2" if i<full else "910B1",chip_capacity_mib="65536",program="24")
+        if current:
+            labels.update(reception_tiles="1",release_picker="1",implementation="r5",executor="archived")
         seen, parts = {}, []
         n = dict(id=sid,start_fence=True,grant_seen="old",seq=19,labels=labels,group_seen=seen,
                  threads=64,ram_mib=256*1024,drain=False,
                  chips=[dict(board=b,physical=b,peers=int(b<8-free),free_mib=62000) for b in range(8)])
-        for c in range(8-free):
+        claimed = (8,2,1,1)[i] if current and i<4 else 1
+        if current and i in (9,10):
+            labels.update(program="25",executor="native")
+            n.update(trial_entry=r4_dispatch.trial_entry())
+        for c in [0,*range(claimed,8-free)] if free!=8 else []:
             k = keys[i] if not c and i<4 else f"busy-{i}-{c}"
-            part = dict(labels=labels,slots=[[c,c]],node=sid)
+            part = dict(labels=labels,slots=[[x,x] for x in range(claimed)] if c==0 else [[c,c]],node=sid)
             row = dict(task=k,owner=sid,parts=[part],generation=5,revision=16,state="running",started_at=now-8000)
             parts.append((row,0,part))
             seen[k] = 5
             if k in keys:
-                v = next(v for v in tasks[k]["variants"] if v["chips"]==1)
+                v = next(v for v in tasks[k]["variants"] if v["chips"]==claimed)
                 row["variant"] = v["id"]
                 j.cache[k] = row
                 case = tasks[k]["metadata"]["r4"]["case"]
@@ -122,6 +131,14 @@ def test_field_distribution(tmp_path, monkeypatch, capsys):
         placement[sid] = parts
         grants[sid] = dict(tasks=list(seen),dispatch="old")
     m.policy.hints = r4_dispatch.summarize(tasks,j.cache,PLAN["design"],readings)
+    return j,m,placement,grants,keys
+
+
+def test_field_distribution(tmp_path, monkeypatch, capsys):
+    from runqlib.shared_io import atomic_json
+    from scripts import tide_now
+    j,m,placement,grants,keys=field_fleet(tmp_path,monkeypatch)
+    now=m.policy.now
     def tick():
         m.policy.now += 16
         m.resize.advance(m,j.cache,m.policy.reports,placement)

@@ -13,7 +13,7 @@ import time
 
 from decisions import hook
 from policy import applied_policies
-from rank import key, read
+from rank import key as task_digest, read
 from result_contract import accepted_fields, validate_contract
 from results import accepted_row, seal as digest
 from site_metrics import write
@@ -153,7 +153,7 @@ def export(root, state, attempts, output, *, stage=None, final=False):
                 for e in head["capacity_failures"]
             ]
         if head["state"] == "blocked":
-            error = read(state / "errors" / key(task) / f"{head['generation']}.json", {})
+            error = read(state / "errors" / task_digest(task) / f"{head['generation']}.json", {})
             if error:
                 rec["error"] = {k: error[k] for k in ("category", "short", "rank", "phase", "revision")
                                 if k in error}
@@ -279,6 +279,14 @@ def validate(snapshot, expected, base_tasks):
             raise ValueError("滚动任务声明与修订链不同")
         sealed = request.get("seal", False)
         previous = change["head"]
+        from runqlib.work_aux import registration
+        auxiliary = registration(request)
+        if auxiliary:
+            if (not expected["batch"].startswith("tide-r5-") or auxiliary["id"] in contracts
+                    or any(v["argv"] != ["python3","launch_rank.py","--restore-check"]
+                           for v in auxiliary["variants"])):
+                raise ValueError("无效的隔离试跑登记")
+            continue
         for desc in request.get("add", []):
             if desc["id"] in contracts:
                 raise ValueError("修订重复追加已有任务 " + desc["id"])

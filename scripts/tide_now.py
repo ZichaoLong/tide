@@ -108,11 +108,23 @@ def summary(state):
         fresh = -5 <= now-focus.get("at",0) <= 180
         if fresh and focus.get("hardware"):
             rows.extend(hardware_rows(focus["hardware"]))
-        if totals.get("trial") or resize.get("reasons", {}).get("trial_worker"):
+        reasons = resize.get("reasons", {})
+        if "advanced" in resize:
+            joint = resize.get("joint") or {}
+            prefix = "增强" if resize["advanced"] else "基础"
+            decision = (f"联合比较 {joint['candidates']} 项" if joint.get("reason")=="joint" else
+                        "预算到限，逐项判断" if joint.get("reason")=="budget" else "逐项判断")
+            waiting = sum(v=="capacity_trial_in_progress" for v in focus.get("waiting",{}).values())
+            rows.append(("调度", prefix, decision,
+                         f"同档首测受限 {waiting}" if fresh else "首测等待缺测",
+                         f"累计追加首测 {(policy or {}).get('extensions',0)}"))
+        if totals.get("trial") or reasons.get("trial_worker") or reasons.get("bridge_warming"):
             passed = totals.get("trial_ok",0)
-            rows.append(("跨型试跑", f"在途 {trials}", f"通过 {passed}",
+            legacy = sum(bool(r.get("aux")) for r in active.values())
+            rows.append(("跨型试跑", f"在途 {trials}" + (f" 兼容 {legacy}" if legacy else ""),
+                         f"通过 {passed} 正式推进 {totals.get('cross_progress',0)}",
                          f"未通过或中断 {totals.get('trial',0)-trials-passed}",
-                         f"等025实例 {resize.get('reasons',{}).get('trial_worker',0)}"))
+                         f"等可试实例 {reasons.get('trial_worker',0)} 等心跳 {reasons.get('bridge_warming',0)}"))
     table(rows)
     if policy and resize:
         panels = focus.get("board", {}) if fresh else {}

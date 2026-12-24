@@ -394,6 +394,8 @@ RESIZE_REASONS = {
     "next_turn":"本轮已预约其他项", "no_width":"空组卡数不足", "target_labels":"接收版本不符",
     "checkpoint_incompatible":"无兼容恢复方案", "cross_source":"跨型缺源速度或标签",
     "cross_capacity":"跨型缺目标显存验收", "cross_speed":"跨型缺同方案测速",
+    "bridge_warming":"等旧实例新心跳", "trial_shape":"缺本方案试跑登记", "joint_next":"联合评估先派其他项",
+    "trial_revoke":"试跑撤销待确认", "trial_ready":"等试跑各卡就绪", "no_trial_worker":"等兼容试跑实例",
     "trial_worker":"等025试跑实例", "trial":"试跑待接", "trial_running":"试跑中，源代继续",
     "trial_queue":"等试跑名额", "trial_backoff":"试跑退避",
     "gain":"预计提速不足", "saving":"预计净节省不足", "capacity_exhausted":"目标显存档已用尽",
@@ -406,6 +408,8 @@ RESIZE_REASONS = {
 def arrangement(row):
     reason = row["reason"]
     text = RESIZE_REASONS.get(reason, reason)
+    if row.get("route") == "bridge":
+        text = "兼容" + text
     if row.get("mode") == "local":
         text = "原地扩卡 " + text
     elif row.get("mode") == "compact":
@@ -423,6 +427,11 @@ def arrangement(row):
         text += f' 余{(row["wait_s"]+59)//60}分'
     if "higher" in row:
         text += f' {row["higher"]}'
+    last = row.get("last_resize")
+    if last and last.get("outcome")=="progress" and reason in ("cooldown","window","adequate"):
+        how = {"local":"原地","compact":"整理","direct":"跨型" if last.get("cross") else "跨实例",
+               "relocate":"等宽"}.get(last["mode"],"")
+        text += f' 上次{how}{last["before"]}→{last["after"]}已推进'
     trial = row.get("last_trial")
     if trial and row.get("mode") != "trial":
         why = trial["reason"]

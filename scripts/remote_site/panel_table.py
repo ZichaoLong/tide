@@ -69,5 +69,8 @@ def capacity_cells(cap):
 def hardware_rows(groups):
     for row in groups:
         counts = "/".join(map(str,row["groups"]))
+        detail = f'试跑实例 {row["trial_hosts"]} 最大空组 {row["trial_max"]}'
+        if row.get("compatible") or row.get("warming"):
+            detail += f' 其中兼容 {row.get("compatible",0)} 另待心跳 {row.get("warming",0)}'
         yield (row["chip"], f'实例 {row["hosts"]}', f'空 {row["idle"]}/{row["cards"]}',
-               f'组 {counts}', f'试跑实例 {row["trial_hosts"]} 最大空组 {row["trial_max"]}')
+               f'组 {counts}', detail)

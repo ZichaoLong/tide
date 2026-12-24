@@ -162,6 +162,7 @@ class Hints:
     """Rotate a maximum of 64 files per sample. Never wait for a read on the writer."""
     def __init__(self, journal, root):
         self.journal = journal
+        self.pilots = None
         research = json.loads((root / "base/inputs/research.json").read_bytes())
         self.design = research["design"]
         self.shard_bytes = {k: 12 * row["full_parameters"] for k, row in research.get("rows", {}).items()
@@ -222,10 +223,138 @@ class Hints:
         for identity, (_, _, observed) in self.last.items():
             if identity[0] in result:
                 result[identity[0]]["sample_at"] = observed
+        if self.pilots:
+            self.pilots.sample(tasks, states, result, now)
         self.coverage = dict(running=len(live), sampled=len(self.readings),
                              paired=sum(bool(v[1]) for v in self.readings.values()),
                              basis=dict(Counter(h["basis"] for h in result.values())))
         return result
 
     def close(self):
+        if self.pilots:
+            self.pilots.pool.shutdown(wait=True,cancel_futures=True)
         self.pool.shutdown(wait=True, cancel_futures=True)
+
+
+def stable_pilot(folder, task, row, application_sha, now):
+    """Additional pilot only. Never emit an accepted/complete observation here."""
+    from runqlib.capacity import observed_headroom
+
+    def read_small(path):
+        with path.open("rb") as f:
+            return json.loads(f.read(131072))
+
+    try:
+        labels = row["parts"][0]["labels"]
+        v = next(v for v in task["variants"] if v["id"] == row["variant"])
+        case = r4(task)["case"]
+        if (
+            case["study"] != "R5"
+            or case["mode"] != "train"
+            or row.get("inspection")
+            or row.get("loan")
+            or now - row["started_at"] < 300
+            or labels.get("reception_tiles") != "1"
+        ):
+            return None
+        progress = read_small(folder / "progress-r0.json")
+        profile = json.loads(v["env"]["TIDE_EXECUTION"])
+        saved, remainder = divmod(progress["saved_tokens"], case["update_tokens"])
+        if (
+            abs(now - progress["at"]) > 120
+            or remainder
+            or saved < progress["first_step"] + 5
+            or saved > progress["step"]
+            or progress.get("retries") != 0
+            or progress["micro"] != profile["rows"]
+            or any(progress[k] != profile[k] for k in ("tier", "tile", "mode"))
+        ):
+            return None
+        group = read_small(folder / "checkpoints" / str(saved) / "complete.json")
+        if (
+            group["world"] != v["chips"]
+            or group["step"] != saved
+            or group["variant"] != row["variant"]
+            or group["generation"] != row["generation"]
+            or [p["rank"] for p in group["ranks"]] != list(range(group["world"]))
+        ):
+            return None
+        rank = read_small(folder / "application-r0.json")
+        if (
+            rank["implementation"] != labels["implementation"]
+            or rank["source_sha256"] != application_sha
+            or rank["generation"] != row["generation"]
+            or rank["variant"] != row["variant"]
+            or rank["task"] != row["task"]
+            or rank["diagnostic"]
+        ):
+            return None
+        peak = observed_headroom(read_small(folder / "node-0.json"), row, labels, progress["at"])
+        if peak:
+            return dict(saved=saved, peak_mib=round(peak, 1), until=now + 120, step=progress["step"])
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        IndexError,
+        StopIteration,
+        ArithmeticError,
+        RecursionError,
+    ):
+        return None
+
+
+class Pilots:
+    """Rotate a bounded number of exact pilot checks off the writer thread."""
+
+    def __init__(self, journal, application):
+        self.j = journal
+        self.application = application
+        self.pending = {}
+        self.live = {}
+        self.last = {}
+        self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="capacity-evidence")
+
+    def sample(self, tasks, states, output, now):
+        from runqlib.capacity import group
+
+        wanted = {
+            t["capacity"]["key"]
+            for k, t in tasks.items()
+            if "capacity" in t and states.get(k, {}).get("state", "pending") in ("pending", "opening")
+        }
+        pilots = defaultdict(list)
+        for k, r in states.items():
+            task = tasks.get(k, {})
+            if (
+                r["state"] == "running"
+                and task.get("capacity", {}).get("key") in wanted
+                and k in output
+                and output[k].get("generation") == r["generation"]
+            ):
+                pilots[group(task, r["parts"][0]["labels"]), r["variant"]].append((k, r["generation"]))
+        keep = {key for cohort in pilots.values() if len(cohort) >= 2 for key in cohort}
+        for key in list(self.pending):
+            f = self.pending[key]
+            if f.done():
+                self.pending.pop(key)
+                rec = f.result()
+                if rec:
+                    self.live[key] = rec
+                else:
+                    self.live.pop(key, None)
+        self.live = {k: v for k, v in self.live.items() if k in keep and v["until"] > now}
+        self.last = {k: v for k, v in self.last.items() if k in keep}
+        for key in sorted(keep, key=lambda k: (self.last.get(k, 0), k)):
+            if len(self.pending) >= 4:
+                break
+            if key not in self.pending and now - self.last.get(key, 0) >= 45:
+                k, g = key
+                self.last[key] = now
+                self.pending[key] = self.pool.submit(
+                    stable_pilot, self.j.attempt(states[k]), tasks[k], states[k], self.application, now
+                )
+        for (k, g), sample in self.live.items():
+            output[k].update(stable_until=sample["until"], sampled_peak_mib=sample["peak_mib"])

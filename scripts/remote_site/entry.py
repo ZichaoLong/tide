@@ -588,6 +588,7 @@ QUICK_HELP = """R5 常用命令    python3 job.py 命令 [参数]
   storage                   项目估算，--detail 看分组，慢机 pause/resume 控制跨代回收
   long [短码前缀 ...]        最慢任务、现/荐卡、同型空组(2/4/8)、跨型试跑和扩卡判断
   resize off 或 resize on   暂停或重开主动扩卡、跨型试跑与整理，限自管慢机
+  resize baseline/advanced  使用025策略或恢复026增强策略，保持上面的暂停设置
   running                   查看运行中和已认领的任务
   errors --by-reason        阻塞原因，errors 查短码，oom 查显存失败与恢复
   task 短码                 查看现场和日志，追加 --detail 看历代方案、卡型和恢复步
@@ -741,13 +742,13 @@ def main():
     if a.at_mi is not None and (a.action != "export" or not a.group or a.through):
         p.error("--at-mi 需要 export --group，不能与 --through 混用")
     if a.action == "resize":
-        if a.args not in (["on"], ["off"]):
-            p.error("使用 resize on 或 resize off")
+        if a.args not in (["on"], ["off"], ["baseline"], ["advanced"]):
+            p.error("使用 resize on/off 或 resize baseline/advanced")
         from runqlib.work_authority import operator_turn
         state, _, _ = paths(a,root)
         with operator_turn(state):
-            flag = state / "authority/pause-resize"
-            if a.args == ["off"]:
+            flag = state / ("authority/pause-resize" if a.args[0] in ("on","off") else "authority/baseline-resize")
+            if a.args[0] in ("off","baseline"):
                 write(flag, dict(at=time.time()))
             else:
                 flag.unlink(missing_ok=True)
@@ -831,6 +832,12 @@ def main():
                                 options["hints"] = hints = Hints(j, root)
                     manager = Authority(j, revision=program["revision"], **options)
                     manager.resize_enabled = not (state / "authority/pause-resize").exists()
+                    if hints and program["batch"].startswith("tide-r5-"):
+                        from trial_bridge import attach
+                        from r4_dispatch import Pilots
+                        hints.pilots = Pilots(j,program["application_sha256"])
+                        attach(manager, program)
+                        manager.advanced = not (state / "authority/baseline-resize").exists()
                     manager.tick(startup=True)
                 else:
                     manager = Authority(j)
@@ -855,6 +862,7 @@ def main():
                         print(f"SITE coordinator 容量采样缺失 {error}", file=sys.stderr, flush=True)
                     try:
                         manager.resize_enabled = not (state / "authority/pause-resize").exists()
+                        manager.advanced = not (state / "authority/baseline-resize").exists()
                         monitor.sample(manager)
                     except (KeyError, OSError, TypeError, IndexError, ValueError) as error:
                         print(f"SITE coordinator 调度采样缺失 {error}", file=sys.stderr, flush=True)
@@ -1059,6 +1067,15 @@ def action(a, p, root, program):
         value = describe(state, attempts, row, {}, detail=True)
         if a.detail and revision:
             from r5_telemetry import attempt_history
+            if program["batch"].startswith("tide-r5-"):
+                ledger = read(state/"authority/resizes.json", {})
+                value["trials"] = sorted((t for t in ledger.get("trials", {}).values()
+                                        if t["task"] == row["task"] and
+                                        (a.generation is None or t["generation"]==a.generation)),
+                                        key=lambda t:t["at"])[-8:]
+                recent = ledger.get("outcomes",{}).get(row["task"])
+                if recent and (a.generation is None or recent["generation"]==a.generation):
+                    value["last_resize"] = recent
             try:
                 value["history"] = attempt_history(state, attempts, row["task"], revision, a.generation)
             except (OSError, ValueError, KeyError, TypeError, IndexError) as err:
@@ -1147,6 +1164,9 @@ def printed(a, value):
             if r.get("history"):
                 from r5_telemetry import display_history
                 display_history(r["history"])
+            if r.get("trials") or r.get("last_resize"):
+                from r5_telemetry import display_trials
+                display_trials(r)
             if "history_error" in r:
                 print("历代明细未能核对", r["history_error"])
         if value == []:

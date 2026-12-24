@@ -156,6 +156,11 @@ def main(argv):
     app = HERE / "app"
     config = read(state / "descriptors" / (key(task) + ".json"))["task"]
     meta = config.get("metadata", {})
+    if meta.get("runq_auxiliary") == "restore-check-v1":
+        from trial_bridge import launch
+        if argv != ["--restore-check"]:
+            raise ValueError("unknown auxiliary command")
+        return launch()
     profile = None
     if config.get("capacity") and meta.get("r4"):
         granted = next(v for v in config["variants"] if v["id"] == env["RUNQ_VARIANT"])

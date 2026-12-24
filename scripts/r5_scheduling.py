@@ -88,8 +88,26 @@ def scheduling_tables(packet):
                     first_step=r.get("first_step"), outcome=r.get("reason") or r["state"],
                     after_last_yield_s=elapsed(released,r.get("started")),
                     fully_yielded_without_start=bool(released and not r.get("started"))))
+    attempts_by_key = {(a["task"],a["g"]):a for a in attempts}
+    outcomes = []
+    for key,rec in stats.get("outcomes",{}).items():
+        target = attempts_by_key.get((key,rec["generation"]+1), {})
+        source = attempts_by_key.get((key,rec["generation"]), {})
+        outcome = dict(task=key, **rec)
+        if target.get("via")=="resize":
+            outcome["target_generation"]=target["g"]
+            outcome["restore_step"]=target.get("restore")
+            def step_s(item):
+                steps = (item.get("step") or 0) - (item.get("first_step") or 0) + 1
+                if steps>=3 and item.get("first_step") and item.get("compute"):
+                    return item["compute"]/steps
+            a,b = step_s(source),step_s(target)
+            if a and b:
+                outcome["compute_speedup"] = round(a/b,3)
+        outcomes.append(outcome)
     return dict(attempts=attempts, resumptions=resumes, pending=waiting, handovers=handovers,
-                resize_waits=resize_waits,
+                resize_waits=resize_waits, trials=stats.get("trials",[]), resize_outcomes=outcomes,
+                resize_comparisons=stats.get("comparisons",[]),
                 storage=[{k:v for k,v in storage.items() if k not in ("groups","series")}] if storage else [],
                 storage_groups=[dict(cohort=k, **v) for k,v in sorted(storage.get("groups", {}).items())],
                 storage_trend=[dict(zip(("at","total","history","older"), row)) for row in storage.get("series",[])],
@@ -112,10 +130,12 @@ def summary(tables):
     affected = len({r["source_session"] for r in lost if r.get("source_session")})
     kinds = Counter(r["phase"] for r in tables["resizes"])
     hand = tables["handovers"]
+    checks = tables.get("trials", [])
     return "\n".join([
         f"派发 {len(rows)} 代，排队中位/P95 {times(rows,'queue_s')}，派单到许可 {times(rows,'grant_to_start_s')}",
         f"失联涉及 {affected} 个会话、{len(lost)} 代，结束到再次获准 {times(lost,'until_next_start_s')}。失联原因需平台证据",
         f"交接 {len(hand)} 次，全部交还后同代未开工 {sum(v['fully_yielded_without_start'] for v in hand)} 次。含仍在交接和已关闭的代次",
+        f"各方案末次试跑 {len(checks)} 条，兼容 {sum(t.get('route')=='bridge' for t in checks)} 条，通过 {sum(t['reason']=='ok' for t in checks)} 条，追加首测 {sum(bool(v.get('capacity_extension')) for v in rows)} 代",
         (f"近期扩卡预约 {kinds['reserve']}，请求交还 {kinds['yield']}，已派 {kinds['claimed']}，已推进 {kinds['progress']}，"
          f"整理预备 {kinds['prepare']}，等宽接续已推进 {kinds['relocate_progress']}"
          if tables["fleet"] or kinds else "未带回全站采样和扩卡统计")])
