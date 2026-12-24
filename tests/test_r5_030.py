@@ -115,3 +115,26 @@ def test_speedup_cost_and_error_fields():
     action=scheduling_tables(packet)["resize_actions"][0]
     assert action["compute_speedup"]==2
     assert [action[k+"_relative_error"] for k in ("prior","raw","ratio")]==[-.5,.1,-.1]
+
+
+def test_waiting_cohort_all_stages_default_priority_and_slicing(tmp_path, capsys):
+    from runqlib.shared_io import atomic_json
+    tasks = {f"member-{i}":dict(metadata=dict(r4=dict(
+        stage=("probe","restore","exploration24","long96")[i%4], cohort="J",
+        case=dict(model_id="example"), family="test"))) for i in range(24)}
+    j = SimpleNamespace(cache={}, config=dict(tasks=tasks), control=SimpleNamespace(controls={}))
+    manager = SimpleNamespace(policy=SimpleNamespace(hints={}), resize=SimpleNamespace(j=j))
+    rows = r5_controls.queue_board(manager, {"follow":[dict(stage="long96")]}, {}, time.time())
+    assert all(r["priority"]==0 and "J" in r["groups"] for r in rows.values())
+    atomic_json(tmp_path/"authority/research-progress.json",dict(at=time.time(),queue=rows))
+    args = SimpleNamespace(action="waiting",args=[],json=True,group="J")
+    def count():
+        r5_controls.dispatch_view(tmp_path,args)
+        result = json.loads(capsys.readouterr().out)
+        return result["total"], len(result["tasks"])
+    assert count()==(24,24)
+    args.group="follow"
+    assert count()==(6,6)
+    args.start=3
+    args.limit=2
+    assert count()==(6,2)

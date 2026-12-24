@@ -229,11 +229,11 @@ def queue_board(manager, sets, eligible, now):
         member = dict(group=meta["cohort"], case=case, stage=meta["stage"], family=meta["family"],
                       line=meta.get("line"))
         groups = names_for(key, member, sets)
-        if member["stage"] == "exploration24":
+        if member["group"] not in sets:
             groups.append(member["group"])
         stage = state_of(key, j.cache, j.control.controls)
         info = p.hints.get(key, {})
-        row = dict(model=case["model_id"], stage=member["stage"], state=stage, priority=task["priority"],
+        row = dict(model=case["model_id"], stage=member["stage"], state=stage, priority=task.get("priority", 0),
                    groups=sorted(set(groups)), after=task.get("after", []))
         if key in eligible:
             row["reason"] = eligible[key]
@@ -304,7 +304,10 @@ def dispatch_view(state, a):
                 mode = MODES[c["mode"]] + ("保护" if c.get("guard") else "")
                 est = [c["matched"], c.get("held",0), c["spare"], c["largest"]] if supply["complete"] else ["?"]*4
                 lines.append((name,mode,f'{c["idle"]}/{c["total"]}',c["usable"],*est,groups or "-"))
-            table(lines, right=(2,3,4,5,6,7))
+            if len(lines)>1:
+                table(lines, right=(2,3,4,5,6,7))
+            else:
+                print("尚无已确认的实例，空卡和匹配情况未知")
             print("按实例扣除占用和预约。估配待派时同机余卡暂留。可扩余仍须核验目标宽度、显存、恢复和收益。")
             if not supply["complete"]:
                 print("估配未覆盖全部任务，不据此判断富余。")
@@ -331,13 +334,22 @@ def dispatch_view(state, a):
                     selection.append((dep,"直接前置" if key==root else "上游"))
                     seen.add(dep)
         selection.extend((k,"直接后继") for k in rows if root in rows[k]["after"] and k not in seen)
-    if a.json:
-        print(json.dumps(dict(at=snap.get("at"), tasks={k:dict(rows[k], relation=rel, missing=parents(k))
-                                                           for k,rel in selection}), ensure_ascii=False))
-        return
+    total = len(selection)
     if a.action == "waiting":
         n = sum(rel=="待派" for _,rel in selection)
-        print(a.group or "全站", "待派", n, "等依赖", len(selection)-n, "优先级数值越大越靠前")
+        start = getattr(a, "start", None) or 1
+        limit = getattr(a, "limit", None)
+        if limit is None and not (a.json or getattr(a, "all", False)):
+            limit = 20
+        selection = selection[start-1:None if limit is None else start-1+limit]
+        if not a.json:
+            print(a.group or "全站", "待派", n, "等依赖", total-n, "优先级数值越大越靠前")
+            if len(selection) < total:
+                print(f"从第 {start} 项显示 {len(selection)}/{total}，用 --all 看全部，--start 和 --limit 分页")
+    if a.json:
+        print(json.dumps(dict(at=snap.get("at"), total=total, tasks={k:dict(rows[k], relation=rel, missing=parents(k))
+                                                           for k,rel in selection}), ensure_ascii=False))
+        return
     lines = [("关系","短码","优先","阶段","状态","进度/预计余","等待或未完前置","模型")]
     for k,relation in selection:
         r = rows[k]

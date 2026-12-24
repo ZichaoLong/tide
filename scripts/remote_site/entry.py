@@ -613,7 +613,7 @@ SCHEDULING_HELP = """R5 长任务与首测    python3 job.py 命令 [参数]
   resize 8 短码 --force     跳过测速收益和成功窗口，仍检查显存、恢复、安全与失败退避
   resources                 空位、可派、依赖、首测和试跑。resources auto 恢复自动
   resources abundant        暂用充裕策略 180 分钟，可加 --minutes 60。紧张用 scarce
-  waiting --group J         分开列出待派与等依赖。也可用 follow 或不限定组
+  waiting --group J         分开列待派与等依赖。默认前20，--all 看全部，可用 --start 和 --limit
   deps 4910                 查看直接前置、未满足链和直接后继
   pilots add 短码           仅为待领任务申请有证据的临时首测名额
   resize cancel 短码        撤销扩卡请求。撤销首测请求用 pilots cancel 短码
@@ -740,9 +740,9 @@ def main():
     p.add_argument("--reason", help="retry 只重派选定原因。OOM-008 只选本次修复覆盖的旧前向显存错误")
     p.add_argument("--yes", action="store_true", help="retry --reason 执行本次匹配的清单")
     p.add_argument("--page", type=int, default=0)
-    p.add_argument("--all", action="store_true", help="long 列出全部长任务")
-    p.add_argument("--start", type=int, help="long 从筛选后的第几项开始，默认 1")
-    p.add_argument("--limit", type=int, help="long 最多显示的长任务数")
+    p.add_argument("--all", action="store_true", help="long 或 waiting 列出全部")
+    p.add_argument("--start", type=int, help="long 或 waiting 从筛选后的第几项开始，默认 1")
+    p.add_argument("--limit", type=int, help="long 或 waiting 最多显示的任务数")
     p.add_argument("--eight", action="store_true", help="long 只列建议 8 卡且当前不足 8 卡的任务")
     p.add_argument("--running", action="store_true", help="long 只列运行项")
     p.add_argument("--force", action="store_true", help="指定扩卡跳过收益门槛，保留安全核验")
@@ -776,8 +776,13 @@ def main():
         else:
             p.print_help()
         return
-    if a.action != "long" and (a.all or a.start is not None or a.limit is not None or a.eight or a.running):
-        p.error("--all、--start、--limit、--eight、--running 仅用于 long")
+    if a.action != "long" and (a.eight or a.running):
+        p.error("--eight、--running 仅用于 long")
+    if a.action not in ("long", "waiting") and (a.all or a.start is not None or a.limit is not None):
+        p.error("--all、--start、--limit 仅用于 long 或 waiting")
+    if a.action=="waiting" and (a.all and a.limit is not None or
+            any(x is not None and x<1 for x in (a.start,a.limit))):
+        p.error("waiting 使用 --all 或 --limit 正整数，--start 从 1 开始")
     directed = a.action == "resize" and a.args and a.args[0] in ("2","4","8")
     if a.force and not directed:
         p.error("--force 仅用于 resize 2/4/8 短码")
