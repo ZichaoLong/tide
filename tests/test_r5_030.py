@@ -14,8 +14,8 @@ from test_r5_026 import prepare
 @pytest.mark.parametrize("version,executor", [
     ("28","3673c56c12fee96b94cae1dee650a7a5dfc3b1cd"),
     ("29","bbd19a93506fe106079b9ee4e457927565c77b1a"),
-    ("30","new")])
-def test_new_source_and_verified_old_receiver(tmp_path, monkeypatch, version, executor):
+    ("30","new"), ("31","fixed")])
+def test_extra_widening_requires_an_explicit_native_receiver(tmp_path, monkeypatch, version, executor):
     from runqlib.work_trial import receiver
     j, m, grants, keys, tick = prepare(tmp_path, monkeypatch)
     k = keys[1]
@@ -30,25 +30,76 @@ def test_new_source_and_verified_old_receiver(tmp_path, monkeypatch, version, ex
     m.policy.stable = {}
     m.policy.adjustments = {k:dict(action="widen", width=8, id="operator", generation=5,
                                    expires=m.policy.now+1800)}
-    m.bridge.fallback = trial_bridge.fallback
     for node in m.policy.reports.values():
         node["labels"].update(program=version,executor=executor,chip_model="910B2")
-        node.update(native_trials=True, trial_entry=r4_dispatch.trial_entry(), adaptive_trials=version=="30")
+        node.update(native_trials=True, trial_entry=r4_dispatch.trial_entry(), adaptive_trials=int(version)>=30)
     # Keep unrelated paths from occupying the single trial slot during warmup.
     for name in keys[2:]:
         j.cache[name]["started_at"] = m.policy.now
     tick()
-    if version != "30":
+    if int(version) < 30:
+        tick()
         assert not m.resize.active
+        assert m.resize.reviews[k]["reason"] == "adaptive_worker"
+        assert not any(m.bridge.key in grant["tasks"] for grant in grants.values())
+        assert all(not trial_bridge.compatible(n["labels"], dict(implementation="r5"))
+                   for n in m.policy.reports.values())
+        # A newly allocated instance can still measure this old source.
+        target = next(n for n in m.policy.reports.values() if len(n["chips"]) == 8 and not n["group_seen"])
+        target.update(adaptive_trials=True)
+        target["labels"].update(program="31",executor="fixed")
         tick()
     rec = m.resize.active[k]
     assert rec["phase"] == "trial" and rec["after"] == 8 and not rec["cross"]
-    assert bool(rec.get("aux")) == (version != "30")
+    assert not rec.get("aux") and grants[rec["target"]]["trial"]["adaptive"]
     assert k not in grants[rec["target"]]["tasks"]
     assert k in grants[rec["source"]]["tasks"]
     assert receiver(t, m.policy.reports[rec["target"]])["trial_entry"] == r4_dispatch.trial_entry()
     assert not list(tmp_path.rglob("yield.json"))
-    assert not trial_bridge.fallback(dict(program=version,executor="unknown"))
+
+
+def test_resources_counts_only_confirmed_extended_receivers(tmp_path, monkeypatch, capsys):
+    from scripts.remote_site.panel_table import hardware_rows
+    from scripts.remote_site.research_groups import arrangement
+    j, m, _, _, _ = prepare(tmp_path, monkeypatch)
+    nodes = list(m.policy.reports.values())
+    for node in nodes:
+        node.update(native_trials=True, trial_entry=r4_dispatch.trial_entry())
+    nodes[-1].update(adaptive_trials=True, drain=True)
+    nodes[-2].update(adaptive_trials=True)
+    nodes[-3].update(adaptive_trials=True, trial_entry="other")
+    Monitor(j).sample(m)
+    hw = json.loads((tmp_path/"authority/research-progress.json").read_bytes())["hardware"]
+    one = next(h for h in hw if h["chip"] == "910B1")
+    assert one["trial_hosts"] == 22 and one["adaptive_hosts"] == 2 and one["adaptive_max"] == 6
+    assert "扩展试跑 2 最大空组 6" in next(hardware_rows([one]))[-1]
+    r5_controls.dispatch_view(tmp_path, SimpleNamespace(action="resources", args=[], json=False))
+    assert "910B1 2/23 台，最大空组 6" in capsys.readouterr().out
+    assert "030及以上" in arrangement(dict(reason="adaptive_worker"))
+
+
+def test_startup_identifies_older_failed_join_without_reading_all_logs(tmp_path, monkeypatch, capsys):
+    import sys
+    from pathlib import Path
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]/"scripts/remote_site"))
+    import entry
+    session = "c"*32
+    failure = dict(reason="JOIN rc=2 session="+session, session=session, at=1, revision=29)
+    path = tmp_path/"startup"/(session+".join.log")
+    assert entry.join_diagnosis(tmp_path, failure) == failure
+    path.parent.mkdir()
+    event = dict(schema="runq.v1", error="unknown logical task: runq-restore-check-v1-e144b6f291")
+    path.write_text("x"*10000+"\n"+json.dumps(event)+"\n")
+    diagnosed = entry.join_diagnosis(tmp_path, failure)
+    assert diagnosed["join_failure"] == "auxiliary_task_mismatch"
+    entry.printed(SimpleNamespace(action="startup", json=False), diagnosed)
+    text = capsys.readouterr().out
+    assert "最近失败" in text and "rev=29" in text and "扩卡试跑" in text and "031" in text
+    with path.open("a") as out:
+        print(json.dumps(dict(event, error="unknown logical task: normal")), file=out)
+    assert entry.join_diagnosis(tmp_path, failure) == failure
+    invalid = dict(failure, session="../bad")
+    assert entry.join_diagnosis(tmp_path, invalid) == invalid
 
 
 def test_board_reads_only_snapshot(tmp_path, monkeypatch, capsys):

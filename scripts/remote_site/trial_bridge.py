@@ -10,19 +10,13 @@ sys.path[:0] = [str(HERE), str(HERE / "runq"), str(HERE / "app")]
 COMMAND = ["python3", "launch_rank.py", "--restore-check"]
 
 
-def fallback(labels):
-    versions = {"28": "3673c56c12fee96b94cae1dee650a7a5dfc3b1cd",
-                "29": "bbd19a93506fe106079b9ee4e457927565c77b1a"}
-    return labels.get("program") in versions and versions[labels["program"]] == labels.get("executor")
-
-
 def compatible(labels, program):
     version = labels.get("program", "")
     return (
         isinstance(version, str) and len(version) == 2
         and version.isascii()
         and version.isdecimal()
-        and (18 <= int(version) < 25 or fallback(labels))
+        and 18 <= int(version) < 25
         and labels.get("release_picker") == labels.get("reception_tiles") == "1"
         and labels.get("implementation") == program["implementation"]
         and bool(labels.get("executor"))
@@ -46,7 +40,7 @@ def attach(manager, program):
 
     manager.bridge = Bridge(
         manager.j, COMMAND, trial_entry(), HERE.name, lambda labels: compatible(labels, program),
-        verified_predecessors=verified_predecessors(program, trial_entry()), fallback=fallback,
+        verified_predecessors=verified_predecessors(program, trial_entry()),
     )
 
 

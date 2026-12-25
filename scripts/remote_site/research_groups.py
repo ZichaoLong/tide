@@ -408,6 +408,7 @@ RESIZE_REASONS = {
     "bridge_warming":"等旧实例新心跳", "trial_shape":"缺本方案试跑登记", "joint_next":"联合评估先派其他项",
     "slot_gap":"待复核原卡位",
     "trial_revoke":"试跑撤销待确认", "trial_ready":"等试跑各卡就绪", "no_trial_worker":"等兼容试跑实例",
+    "adaptive_worker":"等030及以上扩展试跑实例",
     "trial_worker":"等025试跑实例", "trial":"试跑待接", "trial_running":"试跑中，源代继续",
     "trial_queue":"等试跑名额", "trial_backoff":"试跑退避",
     "gain":"预计提速不足", "saving":"预计净节省不足", "capacity_exhausted":"目标显存档已用尽",

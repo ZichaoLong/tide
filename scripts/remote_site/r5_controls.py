@@ -276,7 +276,7 @@ def dispatch_view(state, a):
     age = round(time.time()-snap.get("at",0))
     if not a.json:
         if not rows:
-            print("等待 030 协调器首次采样，请核对 service")
+            print("等待协调器首次采样，请核对 service")
             return
         print(f"采样距今 {age}s", "，采样过旧或时钟不符，先核对 service" if not -5 <= age <= 180 else "")
 
@@ -290,7 +290,8 @@ def dispatch_view(state, a):
         moves = snap.get("moves", {})
         if a.json:
             print(json.dumps(dict(at=snap.get("at"), supply=supply, ready=len(ready),
-                  dependencies=len(waiting)-len(ready), causes=causes, moves=moves, reasons=snap.get("reasons"))))
+                  dependencies=len(waiting)-len(ready), causes=causes, moves=moves, reasons=snap.get("reasons"),
+                  hardware=snap.get("hardware", []))))
             return
         if not supply or not -5 <= time.time()-supply.get("at",0) <= 90:
             print("供需缺测或过旧，查 service 与 resize 的增强设置")
@@ -311,6 +312,10 @@ def dispatch_view(state, a):
             print("按实例扣除占用和预约。估配待派时同机余卡暂留。可扩余仍须核验目标宽度、显存、恢复和收益。")
             if not supply["complete"]:
                 print("估配未覆盖全部任务，不据此判断富余。")
+        capable = [f'{h["chip"]} {h["adaptive_hosts"]}/{h["hosts"]} 台，最大空组 {h["adaptive_max"]}'
+                   for h in snap.get("hardware", ()) if "adaptive_hosts" in h]
+        if capable:
+            print("扩展试跑（030 及以上）", "  ".join(capable))
         print("待派",len(ready),"项，等依赖",len(waiting)-len(ready),"项，最近等待原因",
               " ".join(f"{RESIZE_REASONS.get(k,k)}×{v}" for k,v in causes.most_common(6)) or "无")
         print("扩卡与整理在途",sum(moves.values())-moves.get("trial",0),"隔离试跑",moves.get("trial",0),

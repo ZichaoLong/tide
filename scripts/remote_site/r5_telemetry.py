@@ -435,7 +435,8 @@ class Monitor:
             size = labels.get("chip_capacity_mib", "?")
             key = str(model) + "/" + str(size)
             group = hardware.setdefault(key, dict(chip=model, mib=size, hosts=0, idle=0, cards=0,
-                                        trial_hosts=0, trial_max=0, compatible=0, warming=0, groups=[0,0,0]))
+                                        trial_hosts=0, trial_max=0, adaptive_hosts=0, adaptive_max=0,
+                                        compatible=0, warming=0, groups=[0,0,0]))
             group["hosts"] += 1
             group["idle"] += empty
             group["cards"] += n
@@ -445,8 +446,12 @@ class Monitor:
             if (node.get("trial_entry") or node.get("bridge_entry")) == trial_entry():
                 group["compatible"] += int(bool(node.get("bridge_entry")))
                 group["trial_hosts"] += 1
+                adaptive = node.get("adaptive_trials") is True and node.get("trial_entry") == trial_entry()
+                group["adaptive_hosts"] += int(adaptive)
                 if not node.get("drain") and node["id"] not in manager.resize.held:
                     group["trial_max"] = max(group["trial_max"], empty)
+                    if adaptive:
+                        group["adaptive_max"] = max(group["adaptive_max"], empty)
             row = self.sessions.setdefault(session(node["id"]), [round(now), None, n,
                         labels.get("chip_model"), labels.get("program")])
             row[1] = round(now)

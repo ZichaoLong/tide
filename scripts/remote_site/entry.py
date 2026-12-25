@@ -231,6 +231,30 @@ def diagnostic_queue(j, revision=None):
     return changed
 
 
+def join_diagnosis(state, failure):
+    """Read only the end of the failed session's log. Never scan the startup tree."""
+    sid = failure.get("session")
+    if (not str(failure.get("reason", "")).startswith("JOIN rc=")
+            or not isinstance(sid, str) or not re.fullmatch("[0-9a-f]{32}", sid)):
+        return failure
+    try:
+        with (state / "startup" / (sid + ".join.log")).open("rb") as stream:
+            stream.seek(max(0, stream.seek(0, os.SEEK_END) - 8192))
+            lines = stream.read(8192).splitlines()
+    except OSError:
+        return failure
+    for line in reversed(lines):
+        try:
+            event = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(event, dict) and event.get("schema") == "runq.v1" and event.get("error"):
+            if str(event["error"]).startswith("unknown logical task: runq-restore-check-v1-"):
+                return dict(failure, join_failure="auxiliary_task_mismatch")
+            break
+    return failure
+
+
 def run(a, root):
     from field_status import event, maintain
 
@@ -619,8 +643,8 @@ SCHEDULING_HELP = """R5 长任务与首测    python3 job.py 命令 [参数]
   resize cancel 短码        撤销扩卡请求。撤销首测请求用 pilots cancel 短码
 请求默认 120 分钟，可加 --minutes 60。重放不续期，撤销不回滚已发交还。
   resize prepare-off        只关预留整组和试跑前整理，恢复用 resize prepare-on
-  resize baseline/advanced  基础或增强策略，兼容试跑需要增强
-  resize off/on             暂停或重开主动扩卡、跨型试跑与整理"""
+  resize baseline/advanced  基础或增强策略，新增扩卡任务的试跑接收端须为 030 及以上
+  resize off/on             暂停或重开主动扩卡、试跑与整理"""
 
 
 EXPORT_HELP = """R5 结果    python3 job.py 命令 [参数]
@@ -866,7 +890,7 @@ def main():
                 write(flag, dict(at=time.time()))
             else:
                 flag.unlink(missing_ok=True)
-        print("已登记主动扩卡、跨型试跑与整理设置", a.args[0], "下一次维护生效，已交还的任务仍可恢复")
+        print("已登记主动扩卡、试跑与整理设置", a.args[0], "下一次维护生效，已交还的任务仍可恢复")
         return
     if a.action == "long":
         from research_groups import show_long
@@ -1121,7 +1145,10 @@ def action(a, p, root, program):
         except (ValueError, OSError):
             if not any(errors):
                 raise
-        return printed(a, max(errors, key=lambda e: e.get("at", 0)))
+        failure = max(errors, key=lambda e: e.get("at", 0))
+        if len(errors) == 2 and failure:
+            failure = join_diagnosis(state, failure)
+        return printed(a, failure)
     state, _, attempts = paths(a, root)
     from runqlib import work_view
 
@@ -1286,11 +1313,13 @@ def printed(a, value):
             f"近期实例 {value['recent_nodes']}  可见卡 {value['visible_chips']}  观察为空闲 {value['idle_chips']}  过期实例样本 {value['stale_nodes']}  任务更新 {time.strftime('%F %T', time.localtime(value['updated']))}"
         )
     elif a.action == "startup":
-        print(
-            f"rev={value['revision']} session={value['session'][:12]} {value['reason']}"
-            if value
-            else "无启动失败回执"
-        )
+        if not value:
+            print("无启动失败回执")
+            return
+        stamp = time.strftime("%F %T", time.localtime(value["at"])) if value.get("at") else "时间未知"
+        print(f"最近失败 {stamp} rev={value['revision']} session={value['session'][:12]} {value['reason']}")
+        if value.get("join_failure") == "auxiliary_task_mismatch":
+            print("扩卡试跑派单与实例不兼容。核对故障时间和 service，使用 031 或更新协调器。无需重派辅助编号。")
     elif a.action in ("task", "running", "errors"):
         for r in value if isinstance(value, list) else [value]:
             print(task_line(r))

@@ -128,8 +128,8 @@ def build(a):
     policy_path = getattr(a, "r5_policy", None)
     if policy_path and not (r5 and a.compatible_with and a.revision >= 28):
         raise ValueError("--r5-policy requires an R5 cumulative update (028 or newer)")
-    if r5 and a.revision in (28, 29, 30) and not policy_path:
-        raise ValueError("028/029/030 include the registered J policy, supply --r5-policy")
+    if r5 and a.revision in (28, 29, 30, 31) and not policy_path:
+        raise ValueError("028/029/030/031 include the registered J policy, supply --r5-policy")
     if r5 and a.revision < 10:
         raise ValueError("R5 starts with coordinator revision 10")
     frozen = "docs/evidence/r5/" if r5 else "docs/evidence/r4/"
@@ -314,7 +314,7 @@ def build(a):
             extra["research-policy.json"] = policy_path.read_bytes()
             policy = json.loads(extra["research-policy.json"])
             validate(policy, batch=manifest["batch"], baseline=manifest["base"], site="site")
-            if a.revision in (28, 29, 30):
+            if a.revision in (28, 29, 30, 31):
                 registry = json.loads(command(ROOT, "show", project + ":" + frozen + "j-study.json"))
                 if policy["sha256"] != registry["policy_sha256"]:
                     raise ValueError("policy does not match the registered J tasks")
