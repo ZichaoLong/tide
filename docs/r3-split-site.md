@@ -4,13 +4,12 @@
 
 ## 在目标站开始
 
-在目标平台导入完整镜像。镜像名称填 `l00580095-torch2.10-cann9.1-910b-r2-arm64`，标签填 `r2`。使用相同账户配置的另一台客户机可以从华东二下载。在一个有足够空间的目录执行。
+在目标平台导入完整镜像。镜像名称填 `l00580095-torch2.10-cann9.1-910b-r2-arm64`，标签填 `r2`。若镜像仍在原归档，可用已绑定华东个人 profile `east` 的 Bucketport 客户机下载。在有足够空间的空目录执行。
 
 ```bash
 name=l00580095-torch2.10-cann9.1-910b-r2-arm64.tar
-maflow fs cp "east:/tide-learning-lab/images/$name.sha256" "$PWD/$name.sha256" --control east
-maflow fs cp "east:/tide-learning-lab/images/$name" "$PWD/$name" --control east --verify sha256 --sha256 "$(cut -d' ' -f1 "$name.sha256")"
-sha256sum -c "$name.sha256"
+bucketport --profile east cp "obs:tide-learning-lab/images/$name" "local:./$name" &&
+  printf '%s  %s\n' b2804bda8f7804db4647dc47a172c1fe49ca8bd7fcaef387bde34da07b033020 "$name" | sha256sum -c -
 ```
 
 目标站支持从 OBS 拉文件时，服务地址填 `https://obs.cn-east-4.myhuaweicloud.com`，桶填 `meta-intelligence`，目录填 `l00580095/tide-learning-lab/images/`，文件名填上面的 tar 名称。镜像包含通用工具链和官方 910B 算子，实验代码、数据、检查点放在 EFS。若先导入目标机的 Docker，使用 `docker load -i "$name"`。

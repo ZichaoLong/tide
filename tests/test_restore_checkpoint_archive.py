@@ -59,8 +59,10 @@ class CheckpointArchiveTests(unittest.TestCase):
                    object_path(base, self.entry["sha256"]): self.blob.read_bytes()}
 
         def fetch(args, **unused):
-            self.assertEqual(args[:4], ["modelartsctl", "--json", "obs", "get"])
-            Path(args[5]).write_bytes(sources[args[4]])
+            self.assertEqual(args[:5], ["bucketport", "--profile", "east", "--json", "cp"])
+            self.assertTrue(args[5].startswith("obs:"))
+            self.assertTrue(args[6].startswith("local:"))
+            Path(args[6][6:]).write_bytes(sources["east:/" + args[5][4:]])
 
         argv = ["restore", "--manifest", base + "/recovery-manifest.json",
                 "--manifest-sha256", manifest_sha, "--store", "sfs=" + base,
@@ -72,7 +74,7 @@ class CheckpointArchiveTests(unittest.TestCase):
             main()
             self.assertEqual(transfer.call_count, 3)
             sources[argv[2]] += b" "
-            with self.assertRaises(SystemExit):
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
                 main()
             self.assertEqual(transfer.call_count, 4)
 

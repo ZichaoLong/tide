@@ -13,7 +13,7 @@
 | 为新批次安排或调整派发 | 业务任务和依赖由项目定义，站内资源、认领、排空与恢复使用随包 runq；跨站交接以本批实际连通条件及用户授权为准。[远程运行与重派](docs/remote-site.md) |
 | 复核已完成的 R3 | 查[合并报告](docs/reports/r3-stage-b-results.md)。复查原发布时使用其[本机窗口](docs/r3-local-window.md)、[目标站 c945 操作卡](docs/r3-c945-site.md)和[源站状态](docs/README.md#查状态)。 |
 | 接续同一批 | 对照交接和待办，核对冻结计划、数据、已消费预算、当批停止条件、检查点和阶段门禁。在新目录冻结通过验收的改动。[当前交接](docs/STATUS.md) · [当前待办](docs/ROADMAP.md) |
-| 为外部算力站开发、交付、运行或排障 | 从账户 skill `use-remote-compute-site` 和[本项目操作卡](docs/remote-site.md)接手。可直连 ModelArts 的平台操作使用 `modelartsctl`。项目定义输入、科学验收和紧凑结果，runq 负责执行。R3 的 465+1 项已结案。[合并结果](docs/reports/r3-stage-b-results.md) |
+| 为外部算力站开发、交付、运行或排障 | 从[本项目操作卡](docs/remote-site.md)接手。可直连 ModelArts 的平台操作使用 `modelartsctl`，OBS 归档读取使用 Bucketport。项目定义输入、科学验收和紧凑结果，runq 负责执行。R3 的 465+1 项已结案。[合并结果](docs/reports/r3-stage-b-results.md) |
 | 定位和修改 | 从失败任务、原始证据和独立回归找到维护源码。实验调度、训练封装、选方与报告归本仓 `pilotlab/`。模型算子、梯度和状态修复落在用户指定的基座，数学定义对照用户指定的语义仓库。正式作业冻结验收过的基座版本。[定位入口](docs/README.md#定位和修改) |
 | 开新周期 | 从本线程选定的研究问题和来源起步，按下文确定验证范围与当次授权。[新周期工作规则](#新周期工作规则) |
 

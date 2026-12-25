@@ -9,6 +9,11 @@ import re
 import subprocess
 import tempfile
 
+if __package__:
+    from .archive_obs import download
+else:
+    from archive_obs import download
+
 
 SCHEMA = "tide-checkpoint-archive-v1"
 RUNS = {"pilot-r1", "pilot-r2", "pilot-r3"}
@@ -33,10 +38,7 @@ def local_copy(value, expected=None):
         return
     with tempfile.TemporaryDirectory(prefix="tide-checkpoint-archive-") as tmp:
         local = Path(tmp) / "content"
-        command = ["modelartsctl", "--json", "obs", "get", str(value), str(local)]
-        if expected:
-            command.extend(["--sha256", expected])
-        subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
+        download(value, local, expected)
         yield local
 
 
@@ -110,12 +112,12 @@ def restore(root, entry, blob):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--manifest", required=True, help="local recovery manifest or modelartsctl OBS URI")
+    parser.add_argument("--manifest", required=True, help="local recovery manifest or Bucketport PROFILE:/key")
     parser.add_argument("--manifest-sha256", help="pin the recovery manifest to the published SHA-256")
     parser.add_argument("--root", default=Path.cwd(), type=Path, help="repository or empty recovery directory")
     parser.add_argument("--under", required=True, type=Path, help="file or directory relative to the repository")
     parser.add_argument("--store", action="append", default=[], metavar="NAME=LOCATION",
-                        help="relocated local directory or modelartsctl OBS prefix such as east:/…")
+                        help="relocated local directory or Bucketport profile prefix such as east:/…")
     parser.add_argument("--verify-only", action="store_true", help="decode the archive without writing files")
     args = parser.parse_args()
     if args.manifest_sha256 and not re.fullmatch("[0-9a-f]{64}", args.manifest_sha256):

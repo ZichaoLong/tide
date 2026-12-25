@@ -1,4 +1,4 @@
-"""从华东归档按原路径查询或恢复 TIDE 实验文件。依赖已配置的 modelartsctl 和 zstd。"""
+"""从华东归档按原路径查询或恢复 TIDE 实验文件。需要 Bucketport 个人 profile east 和 zstd。"""
 
 import argparse
 import gzip
@@ -10,6 +10,11 @@ import re
 import subprocess
 import tarfile
 import tempfile
+
+if __package__:
+    from .archive_obs import download
+else:
+    from archive_obs import download
 
 DEFAULT_INDEX = "tide-learning-lab/production/r3-20261128/recovery/index.json"
 BLOCK = 1024**2
@@ -32,11 +37,8 @@ def fetch(ref, cache):
         raise ValueError("无效的华东对象路径")
     target = cache / (expected or hashlib.sha256(key.encode()).hexdigest())
     if not target.exists():
-        cmd = ["modelartsctl", "--json", "obs", "get", "east:" + key, str(target)]
-        if expected:
-            cmd.extend(["--sha256", expected])
-        subprocess.run(cmd, stdout=subprocess.DEVNULL, check=True)
-    if expected and sha256_file(target) != expected:
+        download("east:/" + key, target, expected)
+    elif expected and sha256_file(target) != expected:
         raise ValueError("华东对象内容 SHA-256 不符 " + key)
     return target
 
