@@ -1,6 +1,6 @@
 # 跨位置执行
 
-新批次的入口是 [远程站操作卡](remote-site.md)。业务代码定义任务、归属、恢复和结果。各站运行项目提供的同一入口，runq 使用站内可写共享目录。可直连 ModelArts 时，用 modelartsctl 完成平台查询、提交或传输。
+新批次的入口是 [远程站操作卡](remote-site.md)。业务代码定义任务、归属、恢复和结果。各站运行项目提供的同一入口，runq 使用站内可写共享目录。可直连 ModelArts 时，用 modelartsctl 完成平台查询、作业提交和 OMS 接续，用 Bucketport 传输 OBS 文件。
 
 ## 贵阳 R3 正式续跑
 

@@ -10,27 +10,13 @@
 
 镜像仓库名为 `l00580095-torch2.10-cann9.1-r1-arm64`，版本标签为 `r1`。本机文件在 `~/Downloads/l00580095-torch2.10-cann9.1-r1-arm64.tar`。华东的账户别名为 `east`（`cn-east-4`），对象前缀为 `east:/tide-learning-lab/images/`。同目录的 `.tar.sha256` 可供下载后核对。镜像包 10,173,798,400 字节，SHA-256 为 `ee8abd8f4503ce5ae8849b8539e4870f8f56fef61d610d71563c9128764f9a19`。
 
-在可访问所配各区的 maflow 客户机执行：
+确认归档仍在原位置后，在空目录用 Bucketport 的个人 profile `east` 下载。核验摘要通过后再导入镜像。
 
 ```bash
 name=l00580095-torch2.10-cann9.1-r1-arm64.tar
-maflow fs cp "east:/tide-learning-lab/images/$name" "$PWD/$name" --control east --verify sha256 \
-  --sha256 ee8abd8f4503ce5ae8849b8539e4870f8f56fef61d610d71563c9128764f9a19
-docker load -i "$name"
-```
-
-当前 maflow 创建文件操作时可能遍历账户配置中的其他 OBS 账本。只有华东可达时，也可以直接从已安装的 maflow 调用其同一账户的 OBS 下载器。在准备保存镜像的目录执行下列命令，文件按远端版本分段读取，并在摘要通过后落名。目标文件已存在时，先核对现有文件。
-
-```bash
-python3 - <<'PY'
-from pathlib import Path
-import shutil, sys
-sys.path.insert(0, str(Path(shutil.which("maflow")).resolve().parent))
-from ma_obs import Store
-name = "l00580095-torch2.10-cann9.1-r1-arm64.tar"
-Store.named("east").download("tide-learning-lab/images/" + name, Path.cwd() / name,
-    sha256="ee8abd8f4503ce5ae8849b8539e4870f8f56fef61d610d71563c9128764f9a19")
-PY
+bucketport --profile east cp "obs:tide-learning-lab/images/$name" "local:./$name" &&
+  printf '%s  %s\n' ee8abd8f4503ce5ae8849b8539e4870f8f56fef61d610d71563c9128764f9a19 "$name" | sha256sum -c - &&
+  docker load -i "$name"
 ```
 
 镜像包内部 RepoTags 与 OCI 引用都采用上述仓库名和标签。模型层和配置沿用已验证的 PyTorch 2.10.0、torch-npu 2.10.0.post4、CANN 9.1 和独立的 `/opt/maflow-native` C++/LibTorch 2.12。镜像清单摘要为 `sha256:99442d9e494fd9b7c7dd0c666c2598bcd076cf3084429a5f0967d4b6b1472c7f`，配置 ID 为 `sha256:4a0866e8bc122e68c86efd2098638830fad9f056912b5a4446b3c86ea112cdfb`。
@@ -44,7 +30,7 @@ docker tag "$image:r1" "$target"
 docker push "$target"
 ```
 
-在目标工作空间的训练镜像管理页，用这个完整 SWR 地址登记私有 AARCH64/Ascend 镜像。已有 maflow 训练镜像注册实现按目标组织和仓库名查询，再校对版本、完整 `swr_path`、`PRIVATE`、`ACTIVE` 和镜像摘要。若导入工具重新编码了清单，先在 SWR 核对配置及各层摘要与发布镜像一致，再复核登记信息。用户负责在目标账户上传和登记；OBS 中的镜像 tar 只负责运输。
+在目标工作空间的训练镜像管理页，用这个完整 SWR 地址登记私有 AARCH64/Ascend 镜像。在控制台按目标组织和仓库名查询，再校对版本、完整 `swr_path`、`PRIVATE`、`ACTIVE` 和镜像摘要。若导入工具重新编码了清单，先在 SWR 核对配置及各层摘要与发布镜像一致，再复核登记信息。用户负责在目标账户上传和登记；OBS 中的镜像 tar 只负责运输。
 
 ## 解包与启动
 

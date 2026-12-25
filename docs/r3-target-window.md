@@ -157,7 +157,7 @@ job --checkpoints rank-failures
 
 ## 后续使用 runq 资源协议 3
 
-已发布的 007 按其冻结程序执行。新周期或新修订可用 `r3_window_target.py cumulative-update --root 原始解包目录 --output 新目录 --revision 新编号 --runq-manifest 发行目录/release.json` 选入 maflow 导出的完整运行包。构建校验提交、归档名、长度和 SHA-256。现场控制器读取正在服务节点报告的协议与能力，把本次可用物理芯片、rank 顺序、空卡及进程表条件、仅排队的退回时间交给 runq 复核。开工前退回保留原检查点和失败次数。选方、任务身份、检查点语义、结果接受仍由 Tide 账本负责。[打包入口](../scripts/r3_window_target.py) · [放置回归](../tests/test_r3_target_placement.py)
+已发布的 007 按其冻结程序执行。新周期或新修订可用 `r3_window_target.py cumulative-update --root 原始解包目录 --output 新目录 --revision 新编号 --runq-manifest 发行目录/release.json` 选入对应版本的完整 runq 运行包。构建校验提交、归档名、长度和 SHA-256。现场控制器读取正在服务节点报告的协议与能力，把本次可用物理芯片、rank 顺序、空卡及进程表条件、仅排队的退回时间交给 runq 复核。开工前退回保留原检查点和失败次数。选方、任务身份、检查点语义、结果接受仍由 Tide 账本负责。[打包入口](../scripts/r3_window_target.py) · [放置回归](../tests/test_r3_target_placement.py)
 
 新程序的 `job.py --plan --runq-frontier /path/to/ready.json` 导出当时实际就绪且未认领的配方供 `runq simulate` 预演。节点标签 `site` 使用导出中各方案的值，按项目输入给出实例大小、线程、主存、HBM 和空闲时间变化。每个种子、配方和阶段都有独立任务键，导出保留输入及性能估计的适用范围。后来才被选中的正式配方随下一次快照出现。整轮工期仍可使用项目原有的 `--plan`。
 

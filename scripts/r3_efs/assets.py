@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
-import subprocess
 
 PREFIX = "tide-learning-lab/production/r3-20261128/objects/sha256/"
 IMAGE_NAME = "l00580095-torch2.10-cann9.1-r1-arm64"
@@ -67,8 +66,13 @@ class Objects:
                 finally:
                     tmp.unlink(missing_ok=True)
             else:
-                subprocess.run(["modelartsctl", "--json", "obs", "get", "east:" + PREFIX + digest,
-                                str(dest), "--sha256", digest], check=True, stdout=subprocess.DEVNULL)
+                # Offline handoff programs also import read/sha from this module.
+                if __package__ == "scripts.r3_efs":
+                    from ..archive_obs import download
+                else:
+                    from archive_obs import download
+                download("east:/" + PREFIX + digest, dest, digest, row["size"])
+                return
         if dest.stat().st_size != row["size"] or sha(dest) != digest:
             raise ValueError(f"archive object verification failed {digest}")
 

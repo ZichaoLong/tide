@@ -82,7 +82,9 @@ python -m pilotlab.hbm_profile3 --round "$round" snapshot --output "$snapshot"
 
 原批次按对象版本核对两站回执。[历史区域输入验证](../history/connected-r3/scripts/verify_tide_regional_inputs.py)
 
-华东总索引支持按原路径定位检查点、任务结果、冻结数据、日志及早期私有归档。149,041 个索引项中有 148,745 个可恢复，另 296 个已在原实验中按授权退役，索引记录了它们的原 SHA 和结果来源。用配置好的 `modelartsctl`、Python 3.9+ 和 `zstd` 可在干净客户机上核验、恢复任一存续文件。[华东索引及四类隔离恢复回执](evidence/pilot-r3-modelarts-storage-recovery-20261128.json) · [按原路径恢复](../scripts/restore_modelarts_archive.py)
+> 2026-12-25 在原华东个人前缀核对时，下列 R3 总索引和旧检查点清单均返回 `not_found`。下文数量为归档时的记录。恢复前请确认现存副本和路径，找不到时保留本地副本。
+
+华东总索引支持按原路径定位检查点、任务结果、冻结数据、日志及早期私有归档。149,041 个索引项中有 148,745 个可恢复，另 296 个已在原实验中按授权退役，索引记录了它们的原 SHA 和结果来源。恢复工具需要 Bucketport、Python 3.9+ 和 `zstd`。先用 `bucketport profile show east` 核对个人前缀，再确认归档仍在原位置。[华东索引及四类隔离恢复回执](evidence/pilot-r3-modelarts-storage-recovery-20261128.json) · [按原路径恢复](../scripts/restore_modelarts_archive.py)
 
 ```bash
 saved=.local/pilot-r3/risk-screen-r01/frozen/round/tasks/risk-trained-fc-s-npu/attempt-0/checkpoints/step-000008207-d1c2146be6.pt
@@ -95,7 +97,7 @@ python scripts/restore_modelarts_archive.py "$saved" --index-sha256 "$index_sha"
 
 2026-11-23 归档的 R1、R2、R3 检查点共有 1,830 个原路径、1,818 份不同内容。华东 OBS 沿用原恢复清单及压缩对象结构。清单按原仓库相对路径记录解压后的字节数、SHA-256、权限和纳秒修改时间。原轮次的全文件审计按路径读取这些文件，可以先恢复所需的轮次或单个检查点。[原归档记录](evidence/pilot-r3-r30-storage-cleanup.json) · [恢复程序](../scripts/restore_checkpoint_archive.py)
 
-配好本账户的 `modelartsctl`、Python 3.9+ 和 `zstd` 后，可从任一客户机恢复下列检查点。用 `--root` 指定空目录可做隔离恢复。
+下列示例要求华东原归档仍可访问。`east:/` 表示 Bucketport 个人 profile `east` 的根目录。可用 `--manifest` 和 `--store` 指定迁移后的位置。对 `obs://桶/完整键`，必须有且仅有一个匹配桶和前缀的个人 profile。建议用 `--root` 指定空目录做隔离恢复。
 
 ```bash
 archive=east:/tide-learning-lab/production/r3-20261128/legacy/storage-20261123-r30
@@ -130,4 +132,4 @@ python scripts/restore_checkpoint_archive.py \
 
 ## 跨位置执行
 
-项目用 `scripts/pack_site.py` 交付镜像之外的固定输入和累计程序。实例和挂卷机共用 `job.py`。可直连平台用 modelartsctl 查询、提交和传输。[远程站点操作卡](remote-site.md)
+项目用 `scripts/pack_site.py` 交付镜像之外的固定输入和累计程序。实例和挂卷机共用 `job.py`。可直连平台用 modelartsctl 查询、提交作业，用 Bucketport 传输 OBS 文件。[远程站点操作卡](remote-site.md)
